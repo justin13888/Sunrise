@@ -9,7 +9,7 @@
 //!                                    │               ▼
 //!                          relay reports a    Disconnected
 //!                            missing range           ▲
-//!                                    ▼               │
+//!      Catching up <──gaps closed──  ▼               │
 //!                                Degraded ──disconnect┘
 //!
 //! Any connected state ──terminal Close──> Stopped ──new credential──> Disconnected
@@ -40,9 +40,13 @@ pub enum SyncState {
     /// Distinct from every other state because it is the only one that is not
     /// about the *connection*: the socket is healthy and ops are flowing. It
     /// exists so a client can never answer "am I up to date?" with `Live`
-    /// when the relay has already said otherwise. Re-subscribing cannot clear
-    /// it — the ops are gone from the relay — so it persists for the rest of
-    /// the session and is resolved out of band.
+    /// when the relay has already said otherwise.
+    ///
+    /// It lasts until every gap has closed, which can be in the same session: a
+    /// snapshot record the relay pins covers the ops it evicted, or a replay
+    /// ends without reporting a gap (`docs/05-sync/overview.md` §`Degraded`).
+    /// The session is then `CatchingUp` again. Where no record covers them, it
+    /// lasts until a device that holds the ops publishes one that does.
     Degraded,
     /// The relay closed the session for a reason the client cannot recover
     /// from on its own — a revoked device, relay storage that is unavailable,

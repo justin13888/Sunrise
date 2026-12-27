@@ -1,5 +1,9 @@
 //! A snapshot record is the blob its pin names (issue #604).
 
+mod relay;
+mod repair;
+
+use self::relay::{EvictingRelay, EvictingTransport};
 use super::*;
 use crate::core::{MetaRead, PinRead};
 use crate::engine::{SnapshotRefusal, META_STREAM};
@@ -18,6 +22,7 @@ async fn own_inbox_record(core: &Core) -> Vec<u8> {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..crate::engine::CompactionPolicy::default()
     });
     core.compact_op_log().unwrap();
     core.stream_snapshot(sunrise_domain::INBOX_STREAM_BYTES)
@@ -426,203 +431,6 @@ async fn a_replay_without_a_gap_closes_the_gap() {
     assert_eq!(session.state(), SyncState::Degraded);
 }
 
-/// A relay that has evicted ops of the Inbox, and pins what a test tells it
-/// to. As the SSE transport does, a `Subscribe` drops what was still to be
-/// read of the replay before it.
-#[derive(Default)]
-struct EvictingRelay {
-    inbound: VecDeque<Vec<u8>>,
-    /// The device and `seq` through which the Inbox's ops are gone.
-    evicted: Option<([u8; 16], u64)>,
-    pinned: Option<Vec<u8>>,
-    /// The stream `pinned` is of, where it is not the Inbox.
-    pins: Option<[u8; 16]>,
-    /// Never finish an Inbox replay.
-    hold_inbox: bool,
-    /// Do not report the Inbox's gap: it is still on its way.
-    silent_gap: bool,
-    /// A record another device pins while an upload is under way, and one it
-    /// pins just before the pin that follows.
-    raced: [Option<Vec<u8>>; 2],
-    /// The chunks of each upload, whose id is its index here.
-    uploads: Vec<Vec<u8>>,
-    connects: u32,
-    fetches: u32,
-}
-
-impl EvictingRelay {
-    fn pins(&self, stream: &[u8; 16]) -> bool {
-        *stream == self.pins.unwrap_or(sunrise_domain::INBOX_STREAM_BYTES)
-    }
-}
-
-struct EvictingTransport(Arc<parking_lot::Mutex<EvictingRelay>>);
-
-#[async_trait]
-impl Transport for EvictingTransport {
-    async fn send_frame(&mut self, bytes: Vec<u8>) -> Result<(), TransportError> {
-        let (h, payload) = decode_frame(&bytes).unwrap();
-        let frame = |kind, payload: &[u8]| encode_frame(kind, FrameFlags::EMPTY, payload).unwrap();
-        let mut relay = self.0.lock();
-        match h.msg_kind {
-            MsgKind::Hello => {
-                let ack = HelloAck {
-                    server_app_v: "evicting".into(),
-                    wire_proto: 1,
-                    crypto_suite: 1,
-                    doc_schema_floor: 1,
-                    capabilities: 0,
-                    server_time_ms: T0,
-                };
-                let mut buf = Vec::new();
-                ciborium::ser::into_writer(&ack, &mut buf).unwrap();
-                relay.inbound.push_back(frame(MsgKind::HelloAck, &buf));
-            }
-            MsgKind::Subscribe => {
-                relay
-                    .inbound
-                    .retain(|f| decode_frame(f).unwrap().0.msg_kind == MsgKind::Ack);
-                for entry in SubscribePayload::decode(&payload).unwrap().streams {
-                    let inbox = entry.stream_id == sunrise_domain::INBOX_STREAM_BYTES;
-                    let gapped = relay.evicted.is_some_and(|(device, through)| {
-                        let held = entry.cursors.iter().find(|c| c.device_id == device);
-                        inbox && held.map_or(0, |c| c.last_applied_seq) < through
-                    });
-                    if gapped && !relay.silent_gap {
-                        let gap = ErrorPayload {
-                            code: ErrorCode::SyncCursorGap,
-                            reason: "evicted".into(),
-                            stream_id: Some(entry.stream_id),
-                        };
-                        let gap = frame(MsgKind::Error, &gap.encode().unwrap());
-                        relay.inbound.push_back(gap);
-                    }
-                    if inbox && relay.hold_inbox {
-                        continue;
-                    }
-                    let stream_id = entry.stream_id;
-                    let done = CaughtUpPayload { stream_id }.encode().unwrap();
-                    relay.inbound.push_back(frame(MsgKind::StreamUpdate, &done));
-                }
-            }
-            MsgKind::OpBatch => {
-                let batch = OpBatchPayload::decode(&payload).unwrap();
-                let ack = AckPayload {
-                    batch_id: batch.batch_id,
-                    stream_id: batch.stream_id,
-                    server_first_seen_ms: T0,
-                };
-                let ack = frame(MsgKind::Ack, &ack.encode().unwrap());
-                relay.inbound.push_back(ack);
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-        loop {
-            if let Some(f) = self.0.lock().inbound.pop_front() {
-                return Ok(Some(f));
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    }
-
-    async fn close(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
-
-    async fn snapshot_latest(
-        &mut self,
-        stream_id: &[u8; 16],
-    ) -> Result<Option<sunrise_sync::SnapshotPin>, TransportError> {
-        let relay = self.0.lock();
-        let record = relay.pinned.as_ref().filter(|_| relay.pins(stream_id));
-        Ok(record.map(|r| sunrise_sync::SnapshotPin {
-            blob_id: crate::snapshot_sync::blob_id_of(r),
-            size_bytes: r.len() as u64,
-        }))
-    }
-
-    async fn blob_fetch_chunk(
-        &mut self,
-        _: &[u8; 16],
-        chunk_idx: u32,
-        _: Option<&[u8; 16]>,
-    ) -> Result<sunrise_sync::BlobChunk, TransportError> {
-        let mut relay = self.0.lock();
-        // One record, however many chunks it is read in.
-        relay.fetches += u32::from(chunk_idx == 0);
-        Ok(match &relay.pinned {
-            None => sunrise_sync::BlobChunk::Absent,
-            Some(record) if chunk_idx == 0 => sunrise_sync::BlobChunk::Bytes(record.clone()),
-            Some(_) => sunrise_sync::BlobChunk::PastEnd,
-        })
-    }
-
-    async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
-        let mut relay = self.0.lock();
-        relay.uploads.push(Vec::new());
-        Ok((relay.uploads.len() - 1).to_string())
-    }
-
-    async fn blob_put_chunk(
-        &mut self,
-        upload: &str,
-        _: u32,
-        bytes: &[u8],
-    ) -> Result<(), TransportError> {
-        let upload: usize = upload.parse().unwrap();
-        self.0.lock().uploads[upload].extend_from_slice(bytes);
-        Ok(())
-    }
-
-    async fn blob_finalize(
-        &mut self,
-        upload: &str,
-        _: &[u8; 32],
-        chunks: &[[u8; 32]],
-    ) -> Result<sunrise_sync::BlobCommit, TransportError> {
-        let upload: usize = upload.parse().unwrap();
-        let mut relay = self.0.lock();
-        if let Some(theirs) = relay.raced[0].take() {
-            relay.pinned = Some(theirs);
-        }
-        let bytes = &relay.uploads[upload];
-        Ok(sunrise_sync::BlobCommit {
-            blob_id: crate::snapshot_sync::blob_id_of(bytes),
-            size_bytes: bytes.len() as u64,
-            chunk_count: u32::try_from(chunks.len()).unwrap(),
-        })
-    }
-
-    async fn snapshot_pin(
-        &mut self,
-        stream_id: &[u8; 16],
-        blob_id: &[u8; 16],
-        replaces: Option<&[u8; 16]>,
-    ) -> Result<sunrise_sync::SnapshotPinned, TransportError> {
-        let mut relay = self.0.lock();
-        let named = |b: &&Vec<u8>| crate::snapshot_sync::blob_id_of(b) == *blob_id;
-        let bytes = relay.uploads.iter().find(named).unwrap().clone();
-        if relay.pins(stream_id) {
-            if let Some(theirs) = relay.raced[1].take() {
-                relay.pinned = Some(theirs);
-            }
-            let before = relay
-                .pinned
-                .as_deref()
-                .map(crate::snapshot_sync::blob_id_of);
-            if before.as_ref() != replaces {
-                return Ok(sunrise_sync::SnapshotPinned::Superseded);
-            }
-            relay.pinned = Some(bytes);
-        }
-        Ok(sunrise_sync::SnapshotPinned::Pinned)
-    }
-}
-
 /// A device behind `writer`, syncing with an [`EvictingRelay`] every 100 ms.
 async fn syncing(
     writer: &Core,
@@ -820,7 +628,7 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
     let older = own_inbox_record(&core).await;
     let own = own_inbox_record(&core).await;
     acknowledged(&core);
-    // A member's, over a chain of this device's that is not the one it wrote.
+    // A copy of this device's, over a chain that is not the one it wrote.
     let me = core.device_id();
     let dt = tempfile::tempdir().unwrap();
     let every = crate::sync_driver::DEFAULT_RESYNC_INTERVAL;
@@ -842,13 +650,15 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
         ("not a record", Some(b"not a record".to_vec()), 1, false),
         ("another stream's", Some(meta), 1, false),
         ("a bad signature", Some(forged), 1, false),
-        ("another history", Some(other_history), 1, false),
         ("another device's ops", Some(theirs.clone()), 1, true),
+        ("another history", Some(other_history), 1, false),
     ] {
         let mut publisher = Publisher::new(&core, pinned.clone());
         assert_eq!(publisher.tick(MetaRead::Whole).await, learns, "{what}");
         let now = publisher.pinned();
-        assert_eq!(now.as_ref() == Some(&own), !learns, "{what}");
+        // What another history adds is in the state, and moves no cursor.
+        let adds = learns || what == "another history";
+        assert_eq!(now.as_ref() == Some(&own), !adds, "{what}");
         assert_covers(now.as_ref(), &[&own]);
         if learns {
             assert_covers(now.as_ref(), &[&theirs]);
@@ -859,7 +669,9 @@ async fn a_pin_is_replaced_only_by_a_record_that_covers_what_it_teaches() {
         assert_eq!(publisher.pinned(), now, "{what}");
         assert_eq!(publisher.fetches(), fetches, "{what}");
     }
-    assert_eq!(inbox_len(&core).await, 3);
+    // Its own two, the writer's, and the copy's, which only the record of
+    // another history had.
+    assert_eq!(inbox_len(&core).await, 4);
 }
 
 /// #1530: a revoked device's record counts for nothing, however far it says it
@@ -1568,26 +1380,135 @@ async fn a_pin_that_carries_a_refused_op_is_replaced_on_the_second_look() {
     assert_eq!(publisher.pinned().as_ref(), Some(&own));
 }
 
-/// #1530: an op of the vault-meta stream that no held key opens is refused and
-/// not kept, so the session has not read that stream until the relay replays it
-/// and none is.
-#[test]
-fn a_vault_meta_op_no_key_opens_leaves_the_stream_unread() {
-    let wrong_key = crate::core::CoreError::Engine(crate::engine::EngineError::RemoteOpWrongKey);
+/// `core` makes a Stream, which is an op of the vault-meta stream.
+async fn make_stream(core: &Core) {
+    core.submit(Command::CreateStream(sunrise_domain::StreamDraft {
+        name: "Later".into(),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+}
+
+/// #1530, #1555: an op of the vault-meta stream that is refused for something
+/// still to come is not kept, so the session has not read that stream until the
+/// relay replays it and none is. One that is damaged never applies, and one of
+/// another stream says nothing about this one.
+#[tokio::test]
+async fn a_vault_meta_op_that_may_apply_later_leaves_the_stream_unread() {
+    use crate::core::CoreError;
+    use crate::engine::EngineError;
+    let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let founder = open_arc(dirs[0].path()).await;
+    let core = behind(&founder, dirs[1].path()).await;
+    read_meta(&founder, &core).await;
+
+    let ahead = Arc::new(TestClock(T0 + 60 * 60_000));
+    let ahead = behind_as(5, &founder, cfg_on(dirs[2].path(), ahead)).await;
+    make_stream(&ahead).await;
+    let its_ops = unsent(&ahead, META_STREAM);
+    let mut damaged = unsent(&founder, META_STREAM).remove(0);
+    let sig = sunrise_crypto::decode_envelope(&damaged).unwrap().sig;
+    let at = damaged.windows(64).position(|w| *w == sig).unwrap();
+    damaged[at] ^= 1;
+    // Admitted by an identity `core` has not heard of.
+    founder
+        .submit(Command::RotateIdentity {
+            keep_recovery_code: true,
+        })
+        .await
+        .unwrap();
+    let admitted = behind_as(7, &founder, make_cfg(dirs[3].path())).await;
+    make_stream(&admitted).await;
+    let cert = unsent(&admitted, META_STREAM).remove(0);
+
+    // (what, the op, the refusal where the receive path is not to be asked)
+    let busy = || rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(5), None);
+    let refusals = [
+        ("no cert of its author", its_ops.last().unwrap(), None),
+        ("a cert under a later identity", &cert, None),
+        (
+            "no key that opens it",
+            &its_ops[0],
+            Some(CoreError::Engine(EngineError::RemoteOpWrongKey)),
+        ),
+        (
+            "a failure of this vault's storage",
+            &its_ops[0],
+            Some(CoreError::Engine(EngineError::Sqlite(busy()))),
+        ),
+        (
+            "one the core reports",
+            &its_ops[0],
+            Some(CoreError::Sqlite(busy())),
+        ),
+        ("a closed vault", &its_ops[0], Some(CoreError::Closed)),
+        (
+            "a failure of another kind",
+            &its_ops[0],
+            Some(CoreError::Engine(EngineError::Keychain("locked".into()))),
+        ),
+    ];
+    let refused = |op: &Vec<u8>| {
+        let (core, op) = (&core, op.clone());
+        async move { core.apply_remote_all(&op).await.unwrap_err() }
+    };
     let shared = SyncShared::new(broadcast::channel(8).0, 0);
     let mut recovery = GapRecovery::default();
     assert_eq!(recovery.meta_read(&shared, false), MetaRead::Behind);
     assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
-    recovery.op_refused(&sunrise_domain::INBOX_STREAM_BYTES, &wrong_key);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
-    recovery.op_refused(&META_STREAM, &wrong_key);
-    recovery.replay_ended(&shared, META_STREAM);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Behind);
-    recovery.replay_ended(&shared, META_STREAM);
-    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole);
+    for (what, op, e) in refusals {
+        let e = match e {
+            Some(e) => e,
+            None => refused(op).await,
+        };
+        recovery.op_refused(&core, &sunrise_domain::INBOX_STREAM_BYTES, op, &e);
+        assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{what}");
+        recovery.op_refused(&core, &META_STREAM, op, &e);
+        recovery.replay_ended(&shared, META_STREAM);
+        assert_eq!(
+            recovery.meta_read(&shared, true),
+            MetaRead::Unread,
+            "{what}: {e}"
+        );
+        recovery.replay_ended(&shared, META_STREAM);
+        assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{what}");
+    }
+
+    let e = refused(&damaged).await;
+    recovery.op_refused(&core, &META_STREAM, &damaged, &e);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Whole, "{e}");
     shared.mark_unnamed_gap();
     assert_eq!(recovery.meta_read(&shared, true), MetaRead::Gapped);
 }
+
+/// #1555: an op of the vault-meta stream stamped further ahead than a clock may
+/// be is unread until the time has come.
+#[tokio::test]
+async fn a_vault_meta_op_ahead_of_the_clock_leaves_the_stream_unread() {
+    let (df, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock = Arc::new(SetClock(T0.into()));
+    let founder = Core::open(
+        cfg_on(df.path(), clock.clone()),
+        Unlock::DevicePaired {
+            root: VaultRootKey::from_bytes(ROOT),
+            paired: None,
+        },
+    )
+    .await
+    .unwrap();
+    let core = behind(&founder, dir.path()).await;
+    read_meta(&founder, &core).await;
+    clock.set(T0 + 60 * 60_000);
+    make_stream(&founder).await;
+    let op = unsent(&founder, META_STREAM).pop().unwrap();
+    let e = core.apply_remote_all(&op).await.unwrap_err();
+    let shared = SyncShared::new(broadcast::channel(8).0, 0);
+    let mut recovery = GapRecovery::default();
+    recovery.op_refused(&core, &META_STREAM, &op, &e);
+    assert_eq!(recovery.meta_read(&shared, true), MetaRead::Unread, "{e}");
+}
+
 /// `core`'s ops of `stream` the relay does not have yet, oldest first.
 fn unsent(core: &Core, stream: [u8; 16]) -> Vec<Vec<u8>> {
     let mut ops: Vec<Vec<u8>> = core

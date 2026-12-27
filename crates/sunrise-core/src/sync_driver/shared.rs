@@ -114,6 +114,9 @@ impl SyncShared {
             needs_update: s.needs_update.clone(),
             other_gaps: s.other_gaps,
             relay_keeps_files: s.relay_keeps_files,
+            // In the vault, which this has no hold of: `Query::SyncStatus` reads
+            // it there.
+            forked: Vec::new(),
         }
     }
 

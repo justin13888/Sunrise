@@ -11,6 +11,7 @@ fn status(state: SyncState, outbox_pending: u32) -> SyncStatus {
         needs_update: Vec::new(),
         other_gaps: false,
         relay_keeps_files: false,
+        forked: Vec::new(),
     }
 }
 

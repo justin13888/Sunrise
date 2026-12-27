@@ -1,0 +1,160 @@
+//! A pin that is of another history than the repairing device's: one device id
+//! wrote two ops at one place, and different devices hold each.
+
+use super::*;
+
+/// The titles in `core`'s Inbox, sorted.
+pub(super) async fn titles(core: &Core) -> Vec<String> {
+    let QueryResult::StreamTasks(tasks) = core.query(Query::Inbox).await.unwrap() else {
+        panic!("not tasks")
+    };
+    let mut titles: Vec<_> = tasks.into_iter().map(|t| t.title).collect();
+    titles.sort();
+    titles
+}
+
+/// #1538: the compactor and the device that repairs its pin hold two sides of a
+/// third device's fork. Each record of one is of another history for the other.
+/// A repair adds what it has to what is there: neither side leaves the relay,
+/// the compactor gets what it lacked, and the two do not take turns after.
+#[tokio::test]
+async fn a_repair_across_a_fork_adds_and_then_stops() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    write(holder, "Lacking").await;
+    let theirs = record_of(compactor, INBOX);
+    let relay = relay_pinning(Some(theirs));
+    let mut days = Vec::new();
+    let mut sessions = [publisher(compactor, &relay), publisher(holder, &relay)];
+    let all = ["Lacking", "One side", "The other"];
+    for day in 0..24 {
+        account.pass(DAY);
+        for (d, it) in sessions.iter_mut().enumerate() {
+            it.core.compact_op_log().unwrap();
+            acknowledged(it.core);
+            it.asked();
+            it.tick(MetaRead::Whole).await;
+            it.tick(MetaRead::Whole).await;
+            if d == 1 && it.asked().2 > 0 {
+                days.push(day);
+            }
+        }
+    }
+    assert_eq!(titles(holder).await, all);
+    assert_eq!(titles(compactor).await, all);
+    // Whichever side is pinned, a device that holds neither gets both.
+    let fresh = tempfile::tempdir().unwrap();
+    let fresh = behind_as(
+        9,
+        &account.devices[account.founder],
+        repair_cfg(&account.clock, fresh.path()),
+    )
+    .await;
+    read_meta(compactor, &fresh).await;
+    fresh
+        .apply_stream_snapshot(&relay.lock().pinned.clone().unwrap())
+        .unwrap();
+    assert_eq!(titles(&fresh).await, all);
+    assert_eq!(days.len(), 1, "it repaired once, on {days:?}");
+}
+
+/// #1538: the holder's side of the fork is the shorter one, so the compactor's
+/// record states a place past it and says nothing of the difference. The holder
+/// has received an op of the other side, and so knows. It adds its own, once.
+#[tokio::test]
+async fn the_shorter_side_of_a_fork_is_added_too() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(holder, &write(&twin, "Shorter").await).await;
+    for title in ["Longer", "Longer still"] {
+        let ops = write(forked, title).await;
+        read(compactor, &ops).await;
+        read(holder, &ops).await;
+    }
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(holder, &relay);
+    let mut uploads = 0;
+    for _ in 0..12 {
+        account.pass(DAY);
+        it.tick(MetaRead::Whole).await;
+        uploads += it.asked().2;
+    }
+    assert_eq!(uploads, 1);
+    let pinned = it.pinned().unwrap();
+    compactor.join_fork(&pinned).unwrap();
+    assert_eq!(
+        titles(compactor).await,
+        ["Longer", "Longer still", "Shorter"]
+    );
+}
+
+/// #1538: a record with both sides has the frontier of one, so the compactor's
+/// next record covers it by all it states. The compactor joins it all the same
+/// before it takes its place, or the side that was added would be gone.
+#[tokio::test]
+async fn the_compactor_keeps_what_a_repair_added() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(holder, &write(&twin, "The other").await).await;
+    read(compactor, &write(forked, "One side").await).await;
+    forked.join_fork(&record_of(holder, INBOX)).unwrap();
+    let relay = relay_pinning(Some(record_of(forked, INBOX)));
+    let mut it = publisher(compactor, &relay);
+    account.pass(DAY);
+    compactor.compact_op_log().unwrap();
+    acknowledged(compactor);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+    let all = ["One side", "The other"];
+    assert_eq!(titles(compactor).await, all);
+    let fresh = tempfile::tempdir().unwrap();
+    let founder = &account.devices[account.founder];
+    let fresh = behind_as(9, founder, repair_cfg(&account.clock, fresh.path())).await;
+    read_meta(compactor, &fresh).await;
+    let pinned = it.pinned().unwrap();
+    fresh.apply_stream_snapshot(&pinned).unwrap();
+    assert_eq!(titles(&fresh).await, all);
+}
+
+/// #1538: a compactor of an older build refuses the other history and puts its
+/// own record back every day. What that takes out is added again, and since the
+/// two would go on for good, the device that repairs stops after eight times.
+#[tokio::test]
+async fn a_repair_stops_answering_a_build_that_drops_the_other_side() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    account.pass(8 * DAY);
+    let relay = relay_pinning(None);
+    let mut it = publisher(holder, &relay);
+    let mut uploads = Vec::new();
+    for _ in 0..16 {
+        account.pass(DAY);
+        relay.lock().pinned = Some(record_of(compactor, INBOX));
+        it.tick(MetaRead::Whole).await;
+        it.tick(MetaRead::Whole).await;
+        uploads.push(it.asked().2);
+    }
+    assert_eq!(uploads, [[1; 8], [0; 8]].concat());
+    let status = holder.query(Query::SyncStatus).await.unwrap();
+    let QueryResult::SyncStatus(status) = status else {
+        panic!("not a status")
+    };
+    let forked: Vec<_> = status.forked.iter().map(|s| s.stream_id).collect();
+    assert_eq!(forked, [INBOX]);
+}

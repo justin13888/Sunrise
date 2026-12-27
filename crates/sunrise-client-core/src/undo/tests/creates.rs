@@ -1,6 +1,6 @@
 //! The inverses read off the result of a create after it lands
-//! ([`invert_create`]), their rebinding on redo ([`rebind_creates`]), and a
-//! step turned around ([`UndoEntry::flipped`]).
+//! ([`invert_create`]), what redoes one ([`redo_of_create`],
+//! [`rebind_creates`]), and a step turned around ([`UndoEntry::flipped`]).
 
 use super::*;
 use sunrise_core::commands::FocusStartDraft;
@@ -161,60 +161,46 @@ fn a_create_with_no_delete_to_invert_into_is_refused() {
     );
 }
 
+/// The redo of a create brings back the entity it made. An attachment has no
+/// restore, so the file is attached again.
 #[test]
-fn redoing_a_create_rebinds_the_undo_to_the_entity_the_replay_minted() {
-    // The whole point: a replayed create is a *different* entity. Without
-    // rebinding, the next undo would delete the already-tombstoned first
-    // id and leave the second live for ever.
-    let (create, first) = every_create().remove(0);
-    let entry = UndoEntry {
-        label: "new task".into(),
-        forward: vec![create.clone()],
-        backward: vec![invert_create(&create, first).expect("invertible")],
-        held: Vec::new(),
-    };
-    assert_eq!(deletes(&entry.backward[0]), Some(first));
-
-    // Undo stores the step flipped, and redo applies that step's
-    // `backward` — the create — then binds its `forward` to what came
-    // back.
-    let mut flipped = entry.clone().flipped();
-    let second = tid(9);
-    rebind_creates(&flipped.backward, &mut flipped.forward, &[second]);
-    let after_redo = flipped.flipped();
-    assert_eq!(
-        deletes(&after_redo.backward[0]),
-        Some(second),
-        "the next undo deletes what the redo made, not what the first create made"
-    );
+fn a_create_is_redone_by_restoring_what_it_made() {
+    for (create, minted) in every_create() {
+        let delete = invert_create(&create, minted).expect("invertible");
+        let redo = redo_of_create(&create, &delete);
+        if matches!(create, Command::AttachFile(_)) {
+            assert!(redo.is_none(), "{redo:?}");
+        } else {
+            assert!(
+                matches!(redo, Some(Command::Restore(id)) if id == minted),
+                "{create:?}: {redo:?}"
+            );
+        }
+    }
+    let edit = Command::CompleteTask(tid(1));
+    assert!(redo_of_create(&edit, &Command::DeleteTask(tid(1))).is_none());
 }
 
+/// A replayed attach is a *different* attachment. Without rebinding, the next
+/// undo would detach the first, already gone, and leave the second.
 #[test]
-fn a_rebind_leaves_the_inverses_of_everything_that_is_not_a_create_alone() {
-    let rows = rows_with(task(1));
-    let forward = vec![
-        Command::CompleteTask(tid(1)),
-        Command::CreateContext(ContextDraft {
-            name: "home".into(),
-            description: None,
-        }),
-    ];
-    // `invert` refuses a batch containing a create, so the inverse is
-    // assembled the way a caller assembles it: the pre-read half, and the
-    // minted half on top. Reversed order, like `invert`'s own output.
+fn attaching_again_rebinds_the_undo_to_the_attachment_the_replay_minted() {
+    let atc = |n| EntityRef::new(EntityKind::Attachment, [n; 16]);
+    let (attach, first) = every_create().pop().expect("the attach");
+    let forward = vec![Command::CompleteTask(tid(1)), attach];
+    // The inverse of a batch is in reverse order.
     let mut backward = vec![
-        invert_create(&forward[1], cid(3)).expect("invertible"),
-        invert(&rows, &forward[..1]).expect("invertible").remove(0),
+        invert_create(&forward[1], first).expect("invertible"),
+        invert(&rows_with(task(1)), &forward[..1])
+            .expect("invertible")
+            .remove(0),
     ];
-    rebind_creates(&forward, &mut backward, &[tid(1), cid(4)]);
+    assert_eq!(deletes(&backward[0]), Some(first));
+    rebind_creates(&forward, &mut backward, &[tid(1), atc(9)]);
+    assert_eq!(deletes(&backward[0]), Some(atc(9)));
     assert!(
         matches!(&backward[1], Command::UpdateTask { id, .. } if *id == tid(1)),
         "the completion's inverse is untouched"
-    );
-    assert_eq!(
-        deletes(&backward[0]),
-        Some(cid(4)),
-        "only the create is re-bound, and to the id its own replay returned"
     );
 }
 

@@ -824,6 +824,7 @@ fn owner_record(owner: &Core, s: sunrise_id::EntityRef) -> Vec<u8> {
         retention_ms: 0,
         known_device_window_ms: 1,
         snapshot_every_ms: 0,
+        ..crate::engine::CompactionPolicy::default()
     });
     owner.compact_op_log().unwrap();
     owner

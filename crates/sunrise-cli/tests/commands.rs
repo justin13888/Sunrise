@@ -82,6 +82,17 @@ fn undo_reverses_a_write_made_by_an_earlier_process_and_redo_replays_it() {
         !run_in(v, &["undo"]).status.success(),
         "nothing left to undo"
     );
+
+    // And forward again: the capture brings back the same task, so the edit
+    // after it lands on that one, and both can be taken back once more.
+    ok(v, &["redo"]);
+    assert!(ok(v, &["inbox"]).contains(&id));
+    let redone = json_of(v, &["redo"]);
+    assert_eq!(redone["wrote"], true);
+    assert_eq!(field(&ok(v, &["show", &id]), "priority"), "1");
+    ok(v, &["undo"]);
+    ok(v, &["undo"]);
+    assert!(!ok(v, &["inbox"]).contains(&id));
 }
 
 /// `triage` and `untriage` are undone and redone like any other write, each
@@ -1207,7 +1218,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["sync", "status"],
         "",
-        "{badge, pending, known_incomplete, needs_update, relay_keeps_files}",
+        "{badge, pending, known_incomplete, needs_update, relay_keeps_files, forked}",
         PLAIN,
     ),
 ];

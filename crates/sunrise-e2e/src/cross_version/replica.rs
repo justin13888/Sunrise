@@ -166,6 +166,7 @@ impl Replica for HeadReplica {
                 retention_ms: 0,
                 known_device_window_ms: 1,
                 snapshot_every_ms: 0,
+                ..sunrise_core::CompactionPolicy::default()
             });
         self.0.compact_op_log().map_err(|e| e.to_string())?;
         let record = self

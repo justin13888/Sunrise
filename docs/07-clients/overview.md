@@ -145,7 +145,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `views` | array of `{id, name, view, spec, query, contexts, context_ids, streams, sort, sort_order}`: the vault's saved views (#341), `spec` the one-line summary, `query` the filter's free text, `contexts` the contexts' current names (with any name an import could not resolve) and `context_ids` their ids |
 | `prefs`, `prefs get <key>` | array of / one `{key, value, source, scope}`, `value` in the spelling `prefs set` reads |
 | `tz` | `{zone, source, zone_unknown}` |
-| `sync status` | `{badge, pending, known_incomplete, needs_update, relay_keeps_files}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `update_needed`, `stopped` (the client layer's `sync_status::status_badge`); `needs_update` lists the streams whose changes a newer version wrote, each `{stream, name, shared}`; `relay_keeps_files` is whether the relay is too old to erase deleted files |
+| `sync status` | `{badge, pending, known_incomplete, needs_update, relay_keeps_files, forked}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `update_needed`, `stopped` (the client layer's `sync_status::status_badge`); `needs_update` lists the streams whose changes a newer version wrote, each `{stream, name, shared}`; `relay_keeps_files` is whether the relay is too old to erase deleted files; `forked` lists the streams in which one device wrote two histories, each `{stream, name}` |
 | `conflicts [list] [<id>] [--all]` | array of `{entity, field, class, winner, losers, edited_while_deleted, cycle}`: `class` one of `tracked`, `state`, `tombstone`, `dependency_cycle`, and with `--all` `quiet` or `merge`; for `dependency_cycle` (a `blocked_by` edge or a `parent_id` the cycle rule sets aside), `winner` is that edge's own write and `cycle` the loop it would close, as ids from `entity` back to `entity`, empty for every other class; `winner` and each of `losers` a write `{version, device, origin, at_ms, value}`, `origin` `user` or `generated`, `value` the written value as JSON (`null` for a write that left the field unset); `edited_while_deleted` an array of `{version, device, fields}`. Empty when nothing is in conflict |
 
 `pair join` and `pair add` wait on the other device, so with `--json` each
@@ -324,7 +324,9 @@ it" apart: plain serde collapses both to `null`, and the undo of setting a
 priority on a task that had none would then do nothing.
 
 A delete is undone by a restore (`Command::Restore`, ADR-0065 §3), and a
-restore by the delete. A revocation, a focus session, a routine skip and a
+restore by the delete. A create is undone by a delete and redone by a restore,
+so it is the same entity throughout; only an attachment, which has no restore,
+is attached again under a new id. A revocation, a focus session and a
 conflict resolution have no inverse; they are still written, and leave
 nothing to undo. A resolution settles a conflict, and no write can bring the
 concurrent writes back. An undo is a new write and
