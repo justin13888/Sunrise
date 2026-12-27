@@ -226,7 +226,7 @@ struct BlockEditReachTests {
             #expect(sent.edit.startsAt == nil, "\(reach)")
             #expect(sent.edit.endsAt == floating(end), "\(reach)")
         }
-        #expect(row.seriesTimes(after: form, timeZone: tz) == nil, "what is on screen is what every event gets")
+        #expect(row.seriesTimes(after: form, timeZone: tz) == nil, "every event gets what is on screen")
     }
 
     /// "Which events?" says what every event will have where that is not what is
@@ -241,14 +241,18 @@ struct BlockEditReachTests {
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         let said = { (from: String, to: String) in
-            let date = { (civil: String) in
-                Date(timeIntervalSince1970: Double(timeValueMs(value: .floating(civil: civil), tz: "UTC")) / 1000)
+            let date = { (civil: String) -> Date in
+                let ms = timeValueMs(value: .floating(civil: civil), tz: "UTC")
+                return Date(timeIntervalSince1970: Double(ms) / 1000)
             }
             return L10n.Calendar.reachTimes(times: formatter.string(from: date(from), to: date(to)))
         }
         let row = { (starts: String, ends: String) in
             BlockGridRow(
-                block: self.item(starts: starts, ends: ends), title: "Review", taskTitles: [], occurrenceKey: "key"
+                block: self.item(starts: starts, ends: ends),
+                title: "Review",
+                taskTitles: [],
+                occurrenceKey: "key"
             )
         }
         let spring = row("2026-03-08T02:15:00", "2026-03-08T02:45:00")
