@@ -1266,6 +1266,28 @@
         }
       }
     },
+    "apple.attachments.added": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added: %1$@"
+          }
+        }
+      }
+    },
+    "apple.attachments.adding_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding files to “%1$@”:"
+          }
+        }
+      }
+    },
     "apple.attachments.attach": {
       "extractionState": "manual",
       "localizations": {
@@ -1321,6 +1343,28 @@
         }
       }
     },
+    "apple.attachments.choose_files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Files…"
+          }
+        }
+      }
+    },
+    "apple.attachments.choose_photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Photos…"
+          }
+        }
+      }
+    },
     "apple.attachments.close_preview": {
       "extractionState": "manual",
       "localizations": {
@@ -1360,7 +1404,18 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop a file here, or use Attach."
+            "value": "Drop or paste a file here, or use Attach."
+          }
+        }
+      }
+    },
+    "apple.attachments.empty_message_touch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Attach to add files or photos."
           }
         }
       }
@@ -1393,7 +1448,29 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
+            "value": "A removed file is erased for good 30 days after you delete it or its task. Until it is erased, restoring brings the file back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
+          }
+        }
+      }
+    },
+    "apple.attachments.live_photo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is a Live Photo. Its still picture was added, without its motion."
+          }
+        }
+      }
+    },
+    "apple.attachments.not_added": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ was not added: %2$@"
           }
         }
       }
@@ -1416,6 +1493,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open in…"
+          }
+        }
+      }
+    },
+    "apple.attachments.pasted_file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted file"
+          }
+        }
+      }
+    },
+    "apple.attachments.pasted_image": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted image %1$@"
+          }
+        }
+      }
+    },
+    "apple.attachments.photo_location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos keep their location. To leave it out, use Options in the photo picker."
+          }
+        }
+      }
+    },
+    "apple.attachments.photo_number": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo %1$lld"
+          }
+        }
+      }
+    },
+    "apple.attachments.photo_taken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo %1$@"
           }
         }
       }
@@ -1526,6 +1658,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Attachments"
+          }
+        }
+      }
+    },
+    "apple.attachments.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "it could not be read"
           }
         }
       }
@@ -13628,7 +13771,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
+            "value": "The files of a deleted task or attachment are erased for good 30 days after deletion. Until they are erased, restoring brings them back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
           }
         }
       }
@@ -14718,6 +14861,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Schedule"
+          }
+        }
+      }
+    },
+    "apple.task_row.attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg attachment"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg attachments"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

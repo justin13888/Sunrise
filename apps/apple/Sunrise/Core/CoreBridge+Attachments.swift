@@ -156,3 +156,14 @@ extension CoreBridge {
         try core.enforceAttachmentCache()
     }
 }
+
+/// What the pane asks the vault about bytes in motion. ``CoreBridge`` answers
+/// it in the app. The tests answer for one, because a vault with no relay to
+/// talk to never has a transfer, a hold or an erased file.
+protocol AttachmentTransferSource: Sendable {
+    func attachmentTransfers() async -> [AttachmentTransferItem]
+    func attachmentUploadHold(_ attachment: AttachmentItem) async throws -> UploadHold?
+    func fetchAttachment(_ id: EntityRef) async throws
+}
+
+extension CoreBridge: AttachmentTransferSource {}

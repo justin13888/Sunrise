@@ -442,11 +442,24 @@ pub(crate) async fn read_record<T: Transport + ?Sized>(
     grant: Option<&[u8; 16]>,
 ) -> Result<Option<Vec<u8>>, TransportError> {
     let mut patience = RATE_LIMIT_WAIT_TOTAL;
+    read_record_within(transport, blob_id, grant, &mut patience).await
+}
+
+/// [`read_record`], waiting out the relay's rate limit while `patience` lasts.
+///
+/// # Errors
+/// As [`read_record`].
+pub(crate) async fn read_record_within<T: Transport + ?Sized>(
+    transport: &mut T,
+    blob_id: &[u8; 16],
+    grant: Option<&[u8; 16]>,
+    patience: &mut Duration,
+) -> Result<Option<Vec<u8>>, TransportError> {
     let mut body = Vec::new();
     for idx in 0u32.. {
         let chunk = loop {
             match transport.blob_fetch_chunk(blob_id, idx, grant).await {
-                Err(e) => wait_out_limit(e, &mut patience).await?,
+                Err(e) => wait_out_limit(e, patience).await?,
                 Ok(chunk) => break chunk,
             }
         };

@@ -73,6 +73,7 @@ mod groups;
 mod identity;
 mod identity_chain;
 mod ids;
+mod joined_fork;
 mod key_bundle;
 mod lateness;
 mod lww;
@@ -120,6 +121,7 @@ pub use self::chain::ChainIntegrity;
 pub use self::compaction::{CompactionPolicy, CompactionReport};
 pub(crate) use self::groups::{LogKeys, ShareKeys};
 pub use self::identity_chain::ChainSeeded;
+pub(crate) use self::joined_fork::UNJOINED_STREAMS;
 pub use self::key_bundle::KeyBundleApplied;
 pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};
 use self::lww::LwwStamp;
@@ -679,6 +681,7 @@ impl Engine {
                 now_ms,
             } => self.query_export(db, dataset, format, weeks, now_ms),
             Query::TaskAttachments(task) => Self::query_task_attachments(db, task),
+            Query::AttachmentCounts => Self::query_attachment_counts(db),
             Query::MorningSummary { now_ms } => self.query_morning_summary(db, now_ms),
             Query::EndOfDayPlan { now_ms } => self.query_end_of_day_plan(db, now_ms),
             Query::Upcoming {

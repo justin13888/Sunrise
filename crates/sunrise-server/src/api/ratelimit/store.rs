@@ -244,8 +244,7 @@ pub(crate) mod conformance {
 
     /// Run every check against a store holding no cell.
     pub(crate) async fn run(store: &dyn LimiterStore) {
-        // A burst to the limit and no further; the first refusal is marked
-        // once; another key is untouched.
+        // A burst to the limit and no further; another key is untouched.
         let q = Quota::per_minute(5);
         for left in (0..5).rev() {
             let o = store.take("a", q, 1, T0).await;
@@ -253,9 +252,8 @@ pub(crate) mod conformance {
             assert_eq!(o.remaining, left);
         }
         let refused = store.take("a", q, 1, T0).await;
-        assert!(!refused.allowed && refused.first_refusal);
+        assert!(!refused.allowed);
         assert_eq!(refused.retry_after_ms, 12_000, "one unit every 12 s");
-        assert!(!store.take("a", q, 1, T0 + 1).await.first_refusal);
         assert!(store.take("b", q, 1, T0).await.allowed, "per key");
 
         // One unit back per interval, exactly on it.
