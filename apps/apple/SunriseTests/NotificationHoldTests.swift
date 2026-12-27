@@ -22,6 +22,8 @@ struct NotificationHoldTests: ShellTesting {
     private struct ClosedVault {
         let session: SessionModel
         let task: EntityRef
+        /// Another task with a reminder ahead, which no press here is about.
+        let other: EntityRef
         let directory: URL
     }
 
@@ -44,12 +46,15 @@ struct NotificationHoldTests: ShellTesting {
         let bridge = try #require(first.bridge)
         let soon = Int64(await bridge.nowMs()) + 600_000
         let task = try await SystemSurfaceFixture.task(title, scheduledAtMs: soon, in: bridge)
+        let other = try await SystemSurfaceFixture.task(
+            "Water the plants", scheduledAtMs: soon + 60_000, in: bridge
+        )
         await first.lock()
-        return ClosedVault(session: make(), task: task, directory: directory)
+        return ClosedVault(session: make(), task: task, other: other, directory: directory)
     }
 
     /// The scheduled reminder of `task`, planned as the last run of the app
-    /// left it with the OS.
+    /// left it with the OS, which still holds every one of that run.
     private func leftBehind(_ task: EntityRef, in session: SessionModel) async throws -> PlannedNotification {
         let (defaults, name) = SystemSurfaceFixture.scratchDefaults()
         defer { SystemSurfaceFixture.discard(name) }
@@ -57,7 +62,7 @@ struct NotificationHoldTests: ShellTesting {
         let scheduler = ReminderScheduler(
             bridge: try #require(session.bridge),
             preferences: NotificationPreferences(defaults: defaults),
-            center: FakeNotificationCenter()
+            center: center
         )
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
@@ -82,7 +87,8 @@ struct NotificationHoldTests: ShellTesting {
     }
 
     /// Mark Done pressed on a phone that has to launch Sunrise to hear it: no
-    /// window, no open vault. The task is done when the press is answered.
+    /// window, no open vault. The task is done when the press is answered, and
+    /// every other reminder is still to ring.
     @Test
     func aButtonAtAColdLaunchOpensTheVaultAndRunsOnce() async throws {
         let (surfaces, name) = surfaces()
@@ -103,6 +109,8 @@ struct NotificationHoldTests: ShellTesting {
         let bridge = try #require(relaunched.bridge)
         #expect(try await SystemSurfaceFixture.read(task, in: bridge).state == .done)
         #expect(surfaces.requests.heldLinks.isEmpty)
+        let left = "sunrise.notify.task_reminder.\(closed.other)"
+        #expect(await center.pendingReminders == [left], "the other task's reminder stays")
         surfaces.detach()
         await relaunched.lock()
     }

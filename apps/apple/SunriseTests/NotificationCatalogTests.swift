@@ -156,9 +156,8 @@ struct NotificationCatalogTests {
     @Test
     func aTriggerKeepsItsInstantInAnotherZone() throws {
         let fire = Date(timeIntervalSince1970: 1_700_000_000)
-        let toronto = try #require(TimeZone(identifier: "America/Toronto"))
-        let components = SystemNotificationCenter.components(of: fire, in: toronto)
-        #expect(components.timeZone == toronto)
+        let components = SystemNotificationCenter.components(of: fire)
+        #expect(components.timeZone == .gmt)
         var london = Calendar(identifier: .gregorian)
         london.timeZone = try #require(TimeZone(identifier: "Europe/London"))
         #expect(london.date(from: components) == fire)

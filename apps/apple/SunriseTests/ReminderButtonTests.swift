@@ -65,6 +65,17 @@ struct ReminderButtonTests {
         #expect(list.tasks.first?.state == .done)
         #expect(scheduler.reminders.isEmpty)
         #expect(pending.isEmpty)
+
+        // One undo, named as the row's own, brings the task and its alert back.
+        #expect(
+            await vault.bridge.undoState().undoLabel
+                == L10n.Undo.completeTask(title: "File the tax return")
+        )
+        _ = try await vault.bridge.undo()
+        await list.refresh()
+        await scheduler.reconcile()
+        #expect(list.tasks.first?.state == .todo)
+        #expect(await center.pendingReminders == [rings.identifier])
         await vault.bridge.shutdown()
     }
 
@@ -109,6 +120,14 @@ struct ReminderButtonTests {
         await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
         await list.refresh()
         #expect(list.tasks.first?.deferredCount == 1)
+
+        #expect(
+            await vault.bridge.undoState().undoLabel == L10n.Undo.deferTask(title: "Ring the bank")
+        )
+        _ = try await vault.bridge.undo()
+        await list.refresh()
+        #expect(list.tasks.first?.scheduledAt == .instant(at: Int64(now) + 600_000))
+        #expect(list.tasks.first?.deferredCount == 1, "a counter only grows (ADR-0047)")
         await vault.bridge.shutdown()
     }
 

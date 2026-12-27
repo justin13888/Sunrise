@@ -34,12 +34,13 @@ extension ReminderScheduler {
     /// Post `place_arrival` for a region enter, when this device may: the
     /// core's ``placeArrivalMayPost(allowsScheduling:notificationsOn:policy:taskCount:)``
     /// over the OS's authorization, the notifications switch, and the
-    /// policy the last reconcile read. An arrival the OS refuses is
+    /// policy the last reconcile read. Never on a device removed from the
+    /// account, which shows no task's title again. An arrival the OS refuses is
     /// not retried: the next enter is the next arrival, and there is nothing
     /// to show for the one missed.
     func postPlaceArrival(_ arrival: PlaceArrival) async {
         guard placeArrivalMayPost(
-            allowsScheduling: authorization.allowsScheduling,
+            allowsScheduling: authorization.allowsScheduling && !gaps.isDeviceRemoved,
             notificationsOn: preferences.isOn,
             policy: policy,
             taskCount: UInt32(clamping: arrival.tasks.count)

@@ -387,3 +387,50 @@ struct ReminderSchedulerTests {
         #expect(ReminderScheduler.changeDebounce == .milliseconds(500))
     }
 }
+
+/// What Settings says about a reminder that will not ring.
+@MainActor
+struct ReminderGapTests {
+    private func plan(
+        unscheduled: [String] = [],
+        zoneUnknown: Bool = false,
+        deviceRemoved: Bool = false
+    ) -> NotificationSchedule {
+        NotificationSchedule(
+            planned: [],
+            changes: NotificationChanges(add: [], replace: [], cancel: [], kept: [], clear: []),
+            alerts: [],
+            policy: NotificationPolicyItem(enabled: true, toggles: [], taskLeadS: 0, quietHours: nil),
+            ledgerJson: "",
+            unscheduled: unscheduled.map {
+                UnscheduledReminderItem(entity: "task", kind: .task, reason: $0)
+            },
+            zoneUnknown: zoneUnknown,
+            deviceRemoved: deviceRemoved
+        )
+    }
+
+    /// One line per reason, however many reminders share it, and none when
+    /// everything was scheduled.
+    @Test
+    func everyReasonIsSaidOnce() {
+        typealias Strings = L10n.Account.Notifications
+        #expect(ReminderGaps(plan()).captions.isEmpty)
+        let gaps = ReminderGaps(plan(unscheduled: ["b", "a", "b"]))
+        #expect(gaps.reasons.count == 3)
+        #expect(gaps.captions == [
+            Strings.unplacedReason(count: 1, reason: "a"),
+            Strings.unplacedReason(count: 2, reason: "b")
+        ])
+    }
+
+    /// A zone nobody knows and a device the account removed are each said.
+    @Test
+    func anUnknownZoneAndARemovedDeviceAreSaid() {
+        typealias Strings = L10n.Account.Notifications
+        #expect(ReminderGaps(plan(zoneUnknown: true, deviceRemoved: true)).captions == [
+            Strings.deviceRemoved(device: Platform.deviceName),
+            Strings.zoneUnknown(device: Platform.deviceName)
+        ])
+    }
+}

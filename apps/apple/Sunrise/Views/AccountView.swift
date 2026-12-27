@@ -313,8 +313,7 @@ struct AccountView: View {
                 .font(.caption)
                 .foregroundStyle(.muted)
 
-            LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(scheduledCount)")
-                .foregroundStyle(.muted)
+            ScheduledReminderRows(count: scheduledCount, gaps: reminders?.gaps ?? ReminderGaps())
         }
 
         if let reminders, let policy = reminders.policy {

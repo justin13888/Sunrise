@@ -140,3 +140,24 @@ struct NotificationKindsSection: View {
         kind.keyAction.map(Keymap.shortcutLabel(for:)) ?? ""
     }
 }
+
+/// How many reminders are scheduled, and what is not and why: one that will
+/// not ring, or may ring at the wrong time, is never left unsaid.
+struct ScheduledReminderRows: View {
+    let count: Int
+    let gaps: ReminderGaps
+
+    var body: some View {
+        LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(count)")
+            .foregroundStyle(.muted)
+        if !gaps.reasons.isEmpty {
+            LabeledContent(L10n.Account.Notifications.unplaced, value: "\(gaps.reasons.count)")
+                .accessibilityIdentifier("notifications.unplaced")
+        }
+        ForEach(gaps.captions, id: \.self) { caption in
+            Label(caption, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.muted)
+        }
+    }
+}

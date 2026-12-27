@@ -55,4 +55,17 @@ struct ReminderTriggerTests {
             "the trigger moved with the zone to \(elsewhere.identifier)"
         )
     }
+
+    /// The hour a clock change repeats has two of every wall-clock time, and
+    /// only one of them is when the reminder is due.
+    @Test(arguments: ["2027-11-07T05:30:00Z", "2027-11-07T06:30:00Z"])
+    func aTriggerInARepeatedHourNamesOneInstant(instant: String) throws {
+        let fire = try Date(instant, strategy: .iso8601)
+        let components = SystemNotificationCenter.components(of: fire)
+        #expect(components.timeZone?.secondsFromGMT(for: fire) == 0)
+        // Read back by a calendar in the zone that repeats 01:30.
+        var toronto = Calendar(identifier: .gregorian)
+        toronto.timeZone = try #require(TimeZone(identifier: "America/Toronto"))
+        #expect(toronto.date(from: components) == fire)
+    }
 }

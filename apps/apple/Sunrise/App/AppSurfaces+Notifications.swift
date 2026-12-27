@@ -19,6 +19,7 @@ extension AppSurfaces {
         }
         // Held here, because the notification centre's `delegate` is weak.
         self.responder = responder
+        IntentVault.visits.session = session
         notificationCenter.registerCategories()
         notificationCenter.install(delegate: responder)
     }
@@ -27,7 +28,8 @@ extension AppSurfaces {
     ///
     /// A button that opens nothing may have launched the app with no window,
     /// so it opens the vault itself, where a background sync would: never one
-    /// the user locked, which the button waits for instead.
+    /// the user locked, which the button waits for instead. It ends on a
+    /// re-plan whatever was asked, because iOS suspends the app after it.
     func followNotification(_ link: DeepLink, in session: SessionModel?) async {
         if vault == nil, link.request == nil, let session {
             if session.mayOpenInBackground { await session.start() }
@@ -38,6 +40,7 @@ extension AppSurfaces {
         }
         open(link, raisingAWindow: true)
         await linkWrites?.value
+        await reminders?.reconcile()
     }
 
     /// Queue the write `link` asks for, if it asks for one.

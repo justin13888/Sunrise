@@ -141,8 +141,9 @@ struct SystemNotificationCenter: NotificationCenterClient {
     /// instant, and a reminder for 09:00 that arrives at 09:00 is the entire
     /// feature.
     ///
-    /// The components carry the zone they were computed in, which pins the
-    /// trigger to `fireAtMs` itself. Without it the system reads them as
+    /// The components are in UTC and say so, which pins the trigger to
+    /// `fireAtMs` itself: in the reader's zone, the hour a clock change
+    /// repeats names two instants. Without a zone the system reads them as
     /// floating wall-clock time in whatever zone the device is in when the
     /// trigger fires, so a 09:00 Toronto reminder armed in Toronto fires at
     /// 09:00 London time after a move to London. Floating and all-day times
@@ -180,12 +181,12 @@ struct SystemNotificationCenter: NotificationCenterClient {
         )
     }
 
-    /// The calendar components of an instant, **with their zone**, so the
-    /// trigger fires at that instant after the device changes zone rather than
-    /// at the same wall clock in the new one.
-    static func components(of fire: Date, in zone: TimeZone = .current) -> DateComponents {
+    /// The calendar components of an instant, in UTC **with that zone**: UTC
+    /// repeats no hour, and the trigger fires at that instant wherever the
+    /// device is by then.
+    static func components(of fire: Date) -> DateComponents {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
+        calendar.timeZone = .gmt
         return calendar.dateComponents(
             [.timeZone, .year, .month, .day, .hour, .minute, .second],
             from: fire

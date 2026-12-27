@@ -30,6 +30,10 @@ final class ReminderScheduler {
     /// Notifications lists one per kind from it.
     private(set) var policy: NotificationPolicyItem?
 
+    /// What the last reconcile could not schedule, for Settings: a reminder
+    /// that will not ring has to be said somewhere.
+    private(set) var gaps = ReminderGaps()
+
     private(set) var errorMessage: String?
 
     /// How often the *authorization status* is re-read.
@@ -106,8 +110,15 @@ final class ReminderScheduler {
     /// Re-read the status without asking. The user can revoke in System
     /// Settings while the app is running, and Settings must not keep claiming
     /// reminders work after they have stopped.
-    func refreshAuthorization() async {
-        authorization = await center.authorization()
+    ///
+    /// Every pass does this itself, so no path can plan on a status nobody
+    /// read: planned as refused, a reconcile withdraws everything held. A
+    /// request the service would not answer stays reported while the system
+    /// still says it was never asked.
+    private func readAuthorization() async {
+        let read = await center.authorization()
+        if case .unavailable = authorization, read == .notDetermined { return }
+        authorization = read
     }
 
     /// Whether this device is to remind at all, asked of the vault: the
@@ -145,6 +156,7 @@ final class ReminderScheduler {
 
     private func reconcileOnce() async {
         guard !isWithdrawn else { return }
+        await readAuthorization()
         // A switch flipped a moment ago is in the vault before the plan reads
         // it there.
         await preferences.saved()
@@ -189,6 +201,7 @@ final class ReminderScheduler {
             policy = plan.policy
             scheduled = plan.planned.map { PlannedNotification($0) }
             lastChanges = changes
+            gaps = ReminderGaps(plan)
         } catch {
             failure = error.localizedDescription
         }
@@ -272,7 +285,6 @@ final class ReminderScheduler {
         while !_Concurrency.Task.isCancelled {
             try? await _Concurrency.Task.sleep(for: interval)
             guard !_Concurrency.Task.isCancelled else { return }
-            await refreshAuthorization()
             await reconcile()
         }
     }
@@ -280,14 +292,17 @@ final class ReminderScheduler {
     /// Run a button's work in the core, then take the notification down.
     ///
     /// The core runs it once and only while that firing stands, so a button
-    /// on one long since answered, here or on another device, does nothing. A
-    /// task's snooze moves the task, as its row's does, and a skip is the
-    /// Routines screen's, undo included.
+    /// on one long since answered, here or on another device, does nothing.
+    /// Completing or snoozing a task is its row's, and a skip the Routines
+    /// screen's, undo included.
     func press(_ press: NotificationPress) async {
         do {
             let outcome = try await bridge.pressNotification(press)
             errorMessage = nil
             switch outcome {
+            case let .completeTask(task):
+                await perform(.complete, on: task)
+                return
             case let .snoozeTask(task, span):
                 await perform(.snooze(span), on: task)
                 return
@@ -338,23 +353,31 @@ final class ReminderScheduler {
     ///
     /// No window, no view: `docs/07-clients/interaction-patterns.md` says a
     /// deep link "translates to a CRDT op without opening UI when possible",
-    /// and a button on a banner is exactly when it is possible.
+    /// and a button on a banner is exactly when it is possible. Undoable, and
+    /// named as the same act on the task's row is.
     func perform(_ action: ReminderAction, on entity: EntityRef) async {
         do {
+            let task = try await TaskLookup.read(entity, in: bridge)
             switch action {
             case .complete:
-                _ = try await bridge.submit(.completeTask(id: entity))
+                _ = try await bridge.submitUndoable(
+                    .completeTask(id: entity),
+                    label: L10n.Undo.completeTask(title: task.title)
+                )
             case let .snooze(span):
                 // The seam's answer from the plan the task has, never
                 // arithmetic here: "tomorrow" is a date, a 09:00 stays 09:00,
                 // and an all-day plan stays all day.
                 let to = try snoozeTimeValue(
-                    scheduledAt: try await TaskLookup.read(entity, in: bridge).scheduledAt,
+                    scheduledAt: task.scheduledAt,
                     span: span,
                     nowMs: await bridge.nowMs(),
                     tz: TimeZone.current.identifier
                 )
-                _ = try await bridge.submit(.deferTaskTo(id: entity, to: to))
+                _ = try await bridge.submitUndoable(
+                    .deferTaskTo(id: entity, to: to),
+                    label: L10n.Undo.deferTask(title: task.title)
+                )
             }
             errorMessage = nil
         } catch {
@@ -368,4 +391,36 @@ final class ReminderScheduler {
 enum ReminderAction: Equatable, Sendable {
     case complete
     case snooze(SnoozeSpan)
+}
+
+/// What a plan left unscheduled, and what may make the rest wrong
+/// (`docs/08-features/notifications.md` §Settings → Notifications).
+struct ReminderGaps: Equatable, Sendable {
+    /// Why each reminder that has no instant has none, in the core's words.
+    private(set) var reasons: [String] = []
+    /// The reader's zone is a stand-in, so a reminder may ring at the wrong
+    /// wall clock.
+    private(set) var isZoneUnknown = false
+    /// The account removed this device, so nothing is scheduled on it.
+    private(set) var isDeviceRemoved = false
+
+    init() {}
+
+    init(_ plan: NotificationSchedule) {
+        reasons = plan.unscheduled.map(\.reason)
+        isZoneUnknown = plan.zoneUnknown
+        isDeviceRemoved = plan.deviceRemoved
+    }
+
+    /// One sentence per thing to say, for the captions in Settings.
+    @MainActor var captions: [String] {
+        typealias Strings = L10n.Account.Notifications
+        var lines: [String] = []
+        if isDeviceRemoved { lines.append(Strings.deviceRemoved(device: Platform.deviceName)) }
+        if isZoneUnknown { lines.append(Strings.zoneUnknown(device: Platform.deviceName)) }
+        let counted = Dictionary(grouping: reasons) { $0 }.mapValues(\.count)
+        lines += counted.sorted { $0.key < $1.key }
+            .map { Strings.unplacedReason(count: $0.value, reason: $0.key) }
+        return lines
+    }
 }

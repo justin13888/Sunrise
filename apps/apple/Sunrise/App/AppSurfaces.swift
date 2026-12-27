@@ -194,23 +194,24 @@ final class AppSurfaces {
         let isAlreadyOpen = vault === bridge
         if isAlreadyOpen { releaseServices() } else { releaseVault() }
         vault = bridge
-        // Hand the live vault to the App Intents surface. Without this an
-        // intent fired while Sunrise is open finds the one-vault-per-process
-        // slot taken and refuses — correct, but a refusal where the answer
-        // was available.
-        IntentVault.adopt(bridge)
         menuBar = MenuBarModel(bridge: bridge)
         widgets?.start(bridge: bridge)
         ical = IcalModel(bridge: bridge)
         timeZone = TimeZoneWatch(bridge: bridge)
         if !isAlreadyOpen { makeCaptureField(for: bridge) }
         // One for the vault, not one per window: two would each post an alert.
-        reminders = reminders ?? ReminderScheduler(
+        let reminders = reminders ?? ReminderScheduler(
             bridge: bridge,
             preferences: notifications,
             center: notificationCenter,
             after: reminderWithdrawal
         )
+        self.reminders = reminders
+        // Hand the live vault to the App Intents surface. Without this an
+        // intent fired while Sunrise is open finds the one-vault-per-process
+        // slot taken and refuses — correct, but a refusal where the answer
+        // was available.
+        IntentVault.adopt(OpenVault(bridge: bridge, reminders: reminders))
         session?.account.onSignInChange = { [weak self] in self?.signInChanged(to: $0) }
         // Idle until the user opts in; the scheduler posts an arrival only when its switch is on.
         places = PlaceMonitor(bridge: bridge, monitor: SystemRegionMonitor()) { [weak self] arrival in
