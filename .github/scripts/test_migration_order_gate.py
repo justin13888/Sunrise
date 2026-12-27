@@ -7,6 +7,7 @@ Run it with `python3 .github/scripts/test_migration_order_gate.py`.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -41,9 +42,16 @@ class MigrationOrder(unittest.TestCase):
     def on_master(self) -> None:
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")
 
-    def check(self, code: int, said: str) -> None:
+    def head(self) -> str:
+        argv = ["git", "-C", str(self.root), "rev-parse", "HEAD"]
+        return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
+
+    def check(self, code: int, said: str, **event: str) -> None:
+        # The run this test is part of may itself be a push to master.
+        ours = ("GITHUB_EVENT_NAME", "GITHUB_REF", "PUSH_BEFORE")
+        env = {k: v for k, v in os.environ.items() if k not in ours} | event
         argv = [sys.executable, str(GATE), "--root", str(self.root)]
-        result = subprocess.run(argv, capture_output=True, text=True)
+        result = subprocess.run(argv, capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assertIn(said, result.stdout)
 
@@ -79,6 +87,50 @@ class MigrationOrder(unittest.TestCase):
         self.commit("0016_notes.sql")
         self.on_master()
         self.check(1, "0016_notes.sql is new, but the base already has 0018")
+
+    def check_push(self, code: int, said: str, before: str) -> None:
+        self.on_master()
+        push = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/master"}
+        self.check(code, said, **push, PUSH_BEFORE=before)
+
+    def test_every_commit_of_a_push_is_checked(self) -> None:
+        self.commit("0018_blocks.sql")
+        before = self.head()
+        self.commit("0016_notes.sql")
+        self.commit("0019_places.sql")
+        self.on_master()
+        self.check(0, "OK")
+        self.check_push(1, "0016_notes.sql is new, but the base already has 0018", before)
+
+    def test_a_number_below_one_the_same_push_added_fails(self) -> None:
+        before = self.head()
+        self.commit("0018_blocks.sql")
+        self.commit("0016_notes.sql")
+        self.commit("0019_places.sql")
+        self.check_push(1, "0016_notes.sql is new, but the base already has 0018", before)
+
+    def test_a_push_in_order_passes(self) -> None:
+        before = self.head()
+        self.commit("0015_blocks.sql")
+        self.commit("0018_notes.sql")
+        self.check_push(0, "OK", before)
+
+    def test_a_push_without_a_usable_previous_head_is_not_a_pass(self) -> None:
+        self.commit("0015_blocks.sql")
+        self.check_push(2, "PUSH_BEFORE is ''", "")
+        self.check_push(2, "PUSH_BEFORE is 'HEAD^'", "HEAD^")
+        self.check_push(2, "rev-parse", "1" * 40)
+
+    def test_a_push_that_created_master_says_what_it_compares(self) -> None:
+        self.commit("0015_blocks.sql")
+        self.check_push(0, "::warning::migration-order: this push created master", "0" * 40)
+        self.commit("0014_notes.sql")
+        self.check_push(1, "0014_notes.sql is new", "0" * 40)
+
+    def test_only_a_push_to_master_reads_the_previous_head(self) -> None:
+        self.commit("0015_blocks.sql")
+        self.check(0, "OK", GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/topic")
+        self.check(0, "OK", GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge")
 
     def test_a_missing_base_is_not_a_pass(self) -> None:
         self.git("update-ref", "-d", "refs/remotes/origin/master")

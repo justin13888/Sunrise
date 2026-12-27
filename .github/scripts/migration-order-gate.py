@@ -9,8 +9,15 @@ the same number can each pass every test alone.
 Fails when two files in `crates/sunrise-storage/migrations/` share a number, or
 when a file that is not on the base has a number at or below the highest there.
 The base is the merge base with `origin/master`, and where that is `HEAD`, as on
-`master` itself, the first parent of `HEAD` too. A gap is allowed: a branch may leave out a number another one
-holds.
+`master` itself, the first parent of `HEAD` too. A gap is allowed: a branch may
+leave out a number another one holds.
+
+One push to `master` can carry several commits. There the gate also compares
+with the head the push replaced, which the workflow passes in `PUSH_BEFORE`, and
+with the parent of each commit since that changed the migrations. It refuses to
+run on such a push without that value, or with one this clone does not have. An
+all-zero one means the push created `master`, so there is nothing to compare
+with: it says so and checks the first parent alone.
 
 Usage: migration-order-gate.py [--root PATH] [--base REF]
 
@@ -20,6 +27,7 @@ Exit codes: 0 clean, 1 a violation, 2 the gate could not run.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -27,6 +35,7 @@ import sys
 
 MIGRATIONS = "crates/sunrise-storage/migrations"
 NAME = re.compile(r"(\d{4})_\w+\.sql")
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class CannotRun(Exception):
@@ -42,9 +51,25 @@ def git(root: pathlib.Path, *argv: str) -> str:
 
 def bases_of(root: pathlib.Path) -> list[str]:
     base = git(root, "merge-base", "HEAD", "origin/master")
+    bases = [base]
     if base == git(root, "rev-parse", "HEAD"):
-        return [base, git(root, "rev-parse", "HEAD^1")]
-    return [base]
+        bases.append(git(root, "rev-parse", "HEAD^1"))
+    if (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) == ("push", "refs/heads/master"):
+        bases += pushed_over(root, os.environ.get("PUSH_BEFORE", ""))
+    return bases
+
+
+def pushed_over(root: pathlib.Path, before: str) -> list[str]:
+    """The head a push to `master` replaced, and each state of the migrations
+    between it and `HEAD`."""
+    if not SHA.fullmatch(before):
+        raise CannotRun(f"PUSH_BEFORE is {before!r} on a push to master, not the commit it replaced")
+    if not before.strip("0"):
+        print("::warning::migration-order: this push created master, so only the first parent of HEAD is compared")
+        return []
+    before = git(root, "rev-parse", "--verify", f"{before}^{{commit}}")
+    changed = git(root, "rev-list", "--first-parent", f"{before}..HEAD", "--", MIGRATIONS).split()
+    return [before, *(git(root, "rev-parse", f"{commit}^1") for commit in changed)]
 
 
 def migrations_at(root: pathlib.Path, commit: str) -> dict[str, int]:
@@ -100,7 +125,7 @@ def main() -> int:
     found = shared(here)
     for base in there:
         found += out_of_order(here, base)
-    for problem in found:
+    for problem in dict.fromkeys(found):
         print(f"::error::migration-order: {problem}")
     if found:
         return 1

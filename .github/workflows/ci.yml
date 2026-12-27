@@ -2516,6 +2516,9 @@ jobs:
       - name: Exit-code contract
         run: python3 .github/scripts/test_migration_order_gate.py
       - name: Reject a migration a vault could already be past
+        env:
+          # Read only on a push to `master`, which can carry several commits.
+          PUSH_BEFORE: ${{ github.event.before }}
         run: .github/scripts/migration-order-gate.py
 
   observability-catalog:
