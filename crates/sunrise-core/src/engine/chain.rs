@@ -729,6 +729,10 @@ pub(super) fn fold_chain(
 /// own, and keep `chain_divergence` in step: a disagreement is recorded, and
 /// an agreement at or above a recorded disagreement clears it, because roots
 /// chain and two replicas that agree at `n` agree at every seq below it.
+///
+/// A recorded disagreement never moves to a lower seq. What `peer` stated may be
+/// older than what it stated before, as in a record it pinned long ago, and the
+/// ops up to the higher place are known of all the same.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn judge(
     tx: &Transaction<'_>,
@@ -754,7 +758,8 @@ pub(super) fn judge(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(stream_id, device_id, peer_device_id) DO UPDATE SET
            seq = excluded.seq, peer_root = excluded.peer_root,
-           held_root = excluded.held_root, recorded_at_ms = excluded.recorded_at_ms",
+           held_root = excluded.held_root, recorded_at_ms = excluded.recorded_at_ms
+         WHERE excluded.seq >= chain_divergence.seq",
         params![
             &stream_id[..],
             &device_id[..],

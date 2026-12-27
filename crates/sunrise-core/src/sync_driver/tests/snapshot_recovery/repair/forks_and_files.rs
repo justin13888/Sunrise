@@ -42,6 +42,27 @@ impl Forked {
         &self.account.devices[i]
     }
 
+    /// The last device reads the vault-meta ops of the first, and with them every
+    /// key it minted.
+    async fn key(&self) {
+        read(self.device(2), &self.device(0).own_stream_ops(META_STREAM)).await;
+    }
+
+    /// An op of the first device under a key the last one has not read.
+    async fn unread_key(&self) -> Vec<u8> {
+        rotate_inbox_key(self.device(0)).await;
+        let sealed = write(self.device(0), "Under another key").await;
+        sealed.last().unwrap().clone()
+    }
+
+    /// Take from the last device what ops told it of the fork. An op names the
+    /// newest one its writer knows of each device, except in an older build. What
+    /// is left is what digests and records state.
+    fn unname(&self) {
+        let db = self.device(2).db();
+        db.conn().execute("DELETE FROM fork_evidence", []).unwrap();
+    }
+
     /// The removals the last device tells the relay of in a pass `days` later,
     /// whenever it last did.
     async fn asked(&self, days: u64) -> usize {
@@ -138,6 +159,55 @@ async fn a_joined_fork_holds_no_file_back() {
             digest(&f.twin, holder).await;
         }
     }
+}
+
+/// A record of the other side that cannot be joined yet says that there is one,
+/// which holds the files back until it is joined.
+#[tokio::test]
+async fn a_fork_known_from_a_record_not_yet_joined_keeps_the_file() {
+    let f = Forked::new().await;
+    let holder = f.device(2);
+    read(holder, &write(f.device(1), "One side").await).await;
+    read(f.device(0), &write(&f.twin, "The other").await).await;
+    let theirs = record_of(f.device(0), INBOX);
+    let theirs = f
+        .device(0)
+        .retaining_snapshot(&theirs, f.unread_key().await);
+    assert_eq!(f.asked(0).await, 1, "no fork is known of");
+
+    assert_eq!(holder.join_fork(&theirs).unwrap().missing, 1);
+    f.key().await;
+    f.unname();
+    assert_eq!(f.asked(31).await, 0, "known of, and not joined");
+
+    assert_eq!(holder.join_fork(&theirs).unwrap().missing, 0);
+    assert_eq!(f.asked(1).await, 1, "joined");
+}
+
+/// An older record of a device whose digest said more of the other side takes
+/// nothing back: joined, it accounts for what it states and no more.
+#[tokio::test]
+async fn an_older_record_does_not_lower_what_is_known_of_the_other_side() {
+    let f = Forked::new().await;
+    let holder = f.device(2);
+    for title in ["One side", "And more", "And yet more"] {
+        read(holder, &write(f.device(1), title).await).await;
+    }
+    read(f.device(0), &write(&f.twin, "The other").await).await;
+    let older = record_of(f.device(0), INBOX);
+    read(f.device(0), &write(&f.twin, "Never read here").await).await;
+    digest(f.device(0), holder).await;
+    f.unname();
+    assert_eq!(f.asked(31).await, 0, "known from the digest");
+
+    let older = f.device(0).retaining_snapshot(&older, f.unread_key().await);
+    assert_eq!(holder.join_fork(&older).unwrap().missing, 1);
+    f.key().await;
+    assert_eq!(holder.join_fork(&older).unwrap().missing, 0);
+    assert_eq!(f.asked(31).await, 0, "the later op is known of and unread");
+
+    holder.join_fork(&record_of(f.device(0), INBOX)).unwrap();
+    assert_eq!(f.asked(1).await, 1, "joined");
 }
 
 /// A fork in another stream than the file's says nothing about it.
