@@ -34,7 +34,7 @@ final class CalendarPlanner {
     var summary: String? { plan.map(PlanGhosts.summary(of:)) }
 
     /// The intent `plan` was solved for.
-    private var planIntent: PlanIntentItem?
+    private(set) var planIntent: PlanIntentItem?
     /// What the gesture is, for its undo label.
     private var planGesture: PlanGesture?
     private var pump = PlanPreviewPump<PlanRequest>()
@@ -213,15 +213,13 @@ final class CalendarPlanner {
         await commit(plan, intent: planIntent, gesture: planGesture, retry: true)
     }
 
-    /// Return on a nudge of one event, once "which events?" is answered: the
-    /// plan, solved as *this event*, is committed as a drop at `scope` is.
-    func commitPlan(reaching scope: OccurrenceScope) async {
-        guard let planIntent, let planGesture else { return }
-        await drop(planIntent.reaching(scope), gesture: planGesture)
+    /// What the plan on screen does to one event. Return asks which events
+    /// about this, and drops this, whatever a later preview has drawn.
+    var occurrencePlan: (intent: PlanIntentItem, gesture: PlanGesture)? {
+        guard plan != nil, let planIntent, let planGesture, planIntent.occurrenceKey != nil
+        else { return nil }
+        return (planIntent, planGesture)
     }
-
-    /// The plan on screen drags one event, so its commit asks which events.
-    var plansOccurrence: Bool { plan != nil && planIntent?.occurrenceKey != nil }
 
     /// Esc, the banner's Cancel button, or the end of a gesture: forget the
     /// plan on screen and write nothing.
@@ -329,9 +327,9 @@ final class CalendarPlanner {
     /// plan a drag there would; Return commits it and Esc cancels it.
     ///
     /// Returns whether the key did anything. One event of a repeating block
-    /// is nudged as *this event*, as its drag previews; its Return goes
-    /// through ``commitPlan(reaching:)`` once the calendar has asked how far
-    /// it reaches. Nudges add up until Return or Esc; switching between
+    /// is nudged as *this event*, as its drag previews; its Return drops
+    /// ``occurrencePlan`` once the calendar has asked how far it reaches.
+    /// Nudges add up until Return or Esc; switching between
     /// moving and resizing starts again from where the block is.
     @discardableResult
     func press(_ key: PlanKey, on row: BlockGridRow, snapMinutes: Int, timeZone: String) async -> Bool {

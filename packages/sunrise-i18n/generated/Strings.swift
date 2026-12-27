@@ -1459,6 +1459,10 @@ enum L10n {
         static var reachTitleDelete: String { L10n.tr("apple.calendar.reach_title_delete") }
         /// This block repeats. Which of its events should change?
         static var reachMessage: String { L10n.tr("apple.calendar.reach_message") }
+        /// The clocks change that day. If you choose more than this event, each one will run {times}.
+        static func reachTimes(times: String) -> String {
+            L10n.tr("apple.calendar.reach_times", times)
+        }
         /// This event
         static var reachThis: String { L10n.tr("apple.calendar.reach_this") }
         /// This and following events

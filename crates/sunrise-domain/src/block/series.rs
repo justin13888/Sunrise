@@ -17,7 +17,8 @@
 
 use crate::common::NoteBody;
 use crate::routine_gen::{
-    civil_frame_rule, expand, parse_occurrence_key, ExpandError, OccurrenceKey, SplitError,
+    civil_frame_rule, expand, parse_occurrence_key, within_reach, ExpandError, OccurrenceKey,
+    SplitError,
 };
 use crate::rrule::RRule;
 use crate::time::SunriseTime;
@@ -264,6 +265,37 @@ impl BlockSeries {
         .into_iter()
         .find(|o| o.key.as_str() == key)
         .map(|o| o.civil)
+    }
+
+    /// The intended wall-clock starts of the occurrences the rule produces
+    /// among `keys`, by key: [`Self::occurrence_civil`] of each, in one walk
+    /// of the rule however many there are (#1570).
+    fn occurrence_civils<'k>(
+        &self,
+        anchor: &Anchor,
+        keys: impl Iterator<Item = &'k str>,
+    ) -> BTreeMap<String, DateTime> {
+        let rule = self.civil_frame_rule();
+        // A key too far on for an expansion names no occurrence, and must not
+        // take the others with it.
+        let spans: BTreeMap<&str, (Timestamp, Timestamp)> = keys
+            .filter_map(|key| {
+                let at = civil_utc(parse_occurrence_key(key)?)?;
+                let end = at.checked_add(SignedDuration::from_mins(1)).ok()?;
+                within_reach(&rule, anchor.start, end).then_some((key, (at, end)))
+            })
+            .collect();
+        let from = spans.values().map(|(at, _)| *at).min();
+        let to = spans.values().map(|(_, end)| *end).max();
+        let (Some(from), Some(to)) = (from, to) else {
+            return BTreeMap::new();
+        };
+        expand(&rule, anchor.start, &TimeZone::UTC, (from, to))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|o| spans.contains_key(o.key.as_str()))
+            .map(|o| (o.key.into_string(), o.civil))
+            .collect()
     }
 
     /// Whether the rule produces occurrence `key`, before its exceptions.
@@ -552,8 +584,10 @@ pub fn expand_block(
 
     // A moved occurrence lands wherever its exception says, so it is placed
     // from its key rather than found by the window.
-    for (key, x) in series.exceptions.iter().filter(|(_, x)| x.moves()) {
-        let Some(civil) = series.occurrence_civil(key) else {
+    let moved = || series.exceptions.iter().filter(|(_, x)| x.moves());
+    let civils = series.occurrence_civils(&anchor, moved().map(|(key, _)| key.as_str()));
+    for (key, x) in moved() {
+        let Some(&civil) = civils.get(key) else {
             continue;
         };
         let Some((rule_start, rule_end)) = series.bounds_of(&anchor, civil) else {
