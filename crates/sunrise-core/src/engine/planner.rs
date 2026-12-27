@@ -348,9 +348,9 @@ impl Engine {
 
     /// Write `diff`, previewed at `now_ms`, exactly: `planned_at` for each
     /// task, `starts_at` and `ends_at` for each block, and for a
-    /// deferral ([`defers`]) one more `deferred_count` on each task it
-    /// moves, as one group (ADR-0065 §6). A drag of one event of a recurring
-    /// block writes that occurrence's exception instead; a drag of every
+    /// [`PlanIntent::BulkDefer`] or a [`PlanIntent::Spread`] one more
+    /// `deferred_count` on each task it moves, as one group (ADR-0065 §6). A
+    /// drag of one event of a recurring block writes that occurrence's exception instead; a drag of every
     /// event moves the anchor by as much as the event moved, and that write,
     /// like any move of an anchor, re-keys the block's `exceptions` and
     /// `occurrence_tasks` to the occurrences they named, as an edit of the
