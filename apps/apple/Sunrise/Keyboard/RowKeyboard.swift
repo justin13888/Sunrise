@@ -214,3 +214,38 @@ struct RowKeyboardHost: ViewModifier {
     }
     #endif
 }
+
+#if os(iOS)
+/// Where the software keyboard is, while it is up. The lists are inset for it,
+/// but only once they have been laid out again, and not for one that floats.
+@MainActor
+final class SoftwareKeyboard: NSObject {
+    static let shared = SoftwareKeyboard()
+    /// In the screen's coordinates.
+    private(set) var frame = CGRect.zero
+
+    override private init() {
+        super.init()
+        let moves = [
+            UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillChangeFrameNotification
+        ]
+        for name in moves {
+            NotificationCenter.default.addObserver(self, selector: #selector(moved), name: name, object: nil)
+        }
+        let ends = [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification]
+        for name in ends {
+            NotificationCenter.default.addObserver(self, selector: #selector(left), name: name, object: nil)
+        }
+    }
+
+    @objc private func moved(_ note: Notification) {
+        frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+    }
+
+    /// With a hardware keyboard the last frame said before it goes is not the
+    /// one it goes to: a strip along the bottom that is not on screen.
+    @objc private func left(_ note: Notification) {
+        frame = .zero
+    }
+}
+#endif
