@@ -96,7 +96,30 @@ struct CalendarView: View {
         .labelsHidden()
     }
 
+    /// On iOS the menu's label is drawn here rather than by the picker. The
+    /// picker's own is a UIKit button, which can keep the size it had at larger
+    /// text after the text has shrunk: the toolbar stayed too tall, and what is
+    /// in and below it was not where the accessibility auditor had just read it
+    /// (#1575). The padding is the button's.
     private var snapPicker: some View {
+        #if os(iOS)
+        Menu { snapChoices } label: {
+            HStack(spacing: 4) {
+                Text(L10n.Calendar.snapMinutes(minutes: model.snapMinutes))
+                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(L10n.Calendar.snap)
+        .accessibilityValue(L10n.Calendar.snapMinutes(minutes: model.snapMinutes))
+        #else
+        snapChoices
+        #endif
+    }
+
+    private var snapChoices: some View {
         Picker(L10n.Calendar.snap, selection: $model.snapMinutes) {
             ForEach(CalendarModel.snapChoices, id: \.self) {
                 Text(L10n.Calendar.snapMinutes(minutes: $0)).tag($0)
