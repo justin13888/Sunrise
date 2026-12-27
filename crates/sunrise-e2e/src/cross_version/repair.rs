@@ -7,7 +7,7 @@ use std::time::Duration;
 use sunrise_core::{Clock, CompactionPolicy, SystemClock};
 use sunrise_domain::INBOX_STREAM_BYTES;
 use sunrise_id::{EntityKind, EntityRef};
-use sunrise_sync::{SnapshotPinned, SseTransport, Transport};
+use sunrise_sync::{BlobChunk, SnapshotPinned, SseTransport, Transport};
 
 use super::events::take_head_events;
 use super::replica::{Closed, HeadReplica};
@@ -83,8 +83,7 @@ pub async fn incomplete_pin_crossing(mode: &Mode) -> Option<String> {
     let incomplete = pair.a.compact().await.expect("A writes its record");
     let mut client = SseTransport::connect(&format!("http://{addr}"));
     wait_pin(&mut client, "A's record", |pin| pin == Some(incomplete)).await;
-    let record = client.blob_fetch(&incomplete).await.expect("fetch");
-    let record = record.expect("the pinned blob");
+    let record = read(&mut client, &incomplete).await;
     std::mem::replace(&mut pair.a, Box::new(Closed))
         .close()
         .await;
@@ -199,4 +198,17 @@ async fn wait_pin(client: &mut SseTransport, what: &str, done: impl Fn(Option<[u
         );
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// The committed blob `id`, whole.
+async fn read(client: &mut SseTransport, id: &[u8; 16]) -> Vec<u8> {
+    let mut record = Vec::new();
+    for idx in 0.. {
+        match client.blob_fetch_chunk(id, idx, None).await.expect("fetch") {
+            BlobChunk::Bytes(chunk) => record.extend(chunk),
+            BlobChunk::PastEnd => break,
+            BlobChunk::Absent => panic!("the relay lost the pinned blob"),
+        }
+    }
+    record
 }

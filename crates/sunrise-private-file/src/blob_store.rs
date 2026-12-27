@@ -12,6 +12,7 @@
 //! are ciphertext and are not written owner-only: [`crate::write_private`] is
 //! for secrets.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -60,6 +61,18 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{b:02x}");
     }
     out
+}
+
+/// The blob id a directory name spells, if it is one.
+fn unhex(name: &str) -> Option<[u8; 16]> {
+    let mut id = [0u8; 16];
+    if name.len() != 32 {
+        return None;
+    }
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(name.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(id)
 }
 
 /// Blob store rooted at a vault directory.
@@ -148,6 +161,54 @@ impl BlobStore {
         Ok(true)
     }
 
+    /// The indexes of the chunks held for a blob, ascending. Empty for a blob
+    /// never written. A chunk whose write was interrupted is not listed: it
+    /// is still under its temporary name.
+    pub fn held_chunks(&self, blob_id: &[u8; 16]) -> Result<Vec<u32>, BlobStoreError> {
+        let name = hex(blob_id);
+        let entries = match fs::read_dir(self.root.join(&name[..2]).join(&name)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut held = Vec::new();
+        for entry in entries {
+            let file = entry?.file_name();
+            if let Some(idx) = file
+                .to_str()
+                .and_then(|n| n.strip_suffix(".bin"))
+                .and_then(|n| n.parse().ok())
+            {
+                held.push(idx);
+            }
+        }
+        held.sort_unstable();
+        Ok(held)
+    }
+
+    /// The blobs this store has a directory for, whatever it holds of each.
+    ///
+    /// # Errors
+    /// A directory that could not be read.
+    pub fn held_blobs(&self) -> Result<HashSet<[u8; 16]>, BlobStoreError> {
+        let mut held = HashSet::new();
+        let prefixes = match fs::read_dir(&self.root) {
+            Ok(prefixes) => prefixes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(held),
+            Err(e) => return Err(e.into()),
+        };
+        for prefix in prefixes {
+            let prefix = prefix?;
+            if !prefix.file_type()?.is_dir() {
+                continue;
+            }
+            for blob in fs::read_dir(prefix.path())? {
+                held.extend(blob?.file_name().to_str().and_then(unhex));
+            }
+        }
+        Ok(held)
+    }
+
     /// Remove all chunks of a blob (tombstone GC).
     pub fn delete_all(&self, blob_id: &[u8; 16]) -> Result<(), BlobStoreError> {
         let name = hex(blob_id);
@@ -181,6 +242,23 @@ mod tests {
         );
         assert!(store.has_all(&blob_id, 2).unwrap());
         assert!(!store.has_all(&blob_id, 3).unwrap());
+    }
+
+    #[test]
+    fn the_held_blobs_are_the_directories_that_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(dir.path()).unwrap();
+        assert!(store.held_blobs().unwrap().is_empty());
+        let (kept, gone) = ([0xabu8; 16], [0xacu8; 16]);
+        store.put_chunk(&kept, 0, b"x").unwrap();
+        store.put_chunk(&gone, 0, b"x").unwrap();
+        store.delete_all(&gone).unwrap();
+        // What a file browser leaves behind is not a blob.
+        fs::write(dir.path().join("blobs").join(".DS_Store"), b"").unwrap();
+        fs::write(dir.path().join("blobs").join("ab").join(".DS_Store"), b"").unwrap();
+        assert_eq!(store.held_blobs().unwrap(), HashSet::from([kept]));
+        let absent = BlobStore::at(&dir.path().join("nowhere"));
+        assert!(absent.held_blobs().unwrap().is_empty());
     }
 
     /// The layout is shared with the relay and with every vault already on
@@ -219,6 +297,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = BlobStore::new(dir.path()).unwrap();
         assert!(store.get_chunk(&[0u8; 16], 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn held_chunks_lists_whole_chunks_in_order_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(dir.path()).unwrap();
+        let blob_id = [3u8; 16];
+        assert_eq!(store.held_chunks(&blob_id).unwrap(), Vec::<u32>::new());
+        for idx in [10, 2, 0] {
+            store.put_chunk(&blob_id, idx, b"x").unwrap();
+        }
+        // What a write interrupted before its rename leaves.
+        let half = store.chunk_path(&blob_id, 1).with_extension("bin.tmp");
+        fs::write(half, b"half").unwrap();
+        assert_eq!(store.held_chunks(&blob_id).unwrap(), vec![0, 2, 10]);
     }
 
     #[test]

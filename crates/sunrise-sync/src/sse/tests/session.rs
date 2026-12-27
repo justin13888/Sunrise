@@ -60,10 +60,10 @@ async fn every_route_presents_the_bearer_the_transport_was_built_with() {
         .expect("the stream opens")
         .expect("an event became a frame");
     assert_eq!(
-        t.blob_fetch(&[0x11u8; 16])
+        t.blob_fetch_chunk(&[0x11u8; 16], 0, None)
             .await
             .expect("the fetch succeeds"),
-        Some(b"the ciphertext".to_vec())
+        crate::transport::BlobChunk::Bytes(b"the ciphertext".to_vec())
     );
 
     let seen = relay.seen();
@@ -81,7 +81,7 @@ async fn every_route_presents_the_bearer_the_transport_was_built_with() {
     );
     assert_eq!(
         seen[2].path,
-        format!("/api/v1/blobs/blb_{}", "11".repeat(16))
+        format!("/api/v1/blobs/blb_{}/chunks/0", "11".repeat(16))
     );
     assert_eq!(
         seen[2].header("authorization"),
@@ -120,10 +120,10 @@ async fn a_transport_built_without_a_bearer_presents_none() {
         .expect("the stream opens")
         .expect("an event became a frame");
     assert_eq!(
-        t.blob_fetch(&[0x11u8; 16])
+        t.blob_fetch_chunk(&[0x11u8; 16], 0, None)
             .await
             .expect("the fetch succeeds"),
-        Some(b"the ciphertext".to_vec())
+        crate::transport::BlobChunk::Bytes(b"the ciphertext".to_vec())
     );
 
     let seen = relay.seen();
@@ -133,7 +133,7 @@ async fn a_transport_built_without_a_bearer_presents_none() {
     assert_eq!(seen[1].header("authorization"), None, "the stream");
     assert_eq!(
         seen[2].path,
-        format!("/api/v1/blobs/blb_{}", "11".repeat(16))
+        format!("/api/v1/blobs/blb_{}/chunks/0", "11".repeat(16))
     );
     assert_eq!(seen[2].header("authorization"), None, "the blob surface");
 }

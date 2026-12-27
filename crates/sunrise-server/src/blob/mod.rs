@@ -163,9 +163,9 @@ impl From<std::io::Error> for BlobError {
 
 /// Where attachment ciphertext lives: ADR-0062's `BlobBackend`.
 ///
-/// Async because a shared object store is across a network; [`FsBlobs`] never
-/// awaits, so moving behind the trait changes no timing on the single-binary
-/// deployment. What an implementation owes beyond the signatures is the
+/// Async because a shared object store is across a network, and a disk is
+/// slow enough to hold up every session on the thread that waits for it:
+/// [`FsBlobs`] does its work on the runtime's blocking threads. What an implementation owes beyond the signatures is the
 /// two-phase commit this module's documentation states, account isolation,
 /// and idempotent removal, which the test-only `conformance::run` checks.
 #[async_trait::async_trait]
@@ -208,6 +208,14 @@ pub trait BlobBackend: Send + Sync + std::fmt::Debug {
         upload: [u8; 16],
         idx: u32,
     ) -> Result<Option<Vec<u8>>, BlobError>;
+    /// The indexes of the pending chunks held, ascending, or `None` for an
+    /// upload [`open_upload`](Self::open_upload) never opened or one already
+    /// discarded: what a client resuming the upload need not send again.
+    async fn pending_chunks(
+        &self,
+        account: AccountKey,
+        upload: [u8; 16],
+    ) -> Result<Option<Vec<u32>>, BlobError>;
     /// Remove an upload's pending area and nothing of any other upload's.
     /// Absent is not an error.
     async fn discard_upload(&self, account: AccountKey, upload: [u8; 16]) -> Result<(), BlobError>;
