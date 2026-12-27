@@ -85,8 +85,23 @@ final class PlannedDragUITests: SunriseUITestCase {
     }
 
     /// The overflow menu, from Browse, where the phone keeps Undo.
+    ///
+    /// The selection is checked before the menu is looked for, because the
+    /// simulator can lose a tap (#1586). In CI run 52029719760 `backboardd`
+    /// registered the test's touch device twice: one copy took the finger
+    /// going down and the other took it lifting, so the app was sent a touch
+    /// that was cancelled 0.19 s later, not a tap. The bar slid to Browse with
+    /// the finger and back again, and nothing in the app had moved it. The tap
+    /// is not made again, so an app that undoes a selection fails here too.
     private func openOverflow() {
-        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        let browse = app.tabBars.buttons["Browse"]
+        activate(browse, named: "the Browse tab")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { browse.isSelected },
+            "Browse is the selected tab after a tap on it. If the bar moved to Browse and back, look "
+                + "in the simulator's log for \"digitizer did disappear\" with a contact still "
+                + "touching: the simulator cancelled the tap"
+        )
         activate(app.buttons["more"], named: "Browse's More menu")
     }
 
