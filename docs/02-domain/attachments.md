@@ -498,9 +498,13 @@ somebody restored:
   the other side erases nothing in that stream, and asks the relay for nothing.
   Reading a snapshot record of the other side joins it
   ([`../04-storage/compaction.md`](../04-storage/compaction.md)), and the wait is
-  over once everything that other side is known to have written is in. If no
-  device has the other side any more, the files of that stream that were removed
-  are kept.
+  over once everything that other side is known to have written is in. Only a
+  record whose frontier states the other history counts. The same edits can also
+  come in a record that states this device's own history, written by a device that
+  had joined the other, or one that states a longer history than this device
+  holds. Such a record does not say that both sides are in it, so the device keeps
+  the files, for good if no other record comes. It also keeps them if no device
+  has the other side any more.
 - **The relay's operator keeps copies.** A backup of the relay, or a versioned
   bucket under an object store, still holds the ciphertext of an erased file
   until that copy is rotated out. The relay cannot reach those copies. They stay
