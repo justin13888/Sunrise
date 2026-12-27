@@ -212,6 +212,8 @@ impl Core {
             search_upkeep: parking_lot::Mutex::new(None),
             blob_fetch: Arc::new(crate::blob_fetch::BlobFetchSignals::new()),
             cache: crate::blob_cache::CacheSignals::default(),
+            transfers: crate::blob_transfer::TransferSignals::default(),
+            removals: crate::blob_removal::Live::default(),
             compaction_policy: parking_lot::Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: parking_lot::Mutex::new(None),
             published_snapshots: parking_lot::Mutex::new(std::collections::HashMap::new()),

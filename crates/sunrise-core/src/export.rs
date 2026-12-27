@@ -186,6 +186,16 @@ impl ManifestFile {
         }
     }
 
+    /// The entry for `size` bytes written at `path` whose BLAKE3 is `hash`.
+    #[must_use]
+    pub fn hashed(path: &str, size: u64, hash: &[u8; 32]) -> Self {
+        Self {
+            path: path.to_owned(),
+            size,
+            blake3: blake3::Hash::from_bytes(*hash).to_hex().to_string(),
+        }
+    }
+
     /// Whether `bytes` are what this entry describes.
     #[must_use]
     pub fn matches(&self, bytes: &[u8]) -> bool {

@@ -297,6 +297,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "pin_repairs",
         sql: include_str!("../migrations/0065_pin_repairs.sql"),
     },
+    Migration {
+        id: 66,
+        name: "blob_lifecycle",
+        sql: include_str!("../migrations/0066_blob_lifecycle.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

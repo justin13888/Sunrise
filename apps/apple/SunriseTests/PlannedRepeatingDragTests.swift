@@ -149,14 +149,30 @@ struct PlannedRepeatingDragTests {
 
         let pressed = await model.planner.press(.later, on: row, snapMinutes: 30, timeZone: model.timeZone)
         #expect(pressed)
-        #expect(model.planner.plansOccurrence, "Return asks which events first")
+        let asked = try #require(model.planner.occurrencePlan, "Return asks which events first")
         #expect(model.planner.moves(row))
 
-        await model.planner.commitPlan(reaching: .all)
+        await model.planner.drop(asked.intent.reaching(.all), gesture: asked.gesture)
 
         #expect(model.planner.plan == nil)
         #expect(try start(model) == hour(model, 9.5))
         #expect(try await nextDaysStart(model) == 9.5)
+        await vault.bridge.shutdown()
+    }
+
+    /// The answer commits the plan the question told of, not one a later
+    /// preview put on screen while it was being asked.
+    @Test
+    func aNudgesAnswerCommitsThePlanItWasAskedAbout() async throws {
+        let vault = try await TestVault()
+        let model = try await model(vault)
+        let (row, zone) = (try event(model), model.timeZone)
+        await model.planner.press(.later, on: row, snapMinutes: 30, timeZone: zone)
+        let asked = try #require(model.planner.occurrencePlan)
+        await model.planner.press(.later, on: row, snapMinutes: 30, timeZone: zone)
+        await model.planner.drop(asked.intent.reaching(.all), gesture: asked.gesture)
+
+        #expect(try start(model) == hour(model, 9.5))
         await vault.bridge.shutdown()
     }
 

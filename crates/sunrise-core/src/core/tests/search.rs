@@ -244,6 +244,9 @@ async fn a_snapshot_view_searches_on_its_own_connection() {
 fn age(path: &std::path::Path) {
     let db = Db::open(path, &VaultRootKey::from_bytes([1u8; 32])).unwrap();
     db.conn()
+        .execute_batch(crate::test_support::UNDO_0066)
+        .unwrap();
+    db.conn()
         .execute_batch(
             "DROP TABLE search_terms;
              DROP TABLE pin_repairs;

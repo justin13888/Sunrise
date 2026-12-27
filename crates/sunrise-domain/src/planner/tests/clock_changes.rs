@@ -266,30 +266,46 @@ fn an_event_dragged_with_its_series_keeps_its_wall_clock_length() {
     }
 }
 
-/// An event whose series would end before it starts that night is refused:
-/// 02:00-02:45 is shown as 03:00-03:45, and moved to 03:15 it is 02:15-03:00,
-/// of which only the start is skipped and read an hour on.
+/// An event dragged with its series from a time the night skips lands where it
+/// was dropped, whatever time it was shown at: 02:15-03:00 is shown as
+/// 03:15-03:00, which has no length, and 02:15-02:45 as 03:15-03:45. Dropped
+/// back where it is shown, it stays where it is stored (#1576).
 #[test]
-fn a_series_drag_that_inverts_its_event_is_blocking() {
-    let mut i = whole_day(NY_SPRING, NY);
-    i.blocks.push(PlanBlock {
-        occurrence: Some("key".into()),
-        ..pblock(1, at(NY_SPRING, 2, 0), at(NY_SPRING, 2, 45), false)
-    });
-    let diff = solve(
-        &i,
-        &PlanIntent::MoveBlock {
-            block: bid(1),
-            occurrence: Some(PlanOccurrence {
-                key: "key".into(),
-                scope: OccurrenceScope::All,
-            }),
-            to_start: at(NY_SPRING, 3, 15),
-        },
-    )
-    .unwrap();
-    assert!(!diff.committable);
-    assert_eq!(diff.violations[0].rule, PlanRule::Invalid);
+fn a_series_dragged_out_of_the_skipped_hour_starts_where_it_was_dropped() {
+    for (until, to, want) in [
+        ((2, 45), (3, 30), ((3, 30), (4, 0))),
+        ((2, 45), (10, 0), ((10, 0), (10, 30))),
+        ((2, 45), (1, 45), ((1, 45), (2, 15))),
+        ((3, 0), (10, 0), ((10, 0), (10, 45))),
+        ((2, 45), (3, 15), ((2, 15), (2, 45))),
+    ] {
+        for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
+            let t = |(h, m)| at(NY_SPRING, h, m);
+            let mut i = whole_day(NY_SPRING, NY);
+            i.blocks.push(PlanBlock {
+                occurrence: Some("key".into()),
+                ..pblock(1, t((2, 15)), t(until), false)
+            });
+            let intent = PlanIntent::MoveBlock {
+                block: bid(1),
+                occurrence: Some(PlanOccurrence {
+                    key: "key".into(),
+                    scope,
+                }),
+                to_start: t(to),
+            };
+            let diff = solve(&i, &intent).unwrap();
+            assert!(diff.committable, "{to:?}: {diff:#?}");
+            let after = PlanPosition::Slot {
+                start: t(want.0),
+                end: t(want.1),
+            };
+            match diff.moves.first() {
+                Some(moved) => assert_eq!(moved.after, after, "{to:?}"),
+                None => assert_eq!(want, ((2, 15), until), "{to:?}"),
+            }
+        }
+    }
 }
 
 /// A block rippled in the last hour of the reader's day is not put where it
@@ -542,12 +558,12 @@ fn an_anchor_is_carried_by_the_distance_its_event_went() {
     assert_eq!(go(&was, &was, &fixed), None);
 }
 
-/// An edge of every event, dragged on a night the clock changes, moves by the
-/// distance from where it was shown, and one dragged into the second pass of a
-/// repeated hour lengthens no other night: 01:00-02:00 cut to 01:30 EST lasts
-/// half an hour less.
+/// An edge of every event, dragged on a night the clock changes, is the clock
+/// time it was dragged to, and the other edge keeps the one it stores. One
+/// dragged into the second pass of a repeated hour lengthens no other night:
+/// 01:00-02:00 cut to 01:30 EST lasts half an hour less.
 #[test]
-fn a_resized_series_moves_by_the_distance_from_the_time_shown() {
+fn a_resized_series_takes_the_time_its_edge_was_dragged_to() {
     use Edge::{End, Start};
     let cases = [
         // 02:00 is shown as 03:00.
@@ -557,7 +573,16 @@ fn a_resized_series_moves_by_the_distance_from_the_time_shown() {
             ((1, 0), (2, 0)),
             End,
             "2026-03-08T07:15:00Z",
-            ((1, 0), (2, 15)),
+            ((1, 0), (3, 15)),
+        ),
+        // The start is shown at 03:15, and stays at 02:15.
+        (
+            NY,
+            NY_SPRING,
+            ((2, 15), (2, 45)),
+            End,
+            "2026-03-08T07:50:00Z",
+            ((2, 15), (3, 50)),
         ),
         (
             NY,
@@ -573,7 +598,8 @@ fn a_resized_series_moves_by_the_distance_from_the_time_shown() {
             ((2, 15), (2, 45)),
             Start,
             "2026-03-08T07:00:00Z",
-            ((2, 0), (2, 45)),
+            // The end, before 03:00 as stored, is the 03:45 it was shown at.
+            ((3, 0), (3, 45)),
         ),
         (
             LORD_HOWE,
@@ -581,7 +607,7 @@ fn a_resized_series_moves_by_the_distance_from_the_time_shown() {
             ((1, 0), (2, 0)),
             End,
             "2026-10-03T15:45:00Z",
-            ((1, 0), (2, 15)),
+            ((1, 0), (2, 45)),
         ),
         (
             NY,

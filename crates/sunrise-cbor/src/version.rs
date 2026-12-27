@@ -768,7 +768,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `65` is migration `0065_pin_repairs.sql` (#1538, ADR-0084): `pin_repairs`,
 /// what this device remembers of the snapshot records the relay pins, which
 /// starts empty. No row is otherwise rewritten and no projection moves.
-pub const STORAGE_V: u16 = 65;
+///
+/// `66` is migration `0066_blob_lifecycle.sql` (#1490): `blob_staging`,
+/// `blob_removals` and `blob_returns`, which start empty, `blob_checks`, which
+/// starts with every attachment's blobs, `blob_cache.complete`,
+/// `blob_uploads.last_error` and two indexes over `attachments`. All local to
+/// the device; no row is rewritten and no projection moves. Not wire.
+pub const STORAGE_V: u16 = 66;
 
 #[cfg(test)]
 mod tests;

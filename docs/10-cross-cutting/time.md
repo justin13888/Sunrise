@@ -244,31 +244,37 @@ and every way a block gets an end follows it:
   what was picked and never writes a `SunriseTime` from an instant itself.
 
 **An edit of more than one event of a repeating block has one rule**
-([#1544](https://github.com/justin13888/Sunrise/issues/1544)): a bound moves by
-the distance on the clock between what was shown and what was picked, and a
-length that is kept is kept as clock times, never worked out from an instant. The
-block editor, the Adjust times sheet, `sunrise block move`, and the planner's
-drag and resize all follow it, for *this and following events* and *all events*
-alike. It is one pair of functions in
+([#1544](https://github.com/justin13888/Sunrise/issues/1544),
+[#1576](https://github.com/justin13888/Sunrise/issues/1576)): a bound that was
+picked is the clock time picked, on every event; one left alone keeps the clock
+time it stores; and a length that is kept is kept as clock times, never worked
+out from an instant. The block editor, the Adjust times sheet, `sunrise block
+move`, and the planner's drag and resize all follow it, for *this and following
+events* and *all events* alike. It is one pair of functions in
 `crates/sunrise-domain/src/planner/series_edit.rs`: `edited_event` gives the
 edited event its clock times, and `carried` moves the series' anchor as far.
 
 The two nights a clock changes differ from the others in what they can show:
 
-- **A time the night skips** is shown later than it is stored. A 01:00–02:00
-  event in New York shows its end as 03:00 on 2026-03-08; picking 03:15 is a
-  quarter of an hour, and every event becomes 01:00–02:15. A pick from before the
-  skipped hour is taken as it is: 01:45 is a quarter of an hour before 02:00. A
-  time moved later, out of the skipped hour, is the one that does not show what
-  was picked: 02:15, shown as 03:15 and moved to 04:15, moves every event to
-  03:15, that night's too, because the series has one clock time.
+- **A time the night skips** is shown later than it is stored. In New York on
+  2026-03-08 a 02:15–02:45 event is shown as 03:15–03:45. Set to 10:00–10:30, or
+  to 03:30–04:00, it is that on every event: a small change stores the time
+  picked too, not the 02:30 that is as far from 02:15. A time put back where it
+  was shown was not picked, and stays at 02:15.
+- **The other bound** is not touched. With only its end set, to 03:50, that event
+  is 02:15–03:50 on every night: 95 minutes, and 35 on the night it was made. An
+  end the start has passed cannot stay, so with only its start set, to 03:30, the
+  end is the 03:45 that was shown.
 - **An end picked in the second pass of a repeated hour** has no clock time, and
   the longer end above would lengthen every other night. The series changes
   length by as much as the edited event did: 09:00–09:45 moved to
-  01:30 EDT–01:15 EST makes every event 01:30–02:15. An end that the distance
-  alone would put at or before the start is worked out the same way.
+  01:30 EDT–01:15 EST makes every event 01:30–02:15.
 - **A kept length** in the skipped hour stays there: 09:00–10:00 moved to 01:30
   is 01:30–02:30 on every night, and shows as 01:30–03:30 on that one.
+
+Where every event gets other clock times than the form or the drag shows, *which
+events?* says what they are before anything is saved
+(`crates/sunrise-client-core/src/editor.rs#series_times`).
 
 **Keys never depend on the rule.** An occurrence key, a skip key, a streak key
 and a day-schedule lookup are all **civil**, the intended wall-clock value, and
