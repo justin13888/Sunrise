@@ -31,7 +31,8 @@ impl Core {
         Ok(self.engine.skip_takes(&db, task)?)
     }
 
-    /// [`Self::submit`], with the marks of `facets` before and after it.
+    /// [`Self::submit`], with the marks of `facets` before and after it, and
+    /// those of the items a stream's deletion moved out.
     ///
     /// # Errors
     /// As [`Self::submit`].
@@ -45,12 +46,13 @@ impl Core {
         let submitted = {
             let mut db = self.db.lock();
             let before = self.engine.marks(&db, facets)?;
-            let result = self.engine.apply(&mut db, cmd.clone())?;
+            let (result, rehomed) = self.engine.apply_marked(&mut db, cmd.clone())?;
             let after = self.engine.marks(&db, facets)?;
             Submitted {
                 result,
                 before,
                 after,
+                rehomed,
             }
         };
         self.applied(&cmd, &submitted.result);

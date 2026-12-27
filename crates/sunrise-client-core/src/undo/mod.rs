@@ -30,6 +30,11 @@
 //!   entity back with the fields it had, and undo of a restore deletes it
 //!   again. An attachment has no restore, so detaching one stays
 //!   [`NotUndoable::Unsupported`].
+//! * **Undo of a stream's deletion puts its items back too**, the tasks,
+//!   blocks, routines and child streams it moved out, as one write
+//!   (`Command::RestoreStream`). One that has been moved or deleted since
+//!   stays where it is. Which items those are is known once the deletion has
+//!   been applied, so [`crate::history`] adds them, not [`invert`].
 //! * A **conflict resolution cannot be undone.** `Command::ResolveConflict`
 //!   settles a field by writing a version that descends from every write the
 //!   device had seen. Setting the old winner back is an ordinary edit, but
@@ -125,18 +130,21 @@ pub struct UndoEntry {
     pub forward: Vec<Command>,
     /// The commands that put things back.
     pub backward: Vec<Command>,
-    /// The endings and deletions the step wrote, and which writes they are.
+    /// The endings, deletions and homes the step wrote, and which writes they
+    /// are.
     /// One it does not list is not its own to take back.
     pub held: Vec<Held>,
 }
 
-/// An ending or a deletion a step wrote. The step takes it back only while
-/// the vault still holds that write (`crate::history`).
+/// An ending, a deletion or a home a step wrote. The step takes an ending or
+/// a deletion back only while the vault still holds that write, and so the
+/// home that a stream's deletion gave an item. The home a plain move gave is
+/// kept for an older step that wrote the one before it (`crate::history`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     /// The entity.
     pub id: EntityRef,
-    /// Which of the two.
+    /// Which of the three.
     pub facet: Facet,
     /// The write the step made last, the way it was last replayed.
     pub wrote: Mark,

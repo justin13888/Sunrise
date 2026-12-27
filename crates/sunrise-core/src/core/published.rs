@@ -52,6 +52,9 @@ pub(super) fn published(cmd: &Command, res: &CommandResult) -> Vec<DomainEvent> 
             .skip(1)
             .map(|i| DomainEvent::Updated(i.id))
             .collect(),
+        Command::RestoreStream { items, .. } => {
+            items.iter().copied().map(DomainEvent::Updated).collect()
+        }
         Command::MoveTasks { ids, .. } | Command::Triage { ids, .. } => ids
             .iter()
             .skip(1)
@@ -120,6 +123,18 @@ mod tests {
                 DomainEvent::Created(block(2)),
                 DomainEvent::Updated(block(1))
             ]
+        );
+    }
+
+    /// A stream brought back with its items names each of them after it.
+    #[test]
+    fn a_restored_stream_publishes_its_items() {
+        let id = EntityRef::new(EntityKind::Stream, [1; 16]);
+        let items = vec![block(1), block(2)];
+        let res = CommandResult::new(id, None, [0; 16], 1);
+        assert_eq!(
+            published(&Command::RestoreStream { id, items }, &res),
+            [id, block(1), block(2)].map(DomainEvent::Updated)
         );
     }
 
