@@ -39,11 +39,12 @@ pub(crate) use self::holes::fill_holes;
 pub(crate) use self::pins::{publish, Withheld};
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
-use crate::blob_transfer::{read_record, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_transfer::{read_record, read_record_within, RATE_LIMIT_WAIT_TOTAL};
 use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
@@ -84,20 +85,22 @@ pub(crate) fn blob_id_of(record: &[u8]) -> [u8; 16] {
 /// the session, so a refusal for its rate limit is waited out here as it is
 /// there. None of them is sent meanwhile: the session polls those transfers
 /// only while it does nothing else, so the budget this waits for is its own.
+/// Nothing else of the session runs either, so `patience` is what the whole
+/// publish pass may still wait, and not this record alone (#1594).
 pub(crate) async fn upload<T: Transport + ?Sized>(
     transport: &mut T,
     stream: &[u8; 16],
     bytes: &[u8],
+    patience: &mut Duration,
 ) -> Result<[u8; 16], TransportError> {
     let chunks: Vec<&[u8]> = bytes.chunks(CHUNK_BYTES).collect();
     let count = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
     let upload = transport
         .blob_init(stream, count, bytes.len() as u64)
         .await?;
-    let mut patience = RATE_LIMIT_WAIT_TOTAL;
     for (idx, chunk) in chunks.iter().enumerate() {
         let idx = u32::try_from(idx).unwrap_or(u32::MAX);
-        put_chunk_within_budget(transport, &upload, idx, chunk, &mut patience).await?;
+        put_chunk_within_budget(transport, &upload, idx, chunk, patience).await?;
     }
     let hashes: Vec<[u8; 32]> = chunks
         .iter()
@@ -157,6 +160,18 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
     stream: [u8; 16],
     tried: &mut TriedPins,
 ) -> Recovery {
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
+    recover_within(core, transport, stream, tried, &mut patience).await
+}
+
+/// [`recover`], waiting out the relay's rate limit while `patience` lasts.
+async fn recover_within<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    stream: [u8; 16],
+    tried: &mut TriedPins,
+    patience: &mut Duration,
+) -> Recovery {
     let latest = transport.snapshot_latest(&stream).await;
     if already_tried(tried, &stream, &latest) {
         return Recovery::Unchanged;
@@ -173,7 +188,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         }
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match read_record(transport, &pin.blob_id, None).await {
+    let record = match read_record_within(transport, &pin.blob_id, None, patience).await {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.

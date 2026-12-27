@@ -11,10 +11,11 @@
 //! putting a backup in place takes a restart, which ends every session.
 
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 use sunrise_sync::{Transport, TransportError};
 
-use super::pins::{note_failed, pin_does, repair_pin, PinEnd, Withheld};
+use super::pins::{note_failed, pin_does, repair_pin, Pass, PinEnd, Withheld};
 use crate::bytes::hex_short;
 use crate::core::{Core, MetaRead};
 use crate::engine::{Reach, RelayLag};
@@ -102,7 +103,8 @@ impl Rollback {
     /// It comes before this device publishes a record of its own. That one would
     /// carry what was lost too, and the pin would be whole with nobody told.
     ///
-    /// Nothing at all in a session that found the relay whole.
+    /// Nothing at all in a session that found the relay whole. All of it waits
+    /// out the relay's rate limit for as long as `patience` lasts.
     pub(crate) async fn repair<T: Transport + ?Sized>(
         &mut self,
         core: &Core,
@@ -110,8 +112,12 @@ impl Rollback {
         transport: &mut T,
         withheld: &mut Withheld,
         meta: MetaRead,
+        patience: &mut Duration,
     ) -> bool {
-        let mut learned = false;
+        let mut pass = Pass {
+            learned: false,
+            patience,
+        };
         let due: Vec<_> = self.open.keys().copied().collect();
         for stream in due {
             let Some(it) = self.open.get_mut(&stream) else {
@@ -129,7 +135,7 @@ impl Rollback {
                 Ok(PinEnd::Pinned)
             } else {
                 let reaches = |core: &Core, blob| core.pin_reaches(stream, blob, &lost);
-                match pin_does(core, transport, stream, &mut learned, reaches).await {
+                match pin_does(core, transport, stream, &mut pass, reaches).await {
                     Ok(true) if unsent => {
                         it.lost.clear();
                         continue;
@@ -141,7 +147,7 @@ impl Rollback {
                         if unsent {
                             continue;
                         }
-                        repair_pin(core, transport, stream, meta, withheld, &mut learned).await
+                        repair_pin(core, transport, stream, meta, withheld, &mut pass).await
                     }
                     Err(e) => Err(e),
                 }
@@ -164,6 +170,6 @@ impl Rollback {
                 Err(e) => note_failed(core, stream, &e),
             }
         }
-        learned
+        pass.learned
     }
 }

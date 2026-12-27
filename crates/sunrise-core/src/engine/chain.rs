@@ -56,6 +56,7 @@ use sunrise_crypto::{
 
 use super::compaction::{floor_of, floor_seq, record_peer_frontier, Floor};
 use super::ids::i64_of;
+use super::joined_fork::{follow, is_peer};
 use super::{Engine, EngineError};
 use crate::bytes::{hex_short, to32};
 use crate::inner_op::{encode_inner_op, FrontierWire, InnerOp, StreamDigestPayload};
@@ -732,8 +733,12 @@ pub(super) fn fold_chain(
 /// own, and keep `chain_divergence` in step: a disagreement is recorded, and
 /// an agreement at or above a recorded disagreement clears it, because roots
 /// chain and two replicas that agree at `n` agree at every seq below it.
+///
+/// A recorded disagreement never moves to a lower seq. What `peer` stated may be
+/// older than what it stated before, as in a record it pinned long ago, and the
+/// ops up to the higher place are known of all the same.
 #[allow(clippy::too_many_arguments)]
-fn judge(
+pub(super) fn judge(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
     device_id: &[u8; 16],
@@ -757,7 +762,8 @@ fn judge(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(stream_id, device_id, peer_device_id) DO UPDATE SET
            seq = excluded.seq, peer_root = excluded.peer_root,
-           held_root = excluded.held_root, recorded_at_ms = excluded.recorded_at_ms",
+           held_root = excluded.held_root, recorded_at_ms = excluded.recorded_at_ms
+         WHERE excluded.seq >= chain_divergence.seq",
         params![
             &stream_id[..],
             &device_id[..],
@@ -776,7 +782,7 @@ fn judge(
         seq,
         "a peer holds different ops for a device than this replica does"
     );
-    Ok(())
+    follow(tx, stream_id, device_id, seq, peer_root)
 }
 
 /// This replica's frontier in `stream_id`: each device with a non-empty
@@ -1150,9 +1156,12 @@ const DIGEST_KIND: &str = "stream.digest";
 /// The counts of [`ChainIntegrity`], but for `skipped`, which costs a query per stream.
 pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIntegrity> {
     conn.query_row(
-        "SELECT (SELECT COUNT(*) FROM fork_evidence),
-                (SELECT COUNT(*) FROM chain_divergence),
+        &format!(
+            "SELECT (SELECT COUNT(*) FROM fork_evidence),
+                (SELECT COUNT(*) FROM chain_divergence WHERE {}),
                 (SELECT COUNT(*) FROM chain_expected) + (SELECT COUNT(*) FROM chain_claims)",
+            is_peer("peer_device_id")
+        ),
         [],
         |r| {
             let n = |i: usize| -> rusqlite::Result<u64> {

@@ -2,6 +2,7 @@
 
 mod backoff;
 mod forks;
+mod forks_and_files;
 mod refused;
 mod rollback;
 mod storm;

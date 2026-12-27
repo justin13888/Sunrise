@@ -13,8 +13,10 @@
 //! `shared/<granter_identity_id>-<stream_id>/blobs/` beside the replica,
 //! never the account's: an owner that names one of the account's own blob
 //! ids writes nothing over it. What the store holds is indexed in the
-//! `blob_cache` of the share's replica, never the account's, and is not
-//! evicted; it goes with the share (`Core::drop_held_share`).
+//! `blob_cache` of the share's replica, never the account's. The cache's limit
+//! evicts none of it. A file goes 30 days after its owner removed it
+//! ([`super::erasure`]), and the rest with the share
+//! (`Core::drop_held_share`).
 
 use super::{held_shares, load_reader, newest_relay_grant, ShareKey};
 use crate::blob_cache::{upsert_cached, BlobRef};

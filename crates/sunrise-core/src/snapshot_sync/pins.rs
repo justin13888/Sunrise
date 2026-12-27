@@ -2,11 +2,12 @@
 //! device's ([ADR-0084](../../../../docs/11-adr/0084-any-device-repairs-an-incomplete-snapshot-pin.md)).
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
 
 use sunrise_sync::{SnapshotPinned, Transport, TransportError};
 
 use super::{blob_id_of, upload, Publishable};
-use crate::blob_transfer::read_record;
+use crate::blob_transfer::read_record_within;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead, NoSeal, PinRead, PinReadiness};
 use crate::engine::{covers, SnapshotRefusal};
@@ -21,16 +22,23 @@ use crate::engine::{covers, SnapshotRefusal};
 /// are logged and tried again on a later tick ([`Core::note_pin_failed`]).
 /// Nothing is queued, because the record itself is the durable state and the
 /// relay's pin is what says whether it arrived.
+///
+/// The session does nothing else until this returns, so all the streams
+/// together wait out the relay's rate limit for as long as `patience` lasts.
 pub(crate) async fn publish<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     withheld: &mut Withheld,
     meta: MetaRead,
+    patience: &mut Duration,
 ) -> bool {
     let Ok(due) = core.snapshots_to_publish() else {
         return false;
     };
-    let mut learned = false;
+    let mut pass = Pass {
+        learned: false,
+        patience,
+    };
     for own in due {
         let stream = own.stream;
         let replaced = replace_pin(
@@ -40,17 +48,26 @@ pub(crate) async fn publish<T: Transport + ?Sized>(
             Some(own),
             meta,
             withheld,
-            &mut learned,
+            &mut pass,
         );
         match replaced.await {
             Ok(PinEnd::Raced) => core.note_pin_failed(stream),
             Ok(_) => core.note_pin_reached(stream),
-            Err(TransportError::Unsupported) => return learned,
+            Err(TransportError::Unsupported) => return pass.learned,
             Err(e) => note_failed(core, stream, &e),
         }
     }
-    repair_overdue(core, transport, withheld, meta, &mut learned).await;
-    learned
+    repair_overdue(core, transport, withheld, meta, &mut pass).await;
+    pass.learned
+}
+
+/// What the streams of one pass share: [`publish`], or the repair of a relay
+/// that was rolled back.
+pub(crate) struct Pass<'a> {
+    /// Whether a pinned record taught this vault anything.
+    pub(super) learned: bool,
+    /// How much longer the pass waits out the relay's rate limit.
+    pub(super) patience: &'a mut Duration,
 }
 
 /// Say that a record did not reach the relay, and wait before the next attempt.
@@ -80,19 +97,19 @@ async fn repair_overdue<T: Transport + ?Sized>(
     transport: &mut T,
     withheld: &mut Withheld,
     meta: MetaRead,
-    learned: &mut bool,
+    pass: &mut Pass<'_>,
 ) {
     let Ok(streams) = core.pins_to_look_at(meta, withheld) else {
         return;
     };
     for stream in streams {
         let complete = |core: &Core, blob_id| core.pin_is_complete(stream, blob_id);
-        let end = match pin_does(core, transport, stream, learned, complete).await {
+        let end = match pin_does(core, transport, stream, pass, complete).await {
             Ok(true) => {
                 withheld.remove(&stream);
                 Ok(PinEnd::Kept)
             }
-            Ok(false) => repair_pin(core, transport, stream, meta, withheld, learned).await,
+            Ok(false) => repair_pin(core, transport, stream, meta, withheld, pass).await,
             Err(e) => Err(e),
         };
         match end {
@@ -124,7 +141,7 @@ pub(super) async fn pin_does<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     stream: [u8; 16],
-    learned: &mut bool,
+    pass: &mut Pass<'_>,
     does: impl Fn(&Core, [u8; 16]) -> Result<Option<bool>, CoreError>,
 ) -> Result<bool, TransportError> {
     let Some(pin) = transport.snapshot_latest(&stream).await? else {
@@ -133,14 +150,14 @@ pub(super) async fn pin_does<T: Transport + ?Sized>(
     if let Some(it_does) = does(core, pin.blob_id).map_err(local)? {
         return Ok(it_does);
     }
-    match read_record(transport, &pin.blob_id, None).await? {
+    match read_record_within(transport, &pin.blob_id, None, pass.patience).await? {
         Some(record) if blob_id_of(&record) == pin.blob_id => {
             if core
                 .note_pin_claim(stream, pin.blob_id, &record)
                 .map_err(local)?
             {
                 let joined = core.join_pinned(stream, &record).map_err(local)?;
-                *learned |= joined.is_some_and(|fork| fork.raised);
+                pass.learned |= joined.is_some_and(|fork| fork.raised);
             }
             let it_does = does(core, pin.blob_id).map_err(local)?;
             Ok(it_does.unwrap_or_default())
@@ -166,12 +183,12 @@ pub(crate) async fn repair_pin<T: Transport + ?Sized>(
     stream: [u8; 16],
     meta: MetaRead,
     withheld: &mut Withheld,
-    learned: &mut bool,
+    pass: &mut Pass<'_>,
 ) -> Result<PinEnd, TransportError> {
     match core.can_seal(stream).map_err(local)? {
         Some(NoSeal::Unsent) => Ok(PinEnd::Unsent),
         Some(NoSeal::Unstated) => Ok(PinEnd::Kept),
-        None => replace_pin(core, transport, stream, None, meta, withheld, learned).await,
+        None => replace_pin(core, transport, stream, None, meta, withheld, pass).await,
     }
 }
 
@@ -248,8 +265,8 @@ pub(crate) type Withheld = HashMap<[u8; 16], Held>;
 const PIN_ROUNDS: u32 = 3;
 
 /// Make `own`, or with `None` a record of all this vault holds, `stream`'s
-/// pinned record, without losing what the one it replaces holds. Sets `learned`
-/// when that one was applied here. `None` is a repair ([`repair_pin`]).
+/// pinned record, without losing what the one it replaces holds. Sets
+/// [`Pass::learned`] when that one was applied here. `None` is a repair ([`repair_pin`]).
 ///
 /// A device back from an absence elects itself compactor again if its id is the
 /// least, and writes a record on its first tick, which can come before it has
@@ -280,7 +297,7 @@ async fn replace_pin<T: Transport + ?Sized>(
     mut own: Option<Publishable>,
     meta: MetaRead,
     withheld: &mut Withheld,
-    learned: &mut bool,
+    pass: &mut Pass<'_>,
 ) -> Result<PinEnd, TransportError> {
     let repairs = own.is_none();
     let own_id = own.as_ref().map_or([0; 16], |own| own.blob_id);
@@ -315,16 +332,25 @@ async fn replace_pin<T: Transport + ?Sized>(
                 return Ok(PinEnd::Kept);
             }
             let doubted_before = before.is_some_and(|h| h.doubt.is_some());
-            match weigh(core, transport, stream, own.as_ref(), &pinned).await? {
+            match weigh(
+                core,
+                transport,
+                stream,
+                own.as_ref(),
+                &pinned,
+                pass.patience,
+            )
+            .await?
+            {
                 Weighed::Replace => {}
                 Weighed::Moved => continue,
                 Weighed::Read(read) => match read {
                     PinRead::Applied | PinRead::Held => {
-                        *learned |= read == PinRead::Applied;
+                        pass.learned |= read == PinRead::Applied;
                         own = None;
                     }
                     PinRead::Joined(fork) => {
-                        *learned |= fork.raised;
+                        pass.learned |= fork.raised;
                         core.note_pin_forked(stream, &fork.forks);
                         note_forked(&stream, &pinned, fork.whole);
                         if repairs && !fork.whole {
@@ -366,7 +392,7 @@ async fn replace_pin<T: Transport + ?Sized>(
             },
         };
         let own = own.insert(record);
-        if put(transport, own, pin.as_ref()).await? {
+        if put(transport, own, pin.as_ref(), pass.patience).await? {
             withheld.remove(&stream);
             core.note_snapshot_published(stream, own.blob_id);
             core.note_fork_added(stream, &forks, repairs);
@@ -382,8 +408,9 @@ async fn put<T: Transport + ?Sized>(
     transport: &mut T,
     own: &Publishable,
     pin: Option<&[u8; 16]>,
+    patience: &mut Duration,
 ) -> Result<bool, TransportError> {
-    let committed = upload(transport, &own.stream, &own.record).await?;
+    let committed = upload(transport, &own.stream, &own.record, patience).await?;
     // A relay that knows no `replaces` pins whatever it is sent, so the
     // upload is not left between the comparison and the pin.
     let now = transport.snapshot_latest(&own.stream).await?;
@@ -424,10 +451,11 @@ async fn weigh<T: Transport + ?Sized>(
     stream: [u8; 16],
     own: Option<&Publishable>,
     pinned: &[u8; 16],
+    patience: &mut Duration,
 ) -> Result<Weighed, TransportError> {
     // Twice, so that one damaged transfer does not cost the record.
     for _ in 0..2 {
-        match read_record(transport, pinned, None).await? {
+        match read_record_within(transport, pinned, None, patience).await? {
             Some(record) if blob_id_of(&record) == *pinned => {
                 let covered = own.is_none_or(|own| covers(&own.record, &record))
                     && core.holds_all_of(stream, &record).map_err(local)?;

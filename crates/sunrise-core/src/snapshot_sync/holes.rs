@@ -7,10 +7,11 @@
 //! ([`super::rollback`]).
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use sunrise_sync::Transport;
 
-use super::{recover, GapRecovery, Recovery};
+use super::{recover_within, GapRecovery, Recovery};
 use crate::core::Core;
 
 /// How long a stream's pin is left alone after it did not help. One that would
@@ -32,6 +33,7 @@ pub(crate) async fn fill_holes<T: Transport + ?Sized>(
     transport: &mut T,
     recovery: &mut GapRecovery,
     replayed: impl Fn(&[u8; 16]) -> bool,
+    patience: &mut Duration,
 ) -> bool {
     let now_ms = core.now_ms();
     let mut filled = false;
@@ -45,7 +47,7 @@ pub(crate) async fn fill_holes<T: Transport + ?Sized>(
             continue;
         }
         recovery.holes.insert(stream, now_ms);
-        match recover(core, transport, stream, &mut recovery.tried).await {
+        match recover_within(core, transport, stream, &mut recovery.tried, patience).await {
             Recovery::Applied => filled = true,
             // The same record may apply once what it waits for is here.
             Recovery::Deferred(_) => {

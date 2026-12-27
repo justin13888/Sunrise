@@ -37,8 +37,9 @@ pub(super) struct EvictingRelay {
     pub(super) heads: Option<Result<sunrise_sync::RelayHeads, ()>>,
     /// The envelopes it was sent.
     pub(super) sent: Vec<Vec<u8>>,
-    /// Refuse the next chunk sent, for a rate limit that is over this much later.
-    pub(super) limited: Option<Duration>,
+    /// Refuse the next chunks sent, one for each of these, for a rate limit that
+    /// is over that much later.
+    pub(super) limited: Vec<Duration>,
 }
 
 impl EvictingRelay {
@@ -196,7 +197,7 @@ impl Transport for EvictingTransport {
     ) -> Result<(), TransportError> {
         let upload: usize = upload.parse().unwrap();
         let mut relay = self.0.lock();
-        if let Some(wait) = relay.limited.take() {
+        if let Some(wait) = relay.limited.pop() {
             return Err(TransportError::Server {
                 code: ErrorCode::RateLimited.as_str(),
                 message: "the device's upload budget is spent".into(),
