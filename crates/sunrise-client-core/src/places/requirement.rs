@@ -10,6 +10,9 @@
 //! off a task whichever constraint names it. A constraint that named only
 //! places and has none left is dropped rather than written empty.
 //!
+//! The other constraints in the list, a time window or a weekday set, are
+//! edited by [`crate::constraint_rules`].
+//!
 //! Ported from the Apple app's `TaskPlaceRequirementModel.swift` with its
 //! tests. A value: every edit returns the requirement it makes, so a client
 //! that keeps it in view state sees each one.
@@ -17,8 +20,10 @@
 use std::collections::HashSet;
 
 use sunrise_domain::constraint::MAX_AT_PLACE;
-use sunrise_domain::{ConstraintSeverity, ScheduleConstraint, MAX_CONSTRAINTS};
+use sunrise_domain::{ConstraintSeverity, PlannedFor, ScheduleConstraint, MAX_CONSTRAINTS};
 use sunrise_id::EntityRef;
+
+use crate::constraint_rules::outside_plan;
 
 /// The most places one `at_place` may name: the core's `MAX_AT_PLACE`. A
 /// save naming more fails validation and loses the sheet's other edits, so
@@ -71,6 +76,9 @@ pub struct PlaceRequirement {
     /// The severity a new place-only constraint starts with, while there is
     /// none to read it from.
     pub pending_severity: ConstraintSeverity,
+    /// Where the task is planned, which a `hard` rule must allow; `None` for
+    /// one with no plan, and for a routine.
+    pub plan: Option<PlannedFor>,
 }
 
 /// Whether `constraint` names places and nothing else, so the editor may own
@@ -94,6 +102,7 @@ impl PlaceRequirement {
             seed: constraints.clone(),
             constraints,
             pending_severity: ConstraintSeverity::Hard,
+            plan: None,
         }
     }
 
@@ -246,11 +255,80 @@ impl PlaceRequirement {
             .collect();
     }
 
+    /// The task's list is now `stored`, changed by another device or by an
+    /// undo. What the user changed here and has not written stays; every
+    /// other rule is taken as it now is, so writing the whole list neither
+    /// drops a rule added elsewhere nor brings back one removed there. A rule
+    /// both changed keeps this editor's version, except that places both
+    /// added to one requirement are all kept.
+    pub fn rebase(&mut self, stored: Vec<ScheduleConstraint>) {
+        let seed = std::mem::replace(&mut self.seed, stored);
+        if self.constraints == seed {
+            self.constraints.clone_from(&self.seed);
+            return;
+        }
+        let stored = &self.seed;
+        let mine = std::mem::take(&mut self.constraints);
+        // Untouched here and gone there: removed or replaced elsewhere.
+        let mut merged: Vec<_> = mine
+            .iter()
+            .filter(|c| !seed.contains(c) || stored.contains(c))
+            .cloned()
+            .collect();
+        for (i, theirs) in stored.iter().enumerate() {
+            if seed.contains(theirs) || merged.contains(theirs) {
+                continue;
+            }
+            let was = seed.get(i).filter(|c| !stored.contains(c));
+            let owned = is_place_only(theirs)
+                .then(|| merged.iter().position(is_place_only))
+                .flatten();
+            if let Some(at) = owned {
+                let owned = &mut merged[at];
+                let was = was.map_or(&[][..], |c| &c.at_place);
+                owned
+                    .at_place
+                    .retain(|p| !was.contains(p) || theirs.at_place.contains(p));
+                for place in &theirs.at_place {
+                    if !was.contains(place) && !owned.at_place.contains(place) {
+                        owned.at_place.push(*place);
+                    }
+                }
+                owned.at_place.truncate(MAX_PLACES_PER_CONSTRAINT);
+                if owned.at_place.is_empty() {
+                    merged.remove(at);
+                }
+                continue;
+            }
+            // The rule this one replaced was changed or removed here too.
+            if was.is_some_and(|c| !mine.contains(c)) {
+                continue;
+            }
+            if merged.len() < MAX_TASK_CONSTRAINTS {
+                merged.push(theirs.clone());
+            }
+        }
+        self.constraints = merged;
+    }
+
+    /// Whether the list is not what the task held.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        self.constraints != self.seed
+    }
+
     /// The whole constraint list to write, or `None` when nothing changed, so
-    /// an edit that never touched places sends no `scheduling_constraints`.
+    /// an edit that never touched it sends no `scheduling_constraints`, or
+    /// when a rule in it is not finished
+    /// ([`crate::constraint_rules::rule_problem`]) or does not allow the task's
+    /// plan ([`crate::constraint_rules::outside_plan`]): the core refuses the whole
+    /// list for one, and with it the editor's other changes.
     #[must_use]
     pub fn edited(&self) -> Option<&[ScheduleConstraint]> {
-        (self.constraints != self.seed).then_some(self.constraints.as_slice())
+        (self.is_changed()
+            && sunrise_domain::validate_constraint_list(&self.constraints).is_ok()
+            && outside_plan(&self.constraints, self.plan.as_ref()).is_empty())
+        .then_some(self.constraints.as_slice())
     }
 }
 

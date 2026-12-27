@@ -1,5 +1,5 @@
 //! The triage queue (ADR-0047 §3, issue #335): which open tasks need a
-//! decision, in what order, and what each of the four actions may write.
+//! decision, in what order, and what each action may write.
 //!
 //! Everything here is a pure function of the task, its lateness for the
 //! reader and what the engine knows about its stream. The queue is derived
@@ -132,7 +132,7 @@ pub fn cancel_reason(reason: Option<&str>) -> Result<Option<String>, ValidationE
     Ok(Some(r.to_owned()))
 }
 
-/// The four triage actions, each applied to every task of a selection
+/// The triage actions, each applied to every task of a selection
 /// (ADR-0047 §4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TriageAction {
@@ -153,6 +153,18 @@ pub enum TriageAction {
     },
     /// Acknowledge: leave the queue until the next lateness transition.
     Keep,
+    /// Never ask about it for lying untouched again (`never_stale`, #1473).
+    /// Refused for a task with a deadline, which decides when it is late
+    /// whatever the flag says ([`can_exempt`]).
+    NeverStale,
+}
+
+/// Whether [`TriageAction::NeverStale`] can take `task` out of the queue: only
+/// where staleness is what puts it there, so not where a target or a deadline
+/// decides (#1473). Clients offer the action by this.
+#[must_use]
+pub const fn can_exempt(task: &Task) -> bool {
+    !task.has_deadline()
 }
 
 /// Where a triage defer moves the plan.
