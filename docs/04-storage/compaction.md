@@ -492,7 +492,10 @@ way. When the next look and the next attempt are due is kept in `pin_repairs`, s
 a restart brings neither forward. A clock put back does not put them off for
 longer than `repair_every_ms`. A chunk refused for the relay's rate limit is not
 such a failure: attachments spend the same byte budget, so the upload waits as
-long as the relay asks, up to a minute in all, and goes on.
+long as the relay asks and goes on. The session does nothing else meanwhile, so
+all the streams of one pass, and the key bundle after them, share one minute of
+such waits. Once it is spent, a chunk that is refused is a failure like any
+other.
 
 **A forked device.** Two chains of one device that differ from some place on are
 a fork. A build from before
