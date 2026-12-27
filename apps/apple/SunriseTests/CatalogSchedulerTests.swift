@@ -176,7 +176,7 @@ struct CatalogSchedulerTests {
     }
 
     /// A button that opens a screen is routed: Open Triage to the triage
-    /// queue, Plan My Day to the notification's own link; Keep does nothing.
+    /// queue, Plan My Day to the day's plan; Keep does nothing.
     @Test
     func aCatalogButtonThatOpensAScreenIsRouted() async throws {
         let vault = try await TestVault()
@@ -199,7 +199,7 @@ struct CatalogSchedulerTests {
         await scheduler.handle(.catalog(.openTriage, brief))
         #expect(box.value == .triage)
         await scheduler.handle(.catalog(.planMyDay, brief))
-        #expect(box.value == .morningSummary)
+        #expect(box.value == .planMyDay)
         box.value = nil
         await scheduler.handle(.catalog(.keep, brief))
         #expect(box.value == nil)

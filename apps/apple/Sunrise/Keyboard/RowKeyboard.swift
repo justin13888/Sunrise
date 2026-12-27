@@ -12,7 +12,7 @@ extension AppAction {
     var needsTheScreen: Bool {
         switch self {
         case .today, .inbox, .upcoming, .searchInView, .searchGlobal, .quickCapture,
-             .toggleInspector, .morningSummary, .endOfDay: true
+             .toggleInspector, .morningSummary, .endOfDay, .planMyDay: true
         default: false
         }
     }

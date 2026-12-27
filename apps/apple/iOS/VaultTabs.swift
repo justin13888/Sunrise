@@ -53,7 +53,7 @@ struct VaultTabs: View {
             .sheet(isPresented: $showingSettings) { settingsSheet }
             .modifier(library)
             .modifier(Routing(
-                bridge: bridge, session: session, surfaces: surfaces, triage: models.triage,
+                bridge: bridge, session: session, surfaces: surfaces, models: models,
                 show: show, reveal: reveal, perform: perform, showSettings: { showingSettings = true }
             ))
             .modifier(Lifecycle(
@@ -300,7 +300,8 @@ struct VaultTabs: View {
         case .review:
             ReviewView(model: models.review).navigationTitle(L10n.Tabs.review)
         case .morning:
-            MorningSummaryView(model: models.morning).navigationTitle(L10n.Tabs.morning)
+            MorningSummaryView(model: models.morning) { surfaces.open(.planMyDay) }
+                .navigationTitle(L10n.Tabs.morning)
         case .evening:
             EndOfDayPlanView(model: models.evening).navigationTitle(L10n.Tabs.evening)
         case .search:
@@ -310,10 +311,8 @@ struct VaultTabs: View {
 
     // MARK: - Navigation
 
-    /// Put `destination` on screen, wherever it belongs.
-    ///
-    /// The stack is *replaced* rather than appended to. A link arriving while
-    /// the user is three screens deep should land them on what the link named.
+    /// Put `destination` on screen, wherever it belongs. The stack is *replaced*, not appended to: a
+    /// link arriving three screens deep lands on what it named.
     private func show(_ destination: Destination) {
         let route = TabRoute.route(to: destination)
         tab = route.tab
@@ -384,6 +383,7 @@ extension VaultTabs {
             $pane.handToRows(by: keyboard)
         case .morningSummary: show(.morning)
         case .endOfDay: show(.evening)
+        case .planMyDay: surfaces.open(.planMyDay)
         // ⌘F keeps the query, ⌘K starts afresh; both land in the field, as the Mac does.
         case .searchInView, .searchGlobal:
             let from = TabRoute.showing(tab: tab, todayPath: todayPath, browsePath: browsePath)

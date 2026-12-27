@@ -348,7 +348,8 @@ final class ReminderScheduler {
     /// cancels — the deadline and the briefs fire at instants the core fixes,
     /// so moving the task would not bring them back. Keep is the answer "leave
     /// it", and needs nothing. Every other button opens a screen: the one its
-    /// link names, or for Open Triage the triage queue.
+    /// link names, or for Open Triage the triage queue and for Plan My Day the
+    /// day's plan.
     func perform(_ action: NotificationAction, on delivered: PlannedNotification) async {
         switch action {
         case .markDone:
@@ -360,6 +361,8 @@ final class ReminderScheduler {
             break
         case .openTriage:
             route(.triage)
+        case .planMyDay:
+            route(.planMyDay)
         default:
             if let link = delivered.link { route(link) }
         }

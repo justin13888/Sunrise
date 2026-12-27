@@ -41,6 +41,9 @@ struct KeyboardSurfaces: ViewModifier {
                     await list.move(batch.tasks, toStream: stream)
                 }
             }
+            .sheet(item: $sheets.spreading) { batch in
+                PlanDaySheet(model: PlanDayModel(bridge: list.bridge), spreading: batch.tasks)
+            }
             .sheet(isPresented: paletteBinding) {
                 CommandPaletteView(model: palette) { action in
                     palette.dismiss()

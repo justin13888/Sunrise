@@ -158,8 +158,9 @@ enum CommandMenus {
     static let importExport: [AppAction] = [.importCalendar]
     /// File → Print… / Export as PDF….
     static let printing: [AppAction] = [.printView, .exportPDF]
-    /// The app menu: capture from anywhere, and the two daily briefs.
-    static let app: [AppAction] = [.quickCaptureGlobal, .morningSummary, .endOfDay]
+    /// The app menu: capture from anywhere, the two daily briefs, and the
+    /// day's plan.
+    static let app: [AppAction] = [.quickCaptureGlobal, .morningSummary, .endOfDay, .planMyDay]
     /// View: the three fixed lists, both searches, the palette, and the task
     /// inspector.
     static let go: [AppAction] = [

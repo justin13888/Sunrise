@@ -137,6 +137,7 @@ Defaults follow platform conventions.
 | Print the current screen | `Cmd+P` | — | — |
 | Morning summary | `Cmd+Opt+M` | — | — |
 | End-of-day plan | `Cmd+Opt+E` | — | — |
+| Plan My Day | `Cmd+Opt+P` | — | — |
 | Mark done | `X` (when row selected) | same | same |
 | Defer | `D` | same | same |
 | Schedule | `S` | same | same |
@@ -155,12 +156,11 @@ Defaults follow platform conventions.
 
 Bindings the feature specs assign, reserved here so no other action takes them.
 They join the table above, with their hints, when their features land
-([#1486](https://github.com/justin13888/Sunrise/issues/1486), [#1482](https://github.com/justin13888/Sunrise/issues/1482)).
+([#1486](https://github.com/justin13888/Sunrise/issues/1486)).
 
 | Action | macOS | Desktop (Win/Linux) | Spec |
 |---|---|---|---|
 | Needs decision (triage) | `Cmd+4` | `Ctrl+4` | [`planning-views.md`](./planning-views.md) |
-| Plan my day | `Cmd+Opt+P` | `Ctrl+Alt+P` | [`planner.md`](./planner.md) |
 | Triage: Already done at… | `Shift+X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Drop | `Backspace` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Keep | `Shift+K` | same | [`planning-views.md`](./planning-views.md) |

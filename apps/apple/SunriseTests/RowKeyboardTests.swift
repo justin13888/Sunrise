@@ -14,7 +14,7 @@ struct RowKeyboardTests {
     func theCommandsThatNeedTheScreen() {
         #expect(AppAction.allCases.filter(\.needsTheScreen) == AppAction.allCases.filter {
             [.today, .inbox, .upcoming, .searchInView, .searchGlobal, .quickCapture,
-             .toggleInspector, .morningSummary, .endOfDay].contains($0)
+             .toggleInspector, .morningSummary, .endOfDay, .planMyDay].contains($0)
         })
         #expect(!AppAction.undo.needsTheScreen)
         #expect(!AppAction.quickCaptureGlobal.needsTheScreen)

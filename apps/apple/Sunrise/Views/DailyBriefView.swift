@@ -120,6 +120,7 @@ struct DailyBriefBody: View {
 /// a morning notification carries.
 struct MorningSummaryView: View {
     let model: MorningSummaryModel
+    let planMyDay: () -> Void
 
     var body: some View {
         DailyBriefBody(
@@ -139,6 +140,14 @@ struct MorningSummaryView: View {
             remove: { await model.delete($0) }
         )
         .navigationTitle(L10n.Brief.morningTitle)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(AppAction.planMyDay.title, systemImage: AppAction.planMyDay.symbol, action: planMyDay)
+                    .help(Keymap.help(AppAction.planMyDay.title, for: .planMyDay))
+                    .disabledUnlessEditable(.task)
+                    .accessibilityIdentifier("brief.plan-my-day")
+            }
+        }
         .accessibilityIdentifier("brief.morning")
         .task { await model.refresh() }
         .task { await model.follow() }

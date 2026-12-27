@@ -11,7 +11,7 @@ import SwiftUI
 // to work with every window closed, which is exactly when someone reaches for
 // ⌘⌥M or ⌘⇧I.
 
-/// What the app menu adds: capture, and the two daily briefs.
+/// What the app menu adds: capture, the two daily briefs, and the day's plan.
 ///
 /// A `View` rather than the buttons written inline, so that it has an
 /// environment to read `openWindow` from — the menu has to work with every
@@ -33,12 +33,13 @@ struct AppMenuItems: View {
         }
     }
 
-    /// Capture needs no window; the two briefs are deep links, which open one.
+    /// Capture needs no window; the others are deep links, which open one.
     /// Asked for as commands, so with no vault open they are dropped, not held.
     private func run(_ action: AppAction) {
         switch action {
         case .morningSummary: show(.morningSummary)
         case .endOfDay: show(.endOfDayPlan)
+        case .planMyDay: show(.planMyDay)
         default: surfaces.openQuickCapture()
         }
     }

@@ -50,6 +50,8 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
     /// ⌥⌘M and ⌥⌘E: the two daily briefs, which a reminder also opens.
     case morningSummary
     case endOfDay
+    /// ⌥⌘P: the day's plan, previewed (`docs/08-features/planner.md`).
+    case planMyDay
     /// ⇧⌘I. File → Import Calendar…, which raises a file picker.
     case importCalendar
 
@@ -87,6 +89,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         case .cheatSheet: L10n.Keyboard.Command.cheatSheet
         case .morningSummary: L10n.Keyboard.Command.morningSummary
         case .endOfDay: L10n.Keyboard.Command.endOfDay
+        case .planMyDay: L10n.Keyboard.Command.planMyDay
         case .importCalendar: L10n.Keyboard.Command.importCalendar
         }
     }
@@ -120,6 +123,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         case .cheatSheet: "keyboard"
         case .morningSummary: "sunrise"
         case .endOfDay: "moon.stars"
+        case .planMyDay: "calendar.badge.clock"
         case .importCalendar: "square.and.arrow.down"
         }
     }
@@ -128,7 +132,7 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .quickCaptureGlobal, .quickCapture: .capture
         case .today, .upcoming, .inbox, .searchInView, .searchGlobal, .commandPalette, .newStream,
-             .morningSummary, .endOfDay, .toggleInspector: .navigation
+             .morningSummary, .endOfDay, .planMyDay, .toggleInspector: .navigation
         case .moveUp, .moveDown, .listTop, .listBottom, .openDetail, .closeDetail,
              .toggleSelection, .extendSelectionUp, .extendSelectionDown: .list
         case .markDone, .deferTask, .schedule, .moveToStream, .focusMode: .task
@@ -249,6 +253,7 @@ enum Keymap {
         // The rest of the spec's table: the two briefs, and calendar import.
         app(KeyChord("m", [.command, .option]), .morningSummary),
         app(KeyChord("e", [.command, .option]), .endOfDay),
+        app(KeyChord("p", [.command, .option]), .planMyDay),
         app(KeyChord("i", [.command, .shift]), .importCalendar),
         // The system's own Show Inspector chord (Xcode, Pages, Keynote).
         app(KeyChord("i", [.command, .option]), .toggleInspector),

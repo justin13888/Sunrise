@@ -22,9 +22,9 @@ extension VaultTabs {
         let bridge: CoreBridge
         let session: SessionModel
         let surfaces: AppSurfaces
-        /// The queue a `sunrise://triage` link opens, presented here as the
-        /// Mac presents it on its window.
-        let triage: TriageModel
+        /// The queue a `sunrise://triage` link opens and the day's plan a
+        /// `sunrise://plan` one does, presented here as the Mac presents them.
+        let models: VaultModels
         let show: (Destination) -> Void
         let reveal: (EntityRef) -> Void
         let perform: (AppAction) -> Void
@@ -33,11 +33,13 @@ extension VaultTabs {
         @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
         @State private var showingTriage = false
         @State private var showingPlaces = false
+        @State private var showingPlan = false
 
         func body(content: Content) -> some View {
             content
                 .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
-                .sheet(isPresented: $showingTriage) { TriageSheet(model: triage) }
+                .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage) }
+                .sheet(isPresented: $showingPlan) { PlanDaySheet(model: models.planDay) }
                 // "Here now" and the places, from `place_arrival` or the
                 // overflow menu.
                 .sheet(isPresented: $showingPlaces) {
@@ -63,6 +65,7 @@ extension VaultTabs {
             case .sheet(.settings): showSettings()
             case .sheet(.triage): showingTriage = true
             case .sheet(.places): showingPlaces = true
+            case .sheet(.planMyDay): showingPlan = true
             }
         }
     }
