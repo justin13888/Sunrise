@@ -3,7 +3,7 @@
 use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use sunrise_domain::routine_gen::{expand, occurrence_task_id, Occurrence};
+use sunrise_domain::routine_gen::{expand, occurrence_dates, occurrence_task_id, Occurrence};
 use sunrise_domain::rrule::{Frequency, RRule, Weekday};
 use sunrise_id::{EntityKind, EntityRef};
 
@@ -373,6 +373,59 @@ mod prop {
                 if let Some(c) = count {
                     prop_assert!(occ.len() <= c as usize, "COUNT respected");
                 }
+            }
+
+            /// Asking about dates one by one agrees with expanding every
+            /// period up to them, whatever parts the rule has.
+            #[test]
+            fn occurrence_dates_agrees_with_an_expansion(
+                freq in freq_strat(),
+                interval in 1u32..=4,
+                by_day in proptest::collection::vec(weekday_strat(), 0..4),
+                by_month_day in proptest::collection::vec(-31i32..=31, 0..3),
+                by_month in proptest::collection::vec(1u32..=13, 0..3),
+                by_set_pos in proptest::collection::vec(-3i32..=3, 0..3),
+                count in proptest::option::of(0u32..=40),
+                until in proptest::option::of(0i64..1500),
+                wkst in proptest::option::of(weekday_strat()),
+                anchor_day in 0i64..800,
+                // A few dates, or every one: a period is reached from the
+                // one before it, and from far off.
+                stride in 1usize..200,
+            ) {
+                let start = jiff::civil::date(2024, 1, 1)
+                    .checked_add(jiff::Span::new().days(anchor_day))
+                    .unwrap();
+                let day = |n: i64| start.checked_add(jiff::Span::new().days(n)).unwrap();
+                let anchor = start.at(9, 30, 0, 0);
+                let rrule = RRule {
+                    interval,
+                    by_day,
+                    by_month_day,
+                    by_month,
+                    by_set_pos,
+                    count,
+                    until: until.map(|n| sunrise_domain::SunriseTime::all_day(day(n))),
+                    wkst,
+                    ..rule(&format!("FREQ={}", freq.as_str()))
+                };
+                let named: std::collections::BTreeSet<_> =
+                    (-40..1600).step_by(stride).map(day).collect();
+                let utc = TimeZone::UTC;
+                let window = (
+                    utc.to_timestamp(day(-50).at(0, 0, 0, 0)).unwrap(),
+                    utc.to_timestamp(day(1700).at(0, 0, 0, 0)).unwrap(),
+                );
+                let expanded: std::collections::BTreeSet<_> = expand(&rrule, anchor, &utc, window)
+                    .unwrap()
+                    .into_iter()
+                    .map(|o| o.civil.date())
+                    .filter(|d| named.contains(d))
+                    .collect();
+                let mut steps = usize::MAX;
+                let found = occurrence_dates(&rrule, anchor, &named, &mut steps);
+                prop_assert_eq!(found.dates, expanded);
+                prop_assert_eq!(found.stopped_at, None);
             }
         }
 }
