@@ -208,9 +208,13 @@ impl Routine {
 
     /// The instant the occurrence keyed at wall-clock `civil` is due at, for a
     /// reader in `reader`: its planned time ([`Routine::occurrence_time`])
-    /// resolved there.
+    /// resolved there. One that is all day is due at the end of its day, not
+    /// where its plan is placed, at the start.
     #[must_use]
     pub fn occurrence_instant(&self, civil: DateTime, reader: &TimeZone) -> Option<Timestamp> {
+        if self.is_all_day() {
+            return SunriseTime::floating(civil).resolve_in(reader);
+        }
         self.clone()
             .normalized()
             .occurrence_time(civil)

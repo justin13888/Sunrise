@@ -84,7 +84,7 @@ day; each document that uses the type says what an unknown value does there
 | `Task.target_at`, `Task.hard_due_at` | all four | `all_day` for a date, otherwise as above | a deadline "Friday" is a day, not 00:00 UTC Friday |
 | `Task.completed_at` | `instant`, `all_day` | `instant` (now); `all_day` only from a backdated "done yesterday" ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)) | a completion is a recorded fact; a date is the honest record when the time is unknown |
 | `Block.starts_at`, `Block.ends_at` | all four; both bounds MUST be the same kind, and the same `tz` when `zoned` | per the calendar UI | a 09:00 block and a fixed-instant block are different commitments |
-| Routine and recurring-block **anchor** | `floating` (default), `zoned` | `floating` ("follows me"); `zoned` when the user pins a zone or an import carries a `TZID` ([ADR-0066](../11-adr/0066-times-survive-travel.md) §1) | **amends ADR-0017**, which kept occurrences as instants: an anchor is a wall-clock time, and changing the zone never moves it |
+| Routine and recurring-block **anchor** | `floating` (default), `zoned`; a routine's also `all_day` | `floating` ("follows me"); `all_day` for a routine with no time of day; `zoned` when the user pins a zone or an import carries a `TZID` ([ADR-0066](../11-adr/0066-times-survive-travel.md) §1) | **amends ADR-0017**, which kept occurrences as instants: an anchor is a wall-clock time, and changing the zone never moves it |
 | `Routine.ends_at`, `RRule.until` | `floating`, `all_day` | from the rule editor or an iCal `UNTIL` converted into the anchor's civil frame | compared against occurrence keys in civil space (§6), so it needs no zone |
 | `Routine.paused_until`, `Stream.paused_until` | all four | `all_day` for "pause until Monday" | resumes at the start of that planner day |
 | `Task.reminder_lead_s` and other durations | not a time; seconds | — | a duration is not a point |
@@ -346,7 +346,7 @@ resolved to an instant only when something needs one (a reminder, a calendar
 position, a comparison with `now`), and it resolves in:
 
 - the anchor's `tz` for a `zoned` anchor;
-- the reader's zone for a `floating` anchor, so a "09:00 wherever I am" habit
+- the reader's zone for a `floating` or `all_day` anchor, so a "09:00 wherever I am" habit
   fires at 09:00 local on every device in every zone.
 
 Because expansion is zone-free, `RRule.until` and `Routine.ends_at` (always

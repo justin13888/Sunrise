@@ -293,6 +293,12 @@ pub enum CoreQuery {
         /// The shift.
         id: EntityRef,
     },
+    /// The routine occurrences the catch-up policy lapses now, which every
+    /// other list leaves out, as `Tasks`.
+    LapsedOccurrences {
+        /// "Now", in milliseconds since the Unix epoch.
+        now_ms: u64,
+    },
     /// The Unplanned lane (#1386): open tasks with no plan and no deadline,
     /// newest first, with their total.
     Unplanned {
@@ -433,6 +439,7 @@ impl CoreQuery {
             Self::Shifts => Query::Shifts,
             Self::ActiveShift => Query::ActiveShift,
             Self::AwaySummary { id } => Query::AwaySummary(id),
+            Self::LapsedOccurrences { now_ms } => Query::LapsedOccurrences { now_ms },
             Self::Unplanned { limit, contexts } => Query::Unplanned { limit, contexts },
         }
     }

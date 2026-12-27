@@ -176,6 +176,9 @@ mod series;
 /// Which occurrences are live after an edit of the routine (#1465).
 mod occurrences;
 
+/// Routines whose occurrences are whole days (#1480).
+mod routine_all_day;
+
 /// Occurrences across a merge: touched, taken back and missed (#1465).
 mod routine_merge;
 

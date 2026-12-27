@@ -103,6 +103,7 @@ fn routine(e: &Engine, db: &mut Db, title: &str, anchor: SunriseTime, tz: &str) 
         ends_at: None,
         scheduling_constraints: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     };
     e.apply(db, Command::CreateRoutine(draft)).unwrap().entity
 }

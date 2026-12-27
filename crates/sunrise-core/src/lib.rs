@@ -141,8 +141,8 @@ pub use events::{
 };
 pub use feature::{
     FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE,
-    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_DEADLINES_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
-    SHIFT_FEATURE,
+    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_ALL_DAY_FEATURE, ROUTINE_DEADLINES_FEATURE,
+    ROUTINE_SHIFT_POLICY_FEATURE, SHIFT_FEATURE,
 };
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};
 pub use queries::{

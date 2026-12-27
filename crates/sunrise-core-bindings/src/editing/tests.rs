@@ -204,3 +204,58 @@ fn a_routine_saved_after_a_change_elsewhere_keeps_that_change() {
     assert!(template.hard_due_offset.is_none() && template.target_offset.is_some());
     assert!(edit.timezone.is_none() && edit.rrule.is_none() && edit.catchup_policy.is_none());
 }
+
+/// The anchor and both deadlines go out through the form and come back as the
+/// record the core stores, and one put back as it was is no edit.
+#[test]
+fn a_routine_form_edits_the_anchor_the_deadlines_and_the_shift_policy() {
+    let item = routine();
+    let mut form = routine_editor_form(item.clone());
+    let opened = form.clone();
+    let ms = routine_anchor_ms(form.starts_at_time.clone().unwrap(), TZ.into())
+        .unwrap()
+        .unwrap();
+
+    form.starts_at_time = Some(routine_anchor(ms, true, None, TZ.into()).unwrap());
+    form.shift_policy = Some(ShiftPolicy::ShiftTz);
+    form.target_offset = Some(DeadlineOffset {
+        days: 0,
+        minute_of_day: Some(18 * 60),
+        extra: None,
+    });
+    form.hard_due_offset = None;
+    let edit = routine_editor_edit(item.clone(), form).unwrap();
+    assert!(matches!(
+        edit.set_starts_at_time,
+        Some(TimeValue::AllDay { .. })
+    ));
+    assert_eq!(edit.shift_policy, Some(ShiftPolicy::ShiftTz));
+    let template = edit.template.unwrap();
+    assert_eq!(
+        template.target_offset.map(|o| (o.days, o.minute_of_day)),
+        Some((0, Some(1080)))
+    );
+    assert!(template.hard_due_offset.is_none());
+
+    let edit = routine_editor_edit(item, opened).unwrap();
+    assert!(edit.set_starts_at_time.is_none() && edit.shift_policy.is_none());
+}
+
+/// A picker works on the reader's clock and a routine on its own: nine picked
+/// in Toronto for a routine pinned to Tokyo is nine in Tokyo, and shows as nine.
+#[test]
+fn a_picked_anchor_keeps_its_wall_clock_in_any_zone() {
+    let nine = date(2026, 3, 9).at(9, 0, 0, 0);
+    let ms = nine.in_tz(TZ).unwrap().timestamp().as_millisecond();
+    let pinned = routine_anchor(ms, false, Some("Asia/Tokyo".into()), TZ.into()).unwrap();
+    assert!(matches!(
+        &pinned,
+        TimeValue::Zoned { civil, tz } if *civil == nine && tz == "Asia/Tokyo"
+    ));
+    assert_eq!(routine_anchor_ms(pinned, TZ.into()).unwrap(), Some(ms));
+    let floating = routine_anchor(ms, false, None, TZ.into()).unwrap();
+    assert!(matches!(floating, TimeValue::Floating { civil } if civil == nine));
+    let day = routine_anchor(ms, true, Some("Asia/Tokyo".into()), TZ.into()).unwrap();
+    assert!(matches!(day, TimeValue::AllDay { date } if date == nine.date()));
+    assert!(routine_anchor(ms, false, Some("Not/AZone".into()), TZ.into()).is_err());
+}

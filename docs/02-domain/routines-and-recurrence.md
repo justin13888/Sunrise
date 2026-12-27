@@ -27,7 +27,7 @@ Routine = {
     updated_at:        timestamp,
     template:          TaskTemplate,        ; what each occurrence looks like
     rrule:             RRule,               ; a STRUCTURED MAP, not an RFC 5545 string
-    anchor:            stime,               ; "zoned" (default) or "floating": the first occurrence's wall clock
+    anchor:            stime,               ; "floating" (default), "zoned" or "all_day": the first occurrence's wall clock
     ends_at?:          stime,               ; "floating" or "all_day"; no occurrence after it
     skipped_keys:      [* occurrence-key],  ; OR-set; the skip list
     streak_keys:       [* occurrence-key],  ; OR-set; occurrences completed within the grace window
@@ -175,6 +175,14 @@ wherever I am") resolves each occurrence in the reader's zone, so it fires at
 09:00 local on every device, and its keys, task ids and streak are identical
 across devices because they are civil.
 
+An `all_day` anchor is a day with no time of day. Its occurrences are the
+reader's, as a `floating` anchor's are, and each is planned `all_day` on its
+date. Its key is that day's last minute, `YYYY-MM-DDT23:59`
+(`crates/sunrise-domain/src/routine.rs#ALL_DAY_DUE`), so the occurrence is still
+ahead until its day ends and a routine made in the evening has today's. A build
+before `DOC_SCHEMA_V` 40 has no time to read there and would generate nothing,
+so writing one needs the feature `routine.all_day`.
+
 ## Skip list
 
 `skipped_keys` is an **OR-set** of occurrence keys
@@ -276,7 +284,7 @@ moment to the horizon:
    with a hard deadline generates every one, whatever the policy (§Deadlines).
 4. Otherwise create the Task from the template, with `routine_id` = the routine,
    `routine_occurrence` = the key's instant, `planned_at` = the key in the
-   anchor's kind (`zoned` with the anchor's `tz`, or `floating`), `target_at`
+   anchor's kind (`zoned` with the anchor's `tz`, `floating` or `all_day`), `target_at`
    and `hard_due_at` from the template's offsets if set, and the template's
    `stream_id` resolved through `effective_stream`
    ([ADR-0046](../11-adr/0046-optional-stream.md) §4).
@@ -292,7 +300,8 @@ from its key's date in civil days: "the next day at 18:00" is at 18:00 on the
 days the clocks change too, which a number of seconds would miss. The deadline is
 an `all_day` date, or, with a time, a wall-clock time of the plan's kind, so it
 follows the reader or stays in a zone as its occurrence does. A deadline on the
-same day may not be before the anchor's time. The two offsets are separate
+same day may not be before the anchor's time; an `all_day` anchor has none, so
+any time that day will do. The two offsets are separate
 registers and need the feature `routine.deadlines`, because a build that does
 not know them would generate occurrences without them.
 
@@ -362,7 +371,7 @@ past open occurrences, oldest first
 
 | Policy | Views show |
 |---|---|
-| `skip` | none of them. Each is **lapsed**: hidden from Today, lists and the triage queue, counted as missed for the streak, and listed under the routine's "Lapsed" with a bulk Drop. |
+| `skip` | none of them. Each is **lapsed**: hidden from Today, lists and the triage queue, counted as missed for the streak, and listed apart from the routines (`sunrise routines lapsed`; "Missed" in the apps, with a bulk Drop). |
 | `merge` | only the latest, titled with a ` (xN catch-up)` suffix computed at read time (the suffix generation's `merge` writes too); the others are lapsed. |
 | `queue` | all of them, as ordinary tasks. |
 
@@ -370,7 +379,7 @@ A lapsed occurrence that the user edits, completes or drops is no longer open
 and leaves the lapsed set by the same predicate. One with a hard deadline is
 never in it. Today (and so the Today view), Upcoming, the stream lists, the context lists and the triage queue
 ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §3) apply it; `Query::LapsedOccurrences`
-lists the lapsed set for the routine's "Lapsed".
+lists the lapsed set of every routine.
 
 ### Scheduling constraints on occurrences
 
@@ -423,7 +432,10 @@ is done and what was touched stays as it is. A recurring Block keeps its
 "this and future" ([`time-blocks.md`](./time-blocks.md) §Recurring blocks).
 
 Undo of an edit puts back every field it wrote. Undo does not reverse an edit of
-one occurrence.
+one occurrence. The apps ask which of the two an edit is for. For one occurrence
+they open its task in the task editor, so that edit is an ordinary task edit and
+is undone as one; when the next occurrence has no task yet, only the routine can
+be edited.
 
 ### Template propagation
 
@@ -583,7 +595,7 @@ tree stores differently, or does not do yet, is below:
 
 - The anchor is still `starts_at` beside a `timezone` string rather than one
   `anchor` field, but it is a `SunriseTime` (#506): `floating` by default,
-  `zoned` when pinned, expanded in civil space, and a zone change keeps its
+  `zoned` when pinned, `all_day` with no time of day, expanded in civil space, and a zone change keeps its
   wall clock (`crates/sunrise-domain/src/routine.rs#rezone`,
   `crates/sunrise-domain/src/routine_gen.rs#expand`). A bare instant written
   before `DOC_SCHEMA_V` 15 reads as zoned in `timezone`
@@ -593,9 +605,6 @@ tree stores differently, or does not do yet, is below:
 - The streak key, the skip and the task id share the intended key: the streak
   recovers it from the task id
   (`crates/sunrise-domain/src/routine_gen/series.rs#occurrence_key_of`).
-- The Apple editor sets no time of day, reads its zone picker as a floating
-  time, always edits the whole routine, and shows no deadline or
-  after-completion choice ([#1480](https://github.com/justin13888/Sunrise/issues/1480)).
 - Unknown enum values already follow §Fields: an unknown `Frequency` or
   `Weekday` no longer fails the op, the rule is kept and generates nothing, and
   its flag is the rule's summary rather than a field of its own

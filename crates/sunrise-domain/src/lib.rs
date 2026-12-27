@@ -171,7 +171,7 @@ pub use review::{
 };
 pub use routine::{
     materialization_horizon_days, read_legacy_instant, Routine, RoutineCatchupPolicy, RoutineDraft,
-    RoutinePatch, RoutineReviewCadence, TaskTemplate,
+    RoutinePatch, RoutineReviewCadence, TaskTemplate, ALL_DAY_DUE,
 };
 pub use routine_gen::{
     catchup_title, catchup_view, expand, occurrence_key_at, occurrence_task_id,

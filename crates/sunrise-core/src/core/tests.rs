@@ -820,6 +820,7 @@ async fn every_create_and_delete_command_is_classified_by_its_own_arm() {
             ends_at: None,
             scheduling_constraints: Vec::new(),
             catchup_policy: RoutineCatchupPolicy::Skip,
+            shift_policy: sunrise_domain::ShiftPolicy::Pause,
         }))
         .await
         .unwrap()
@@ -984,6 +985,7 @@ async fn routine_timer_materializes_past_the_launch_horizon() {
         ends_at: None,
         scheduling_constraints: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     }))
     .await
     .unwrap();

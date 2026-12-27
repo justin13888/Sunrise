@@ -57,6 +57,7 @@ async fn create(core: &SunriseCore, template: Template, phrase: &str) -> Routine
                 catchup_policy: sunrise_domain::RoutineCatchupPolicy::Skip,
                 anchor: None,
                 ends_at_time: None,
+                shift_policy: None,
             },
         })
         .await

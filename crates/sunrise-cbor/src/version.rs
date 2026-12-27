@@ -365,7 +365,11 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 ///
 /// `39` adds `Task.never_stale` (#1473), omitted when false. A v38 build keeps
 /// it as an unknown field and still calls the task stale: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 39;
+///
+/// `40` lets `Routine.starts_at` be `all_day` (#1480). An older build has no
+/// time to read there and would generate nothing, so a routine that holds one
+/// needs the feature `routine.all_day`; no floor.
+pub const DOC_SCHEMA_V: u16 = 40;
 
 mod fingerprint;
 #[cfg(test)]
