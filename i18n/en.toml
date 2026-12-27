@@ -1243,6 +1243,10 @@ reach_title_move = "Move a repeating block"
 reach_title_edit = "Change a repeating block"
 reach_title_delete = "Delete a repeating block"
 reach_message = "This block repeats. Which of its events should change?"
+# Added under that line when the clocks change that day and the times on screen
+# are not the ones the other events will have. {times} is a range of clock
+# times, sometimes with the name of its time zone.
+reach_times = "The clocks change that day. If you choose more than this event, each one will run {times}."
 # The answers: the one event chosen, it and every later one, or the whole series.
 reach_this = "This event"
 reach_this_and_following = "This and following events"

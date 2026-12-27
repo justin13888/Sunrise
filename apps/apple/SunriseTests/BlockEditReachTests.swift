@@ -201,9 +201,9 @@ struct BlockEditReachTests {
     }
 
     /// On the night New York's clocks go forward, 2:00 is shown as 3:00, and an
-    /// end picked at 3:15 is a quarter of an hour later on every other night.
+    /// end picked at 3:15 is the end every event gets (#1576).
     @Test
-    func aSkippedHourIsMeasuredFromTheTimeShown() throws {
+    func aTimePickedFromTheSkippedHourIsTheOneEveryEventGets() throws {
         let tz = "America/New_York"
         let row = BlockGridRow(
             block: item(starts: "2026-03-08T01:00:00", ends: "2026-03-08T02:00:00"),
@@ -216,8 +216,8 @@ struct BlockEditReachTests {
         form.endsAtMs = timeValueMs(value: floating("2026-03-08T03:15:00"), tz: tz)
         let ends: [(BlockEditReach, String)] = [
             (.thisEvent, "2026-03-08T03:15:00"),
-            (.thisAndFollowing, "2026-03-08T02:15:00"),
-            (.allEvents, "2026-03-01T02:15:00")
+            (.thisAndFollowing, "2026-03-08T03:15:00"),
+            (.allEvents, "2026-03-01T03:15:00")
         ]
         for (reach, end) in ends {
             let sent = try #require(sentEdit(try CalendarModel.updateCommand(
@@ -226,6 +226,63 @@ struct BlockEditReachTests {
             #expect(sent.edit.startsAt == nil, "\(reach)")
             #expect(sent.edit.endsAt == floating(end), "\(reach)")
         }
+        #expect(row.seriesTimes(after: form, timeZone: tz) == nil, "every event gets what is on screen")
+    }
+
+    /// "Which events?" says what every event will have where that is not what is
+    /// on screen: a start left alone at 2:15, which that night shows as 3:15,
+    /// and an hour that lasts two on the night the clocks go back. The editor,
+    /// a drag and its keyboard nudge ask alike (#1576).
+    @Test
+    func theQuestionSaysWhatEveryEventWillHave() throws {
+        let tz = "America/New_York"
+        let formatter = DateFormatter()
+        formatter.timeZone = .gmt
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let said = { (from: String, to: String) in
+            let clock = { (civil: String) -> String in
+                let ms = timeValueMs(value: .floating(civil: civil), tz: "UTC")
+                return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+            }
+            return L10n.Calendar.reachTimes(times: "\(clock(from)) – \(clock(to))")
+        }
+        let row = { (starts: String, ends: String) in
+            BlockGridRow(
+                block: self.item(starts: starts, ends: ends),
+                title: "Review",
+                taskTitles: [],
+                occurrenceKey: "key"
+            )
+        }
+        let spring = row("2026-03-08T02:15:00", "2026-03-08T02:45:00")
+        let to = timeValueMs(value: floating("2026-03-08T04:00:00"), tz: tz)
+        var form = try blockEditorForm(block: spring.block, tz: tz)
+        #expect(spring.seriesTimes(after: form, timeZone: tz) == nil, "nothing was changed")
+        form.endsAtMs = to
+        let told = said("2026-03-08T02:15:00", "2026-03-08T04:00:00")
+        #expect(spring.seriesTimes(after: form, timeZone: tz) == told)
+        let resize = try CalendarPlanner.intent(for: spring, mode: .resizeEnd, toMs: to, timeZone: tz)
+        #expect(spring.seriesTimes(after: resize, timeZone: tz) == told)
+        let move = try CalendarPlanner.intent(for: spring, mode: .move, toMs: to, timeZone: tz)
+        #expect(spring.seriesTimes(after: move, timeZone: tz) == nil)
+
+        // Over midnight, clock times still, and not the dates of one night.
+        let overnight = row("2026-03-07T23:00:00", "2026-03-08T02:30:00")
+        form = try blockEditorForm(block: overnight.block, tz: tz)
+        form.startsAtMs += 30 * 60_000
+        let night = said("2026-03-07T23:30:00", "2026-03-08T02:30:00")
+        #expect(overnight.seriesTimes(after: form, timeZone: tz) == night)
+
+        let autumn = row("2026-11-01T01:00:00", "2026-11-01T02:00:00")
+        let nine = timeValueMs(value: floating("2026-11-01T09:00:00"), tz: tz)
+        let later = try CalendarPlanner.intent(for: autumn, mode: .move, toMs: nine, timeZone: tz)
+        let times = autumn.seriesTimes(after: later, timeZone: tz)
+        #expect(times == said("2026-11-01T09:00:00", "2026-11-01T10:00:00"))
+
+        #expect(PendingBlockReach(action: .edit) { _ in }.message == L10n.Calendar.reachMessage)
+        let asked = PendingBlockReach.planned(times: times, dismissed: {}, commit: { _ in })
+        #expect(asked.message == "\(L10n.Calendar.reachMessage)\n\(times ?? "")")
     }
 
     @Test
