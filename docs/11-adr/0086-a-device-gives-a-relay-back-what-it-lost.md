@@ -73,6 +73,10 @@ and if it does not reach what was lost, repairs it at once through ADR-0084's
 path instead of after seven days. No second way to repair a pin is added, and a
 pin that already reaches it costs one read.
 
+It looks before it publishes any record of its own. A compactor's daily record would
+carry what was lost as well, and the relay would be whole again with nobody told
+that it had been behind.
+
 A device behind does not hear of a gap from such a relay. So once a stream has
 replayed whole, a device that knows it lacks an op of it (an op it holds names
 it, or a digest reaches further) reads the pinned record, once an hour at most.

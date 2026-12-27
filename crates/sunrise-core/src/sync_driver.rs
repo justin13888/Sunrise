@@ -1577,11 +1577,11 @@ async fn see_to_pins<T: Transport + ?Sized>(
 ) -> bool {
     let meta = meta_read(shared, caught_up, recovery);
     let withheld = &mut recovery.withheld;
-    let published = crate::snapshot_sync::publish(core, transport, withheld, meta).await;
     let repaired = recovery
         .rollback
         .repair(core, shared, transport, withheld, meta)
         .await;
+    let published = crate::snapshot_sync::publish(core, transport, withheld, meta).await;
     let filled = fill_holes(core, transport, recovery, |s| caught_up.contains(s)).await;
     published | repaired | filled
 }

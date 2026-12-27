@@ -34,6 +34,8 @@ struct Open {
     /// Whether the pin was kept as it is, so that a repair waits for what it
     /// was kept for.
     kept: bool,
+    /// Whether the pin was found not to carry what was lost, and that said.
+    told: bool,
 }
 
 impl Rollback {
@@ -77,7 +79,14 @@ impl Rollback {
                 shared.note_relay_behind(stream, RelayRepair::Sending);
             }
             let lost = lag.lost;
-            open.insert(stream, Open { lost, kept: false });
+            open.insert(
+                stream,
+                Open {
+                    lost,
+                    kept: false,
+                    told: false,
+                },
+            );
         }
         if let Ok(pending) = core.sync_pending() {
             shared.set_pending(pending);
@@ -89,6 +98,9 @@ impl Rollback {
     /// device can send, a record is pinned that carries the rest, unless the
     /// one pinned does. Returns whether reading a pinned record taught this
     /// vault anything.
+    ///
+    /// It comes before this device publishes a record of its own. That one would
+    /// carry what was lost too, and the pin would be whole with nobody told.
     ///
     /// Nothing at all in a session that found the relay whole.
     pub(crate) async fn repair<T: Transport + ?Sized>(
@@ -105,7 +117,8 @@ impl Rollback {
             let Some(it) = self.open.get_mut(&stream) else {
                 continue;
             };
-            if core.has_unsent(&stream) || core.waits_for_pin(&stream) {
+            let unsent = core.has_unsent(&stream);
+            if core.waits_for_pin(&stream) || (unsent && (it.told || it.lost.is_empty())) {
                 continue;
             }
             if it.kept && !core.kept_pin_is_due(&stream, withheld, meta) {
@@ -117,9 +130,17 @@ impl Rollback {
             } else {
                 let reaches = |core: &Core, blob| core.pin_reaches(stream, blob, &lost);
                 match pin_does(core, transport, stream, &mut learned, reaches).await {
+                    Ok(true) if unsent => {
+                        it.lost.clear();
+                        continue;
+                    }
                     Ok(true) => Ok(PinEnd::Pinned),
                     Ok(false) => {
+                        it.told = true;
                         shared.note_relay_behind(stream, RelayRepair::Sending);
+                        if unsent {
+                            continue;
+                        }
                         repair_pin(core, transport, stream, meta, withheld, &mut learned).await
                     }
                     Err(e) => Err(e),

@@ -208,3 +208,21 @@ async fn a_device_that_leapt_asks_once_for_what_its_restore_lost() {
     account.start(0).await;
     assert_eq!(asks(&account.devices[0]), prefix);
 }
+
+/// The stream's compactor is due to publish its daily record, which carries what
+/// the relay lost as well. The rollback is still said to have happened.
+#[tokio::test(start_paused = true)]
+async fn a_compactor_whose_own_record_is_due_says_that_the_relay_was_behind() {
+    let account = Account::of(2).await;
+    let (compactor, writer) = (&account.devices[0], &account.devices[1]);
+    read(compactor, &write(writer, "Lost").await).await;
+    let relay = relay_without(compactor, writer, 1);
+    account.pass(2 * DAY);
+    compactor.sync_compact_if_due();
+    let due = compactor.snapshots_to_publish().unwrap();
+    assert!(due.iter().any(|own| own.stream == INBOX));
+    connect(compactor, &relay);
+    wait_behind(compactor, &inbox_is(RelayRepair::Restored)).await;
+    let pinned = relay.lock().pinned.clone().expect("a record is pinned");
+    assert!(crate::engine::covers(&pinned, &record_of(compactor, INBOX)));
+}
