@@ -40,6 +40,33 @@ bug report.
 does *not* do, is listed in [`docs/07-clients/mobile-ios.md`](../../docs/07-clients/mobile-ios.md#the-apple-tasks).
 The macOS build and UI tests are covered in [`docs/07-clients/desktop.md`](../../docs/07-clients/desktop.md#build).
 
+## Tests on an iPad
+
+`mise run ios-app` runs the unit and UI tests on an iPhone simulator, then a chosen set of the UI
+tests on an iPad one (`ipad_sim` in `mise.toml`), from the same build. It runs the second pass even
+when the first fails. A failed test in either fails the task, and the output names the device it was
+on. The iPad's result bundle is `out/test-results/ipad.xcresult`, beside the iPhone's `ios.xcresult`.
+
+The list is `ipad_tests` in the `ios-app` task:
+
+- the accessibility audits of Onboarding, Today, Today at the largest text size, Calendar, Browse,
+  Focus and Upcoming's three grids. An iPad lays most of these out differently, and only an iPad draws
+  the grids;
+- `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips;
+- the span chips of Upcoming's grids.
+
+CI's job has an hour, and the build and the iPhone's pass take 36 to 43 minutes of it. The iPad's pass
+is estimated to add nine, its boot included, and the task prints what it took. To stay near 50 minutes
+these are left out:
+
+- `TimeSettingsUITests`. It passes on an iPad, but takes three and a half minutes there on a laptop,
+  and the iPhone's pass runs it.
+- The audits of Today with a task and with the Unplanned section, which the iPhone's pass runs.
+- `PadCoveredRowsUITests` and `PadLongListUITests`, for their time alone. No other pass runs them, so run
+  them on an iPad after a change to who has the keyboard (`docs/08-features/keyboard.md`).
+
+The rest of the UI suite drives the phone's tab bar, so it does not run on an iPad at all.
+
 ## Before merging
 
 CI runs the Apple jobs on a push to `master`, nightly and on `gh workflow run ci.yml --ref <branch>`,

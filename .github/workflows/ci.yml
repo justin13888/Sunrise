@@ -616,7 +616,7 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks | grep -i ios
-          xcrun simctl list devices available | grep -i iphone
+          xcrun simctl list devices available | grep -iE 'iphone|ipad'
           du -sh out/SunriseCore.xcframework out/swift "$SUNRISE_UI_TEST_RELAY_BIN"
       # One task, as with macOS. `mise run ios-app` runs `xcodegen generate`,
       # `swiftlint --strict`, and `xcodebuild build-for-testing` then
@@ -625,12 +625,18 @@ jobs:
       # `SunriseTests` bundle and, unlike the macOS job, the UI tests: a
       # simulator runner needs no change to the machine's security posture,
       # so there is nothing to opt into.
+      #
+      # The same task then runs a chosen set of the UI tests on an iPad, from
+      # the same build (#1546). A step of this job and not a job of its own:
+      # GitHub runs about five macOS jobs at once for this repository, and a
+      # second one would repeat the ten-minute build.
       - name: mise run ios-app
         run: mise run ios-app
-      # The bundle `mise run ios-app` leaves at `out/test-results/ios.xcresult`
-      # is the one thing a red run of this job produces that is worth
-      # anything, and until now it died with the runner. The task writes it
-      # (`mise.toml:942-974`) and then hands it to
+      # The bundle `mise run ios-app` leaves at `out/test-results/ios.xcresult`,
+      # and the iPad pass's `ipad.xcresult` beside it, is the one thing a red
+      # run of this job produces that is worth anything, and until now it died
+      # with the runner. The task writes it (`mise.toml:942-974`) and then
+      # hands it to
       # `.github/scripts/xcresult-failures.py`, which is why a failure here
       # names a file and a line rather than only a test method. What the log
       # cannot carry is the rest of the bundle: the automation activity

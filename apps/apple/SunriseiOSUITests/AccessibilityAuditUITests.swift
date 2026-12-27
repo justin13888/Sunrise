@@ -141,13 +141,14 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
 
     /// Upcoming's week, two-week and month grids (#1387), each audited with a
     /// task's chip on it. An iPad only: a phone draws the agenda, which
-    /// ``testTodayPassesTheAudit()``'s rows already cover, and `ios-app`
-    /// runs an iPhone, where this skips.
+    /// ``testTodayPassesTheAudit()``'s rows already cover, so this skips
+    /// there and runs in `ios-app`'s iPad pass.
     func testOnAnIPadUpcomingsGridsPassTheAudit() throws {
         try XCTSkipUnless(
             UIDevice.current.userInterfaceIdiom == .pad,
             "the grids are a regular-width layout; a phone keeps the agenda"
         )
+        spendTheFirstHardwareKey()
         createVault()
         capture("Write report ^tomorrow", listedHere: false)
         dismissKeyboard()
@@ -162,6 +163,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             XCTAssertTrue(
                 app.descendants(matching: .any)[grid].appears(within: 10),
                 "the \(span) chip draws \(grid)"
+            )
+            XCTAssertFalse(
+                app.buttons["Upcoming"].exists,
+                "the invisible button that holds the ? key is not an element"
             )
             try audit("Upcoming, \(span)")
         }
@@ -300,10 +305,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // floating tab bar across the top of the window (#1425). UIKit
             // sets them in text styles that do scale, then caps the bar
             // itself at the XXL text size (`maximumContentSizeCategory`),
-            // so above that the auditor sees them stop growing. The app sets
-            // neither, and the bar is the `.sidebarAdaptable` tab view's own;
-            // defaulting an iPad to the sidebar instead swaps these four for
-            // findings on the system's sidebar cells. The auditor names no
+            // so above that the auditor sees them stop growing. The app also
+            // holds them at the size the bar appeared with, because the bar can
+            // hang when it changes height (`TabContent`, #1585). Defaulting an
+            // iPad to the sidebar instead swaps these four for findings on the
+            // system's sidebar cells. The auditor names no
             // element for them. One per titled tab the bar draws, read before
             // the audit, and only this issue type.
             if issue.auditType == .dynamicType, floatingTabTitles > 0 {
@@ -329,6 +335,14 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // at the default size and Today's own empty state drawn the same
             // way beside it.
             if element.label == "Select a task to see its details here." { return true }
+            // Not a defect: the button behind the rows that holds the `?` key
+            // (`holdsRowFocus`). It is drawn at zero opacity and hidden from
+            // VoiceOver, so it has no contrast to measure, and the auditor
+            // reads the grid in front of it instead, passing that in some runs
+            // and failing it in others. It is named by its title or by the
+            // list it is behind.
+            if element.elementType == .button, !element.isHittable,
+               ["Keyboard Shortcuts", "Upcoming"].contains(element.label) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than

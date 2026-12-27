@@ -85,7 +85,9 @@ real app's vault. [`desktop.md`](./desktop.md#debug-is-a-separate-app-sunrise-de
 §Debug is a separate app, Sunrise Dev has the whole list.
 
 The simulator is `iPhone 17 Pro` by default, set as `ios_sim` in `mise.toml` so
-CI and a laptop stay on one device. To start over from first run:
+CI and a laptop stay on one device. `ios-app` also tests on `ipad_sim`, an iPad
+Pro 13-inch (M5) ([the iPad pass](../../apps/apple/README.md#tests-on-an-ipad)).
+To start over from first run:
 
 ```
 xcrun simctl uninstall 'iPhone 17 Pro' net.justinchung.sunrise.dev
@@ -109,7 +111,7 @@ tasks put an app on screen.
 | `mise run macos-run` | + xcodegen, xcodebuild build, `open` | **yes** |
 | `mise run ios-run` | + xcodegen, xcodebuild build, `simctl install` + `launch` | **yes** |
 | `mise run macos-app` | + xcodegen, swiftlint `--strict`, `xcodebuild test` | no — tests only |
-| `mise run ios-app` | the same against the iOS simulator | no — tests only |
+| `mise run ios-app` | the same against the iPhone simulator, then a few UI tests on the iPad one | no — tests only |
 | `mise run apple-app` | `macos-app` then `ios-app`, sequentially | no |
 | `mise run macos-open` / `ios-open` | generate the project and open Xcode | no — Xcode's ⌘R does |
 | `mise run macos-uitest` | the XCUITest target, which `macos-app` does not run | it drives one |
@@ -125,8 +127,8 @@ The first run of either `-run` task takes a minute or two, because
 each task still builds it first, because only CI sets `SUNRISE_FFI_PREBUILT`.
 Before any build work every Apple task checks for a Mac with Xcode selected (the
 Command Line Tools alone are not enough) and the iOS Rust targets; `macos-app`
-and `ios-app` also check XcodeGen, SwiftLint and, for iOS, the `ios_sim`
-simulator. A missing one stops the task there and names the command that fixes
+and `ios-app` also check XcodeGen, SwiftLint and, for iOS, the `ios_sim` and
+`ipad_sim` simulators. A missing one stops the task there and names the command that fixes
 it.
 
 The bindings generator, `tools/uniffi-bindgen`, sits **outside** the Cargo
