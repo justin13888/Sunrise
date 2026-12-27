@@ -128,6 +128,43 @@ struct RowWalkTests {
         await vault.bridge.shutdown()
     }
 
+    /// Sends the cursor to the other end of the list each time it moves,
+    /// within the frame it moved in. SwiftUI drops a view's `onChange` after a
+    /// few runs in one frame, this one's too, so the last move is one that no
+    /// `onChange` is told of.
+    private struct Restless: View {
+        let selection: ListSelection
+        let rows: Rows
+
+        var body: some View {
+            rows.onChange(of: selection.cursor) { _, cursor in
+                if let cursor { selection.moveToEdge(cursor == selection.ids.first ? .last : .first) }
+            }
+        }
+    }
+
+    /// The list ends on the row the last move reached, and not on one before
+    /// it, however many moves come between two frames (#1592).
+    @Test(arguments: [SelectionEdge.last, .first])
+    func movesWithinOneFrameEndOnTheLastRow(_ start: SelectionEdge) async throws {
+        let vault = try await TestVault()
+        let model = try await fill(vault)
+        await model.show(.noStream)
+        let (selection, sight) = (ListSelection(), RowSight())
+        let stage = Stage(width: 700, height: 420) {
+            Restless(selection: selection, rows: Rows(model: model, selection: selection, sight: sight))
+        }
+        #expect(await Stage.eventually { selection.ids.count > 9 })
+
+        selection.moveToEdge(start)
+        try await Task.sleep(for: .seconds(1)) // the row may be in sight before the list has moved
+        let cursor = try #require(selection.cursor)
+        #expect(await Stage.eventually { sight.canSee(cursor) }, "\(cursor == selection.ids.first)")
+
+        stage.close()
+        await vault.bridge.shutdown()
+    }
+
     /// ⌥→ puts what the move would do over the top of the grid. The chip it is
     /// about comes out from under it, so the next ⌥→ is not refused, whether
     /// the grid was scrolled to the chip or is at its very top, where a chip of
