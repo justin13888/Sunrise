@@ -10,6 +10,7 @@ fn status(state: SyncState, outbox_pending: u32) -> SyncStatus {
         replay_remaining: None,
         needs_update: Vec::new(),
         other_gaps: false,
+        forked: Vec::new(),
     }
 }
 

@@ -518,8 +518,8 @@ async fn a_gap_with_no_snapshot_pinned_still_degrades() {
     assert_never_live(&mut status_rx);
 }
 
-/// A pinned record that is not one this vault can apply — forged, junk,
-/// of another history — is refused by the engine, and the gap stands.
+/// A pinned record that is not one this vault can apply, forged or junk, is
+/// refused by the engine, and the gap stands.
 #[tokio::test(start_paused = true)]
 async fn a_pinned_record_the_engine_refuses_leaves_the_gap_degraded() {
     let dir = tempfile::tempdir().unwrap();
