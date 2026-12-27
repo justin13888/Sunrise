@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use sunrise_cli::{undo_file, vault::open_or_create};
+use sunrise_client_core::history::UndoHistory;
+use sunrise_core::{Command as Write, Facet};
+
 fn run_in(vault: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_sunrise"))
         .args(args)
@@ -237,6 +241,45 @@ fn undoing_a_streams_deletion_puts_its_tasks_back() {
     let undid = ok(v, &["undo"]);
     assert!(undid.contains("1 item was left as it is"), "{undid}");
     assert!(holds("Home", ours) && holds("Third", theirs));
+}
+
+/// The history as a build before the items were recorded left it: the newest
+/// step's undo restores the stream alone, and it holds no home.
+fn as_an_older_build_recorded(vault: &Path) {
+    let rng = sunrise_core::SystemRng;
+    let root = open_or_create(vault, &vault.join("keystore"), &rng).unwrap();
+    let mut stacks = undo_file::load(vault, &root).history.snapshot();
+    let mut step = stacks.take_undo().expect("a step");
+    let [Write::RestoreStream { id, .. }] = step.backward[..] else {
+        panic!("{:?}", step.backward);
+    };
+    step.backward = vec![Write::Restore(id)];
+    step.held.retain(|held| held.facet == Facet::Deletion);
+    stacks.push(step);
+    undo_file::save(vault, &root, &UndoHistory::from_stacks(stacks), &rng).unwrap();
+}
+
+/// A deletion an older build recorded brings the stream back empty, and
+/// `undo` says so, in words and in `--json`.
+#[test]
+fn undoing_a_deletion_an_older_build_recorded_says_the_stream_is_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    ok(v, &["streams", "create", "Home"]);
+    let id = first_id(&ok(v, &["capture", "A #home"]));
+    ok(v, &["streams", "delete", "Home"]);
+    as_an_older_build_recorded(v);
+    let undid = ok(v, &["undo"]);
+    let said =
+        "what the stream held was not put back: an older version recorded this step without it";
+    assert_eq!(undid.lines().last(), Some(said), "{undid}");
+    assert!(!ok(v, &["stream", "Home"]).contains(&id));
+
+    ok(v, &["redo"]);
+    as_an_older_build_recorded(v);
+    let undid = json_of(v, &["undo"]);
+    assert_eq!(undid["wrote"], true, "{undid}");
+    assert_eq!(undid["stream_alone"], true, "{undid}");
 }
 
 #[test]
