@@ -255,6 +255,14 @@ Every view, routine generation and "which domain seals the next write" reads
 `effective_stream`, and the next write to such a task persists the resolved
 value. So no reader ever sees a live entity in a deleted stream.
 
+**Undo.** `Command::RestoreStream { id, items }` takes the tombstone back and
+writes each of `items` into the stream again, as one group. The undo history
+names the items the deletion moved out that are still where it put them
+([`interaction-patterns.md`](../07-clients/interaction-patterns.md) §Undo). An
+occurrence that a restored routine generated in the meantime, and nobody has
+edited, follows its routine back. `Command::Restore` of a stream brings back
+the stream alone.
+
 A child whose parent is deleted concurrently with a re-parent on another device
 also resolves at read time: a `parent_id` naming a tombstone reads as top-level.
 
