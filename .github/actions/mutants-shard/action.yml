@@ -35,7 +35,7 @@ inputs:
   time-limit:
     description: >-
       Stop after this long (whole seconds, minutes or hours, e.g. 300m) and
-      succeed with the ones reached, or fail if none was. The run's id seeds a
+      succeed with the ones reached, or fail if none was. The run id seeds a
       shuffle of the mutants, so those reached are a sample. Only for a run no
       floor scores: the gate refuses outcomes that stopped early. The caller
       uploads `mutants.json` with the outcomes and reports what is in the one
@@ -160,8 +160,8 @@ runs:
           # second script shuffles, and passes each batch its own `--shard` and
           # `--output`. The run's id is one seed for every shard, and stays the
           # same when a run is repeated.
-          limited=(.github/scripts/mutants-limit.py "$TIME_LIMIT"
-            .github/scripts/mutants-sample.py "$GITHUB_RUN_ID" "$SHARD" out/mutants)
+          limited=(.github/scripts/mutants-limit.py "$TIME_LIMIT")
+          limited+=(.github/scripts/mutants-sample.py "$GITHUB_RUN_ID" "$SHARD" out/mutants)
           part=()
         fi
         rc=0
