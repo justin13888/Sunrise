@@ -171,6 +171,10 @@ final class UpcomingPlanner {
     /// The keyboard move in progress: whose, from which day, and how far.
     private(set) var nudge: UpcomingNudge?
 
+    /// Whether the plan on screen is one the next key acts on: a keyboard
+    /// move, or a drop that waits for Move or Cancel. A drag's is not.
+    var takesKeys: Bool { nudge != nil || awaitingDecision }
+
     private let bridge: CoreBridge
     /// Re-read the list after a write. Set by the list's model.
     @ObservationIgnored var afterWrite: (@MainActor () async -> Void)?
