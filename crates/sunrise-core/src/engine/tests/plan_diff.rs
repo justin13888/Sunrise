@@ -1417,6 +1417,7 @@ mod clock_changes {
 
     const NY: &str = "America/New_York";
     const LORD_HOWE: &str = "Australia/Lord_Howe";
+    const NY_SPRING: Date = date(2026, 3, 8);
     const NY_FALL: Date = date(2026, 11, 1);
     const LH_FALL: Date = date(2026, 4, 5);
 
@@ -1568,12 +1569,11 @@ mod clock_changes {
         }
     }
 
-    /// The hour skipped on a spring night is shown an hour on, and dragging an
-    /// edge there moves every event by the distance from the time shown: from
-    /// 02:00, shown as 03:00, to 03:15 is a quarter of an hour (#1544).
+    /// The hour skipped on a spring night is shown an hour on, and an edge
+    /// dragged from there gives every event the time it was dropped at: from
+    /// 02:00, shown as 03:00, to 03:15 is 03:15 (#1576).
     #[test]
-    fn a_resize_of_a_series_on_a_spring_night_is_measured_from_the_time_shown() {
-        const NY_SPRING: Date = date(2026, 3, 8);
+    fn a_resize_of_a_series_on_a_spring_night_stores_the_time_dropped_at() {
         for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
             let e = engine_in(NY);
             let mut db = db();
@@ -1586,12 +1586,36 @@ mod clock_changes {
             };
             commit(&e, &mut db, &intent);
             if scope == OccurrenceScope::All {
-                assert_eq!(slot(&db, id), (on(first, (1, 0)), on(first, (2, 15))));
+                assert_eq!(slot(&db, id), (on(first, (1, 0)), on(first, (3, 15))));
             } else {
                 let next = sunrise_domain::split_block_id(&id, &format!("{NY_SPRING}T01:00"));
-                let want = (on(NY_SPRING, (1, 0)), on(NY_SPRING, (2, 15)));
+                let want = (on(NY_SPRING, (1, 0)), on(NY_SPRING, (3, 15)));
                 assert_eq!(slot(&db, next), want);
             }
+        }
+    }
+
+    /// A 02:15 series is shown at 03:15 on a spring night. Dragged to 10:00
+    /// from there, every event is at 10:00, not at 09:00 (#1576).
+    #[test]
+    fn a_series_dragged_from_the_skipped_hour_is_at_the_time_dropped_at() {
+        for scope in [OccurrenceScope::All, OccurrenceScope::ThisAndFollowing] {
+            let e = engine_in(NY);
+            let mut db = db();
+            let (id, first) = daily(&e, &mut db, NY_SPRING, ((2, 15), (2, 45)));
+            let intent = PlanIntent::MoveBlock {
+                block: id,
+                occurrence: Some(occurrence(NY_SPRING, (2, 15), scope)),
+                to_start: on(NY_SPRING, (10, 0)),
+            };
+            commit(&e, &mut db, &intent);
+            let (moved, day) = if scope == OccurrenceScope::All {
+                (id, first)
+            } else {
+                let next = sunrise_domain::split_block_id(&id, &format!("{NY_SPRING}T02:15"));
+                (next, NY_SPRING)
+            };
+            assert_eq!(slot(&db, moved), (on(day, (10, 0)), on(day, (10, 30))));
         }
     }
 

@@ -177,6 +177,38 @@ impl From<AttachPreviewIn> for sunrise_core::AttachPreview {
     }
 }
 
+/// See [`sunrise_core::AttachmentTransfer`]: how far one attachment's upload
+/// or download is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct AttachmentTransferItem {
+    /// The attachment.
+    pub attachment: EntityRef,
+    /// Which way its bytes are going.
+    pub direction: sunrise_core::TransferDirection,
+    /// Bytes of the file that have arrived, those of an earlier attempt
+    /// included.
+    pub done_bytes: u64,
+    /// The file's size.
+    pub total_bytes: u64,
+}
+
+impl From<sunrise_core::AttachmentTransfer> for AttachmentTransferItem {
+    fn from(t: sunrise_core::AttachmentTransfer) -> Self {
+        let sunrise_core::AttachmentTransfer {
+            attachment,
+            direction,
+            done_bytes,
+            total_bytes,
+        } = t;
+        Self {
+            attachment,
+            direction,
+            done_bytes,
+            total_bytes,
+        }
+    }
+}
+
 /// An attachment's thumbnail, decrypted and verified.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThumbnailOut {

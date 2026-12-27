@@ -137,13 +137,8 @@ struct PendingCaptureStore: Sendable {
             .sorted { ($0.createdAtMs, $0.id.uuidString) < ($1.createdAtMs, $1.id.uuidString) }
     }
 
-    /// One image's bytes.
-    func imageData(_ image: PendingCapture.Image, of capture: PendingCapture) throws -> Data {
-        try Data(contentsOf: folder(for: capture.id).appending(path: image.file))
-    }
-
     /// One image's size in bytes, or `nil` where the file system cannot say
-    /// (the file is gone, say), which leaves the read to report it.
+    /// (the file is gone, say), which leaves the attach to report it.
     func imageSize(_ image: PendingCapture.Image, of capture: PendingCapture) -> Int? {
         let file = folder(for: capture.id).appending(path: image.file)
         return try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize

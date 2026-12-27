@@ -217,6 +217,10 @@ writes `AllDay`. The solver never flattens a kind to `Instant`. A resize sends
 the instant its edge was dragged to, which the planner writes in the kind that
 edge has: a wall clock could not say which pass of a repeated hour was meant.
 
+The next two paragraphs are for a block that does not repeat and for *this
+event* of one that does. A drag of more than one event keeps a length as clock
+times, by the series rule under [Recurring blocks](#recurring-blocks).
+
 A moved block keeps its elapsed length, so its end is an instant the planner
 works out, and on a night the clock goes back a `Zoned` or `Floating` value may
 have no way to say it: the second pass of the repeated hour reads as the first
@@ -532,15 +536,24 @@ else that moves ever has one.
 - **All events.** The other occurrences of the series in the window move with
   the dragged one, so none is in its way. The drag follows the one rule for an
   edit of a series ([`time.md`](../10-cross-cutting/time.md) §3,
-  `crates/sunrise-domain/src/planner/series_edit.rs`): the preview puts the
-  dragged event where the moved series will, and the commit moves each of the
-  anchor's bounds as far on the clock, in its own kind. So a drag on a night the
-  clock changes moves every other night by what the grid showed, and no series
+  `crates/sunrise-domain/src/planner/series_edit.rs`): the clock time the held
+  edge was dropped at is the one every event gets, also from an event that night
+  shows later than it is stored, because it skips the hour it is in. The commit
+  moves each of the anchor's bounds as far on the clock as the event's went, in
+  its own kind. A moved event keeps the length its clock times say, so no series
   grows by one night's repeated hour. A drag of one edge moves that edge alone,
-  except where no clock time says what was picked, and the length changes by as
-  much as the drag changed the event's. An event an exception already
-  moved on its own would stay where its exception puts it, so a drag of every
-  event from it is flagged as a Blocking `Invalid` violation.
+  and the other keeps the time it stores, except where no clock time says what
+  was picked, or the start passes an end that is shown later than it is stored:
+  then the length changes by as much as the drag changed the event's. An event an
+  exception already moved on its own would stay where its exception puts it, so a
+  drag of every event from it is flagged as a Blocking `Invalid` violation.
+
+  A client previews a drag as *this event* and asks which events it is for once
+  it is dropped, so nothing on the grid shows what the others will get. Where
+  that is not the clock times on screen, the question says it before anything is
+  saved, as the block editor's and the Adjust times sheet's does: the core works
+  the times out (`crates/sunrise-client-core/src/editor.rs#series_times`,
+  [#1576](https://github.com/justin13888/Sunrise/issues/1576)).
 
 - **This and following.** The later occurrences of the series in the window
   move with the dragged one, so none of them is in its way; the earlier ones

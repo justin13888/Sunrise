@@ -28,6 +28,8 @@ struct SyncPresentation: Equatable {
     /// What updating Sunrise would bring, naming the streams, or `nil` when
     /// nothing waits for an update (ADR-0083 §4).
     let updateDetail: String?
+    /// Whether the relay is too old to erase the files of what was deleted.
+    let relayKeepsFiles: Bool
 
     enum Tone: Equatable {
         /// Everything through.
@@ -57,7 +59,8 @@ struct SyncPresentation: Equatable {
         symbol: String,
         tone: Tone,
         isKnownIncomplete: Bool,
-        updateDetail: String? = nil
+        updateDetail: String? = nil,
+        relayKeepsFiles: Bool = false
     ) {
         self.label = label
         self.detail = detail
@@ -65,6 +68,7 @@ struct SyncPresentation: Equatable {
         self.tone = tone
         self.isKnownIncomplete = isKnownIncomplete
         self.updateDetail = updateDetail
+        self.relayKeepsFiles = relayKeepsFiles
     }
 
     /// The badge for the connection, or "Update Sunrise" where a connected
@@ -72,7 +76,14 @@ struct SyncPresentation: Equatable {
     init(_ snapshot: SyncSnapshot) {
         let base = SyncPresentation(connection: snapshot)
         guard !snapshot.needsUpdate.isEmpty else {
-            self = base
+            self.init(
+                label: base.label,
+                detail: base.detail,
+                symbol: base.symbol,
+                tone: base.tone,
+                isKnownIncomplete: base.isKnownIncomplete,
+                relayKeepsFiles: snapshot.relayKeepsFiles
+            )
             return
         }
         let streams = snapshot.needsUpdate.map(Self.name(of:))
@@ -87,7 +98,8 @@ struct SyncPresentation: Equatable {
             symbol: onlyUpdates ? "arrow.down.circle" : base.symbol,
             tone: onlyUpdates ? .alert : base.tone,
             isKnownIncomplete: onlyUpdates ? false : base.isKnownIncomplete,
-            updateDetail: update
+            updateDetail: update,
+            relayKeepsFiles: snapshot.relayKeepsFiles
         )
     }
 

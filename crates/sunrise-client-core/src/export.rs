@@ -118,9 +118,17 @@ pub async fn export_all(
         };
         let entry = ManifestAttachment::new(att, missing);
         if let Some(path) = &entry.path {
-            let bytes = core.attachment_bytes(att.id).await?;
-            write(dir, path, &bytes)?;
-            manifest.files.push(ManifestFile::of(path, &bytes));
+            let to = place(dir, path)?;
+            let size = crate::attachment_files::save_to_path(core, att.id, &to)
+                .await
+                .map_err(|e| match e {
+                    AttachError::File(source) => ExportError::Io { path: to, source },
+                    e => ExportError::Attachment(e),
+                })?;
+            // The hash the bytes were checked against on their way out.
+            manifest
+                .files
+                .push(ManifestFile::hashed(path, size, &att.content_hash));
         }
         manifest.attachments.push(entry);
     }
@@ -164,6 +172,12 @@ fn prepare(dir: &Path) -> Result<(), ExportError> {
 
 /// Write `bytes` at the `/`-separated `rel` under `dir`, making its parents.
 fn write(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), ExportError> {
+    let path = place(dir, rel)?;
+    std::fs::write(&path, bytes).map_err(|source| ExportError::Io { path, source })
+}
+
+/// The `/`-separated `rel` under `dir`, with its parents made.
+fn place(dir: &Path, rel: &str) -> Result<PathBuf, ExportError> {
     let path = rel.split('/').fold(dir.to_path_buf(), |p, c| p.join(c));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| ExportError::Io {
@@ -171,5 +185,5 @@ fn write(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), ExportError> {
             source,
         })?;
     }
-    std::fs::write(&path, bytes).map_err(|source| ExportError::Io { path, source })
+    Ok(path)
 }

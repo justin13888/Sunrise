@@ -57,6 +57,9 @@ pub struct LatencyRun {
     pub ops: usize,
     /// The spacing between A's commits.
     pub interval: Duration,
+    /// The size of a file A attaches first, whose upload then runs beside the
+    /// ops. Zero attaches none.
+    pub file_bytes: usize,
     /// Seeds both links' jitter.
     pub seed: u64,
 }
@@ -193,7 +196,26 @@ pub async fn measure(run: LatencyRun) -> LatencyReport {
     wait_pending_zero(&a, SETUP_TIMEOUT).await;
     wait_pending_zero(&b, SETUP_TIMEOUT).await;
 
-    // B's side, subscribed before A commits anything, so no op can be applied
+    if run.file_bytes > 0 {
+        let task = a
+            .submit(Command::CreateTask(TaskDraft {
+                title: "holds the file".into(),
+                ..Default::default()
+            }))
+            .await
+            .expect("commit on A")
+            .entity;
+        a.attach_file(
+            task,
+            "large.bin".into(),
+            "application/octet-stream".into(),
+            &vec![7; run.file_bytes],
+        )
+        .await
+        .expect("attach on A");
+    }
+
+    // B's side, subscribed before A commits any op it times, so no op can be applied
     // before it is watched.
     let (watched, watcher) = watch(Arc::clone(&b));
 
@@ -365,6 +387,7 @@ mod tests {
             rtt: ms(20),
             ops: 3,
             interval: ms(10),
+            file_bytes: 0,
             seed: 1,
         };
         let r = LatencyReport::new(run, vec![ms(30), ms(10), ms(20)]);
@@ -397,6 +420,7 @@ mod tests {
             rtt: ms(80),
             ops: 0,
             interval: ms(10),
+            file_bytes: 0,
             seed: 1,
         };
         assert!(!LatencyReport::new(run, vec![]).in_budget_conditions());

@@ -3,7 +3,9 @@
 //! read back (#774).
 
 use super::*;
-use crate::transport::{IdentityChainPinned, KeyBundlePinned, ReinstateOutcome, SnapshotPinned};
+use crate::transport::{
+    BlobChunk, IdentityChainPinned, KeyBundlePinned, ReinstateOutcome, SnapshotPinned,
+};
 use base64::Engine as _;
 
 fn key_bundle_pin() -> String {
@@ -270,7 +272,7 @@ async fn a_shared_streams_pin_and_blob_are_read_through_its_grant() {
     let relay = relay::start(vec![
         relay::Canned::json(200, &pin),
         relay::Canned::json(200, "abc"),
-        relay::Canned::empty(404),
+        relay::Canned::json(404, r#"{"code":"BLOB_NOT_FOUND"}"#),
     ])
     .await;
     let mut t = dial(&relay);
@@ -282,16 +284,15 @@ async fn a_shared_streams_pin_and_blob_are_read_through_its_grant() {
         .expect("there is one");
     assert_eq!(read.blob_id, [0x0f; 16]);
     let body = t
-        .blob_fetch_granted(&read.blob_id, &grant)
+        .blob_fetch_chunk(&read.blob_id, 0, Some(&grant))
         .await
-        .expect("served")
-        .expect("there");
-    assert_eq!(body, b"abc");
+        .expect("served");
+    assert_eq!(body, BlobChunk::Bytes(b"abc".to_vec()));
     assert_eq!(
-        t.blob_fetch_granted(&[0x10; 16], &grant)
+        t.blob_fetch_chunk(&[0x10; 16], 0, Some(&grant))
             .await
             .expect("404"),
-        None
+        BlobChunk::Absent
     );
 
     let seen = relay.seen();
@@ -303,7 +304,7 @@ async fn a_shared_streams_pin_and_blob_are_read_through_its_grant() {
     assert_json_binding(&seen[0]);
     assert_eq!(
         seen[1].path,
-        format!("/api/v1/blobs/blb_{}?grant={g}", "0f".repeat(16))
+        format!("/api/v1/blobs/blb_{}/chunks/0?grant={g}", "0f".repeat(16))
     );
     assert_byte_binding(&seen[1]);
 }

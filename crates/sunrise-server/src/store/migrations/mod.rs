@@ -115,6 +115,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "last_backup",
         apply: last_backup,
     },
+    Migration {
+        id: 12,
+        name: "tombstone_states",
+        apply: tombstone_states,
+    },
 ];
 
 /// The version this binary migrates to, and the newest it will open.
@@ -250,6 +255,12 @@ fn viewer_grants(conn: &Connection) -> rusqlite::Result<()> {
 /// in. Created empty: a backup taken before it left no record.
 fn last_backup(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(super::last_backup::SCHEMA)
+}
+
+/// 0012: what follows a tombstone's mark, which `store::tombstones` declares
+/// beside the statements over it. A tombstone written before it is unconfirmed.
+fn tombstone_states(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(super::tombstones::SCHEMA)
 }
 
 /// The database's `user_version`.

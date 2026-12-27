@@ -486,8 +486,8 @@ extension View {
                 request.dismissed()
             }
             .accessibilityIdentifier("block-reach.cancel")
-        } message: { _ in
-            Text(L10n.Calendar.reachMessage)
+        } message: { request in
+            Text(request.message)
         }
     }
 }

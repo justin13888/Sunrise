@@ -32,6 +32,8 @@ pub(super) struct EvictingRelay {
     /// is whole.
     pub(super) fails_after: Option<u32>,
     pub(super) refuses: bool,
+    /// Refuse the next chunk sent, for a rate limit that is over this much later.
+    pub(super) limited: Option<Duration>,
 }
 
 impl EvictingRelay {
@@ -143,11 +145,23 @@ impl Transport for EvictingTransport {
         }))
     }
 
-    async fn blob_fetch(&mut self, _: &[u8; 16]) -> Result<Option<Vec<u8>>, TransportError> {
+    async fn blob_fetch_chunk(
+        &mut self,
+        _: &[u8; 16],
+        chunk_idx: u32,
+        _: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::BlobChunk, TransportError> {
         let mut relay = self.0.lock();
-        relay.fetches += 1;
-        relay.reached()?;
-        Ok(relay.pinned.clone())
+        // One record, however many chunks it is read in.
+        if chunk_idx == 0 {
+            relay.fetches += 1;
+            relay.reached()?;
+        }
+        Ok(match &relay.pinned {
+            None => sunrise_sync::BlobChunk::Absent,
+            Some(record) if chunk_idx == 0 => sunrise_sync::BlobChunk::Bytes(record.clone()),
+            Some(_) => sunrise_sync::BlobChunk::PastEnd,
+        })
     }
 
     async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
@@ -164,7 +178,15 @@ impl Transport for EvictingTransport {
         bytes: &[u8],
     ) -> Result<(), TransportError> {
         let upload: usize = upload.parse().unwrap();
-        self.0.lock().uploads[upload].extend_from_slice(bytes);
+        let mut relay = self.0.lock();
+        if let Some(wait) = relay.limited.take() {
+            return Err(TransportError::Server {
+                code: ErrorCode::RateLimited.as_str(),
+                message: "the device's upload budget is spent".into(),
+                retry_after: Some(wait),
+            });
+        }
+        relay.uploads[upload].extend_from_slice(bytes);
         Ok(())
     }
 

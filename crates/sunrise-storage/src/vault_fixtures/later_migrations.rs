@@ -647,3 +647,31 @@ fn a_v63_vaults_routines_lose_their_derived_columns_after_0064() {
         0
     );
 }
+
+/// Migration 0066 (#1490) over a real v64 vault: what records a file being
+/// written and one being removed starts empty, every blob the cache holds
+/// counts as whole, and a queued upload has no refusal to show.
+#[test]
+fn a_v64_vaults_attachments_are_whole_and_none_is_being_written_or_removed() {
+    let (_dir, db) = open_migrated(&fixture_name(64));
+    assert_eq!(row_count(&db, "blob_staging"), 0);
+    assert_eq!(row_count(&db, "blob_removals"), 0);
+    assert_eq!(row_count(&db, "blob_returns"), 0);
+    let count = |sql: &str| -> i64 { db.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert!(row_count(&db, "attachments") > 0);
+    let unnoted = "SELECT count(*) FROM attachments a WHERE NOT EXISTS
+        (SELECT 1 FROM blob_checks WHERE blob_id = a.blob_id)";
+    assert_eq!(count(unnoted), 0, "each is looked at once");
+    let cached = row_count(&db, "blob_cache");
+    assert!(cached > 0, "the fixture's cached blob survives");
+    assert_eq!(
+        count("SELECT count(*) FROM blob_cache WHERE complete = 1"),
+        cached
+    );
+    let queued = row_count(&db, "blob_uploads");
+    assert!(queued > 0, "the fixture's queued upload survives");
+    assert_eq!(
+        count("SELECT count(*) FROM blob_uploads WHERE last_error IS NULL"),
+        queued
+    );
+}
