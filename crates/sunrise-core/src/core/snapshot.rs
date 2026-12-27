@@ -4,17 +4,20 @@
 use super::{Core, CoreError};
 #[cfg(doc)]
 use crate::engine::Engine;
-use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
+use crate::engine::{EngineError, ForkJoined, RevisedBy, SnapshotApplied, SnapshotRefusal};
 use crate::snapshot_sync::Publishable;
 
 /// What reading a snapshot record the relay pins came to, for a device that
 /// has to decide whether the pin may be replaced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PinRead {
     /// This vault now holds everything the record states: it was applied.
     Applied,
     /// This vault already held everything the record states.
     Held,
+    /// It is of another history than this vault's, and its state was joined
+    /// ([`Engine::join_fork`]).
+    Joined(ForkJoined),
     /// It is refused, for a reason that can never become untrue here
     /// ([`SnapshotRefusal::revised_by`]).
     Refused(SnapshotRefusal),
@@ -33,36 +36,6 @@ pub(crate) enum PinRead {
     /// It may be read later, for the reason named: a key, a cert, a newer
     /// build or the time has to come first.
     NotYet(&'static str),
-}
-
-/// How much of the vault-meta stream, which carries every cert, identity, key
-/// envelope and revocation, this vault has read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MetaRead {
-    /// The relay is still replaying it, or an op of it waits here unread.
-    Behind,
-    /// All the relay can replay of it, and the relay lacks some of what this
-    /// vault never received. Only a pinned record can bring that.
-    Gapped,
-    /// All of it.
-    Whole,
-}
-
-/// What decides whether a pin that could not be read may be readable now. Any
-/// change is a reason to read it again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PinReadiness {
-    keys: i64,
-    certs: i64,
-    revocations: i64,
-    identities: i64,
-    /// Ops still waiting for a key or a cert.
-    waiting: i64,
-    /// The hour, so that a pin waiting for the clock, or for something not
-    /// counted above, is read once an hour.
-    hour: u64,
-    /// How much of the vault-meta stream this vault has read.
-    pub(crate) meta: MetaRead,
 }
 
 impl Core {
@@ -103,11 +76,29 @@ impl Core {
         Ok(outcome?)
     }
 
+    /// Join a record that is of another history than this vault's
+    /// ([`Engine::join_fork`]), and broadcast what it changed.
+    ///
+    /// # Errors
+    /// Those of [`Engine::join_fork`].
+    pub(crate) fn join_fork(&self, record: &[u8]) -> Result<ForkJoined, CoreError> {
+        let mut events = Vec::new();
+        let joined = self
+            .engine
+            .join_fork(&mut self.db.lock(), record, &mut events);
+        for ev in events {
+            let _ = self.changes_tx.send(ev);
+        }
+        Ok(joined?)
+    }
+
     /// The snapshot records this replica should publish now (ADR-0068): each
     /// stream's latest record held here that this replica wrote, while it is
     /// that stream's compactor, unless this process already saw the relay pin
     /// it, or it covers an op the relay has not acknowledged yet
-    /// ([`Engine::covers_unsent`]): a later tick publishes that one.
+    /// ([`Engine::covers_unsent`]): a later tick publishes that one. So does one
+    /// for a stream whose pin failed a short while ago
+    /// ([`Core::note_pin_failed`]).
     ///
     /// # Errors
     /// [`CoreError::Closed`] after close; storage failures.
@@ -120,7 +111,7 @@ impl Core {
         let mut out = Vec::new();
         for (stream, record) in own {
             let blob_id = crate::snapshot_sync::blob_id_of(&record);
-            if published.get(&stream) == Some(&blob_id) {
+            if published.get(&stream) == Some(&blob_id) || self.pin_waits(&db, &stream)? {
                 continue;
             }
             if self.engine.is_stream_compactor(&mut db, &stream, &policy)?
@@ -145,7 +136,20 @@ impl Core {
     /// A failure of this vault's own, such as storage, which says nothing about
     /// the record.
     pub(crate) fn read_pinned_snapshot(&self, record: &[u8]) -> Result<PinRead, CoreError> {
-        let e = match self.apply_stream_snapshot(record) {
+        let read = match self.apply_stream_snapshot(record) {
+            Err(CoreError::Engine(EngineError::SnapshotRefused {
+                kind: SnapshotRefusal::OtherHistory,
+                ..
+            })) => match self.join_fork(record) {
+                Ok(fork) if fork.missing == 0 => return Ok(PinRead::Joined(fork)),
+                Ok(fork) => Ok(SnapshotApplied::Pending {
+                    missing: fork.missing,
+                }),
+                Err(e) => Err(e),
+            },
+            read => read,
+        };
+        let e = match read {
             Ok(SnapshotApplied::Applied { .. }) => return Ok(PinRead::Applied),
             Ok(SnapshotApplied::Covered) => return Ok(PinRead::Held),
             Ok(SnapshotApplied::NoKey) => return Ok(PinRead::NotYet("no_key")),
@@ -181,104 +185,18 @@ impl Core {
         }
     }
 
-    /// What a pin that could not be read waits on ([`PinReadiness`]).
-    /// `meta` is how much of the vault-meta stream the session has read; an op
-    /// of it that waits here for a key, or for a newer build, makes that less.
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub(crate) fn pin_readiness(&self, meta: MetaRead) -> Result<PinReadiness, CoreError> {
-        let db = self.db.lock();
-        let count = |table: &str| {
-            db.conn()
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+    /// Whether `envelope`, which the receive path refused with `e`, may apply
+    /// when the relay sends it again ([`Engine::may_apply_later`]). Where this
+    /// vault cannot say, it may.
+    pub(crate) fn may_apply_later(&self, envelope: &[u8], e: &CoreError) -> bool {
+        // Anything else is this vault's own failure, and not the op's.
+        let CoreError::Engine(e) = e else {
+            return true;
         };
-        let meta_waiting: i64 = db.conn().query_row(
-            "SELECT (SELECT COUNT(*) FROM deferred_ops WHERE stream_id = ?1)
-                  + (SELECT COUNT(*) FROM parked_ops p JOIN ops o ON o.op_id = p.op_id
-                     WHERE o.stream_id = ?1)",
-            [&META_STREAM[..]],
-            |r| r.get(0),
-        )?;
-        Ok(PinReadiness {
-            keys: count("stream_keys")?,
-            certs: count("devices")?,
-            revocations: count("device_revocations")?,
-            identities: count("identity_transitions")?,
-            waiting: count("deferred_ops")?,
-            hour: self.now_ms() / 3_600_000,
-            meta: if meta_waiting == 0 {
-                meta
-            } else {
-                MetaRead::Behind
-            },
-        })
-    }
-
-    /// Write `stream`'s record again, at everything this vault holds now, for
-    /// a device that has just read the pinned one. It covers that one, and
-    /// what this device holds beside it. `None` where no record states this
-    /// vault ([`Engine::write_stream_snapshot`]).
-    ///
-    /// Whether this device is the stream's compactor is the caller's to ask.
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub(crate) fn rewrite_snapshot(
-        &self,
-        stream: [u8; 16],
-    ) -> Result<Option<Publishable>, CoreError> {
-        let mut db = self.db.lock();
-        let record = self.engine.write_stream_snapshot(&mut db, &stream)?;
-        Ok(record.map(|record| Publishable {
-            stream,
-            blob_id: crate::snapshot_sync::blob_id_of(&record),
-            record,
-        }))
-    }
-
-    /// Whether `own` covers an op the relay has not acknowledged
-    /// ([`Engine::covers_unsent`]).
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub(crate) fn covers_unsent(&self, own: &Publishable) -> Result<bool, CoreError> {
         let db = self.db.lock();
-        Ok(self.engine.covers_unsent(&db, &own.stream, &own.record)?)
-    }
-
-    /// Remember that the relay pins `blob_id` as `stream`'s snapshot record.
-    pub(crate) fn note_snapshot_published(&self, stream: [u8; 16], blob_id: [u8; 16]) {
-        self.published_snapshots.lock().insert(stream, blob_id);
-    }
-}
-
-/// The name `stream` has in this vault: the account's own Stream's, or the one
-/// a held share gives it. `None` where the vault holds neither.
-pub(super) fn stream_name(
-    db: &sunrise_storage::Db,
-    stream: &crate::events::StreamNeedsUpdate,
-) -> Result<Option<String>, rusqlite::Error> {
-    use rusqlite::OptionalExtension;
-    match stream.granter_identity_id {
-        None => db
-            .conn()
-            .query_row(
-                "SELECT name FROM streams WHERE stream_id = ?1",
-                [&stream.stream_id[..]],
-                |r| r.get(0),
-            )
-            .optional(),
-        Some(granter) => db
-            .conn()
-            .query_row(
-                "SELECT name FROM held_share_keys
-                 WHERE granter_identity_id = ?1 AND stream_id = ?2
-                 ORDER BY epoch DESC LIMIT 1",
-                [&granter[..], &stream.stream_id[..]],
-                |r| r.get(0),
-            )
-            .optional(),
+        self.engine
+            .may_apply_later(&db, envelope, e)
+            .unwrap_or(true)
     }
 }
 
@@ -318,6 +236,33 @@ impl Core {
         let me = self.device_id();
         let rows = ops.query_map(rusqlite::params![&me[..], kind], |r| r.get(0));
         rows.unwrap().map(Result::unwrap).collect()
+    }
+
+    /// The ops of `stream` this vault wrote and still holds, oldest first.
+    pub(crate) fn own_stream_ops(&self, stream: [u8; 16]) -> Vec<Vec<u8>> {
+        let db = self.db.lock();
+        let sql = "SELECT envelope FROM ops WHERE device_id = ?1 AND stream_id = ?2 ORDER BY seq";
+        let mut ops = db.conn().prepare(sql).unwrap();
+        let me = self.device_id();
+        let rows = ops.query_map(rusqlite::params![&me[..], &stream[..]], |r| r.get(0));
+        rows.unwrap().map(Result::unwrap).collect()
+    }
+
+    /// A record of `stream` as this vault stands, or `None` where it cannot
+    /// publish one.
+    pub(crate) fn rewrite_snapshot(
+        &self,
+        stream: [u8; 16],
+    ) -> Result<Option<Publishable>, CoreError> {
+        Ok(self.seal_snapshot(stream)?.ok())
+    }
+
+    /// Whether this device is `stream`'s compactor now.
+    pub(crate) fn compacts(&self, stream: [u8; 16]) -> bool {
+        let policy = *self.compaction_policy.lock();
+        self.engine
+            .is_stream_compactor(&mut self.db.lock(), &stream, &policy)
+            .unwrap()
     }
 
     /// The live sync state [`Core::query`] answers `SyncStatus` from.
