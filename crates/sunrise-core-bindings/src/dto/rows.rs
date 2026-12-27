@@ -295,6 +295,9 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             replay_remaining: _,
             needs_update,
             other_gaps,
+            // Not carried yet: the apps have no place that shows it, and
+            // `sunrise sync status` does.
+            forked: _,
         } = s;
         Self {
             state: *state,

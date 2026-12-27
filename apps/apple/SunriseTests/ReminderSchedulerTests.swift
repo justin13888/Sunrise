@@ -402,12 +402,19 @@ struct ReminderSchedulerTests {
 
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
-        await list.create(scheduledTask("Ring the bank", at: Int64(now) + 600_000))
+        let slot = Int64(now) + 600_000
+        await list.create(scheduledTask("Ring the bank", at: slot))
         await scheduler.start()
         let armed = try #require(scheduler.scheduled.first)
         let task = try #require(list.tasks.first)
 
-        await scheduler.handle(.act(task.id, .snooze(.tomorrow)))
+        // In the last ten minutes of a day the slot is tomorrow's already, and
+        // snoozing until tomorrow rightly leaves it where it is.
+        let isToday = Calendar.current.isDate(
+            Date(timeIntervalSince1970: Double(slot) / 1000),
+            inSameDayAs: Date(timeIntervalSince1970: Double(now) / 1000)
+        )
+        await scheduler.handle(.act(task.id, .snooze(isToday ? .tomorrow : .nextWeek)))
 
         await list.refresh()
         let moved = try #require(list.tasks.first?.scheduledAt)

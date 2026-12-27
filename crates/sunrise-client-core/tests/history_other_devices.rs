@@ -6,6 +6,8 @@
 
 #[path = "history_other_devices/every_command.rs"]
 mod every_command;
+#[path = "history_other_devices/redone_creates.rs"]
+mod redone_creates;
 #[path = "history_other_devices/skips.rs"]
 mod skips;
 #[path = "history_other_devices/what_a_step_wrote.rs"]

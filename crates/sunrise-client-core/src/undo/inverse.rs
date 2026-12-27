@@ -45,34 +45,7 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
                 stream: prev,
             })
         }
-        Command::UpdateStream { id, patch } => {
-            let row = state.stream(*id).ok_or(NotUndoable::Unsupported)?;
-            Ok(Command::UpdateStream {
-                id: *id,
-                patch: StreamPatch {
-                    // Only the fields this client can actually read back are
-                    // inverted; anything else stays untouched rather than
-                    // being restored to a guess.
-                    name: patch.name.as_ref().map(|_| row.name.clone()),
-                    archived: patch.archived.map(|_| row.archived),
-                    paused: patch.paused.map(|_| row.paused),
-                    // A reorder inverts by putting the row's old key back,
-                    // which is possible precisely because the fractional
-                    // index moved nothing else: the undo is one write, like
-                    // the drag was. The `is_valid` guard skips a row still
-                    // holding the "never ordered" sentinel — that is a value
-                    // the core would refuse, and refusing the whole undo over
-                    // it would be worse than not restoring a position the row
-                    // never had.
-                    sort_order: patch
-                        .sort_order
-                        .as_ref()
-                        .filter(|_| sunrise_domain::sort_order::is_valid(&row.sort_order))
-                        .map(|_| row.sort_order.clone()),
-                    ..Default::default()
-                },
-            })
-        }
+        Command::UpdateStream { id, patch } => invert_stream_edit(state, *id, patch),
         Command::UpdateContext { id, patch } => invert_context_edit(state, *id, patch),
         // Only an edit of the routine: an edit of one occurrence is a task
         // edit the core makes, and the routine holds none of that task's
@@ -223,21 +196,60 @@ fn invert_view_edit<S: EntityLookup + ?Sized>(
     })
 }
 
-/// The inverse of a context edit: the fields it writes, as the context row
-/// held them before it. Split out of [`invert_one`] only to keep that table
-/// within the lint's length bound.
+/// The inverse of a stream edit: the fields it writes, as the stream held
+/// them before it. A reorder puts back the old key, which moves no sibling,
+/// as the reorder moved none.
+///
+/// A stream nothing has ordered holds no key, and the core refuses to write
+/// the absence of one. An edit that gives such a stream a key is refused here
+/// whole, since an undo of the rest would leave the stream where it was moved.
+fn invert_stream_edit<S: EntityLookup + ?Sized>(
+    state: &S,
+    id: EntityRef,
+    patch: &StreamPatch,
+) -> Result<Command, NotUndoable> {
+    let s = state.stream(id).ok_or(NotUndoable::Unsupported)?;
+    if patch.sort_order.is_some() && !sunrise_domain::sort_order::is_valid(&s.sort_order) {
+        return Err(NotUndoable::Unsupported);
+    }
+    Ok(Command::UpdateStream {
+        id,
+        // Every field by name, so a new one is not an edit undo forgets.
+        patch: StreamPatch {
+            name: patch.name.as_ref().map(|_| s.name.clone()),
+            description: patch.description.as_ref().map(|_| s.description.clone()),
+            color: patch.color.as_ref().map(|_| s.color.clone()),
+            parent_id: patch.parent_id.map(|_| s.parent_id),
+            review_cadence: patch
+                .review_cadence
+                .as_ref()
+                .map(|_| s.review_cadence.clone()),
+            sort_order: patch.sort_order.as_ref().map(|_| s.sort_order.clone()),
+            archived: patch.archived.map(|_| s.archived),
+            paused: patch.paused.map(|_| s.paused),
+            paused_until: patch.paused_until.as_ref().map(|_| s.paused_until.clone()),
+            reminder_lead_s: patch.reminder_lead_s.map(|_| s.reminder_lead_s),
+            icon: patch.icon.as_ref().map(|_| s.icon.clone()),
+            default_context: patch.default_context.map(|_| s.default_context),
+        },
+    })
+}
+
+/// The inverse of a context edit: the fields it writes, as the context held
+/// them before it.
 fn invert_context_edit<S: EntityLookup + ?Sized>(
     state: &S,
     id: EntityRef,
     patch: &ContextPatch,
 ) -> Result<Command, NotUndoable> {
-    let row = state.context(id).ok_or(NotUndoable::Unsupported)?;
+    let c = state.context(id).ok_or(NotUndoable::Unsupported)?;
     Ok(Command::UpdateContext {
         id,
+        // Every field by name, so a new one is not an edit undo forgets.
         patch: ContextPatch {
-            name: patch.name.as_ref().map(|_| row.name.clone()),
-            archived: patch.archived.map(|_| row.archived),
-            ..Default::default()
+            name: patch.name.as_ref().map(|_| c.name.clone()),
+            description: patch.description.as_ref().map(|_| c.description.clone()),
+            archived: patch.archived.map(|_| c.archived),
         },
     })
 }
@@ -415,7 +427,8 @@ pub(super) const fn delete_of(id: EntityRef) -> Option<Command> {
 ///
 /// One arm per field rather than a macro: `TaskPatch` uses `Option<Option<T>>`
 /// for the clearable facets and plain `Option<T>` for the rest, and the two
-/// invert differently.
+/// invert differently. Every field is named, so one added to [`TaskPatch`]
+/// does not compile here until it has an inverse.
 ///
 /// `state`, `completed_at` and `cancel_reason` go back together: a write of
 /// one changes the others.
@@ -449,11 +462,9 @@ fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
         reminder_lead_s: patch.reminder_lead_s.map(|_| t.reminder_lead_s),
         archived: patch.archived.map(|_| t.archived),
         sort_order: patch.sort_order.as_ref().map(|_| t.sort_order.clone()),
-        ..if moves_state {
-            state_of(t)
-        } else {
-            TaskPatch::default()
-        }
+        state: moves_state.then(|| t.state.clone()),
+        completed_at: moves_state.then(|| t.completed_at.clone()),
+        cancel_reason: moves_state.then(|| t.cancel_reason.clone()),
     }
 }
 

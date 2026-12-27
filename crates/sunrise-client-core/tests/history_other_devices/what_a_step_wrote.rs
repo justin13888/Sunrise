@@ -2,9 +2,13 @@
 //! stays, a row the vault refuses is left out, and only a failure that may
 //! pass keeps the step.
 
+use super::every_command::{create, kept, NEW, OLD};
 use super::*;
-use sunrise_core::CoreError;
-use sunrise_domain::{ConstraintSeverity, DateRange, PlacePatch, ScheduleConstraint, WeekdaySet};
+use sunrise_core::{CoreError, FocusStartDraft};
+use sunrise_domain::{
+    ConstraintSeverity, DateRange, FocusKind, PlacePatch, ScheduleConstraint, SessionLength,
+    WeekdaySet,
+};
 
 /// Finish `task` as another device does, whatever it is in now.
 async fn finish_elsewhere(v: &Vault, task: EntityRef, ending: TriageAction) -> Task {
@@ -352,4 +356,65 @@ async fn a_step_of_several_commands_applies_the_ones_it_can() {
     let step = history.redo(&v.core).await.unwrap().unwrap();
     assert_eq!((step.wrote, step.left_out), (true, 0));
     assert_eq!(v.read(task).await.title, "New");
+}
+
+/// What a command that is no step ends or deletes is its own, both ways and
+/// where it repeats what a step wrote: undoing that step leaves it.
+#[tokio::test]
+async fn a_command_with_no_undo_keeps_what_it_wrote() {
+    let v = Vault::new().await;
+    let (core, history) = (&v.core, &v.history);
+    let t = v.task("A").await;
+    let r = v.elsewhere(create(EntityKind::Routine, NEW)).await;
+    let [done, todo] = [TaskState::Done, TaskState::Todo].map(|to| set_state(t, to));
+    let cases: [(Command, EntityRef, &str, serde_json::Value); 6] = [
+        (done, t, "state", "cancelled".into()),
+        (todo, t, "state", "done".into()),
+        (Command::DeleteTask(t), t, "deleted", true.into()),
+        (Command::Restore(t), t, "deleted", false.into()),
+        (Command::DeleteRoutine(r), r, "deleted", true.into()),
+        (Command::Restore(r), r, "deleted", false.into()),
+    ];
+    for (step, entity, field, value) in cases {
+        let what = format!("{step:?}, then {field} {value}");
+        v.act(step, "step").await;
+        let settle = Command::ResolveConflict {
+            entity,
+            field: field.into(),
+            value: serde_json::from_value(value).unwrap(),
+        };
+        history.submit(core, settle, what.clone()).await.unwrap();
+        let then = kept(&v, entity).await;
+        assert_eq!(v.undo("step").await, (false, 1), "{what}");
+        assert_eq!(kept(&v, entity).await, then, "{what}");
+    }
+
+    // One that names a focus session, and finishes the task it is on.
+    v.act(set_state(t, TaskState::Todo), "reopen").await;
+    let focus = Command::StartFocus(FocusStartDraft {
+        task_id: t,
+        kind: FocusKind::Work,
+        length: SessionLength::UntilDone,
+        energy: None,
+    });
+    let end = Command::EndFocus {
+        session: v.elsewhere(focus).await,
+        actual_focused_ms: None,
+        completed_task: true,
+    };
+    history.submit(core, end, "end".into()).await.unwrap();
+    let then = v.read(t).await;
+    assert_eq!(v.undo("reopen").await, (false, 1));
+    assert_eq!(v.read(t).await, then);
+
+    // One that names two.
+    let first = v.act(create(EntityKind::Block, OLD), "a").await;
+    let second = v.act(create(EntityKind::Block, NEW), "b").await;
+    let merge = Command::MergeBlocks {
+        a: first,
+        b: second,
+    };
+    history.submit(core, merge, "merge".into()).await.unwrap();
+    assert_eq!(v.undo("b").await, (false, 1));
+    assert_eq!(v.undo("a").await, (false, 1));
 }

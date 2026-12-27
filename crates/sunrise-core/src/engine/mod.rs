@@ -136,13 +136,13 @@ pub(crate) use self::rebuild::check::{
     pause as pause_rebuild_check,
 };
 pub use self::rebuild::RebuildReport;
-pub use self::replay::{Facet, FailureClass, Mark, Marked, Replay, Submitted};
+pub use self::replay::{moved_marks, Facet, FailureClass, Mark, Marked, Replay, Submitted};
 pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pairing};
 pub use self::search::SearchReindex;
 pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};
 pub(crate) use self::shared_replica::ReplicaApply;
-pub(crate) use self::snapshot::covers;
 pub(crate) use self::snapshot::RevisedBy;
+pub(crate) use self::snapshot::{covers, ForkJoined, PinClaim, PinMemory};
 pub use self::snapshot::{SnapshotApplied, SnapshotRefusal, StreamRecord, SNAPSHOT_FORMAT_V};
 
 /// Vault-meta op-log stream id: 16 zero bytes.

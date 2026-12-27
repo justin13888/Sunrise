@@ -1,13 +1,14 @@
 //! The tests of [`super`]: the fixtures every file here shares, and one child
 //! per concern. [`edits`] holds the inverses read off rows before a write,
 //! [`patch_fields`] the task patch inverse field by field, [`routines`] a
-//! routine's edits and skips, and [`creates`] the inverses read off the result
-//! after one.
+//! routine's edits and skips, [`streams_contexts`] the edits of those two, and
+//! [`creates`] the inverses read off the result after one.
 
 mod creates;
 mod edits;
 mod patch_fields;
 mod routines;
+mod streams_contexts;
 
 use super::*;
 use std::collections::BTreeSet;
@@ -19,8 +20,8 @@ use sunrise_id::EntityKind;
 #[derive(Default)]
 struct Rows {
     tasks: Vec<Task>,
-    streams: Vec<StreamRow>,
-    contexts: Vec<ContextRow>,
+    streams: Vec<Stream>,
+    contexts: Vec<Context>,
     routines: Vec<Routine>,
 }
 
@@ -28,10 +29,10 @@ impl EntityLookup for Rows {
     fn task(&self, id: EntityRef) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
     }
-    fn stream(&self, id: EntityRef) -> Option<&StreamRow> {
+    fn stream(&self, id: EntityRef) -> Option<&Stream> {
         self.streams.iter().find(|s| s.id == id)
     }
-    fn context(&self, id: EntityRef) -> Option<&ContextRow> {
+    fn context(&self, id: EntityRef) -> Option<&Context> {
         self.contexts.iter().find(|c| c.id == id)
     }
     fn routine(&self, id: EntityRef) -> Option<&Routine> {

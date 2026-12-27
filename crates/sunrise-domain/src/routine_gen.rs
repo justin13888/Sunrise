@@ -321,6 +321,32 @@ fn month_candidates(rrule: &RRule, anchor_date: Date, first: Date) -> Vec<Date> 
     out
 }
 
+/// The dates interval period `p` holds an occurrence on, ascending: its
+/// candidates that `BYSETPOS` selects, from the anchor on.
+fn period_dates(
+    rrule: &RRule,
+    anchor_date: Date,
+    wkst: JiffWeekday,
+    p: i64,
+    interval: i64,
+) -> Vec<Date> {
+    let mut cand = period_candidates(rrule, anchor_date, wkst, p, interval);
+    cand.sort_unstable();
+    cand.dedup();
+    let mut dates = apply_setpos(&cand, &rrule.by_set_pos);
+    dates.retain(|d| *d >= anchor_date);
+    dates
+}
+
+/// The weekday the rule's weeks start on: Monday unless `WKST` says otherwise.
+fn week_starts_on(rrule: &RRule) -> JiffWeekday {
+    rrule
+        .wkst
+        .as_ref()
+        .and_then(Weekday::to_jiff)
+        .unwrap_or(JiffWeekday::Monday)
+}
+
 /// Apply `BYSETPOS` selection to an ascending, deduped candidate list.
 /// Positions are 1-based; negatives count from the end. Empty = take all.
 fn apply_setpos(dates: &[Date], setpos: &[i32]) -> Vec<Date> {
@@ -440,11 +466,7 @@ pub fn expand(
     let (win_start, win_end) = window;
     let anchor_date = anchor.date();
     let tod = anchor.time();
-    let wkst = rrule
-        .wkst
-        .as_ref()
-        .and_then(Weekday::to_jiff)
-        .unwrap_or(JiffWeekday::Monday);
+    let wkst = week_starts_on(rrule);
     let interval = i64::from(rrule.interval.max(1));
     // A period starting after the window's end in `tz` cannot hold an
     // occurrence inside it; one day of slack covers a key the DST rule
@@ -472,15 +494,7 @@ pub fn expand(
             break;
         }
 
-        let mut cand = period_candidates(rrule, anchor_date, wkst, p_i64, interval);
-        cand.sort_unstable();
-        cand.dedup();
-        let selected = apply_setpos(&cand, &rrule.by_set_pos);
-
-        for d in selected {
-            if d < anchor_date {
-                continue;
-            }
+        for d in period_dates(rrule, anchor_date, wkst, p_i64, interval) {
             let dt = DateTime::from_parts(d, tod);
             let inst = match tz.to_ambiguous_zoned(dt).compatible() {
                 Ok(z) => z.timestamp(),
@@ -550,12 +564,14 @@ pub fn occurrence_key_at(tz: &str, at: Timestamp) -> Result<OccurrenceKey, Expan
 }
 
 mod completion;
+mod dates;
 mod edit;
 mod key;
 mod series;
 mod view;
 
 pub use completion::PastPlace;
+pub use dates::{occurrence_dates, OccurrenceDates};
 pub use edit::{
     catchup_title, catchup_view, CatchupView, EditScope, PatchEffect, RoutineScope, SplitError,
 };

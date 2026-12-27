@@ -183,6 +183,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("compaction_floor", Source),
         // What a restored vault's log no longer shows (ADR-0079).
         ("own_seq_floor", Source),
+        // When this device may look at a stream's pin again, and the forks it
+        // found in one (ADR-0084). No op carries either.
+        ("pin_repairs", Source),
         ("peer_frontiers", Source),
         ("stream_snapshots", Source),
         ("chain_heads_sent", Source),

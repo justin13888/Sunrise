@@ -257,4 +257,17 @@ pub(super) const ROWS: &[SeedRow] = &[
         table: "own_seq_floor",
         values: &[("stream_id", B(&STREAM_ALPHA)), ("seq", I(4096))],
     },
+    // A pin that failed twice, of a stream with one fork (0065).
+    SeedRow {
+        table: "pin_repairs",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("next_look_ms", I(HLC_MS + 65)),
+            ("failures", I(2)),
+            ("retry_at_ms", I(HLC_MS + 66)),
+            ("forked", B(&DEVICE_LAPTOP)),
+            ("added", B(&DEVICE_LAPTOP)),
+            ("adds", I(1)),
+        ],
+    },
 ];
