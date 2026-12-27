@@ -41,6 +41,9 @@ Each migration:
   not the SQL. See §Who provides the no-op below before writing one.
 - Is forward-only. No down-migration. (Restore from backup if a migration is wrong.)
 - Lives in `crates/sunrise-storage/migrations/<NNNN>_<name>.sql` *or* a Rust function for non-trivial transforms.
+- Has a number above every one already on `master`, because the runner skips
+  what is at or below a vault's version. A gap is allowed.
+  `mise run migration-order` checks this on every pull request.
 
 ### Who provides the no-op
 
