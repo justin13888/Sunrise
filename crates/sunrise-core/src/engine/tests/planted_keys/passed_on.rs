@@ -320,3 +320,48 @@ fn a_pairing_mints_nothing() {
         }
     }
 }
+
+/// **An epoch is not passed on before the revocation it was minted for.** C
+/// revokes Q, and what reaches the founder first is the new epoch. The hole in
+/// C's log says that something C wrote is missing, so a certificate from Q does
+/// not have the founder seal the epoch to it. C sends an honest device the epoch
+/// itself.
+#[test]
+fn an_epoch_whose_minter_was_not_heard_out_is_not_passed_on() {
+    let (c, q) = (4, 5);
+    let mut n = account(6);
+    let q_id = n[q].id();
+    n[c].revoke(q_id);
+    let live = writes_under(&mut n[c], META_STREAM);
+    let says_why = |env: &Vec<u8>| {
+        let inner = decode_inner_op(&n[c].e.keychain.open_op(env).unwrap()).unwrap();
+        matches!(
+            inner,
+            InnerOp::DeviceRevoke(_)
+                | InnerOp::DeviceRevokeByIdentity(_)
+                | InnerOp::DeviceReadBound(_)
+        )
+    };
+    let (held_up, arrives): (Vec<_>, Vec<_>) = own_meta_ops(&n[c]).into_iter().partition(says_why);
+    assert!(!held_up.is_empty());
+    for env in &arrives {
+        let to = &mut n[FOUNDER];
+        let _ = to.e.apply_remote_all(&mut to.db, env);
+    }
+    assert!(holds(&n[FOUNDER], META_STREAM, &live));
+    assert!(!n[FOUNDER]
+        .e
+        .is_read_bounded(n[FOUNDER].db.conn(), &q_id)
+        .unwrap());
+
+    n[q].publish_cert();
+    let (from, to) = two(&mut n, q, FOUNDER);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+    let (to, from) = two(&mut n, q, FOUNDER);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+    assert!(!holds(&n[q], META_STREAM, &live), "the founder sent it");
+
+    settle_with(&mut n, false);
+    assert!(!holds(&n[q], META_STREAM, &live));
+    assert_settled(&mut n, &[FOUNDER, A, B, c], &[q]);
+}

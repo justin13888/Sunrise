@@ -714,6 +714,15 @@ impl Engine {
             {
                 continue;
             }
+            // A withdrawal is the user's word that the device is a member. A
+            // certificate is only the device's own.
+            if scope == BackfillScope::Missing
+                && self
+                    .keychain
+                    .maker_is_unheard_tx(tx, &stream_id, epoch, key_id, device_id)?
+            {
+                continue;
+            }
             let seal_under = genesis.as_ref().filter(|_| stream_id == META_STREAM);
             let seal_under = match seal_under {
                 Some(genesis) => genesis,
@@ -1300,9 +1309,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:1072#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:1081#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:1076#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:1085#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no

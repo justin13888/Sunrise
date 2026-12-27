@@ -520,6 +520,12 @@ So the choice is the same for every recipient.
   under it by a device it has not cut off, that device had not heard and the
   recipient needs the key to read what it wrote. The sender mints above the key
   first, unless it is above it already, and sends both.
+- *For a certificate, a key another member made is left to that member* where
+  the sender lacks something it wrote: its vault-meta log has a hole here, or
+  only others have said that it made the key. What is missing can be its
+  revocation of the very device that asks. The maker answers the same
+  certificate. If it never does, the device lacks that key until it publishes a
+  certificate once the hole is filled. A withdrawal sends the key all the same.
 - *A Stream whose live key is damaged on the sender is left out whole*, and
   logged ([#1573](https://github.com/justin13888/Sunrise/issues/1573)). Its older
   epochs were superseded. The vault-meta stream is sent without that key.

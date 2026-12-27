@@ -268,6 +268,48 @@ impl Keychain {
         )
     }
 
+    /// Whether a member made the key and this device may lack something that
+    /// member wrote, which can be its revocation of `recipient`. The key is then
+    /// left to its maker, which answers the same certificate.
+    ///
+    /// It lacks something where the maker's vault-meta log has a hole here, or
+    /// where only others say who made the key, because its maker's own envelopes
+    /// come after whatever it revoked first.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn maker_is_unheard_tx(
+        &self,
+        tx: &Transaction<'_>,
+        stream_id: &[u8; 16],
+        epoch: u32,
+        key_id: [u8; STREAM_KEY_ID_LEN],
+        recipient: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        let (makers, heard): (i64, i64) = tx.query_row(
+            "SELECT count(*), count(*) FILTER (WHERE o.made_by IN (?4, ?5) OR (
+                 o.made_by = o.named_by AND NOT EXISTS (
+                     SELECT 1 FROM ops p
+                     WHERE p.stream_id = zeroblob(16) AND p.device_id = o.made_by
+                       AND p.seq > COALESCE((
+                           SELECT s.last_applied_seq FROM sync_cursors s
+                           WHERE s.stream_id = p.stream_id AND s.device_id = p.device_id), 0))))
+             FROM stream_key_origins o
+             WHERE o.stream_id = ?1 AND o.epoch = ?2 AND o.key_id = ?3
+               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
+                               WHERE n.device_id IN (o.named_by, o.made_by))",
+            params![
+                &stream_id[..],
+                epoch,
+                &key_id[..],
+                &self.device_id[..],
+                &recipient[..]
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(makers > 0 && heard == 0)
+    }
+
     /// The devices believed to hold the key, for the envelope that sends it to
     /// `recipient`, which is left out since the envelope names it already.
     ///
