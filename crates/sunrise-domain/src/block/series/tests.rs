@@ -3,6 +3,8 @@ use jiff::civil;
 
 /// An edit that moves the anchor, and the exceptions that move with it.
 mod follow_anchor;
+/// What finding the occurrences an exception moved costs.
+mod moved;
 
 const LA: &str = "America/Los_Angeles";
 

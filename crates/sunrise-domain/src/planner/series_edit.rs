@@ -3,12 +3,13 @@
 //!
 //! A series is clock times, and what a form or a grid shows and picks is a
 //! moment. They part on the nights a clock changes, so every edit that reaches
-//! more than one event goes through one rule: **a bound moves by the distance
-//! on the clock between what was shown and what was picked, and a length that
-//! is kept is kept as clock times.** [`edited_event`] applies it to the event
-//! the edit was made on, and [`carried`] moves the series' anchor as far as
-//! that event's stored clock times moved. The block editor, the CLI's
-//! `block move`, and the planner's drag and resize all call the two.
+//! more than one event goes through one rule: **a bound that was picked is the
+//! clock time picked, on every event; one left alone keeps the clock time it
+//! stores; and a length that is kept is kept as clock times.**
+//! [`edited_event`] applies it to the event the edit was made on, and
+//! [`carried`] moves the series' anchor as far as that event's stored clock
+//! times moved. The block editor, the CLI's `block move`, and the planner's
+//! drag and resize all call the two.
 
 use super::civil::{clock_of, second_passes, stored_end, with_civil};
 use crate::time::SunriseTime;
@@ -39,19 +40,19 @@ pub struct SeriesPick {
 /// The clock times the event `[start, end)` has once `pick` is made on it and
 /// on the rest of its series, in the kind and zone `kind` has.
 ///
-/// A picked bound becomes the clock time picked, with two exceptions, both of
-/// times one night does not share with the others:
+/// A picked bound becomes the clock time picked, also where that night shows
+/// the stored one later than it is, because it skips it (#1576): 02:15 is shown
+/// as 03:15, and set to 10:00, or to 03:30, it is that on every event. A bound
+/// picked at the moment it was shown at was not picked, and stays at 02:15.
 ///
-/// - **A stored time that night skips** is shown later than it is stored: 02:00
-///   shows as 03:00. Picking 03:15 moves it 15 minutes, to 02:15. Only a pick
-///   from before the skipped time is taken as it is, because the time shown
-///   was never that far away: 01:45 is 15 minutes before 02:00. A bound moved
-///   later, out of the skipped hour, therefore shows that night the clock time
-///   its series has, which is earlier than was picked.
-/// - **An end picked in the second pass of a repeated hour** has no clock time.
+/// Two ends cannot be stored as they are:
+///
+/// - **One picked in the second pass of a repeated hour** has no clock time.
 ///   The event keeps the length its clock times say, changed by as much as the
-///   edit changed how long it lasts. So does an end the first exception would
-///   put at or before the start.
+///   edit changed how long it lasts.
+/// - **One left alone that the start has passed.** 02:15-02:45 is shown as
+///   03:15-03:45, so its start can be set to 03:30. The same rule makes the
+///   end the 03:45 that was shown.
 ///
 /// `None` when the picked end is not after the start, `kind` holds no clock
 /// time, or the result is off the calendar.
@@ -68,13 +69,12 @@ pub fn edited_event(
     let stored = |t: &SunriseTime| own_clock_time(t, &clock, zone);
     let move_to = |t: &SunriseTime, picked: Timestamp| {
         let stored = stored(t);
-        let shown = read(clock.to_zoned(stored).ok()?.timestamp());
-        let picked = read(picked);
-        if shown == stored || picked < stored {
-            Some(picked)
+        let shown = clock.to_zoned(stored).ok()?.timestamp();
+        Some(if picked == shown {
+            stored
         } else {
-            stored.checked_add(picked.duration_since(shown)).ok()
-        }
+            read(picked)
+        })
     };
 
     let new_from = pick.start.unwrap_or(from);
