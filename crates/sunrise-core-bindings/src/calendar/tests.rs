@@ -178,6 +178,18 @@ fn an_end_in_a_repeated_hour_is_not_cut_short_across_the_seam() {
     (form.starts_at_ms, form.ends_at_ms) = (from, to);
     let edit = crate::editing::block_editor_edit(block.clone(), form.clone(), ny.into()).unwrap();
     assert_eq!(ends(edit.ends_at), on(2, 0));
+    let told = crate::editing::series_edit_times(
+        block.clone(),
+        String::new(),
+        form.clone(),
+        false,
+        ny.into(),
+    )
+    .unwrap()
+    .expect("01:15 is on screen, and every event ends at 02:15");
+    assert_eq!(ends(Some(told.starts_at)), on(1, 30));
+    assert_eq!(ends(Some(told.ends_at)), on(2, 15));
+    assert_eq!(told.timezone, None);
     let edit = crate::editing::series_editor_edit(block.clone(), block, form, ny.into()).unwrap();
     assert_eq!(ends(edit.ends_at), on(2, 15));
 }

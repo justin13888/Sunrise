@@ -223,6 +223,11 @@ final class CalendarPlanner {
     /// The plan on screen drags one event, so its commit asks which events.
     var plansOccurrence: Bool { plan != nil && planIntent?.occurrenceKey != nil }
 
+    /// What "which events?" says of the plan on screen, a nudge of `row`.
+    func seriesTimes(of row: BlockGridRow, timeZone: String) -> String? {
+        planIntent.flatMap { row.seriesTimes(after: $0, timeZone: timeZone) }
+    }
+
     /// Esc, the banner's Cancel button, or the end of a gesture: forget the
     /// plan on screen and write nothing.
     func cancel() {

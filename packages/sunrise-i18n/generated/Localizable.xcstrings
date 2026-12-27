@@ -3268,6 +3268,17 @@
         }
       }
     },
+    "apple.calendar.reach_times": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The clocks change that day. If you choose more than this event, each one will run %1$@."
+          }
+        }
+      }
+    },
     "apple.calendar.reach_title_delete": {
       "extractionState": "manual",
       "localizations": {

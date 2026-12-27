@@ -189,7 +189,8 @@ struct BlockEditorView: View {
             change(nil)
             return
         }
-        pendingReach = PendingBlockReach(action: action) { change($0) }
+        let times = action == .edit ? row.seriesTimes(after: form, timeZone: timeZone) : nil
+        pendingReach = PendingBlockReach(action: action, times: times) { change($0) }
     }
 
     /// What is on screen, for the core to compare with the block.
@@ -340,7 +341,9 @@ private struct AdjustableBlock: View {
                     Task { await model.moveBlock(row, toStartMs: from, toEndMs: to) }
                     return
                 }
-                pendingReach = PendingBlockReach(action: .move) { reach in
+                pendingReach = PendingBlockReach(
+                    action: .move, times: model.seriesTimes(moving: row, toStartMs: from, toEndMs: to)
+                ) { reach in
                     Task { await model.moveBlock(row, toStartMs: from, toEndMs: to, reach: reach) }
                 }
             }

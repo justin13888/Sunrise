@@ -71,29 +71,42 @@ struct PendingBlockReach: Identifiable {
     let action: BlockReachAction
     /// The answers offered, in order.
     let reaches: [BlockEditReach]
+    /// What every event will be given, where that is not what is on screen
+    /// (``BlockGridRow/seriesTimes(after:keepsLength:timeZone:)``).
+    let times: String?
     let dismissed: () -> Void
     let commit: (BlockEditReach) -> Void
 
     init(
         action: BlockReachAction,
         reaches: [BlockEditReach] = BlockEditReach.allCases,
+        times: String? = nil,
         dismissed: @escaping () -> Void = {},
         commit: @escaping (BlockEditReach) -> Void
     ) {
         self.action = action
         self.reaches = reaches
+        self.times = times
         self.dismissed = dismissed
         self.commit = commit
+    }
+
+    /// The line under the question's heading.
+    var message: String {
+        [L10n.Calendar.reachMessage, times].compactMap(\.self).joined(separator: "\n")
     }
 
     /// "Which events?" for a planned drag of one event: it offers the
     /// answers the planner plans (``BlockEditReach/planned``), and `commit`
     /// runs with the scope the answer sends.
     static func planned(
+        times: String? = nil,
         dismissed: @escaping () -> Void,
         commit: @escaping (OccurrenceScope) -> Void
     ) -> PendingBlockReach {
-        PendingBlockReach(action: .move, reaches: BlockEditReach.planned, dismissed: dismissed) { reach in
+        PendingBlockReach(
+            action: .move, reaches: BlockEditReach.planned, times: times, dismissed: dismissed
+        ) { reach in
             commit(reach.occurrenceScope)
         }
     }
@@ -116,6 +129,49 @@ extension BlockGridRow {
     /// Planning may not move it. The core sends the effective kind, so any
     /// spelling but `fixed` is the flexible default.
     var isFixed: Bool { block.kind == "fixed" }
+
+    /// What to say before `form` is sent to more than this event: the clock
+    /// times every event will have, or `nil` where they are the ones on
+    /// screen. The core says which (`seriesEditTimes`): they can differ on a
+    /// day the clocks change. `keepsLength` is a move of the whole event.
+    func seriesTimes(after form: BlockEditorForm, keepsLength: Bool = false, timeZone: String) -> String? {
+        guard let occurrenceKey,
+              let told = try? seriesEditTimes(
+                  event: block, key: occurrenceKey, form: form, keepsLength: keepsLength, tz: timeZone
+              )
+        else { return nil }
+        // Clock times on no date, so they are written in a zone whose clock
+        // never changes.
+        let formatter = DateIntervalFormatter()
+        formatter.timeZone = .gmt
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let date = { (value: TimeValue) in
+            Date(timeIntervalSince1970: Double(timeValueMs(value: value, tz: "UTC")) / 1000)
+        }
+        let range = formatter.string(from: date(told.startsAt), to: date(told.endsAt))
+        let zone = told.timezone.flatMap(TimeZone.init(identifier:))?
+            .localizedName(for: .generic, locale: .current)
+        return L10n.Calendar.reachTimes(times: zone.map { "\(range) (\($0))" } ?? range)
+    }
+
+    /// The same before a planned drag of this event, `intent`, is committed.
+    func seriesTimes(after intent: PlanIntentItem, timeZone: String) -> String? {
+        guard var form = try? blockEditorForm(block: block, tz: timeZone) else { return nil }
+        switch intent {
+        case let .moveBlockOccurrence(_, _, _, toStart):
+            let lasts = max(form.endsAtMs - form.startsAtMs, 1)
+            form.startsAtMs = timeValueMs(value: toStart, tz: timeZone)
+            form.endsAtMs = form.startsAtMs + lasts
+            return seriesTimes(after: form, keepsLength: true, timeZone: timeZone)
+        case let .resizeBlockOccurrence(_, _, _, edge, to):
+            let at = timeValueMs(value: to, tz: timeZone)
+            if edge == .start { form.startsAtMs = at } else { form.endsAtMs = at }
+            return seriesTimes(after: form, timeZone: timeZone)
+        default:
+            return nil
+        }
+    }
 }
 
 extension PlanIntentItem {
@@ -197,6 +253,15 @@ extension CalendarModel {
         }
         guard let reach else { return nil }
         return .deleteBlock(id: row.block.id, scope: reach.scope(at: key))
+    }
+
+    /// What "which events?" says of the times the Adjust times sheet picked
+    /// for `row`.
+    func seriesTimes(moving row: BlockGridRow, toStartMs: Int64, toEndMs: Int64) -> String? {
+        guard var form = try? blockEditorForm(block: row.block, tz: timeZone) else { return nil }
+        form.startsAtMs = toStartMs
+        form.endsAtMs = toEndMs
+        return row.seriesTimes(after: form, timeZone: timeZone)
     }
 
     /// Whether `placed` is part of `conflict`: its block is one of the two,

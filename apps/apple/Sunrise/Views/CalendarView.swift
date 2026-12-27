@@ -402,16 +402,17 @@ private struct DayColumn: View {
             planner.cancel()
             return
         }
-        askPlanned { scope in
+        let intent = try? CalendarPlanner.intent(for: row, mode: mode, toMs: toMs, timeZone: zone)
+        askPlanned(times: intent.flatMap { row.seriesTimes(after: $0, timeZone: zone) }) { scope in
             Task { await planner.dropDrag(row, mode: mode, toMs: toMs, timeZone: zone, scope: scope) }
         }
     }
 
     /// "Which events?" for the plan on screen: dismissing it takes the plan
-    /// away.
-    private func askPlanned(_ commit: @escaping (OccurrenceScope) -> Void) {
+    /// away. `times` is what the question says every event will be given.
+    private func askPlanned(times: String?, _ commit: @escaping (OccurrenceScope) -> Void) {
         let planner = model.planner
-        ask(.planned(dismissed: { planner.cancel() }, commit: commit))
+        ask(.planned(times: times, dismissed: { planner.cancel() }, commit: commit))
     }
 
     /// A planning key pressed on a block with focus (``Keymap/planning``).
@@ -430,7 +431,8 @@ private struct DayColumn: View {
             // A nudge of one event asks how far it reaches before it commits;
             // a changed plan waiting on Return already carries its answer.
             if planner.plansOccurrence, !planner.awaitingDecision {
-                askPlanned { scope in Task { await planner.commitPlan(reaching: scope) } }
+                let times = planner.seriesTimes(of: placed.row, timeZone: model.timeZone)
+                askPlanned(times: times) { scope in Task { await planner.commitPlan(reaching: scope) } }
                 return true
             }
         default:
