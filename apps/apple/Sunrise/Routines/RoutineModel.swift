@@ -9,6 +9,9 @@ import Foundation
 @Observable
 final class RoutineModel {
     private(set) var routines: [RoutineItem] = []
+    /// The occurrences the catch-up policy has let go of: open tasks that
+    /// every other list leaves out (`Query::LapsedOccurrences`).
+    private(set) var lapsed: [TaskItem] = []
     private(set) var nowMs: UInt64 = 0
     private(set) var names = NameBook()
     private(set) var errorMessage: String?
@@ -34,6 +37,9 @@ final class RoutineModel {
             if case let .routines(rows) = try await bridge.query(.routines) {
                 routines = rows
             }
+            if case let .tasks(tasks) = try await bridge.query(.lapsedOccurrences(nowMs: nowMs)) {
+                lapsed = tasks
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -58,21 +64,27 @@ final class RoutineModel {
     /// Both halves come from the seam: the occurrence with the routine, and the
     /// wording from `relative_day`.
     func nextLabel(for routine: RoutineItem) -> DayLabel? {
-        guard let at = routine.next?.at else { return nil }
-        return DayLabel(relativeDay(
-            at: .instant(at: at),
-            nowMs: nowMs,
-            tz: TimeZone.current.identifier
-        ))
+        routine.next.map { day(of: .instant(at: $0.at)) }
+    }
+
+    /// The day a lapsed occurrence was for.
+    func lapsedLabel(for task: TaskItem) -> DayLabel? {
+        task.scheduledAt.map { day(of: $0) }
+    }
+
+    private func day(of time: TimeValue) -> DayLabel {
+        DayLabel(relativeDay(at: time, nowMs: nowMs, tz: TimeZone.current.identifier))
     }
 
     // MARK: - Writing
 
-    func create(_ draft: RoutineDraftIn) async {
+    @discardableResult
+    func create(_ draft: RoutineDraftIn) async -> Bool {
         await run(.createRoutine(draft: draft), label: L10n.Routines.undoNew(title: draft.template.title))
     }
 
-    func update(_ routine: RoutineItem, _ edit: RoutineEdit) async {
+    @discardableResult
+    func update(_ routine: RoutineItem, _ edit: RoutineEdit) async -> Bool {
         await run(
             .updateRoutine(id: routine.id, edit: edit),
             label: L10n.Routines.undoEdit(title: routine.template.title)
@@ -114,7 +126,7 @@ final class RoutineModel {
         await run(
             .skipRoutineOccurrence(id: routine.id, occurrenceKey: next.key),
             label: L10n.Routines.undoSkip(
-                occurrence: Self.moment(next.at),
+                occurrence: Self.moment(next.at, of: routine),
                 title: routine.template.title
             )
         )
@@ -131,16 +143,59 @@ final class RoutineModel {
         await run(
             .unskipRoutineOccurrence(id: routine.id, occurrenceKey: occurrence.key),
             label: L10n.Routines.undoUnskip(
-                occurrence: Self.moment(occurrence.at),
+                occurrence: Self.moment(occurrence.at, of: routine),
                 title: routine.template.title
             )
         )
     }
 
-    /// An occurrence's date and time, for the reader.
-    static func moment(_ at: Timestamp) -> String {
-        Date(timeIntervalSince1970: Double(at) / 1000)
-            .formatted(date: .abbreviated, time: .shortened)
+    /// An occurrence's date and time, for the reader; the date alone of a
+    /// routine with no time of day.
+    static func moment(_ at: Timestamp, of routine: RoutineItem) -> String {
+        var allDay = false
+        if case .allDay = routine.startsAtTime { allDay = true }
+        return Date(timeIntervalSince1970: Double(at) / 1000)
+            .formatted(date: .abbreviated, time: allDay ? .omitted : .shortened)
+    }
+
+    // MARK: - One occurrence
+
+    /// The next occurrence's task, which an edit of that occurrence alone is an
+    /// edit of; `nil` when it is too far ahead to have been made.
+    func nextTask(of routine: RoutineItem) async -> TaskItem? {
+        guard let next = routine.next,
+              case let .task(task)? = try? await bridge.query(.entityById(id: next.task)),
+              !task.deleted
+        else { return nil }
+        return task
+    }
+
+    /// Write an editor's changes to one occurrence; `false`, with
+    /// ``errorMessage``, if refused.
+    func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
+        await run(.updateTask(id: task.id, edit: edit), label: L10n.Routines.undoEdit(title: task.title))
+    }
+
+    func delete(_ task: TaskItem) async {
+        await run(.deleteTask(id: task.id), label: L10n.Routines.undoDelete(title: task.title))
+    }
+
+    // MARK: - Lapsed occurrences
+
+    /// It was done after all.
+    func complete(_ task: TaskItem) async {
+        await run(.completeTask(id: task.id), label: L10n.Routines.undoDone(title: task.title))
+    }
+
+    /// Cancel lapsed occurrences, all of them in one undo step.
+    func drop(_ tasks: [TaskItem]) async {
+        guard let first = tasks.first else { return }
+        await run(
+            .triage(ids: tasks.map(\.id), action: .drop(reason: nil)),
+            label: tasks.count == 1
+                ? L10n.Routines.undoDrop(title: first.title)
+                : L10n.Routines.undoDropLapsed(count: tasks.count)
+        )
     }
 
     /// Materialize every live routine against the core's clock — the same
@@ -152,7 +207,15 @@ final class RoutineModel {
 
     func dismissUndoNote() { undoNote = nil }
 
-    private func run(_ command: CoreCommand, label: String) async {
+    /// Why the last write was refused, for the sheet that asked for it to show
+    /// in place of the list behind it.
+    func takeError() -> String? {
+        defer { errorMessage = nil }
+        return errorMessage
+    }
+
+    @discardableResult
+    private func run(_ command: CoreCommand, label: String) async -> Bool {
         do {
             let outcome = try await bridge.submitUndoable(command, label: label)
             // Only a *delete* is worth saying out loud. A create has no
@@ -165,8 +228,10 @@ final class RoutineModel {
                 ? undoRefusalExplanation(refusal: .deleted)
                 : nil
             await refresh()
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 }

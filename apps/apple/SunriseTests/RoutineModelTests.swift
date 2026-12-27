@@ -169,6 +169,83 @@ struct RoutineModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// A form left as it opened is no edit; the day, the time, the zone and
+    /// both deadlines each go out as the kind chosen for them.
+    @Test
+    func theDatesOfARoutineAreEditedAndKeptApart() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        await model.create(draft("Vitamins", rule: rule))
+        let routine = try #require(model.visible.first)
+        var dates = RoutineDates(form: routineEditorForm(routine: routine), now: Date())
+
+        var edit = try self.edit(routine, dates)
+        #expect(edit.setStartsAtTime == nil && edit.template == nil)
+        #expect(edit.setEndsAtTime == nil && !edit.clearEndsAt)
+
+        dates.values.allDay = true
+        dates.values.hasEnd = true
+        dates.values.ends = dates.values.starts.addingTimeInterval(30 * 86_400)
+        dates.values.deadline.isOn = true
+        dates.values.deadline.days = 2
+        edit = try self.edit(routine, dates)
+        #expect(await model.update(routine, edit), "\(model.errorMessage ?? "")")
+
+        let stored = try #require(model.visible.first)
+        guard case .allDay = stored.startsAtTime, case .allDay = stored.endsAtTime else {
+            Issue.record("the start and the end are days")
+            return
+        }
+        #expect(stored.template.hardDueOffset?.days == 2)
+        #expect(stored.template.hardDueOffset?.minuteOfDay == nil)
+        #expect(stored.template.targetOffset == nil)
+
+        dates = RoutineDates(form: routineEditorForm(routine: stored), now: Date())
+        #expect(dates.values.allDay)
+        #expect(try self.edit(stored, dates).setStartsAtTime == nil)
+        dates.values.allDay = false
+        dates.values.zone = "Asia/Tokyo"
+        guard case let .zoned(_, tz)? = try self.edit(stored, dates).setStartsAtTime else {
+            Issue.record("a pinned time is zoned")
+            return
+        }
+        #expect(tz == "Asia/Tokyo")
+        dates.values.ends = dates.values.starts.addingTimeInterval(-86_400)
+        #expect(!dates.endsInOrder)
+        await vault.bridge.shutdown()
+    }
+
+    /// An edit of one occurrence is an edit of its task: the routine and the
+    /// other occurrences stay, and Undo takes it back.
+    @Test
+    func oneOccurrenceIsEditedAlone() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let undo = UndoModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        await model.create(draft("Stretch", rule: rule))
+        let routine = try #require(model.visible.first)
+        let next = try #require(await model.nextTask(of: routine))
+
+        var edit = TaskEdit()
+        edit.title = "Stretch with the band"
+        #expect(await model.apply(edit, to: next))
+        #expect(await model.nextTask(of: routine)?.title == "Stretch with the band")
+        #expect(model.visible.first?.template.title == "Stretch")
+
+        await undo.undo()
+        #expect(undo.errorMessage == nil)
+        #expect(await model.nextTask(of: routine)?.title == "Stretch")
+        await vault.bridge.shutdown()
+    }
+
+    private func edit(_ routine: RoutineItem, _ dates: RoutineDates) throws -> RoutineEdit {
+        var form = routineEditorForm(routine: routine)
+        try dates.apply(to: &form)
+        return try routineEditorEdit(routine: routine, form: form)
+    }
+
     private func draft(
         _ title: String,
         rule: Recurrence,
