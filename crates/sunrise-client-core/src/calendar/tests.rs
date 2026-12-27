@@ -283,7 +283,7 @@ fn a_dragged_block_keeps_its_kind_and_sends_only_what_moved() {
         SunriseTime::floating(date(2026, 3, 4).at(10, 0, 0, 0)),
     );
     let nine = DAY_START + 14 * HOUR;
-    let patch = moved_block_patch(&floating, nine, nine + 2 * HOUR, &tz).unwrap();
+    let patch = moved_block_patch(&floating, nine, Some(nine + 2 * HOUR), &tz).unwrap();
     assert!(patch.starts_at.is_none());
     assert_eq!(
         patch.ends_at,
@@ -291,12 +291,12 @@ fn a_dragged_block_keeps_its_kind_and_sends_only_what_moved() {
     );
     assert!(patch.title.is_none() && patch.title_track_task.is_none());
 
-    let moved = moved_block_patch(&floating, nine + HOUR, nine + 2 * HOUR, &tz).unwrap();
+    let moved = moved_block_patch(&floating, nine + HOUR, Some(nine + 2 * HOUR), &tz).unwrap();
     assert_eq!(
         moved.starts_at,
         Some(SunriseTime::floating(date(2026, 3, 4).at(10, 0, 0, 0)))
     );
-    assert!(moved_block_patch(&floating, nine, nine, &tz).is_err());
+    assert!(moved_block_patch(&floating, nine, Some(nine), &tz).is_err());
 }
 
 #[test]
@@ -323,4 +323,163 @@ fn a_merge_that_would_not_validate_writes_nothing() {
         merge_command(&a, &b, &utc()),
         Err(MergeError::Invalid(_))
     ));
+}
+
+/// A block drawn to end in the second pass of a repeated hour is stored to the
+/// end of that hour, in either wall-clock kind, and an instant as it is
+/// (#1544).
+#[test]
+fn a_new_block_is_never_shorter_than_was_drawn() {
+    for (zone, from, to, start, end) in [
+        // 00:45 EDT to 01:00 EST, and 01:30 EDT to 01:15 EST.
+        (
+            "America/New_York",
+            "2026-11-01T04:45Z",
+            "2026-11-01T06:00Z",
+            "2026-11-01T00:45",
+            "2026-11-01T02:00",
+        ),
+        (
+            "America/New_York",
+            "2026-11-01T05:30Z",
+            "2026-11-01T06:15Z",
+            "2026-11-01T01:30",
+            "2026-11-01T02:00",
+        ),
+        // 01:45 +11 to 01:45 +10:30.
+        (
+            "Australia/Lord_Howe",
+            "2026-04-04T14:45Z",
+            "2026-04-04T15:15Z",
+            "2026-04-05T01:45",
+            "2026-04-05T02:00",
+        ),
+    ] {
+        let tz = reader_zone(zone).unwrap();
+        let ms = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
+        let civil = |s: &str| s.parse::<jiff::civil::DateTime>().unwrap();
+        let draft =
+            |kind| new_block_draft(ms(from), ms(to), kind, None, None, vec![], &tz).unwrap();
+        let zoned = draft(TimeKind::Zoned);
+        assert_eq!(zoned.starts_at, SunriseTime::zoned(civil(start), zone));
+        assert_eq!(
+            zoned.ends_at,
+            SunriseTime::zoned(civil(end), zone),
+            "{from} {to}"
+        );
+        let floating = draft(TimeKind::Floating);
+        assert_eq!(floating.starts_at, SunriseTime::floating(civil(start)));
+        assert_eq!(
+            floating.ends_at,
+            SunriseTime::floating(civil(end)),
+            "{from} {to}"
+        );
+        assert_eq!(
+            draft(TimeKind::Instant).ends_at,
+            SunriseTime::instant(to.parse().unwrap())
+        );
+        assert_eq!(
+            new_block_draft(ms(to), ms(from), TimeKind::Zoned, None, None, vec![], &tz)
+                .unwrap_err(),
+            EditorError::EndNotAfterStart
+        );
+    }
+}
+
+/// What moves on the grid keeps its kind and its zone, and anything with no
+/// time of day to keep is given the grid's.
+#[test]
+fn a_moved_start_keeps_its_kind_or_takes_the_grids() {
+    let tz = toronto();
+    let ms = at(15, 0);
+    let nine = |zone: &str| SunriseTime::zoned(date(2026, 3, 3).at(9, 0, 0, 0), zone);
+    let ten = date(2026, 3, 4).at(10, 0, 0, 0);
+    let grid = SunriseTime::zoned(ten, "America/Toronto");
+    let unknown = SunriseTime::Unknown {
+        kind: "lunar".into(),
+        raw: Unknowns::default(),
+    };
+    for (stored, want) in [
+        (
+            Some(nine("Europe/Berlin")),
+            SunriseTime::zoned(date(2026, 3, 4).at(16, 0, 0, 0), "Europe/Berlin"),
+        ),
+        (
+            Some(SunriseTime::floating(date(2026, 3, 3).at(9, 0, 0, 0))),
+            SunriseTime::floating(ten),
+        ),
+        (
+            Some(SunriseTime::instant(Timestamp::UNIX_EPOCH)),
+            SunriseTime::instant(Timestamp::from_millisecond(ms).unwrap()),
+        ),
+        (Some(SunriseTime::all_day(date(2026, 3, 3))), grid.clone()),
+        (Some(unknown), grid.clone()),
+        (None, grid),
+    ] {
+        assert_eq!(moved_start(stored.as_ref(), ms, &tz).unwrap(), want);
+    }
+}
+
+/// A block moved with no end named keeps how long it lasts, and a repeating
+/// one the length its clock times say: 01:00 to 02:00 lasts two hours as the
+/// clocks go back, and the series does not.
+#[test]
+fn a_block_moved_without_an_end_lengthens_no_series() {
+    let tz = reader_zone("America/New_York").unwrap();
+    let on = |h| SunriseTime::floating(date(2026, 11, 1).at(h, 0, 0, 0));
+    let nine = on(9).to_instant(&tz).unwrap().as_millisecond();
+    let mut b = block_between(1, on(1), on(2));
+    let patch = moved_block_patch(&b, nine, None, &tz).unwrap();
+    assert_eq!(patch.ends_at, Some(on(11)));
+
+    b.rrule = Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap());
+    let patch = moved_block_patch(&b, nine, None, &tz).unwrap();
+    assert_eq!(
+        (patch.starts_at, patch.ends_at),
+        (Some(on(9)), Some(on(10)))
+    );
+
+    // 45 minutes to 01:15 EST, of a series: not the 30 to 02:00.
+    let quarter = |h, m| SunriseTime::floating(date(2026, 11, 1).at(h, m, 0, 0));
+    b.starts_at = on(9);
+    b.ends_at = quarter(9, 45);
+    let half_past = quarter(1, 30).to_instant(&tz).unwrap().as_millisecond();
+    let patch = moved_block_patch(&b, half_past, Some(half_past + 45 * MINUTE), &tz).unwrap();
+    assert_eq!(patch.ends_at, Some(quarter(2, 15)));
+}
+
+/// A repeating block moved with no end named keeps its length as clock times,
+/// also where the kept end is in the hour the night skips: 09:00 to 10:00
+/// moved to 01:30 ends at 02:30, which that night shows as 03:30, and no event
+/// becomes two hours long (#1544).
+#[test]
+fn a_kept_end_in_a_skipped_hour_lengthens_no_series() {
+    for (zone, day, until, to, want) in [
+        (
+            "America/New_York",
+            date(2026, 3, 8),
+            (10, 0),
+            (1, 30),
+            (2, 30),
+        ),
+        (
+            "Australia/Lord_Howe",
+            date(2026, 10, 4),
+            (9, 30),
+            (1, 45),
+            (2, 15),
+        ),
+    ] {
+        let tz = reader_zone(zone).unwrap();
+        let on = |(h, m)| SunriseTime::zoned(day.at(h, m, 0, 0), zone);
+        let mut b = block_between(1, on((9, 0)), on(until));
+        b.rrule = Some(sunrise_domain::RRule::parse("FREQ=WEEKLY").unwrap());
+        let start = on(to).to_instant(&tz).unwrap().as_millisecond();
+        let patch = moved_block_patch(&b, start, None, &tz).unwrap();
+        assert_eq!(
+            (patch.starts_at, patch.ends_at),
+            (Some(on(to)), Some(on(want))),
+            "{zone}"
+        );
+    }
 }
