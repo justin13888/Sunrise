@@ -163,6 +163,8 @@ pub struct Core {
     /// than on every tick. Memory only: after a restart the first publish
     /// asks the relay what it pins before uploading anything.
     published_snapshots: Mutex<std::collections::HashMap<[u8; 16], [u8; 16]>>,
+    /// The pins this process looked at, for the repair of ADR-0084.
+    pin_looks: Mutex<pin::PinLooks>,
     /// The manifest digest of the key bundle this process last saw the relay
     /// hold at least as much as (ADR-0069). Memory only, as
     /// `published_snapshots` is.
@@ -429,6 +431,7 @@ impl Core {
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
+            pin_looks: Mutex::default(),
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,
@@ -735,29 +738,7 @@ impl Core {
     pub async fn query(&self, q: Query) -> Result<QueryResult, CoreError> {
         self.ensure_open()?;
         if matches!(q, Query::SyncStatus) {
-            // Outbox depth is DB truth (accurate offline and online); the live
-            // session fields come from the driver's `SyncShared`.
-            let (mut needs_update, other_gaps) = self.sync_shared.gap_fields();
-            let outbox_pending = {
-                let db = self.db.lock();
-                for stream in &mut needs_update {
-                    stream.name = snapshot::stream_name(&db, stream)?;
-                }
-                let n = sunrise_storage::Outbox::pending_count(&db).unwrap_or(0);
-                u32::try_from(n).unwrap_or(u32::MAX)
-            };
-            let (state, last_sync_ms, peer_devices) = self.sync_shared.status_fields();
-            let (replay_applied, replay_remaining) = self.sync_shared.replay_fields();
-            return Ok(QueryResult::SyncStatus(SyncStatus {
-                state,
-                outbox_pending,
-                peer_devices,
-                last_sync_ms,
-                replay_applied,
-                replay_remaining,
-                needs_update,
-                other_gaps,
-            }));
+            return Ok(QueryResult::SyncStatus(self.current_sync_status()?));
         }
         if matches!(
             q,
@@ -1748,6 +1729,8 @@ mod generation;
 mod identity_chain;
 mod key_bundle;
 mod notify;
+mod pin;
+pub(crate) use pin::{MetaRead, NoSeal, PinReadiness};
 mod place;
 mod planner;
 mod published;
@@ -1759,7 +1742,8 @@ mod share_records;
 mod shared_read;
 mod shared_replica;
 mod snapshot;
-pub(crate) use snapshot::{MetaRead, PinRead, PinReadiness};
+pub(crate) use snapshot::PinRead;
+mod sync_status;
 mod vault_card;
 mod vault_snapshot;
 
