@@ -87,8 +87,8 @@ pub struct OpsResponse {
 // of the three re-send shapes are covered: an in-session retransmit replays
 // `InflightBatch.frame` verbatim, and a reconnect that adds nothing to the
 // outbox re-drains the same ops. An **active** client is not.
-// `Core::sync_outbox_grouped` puts every unacked op for a stream into one batch
-// with no size cap, so a user who edits between a lost ack and the reconnect
+// `Core::sync_outbox_grouped` gives the driver every unacked op for a stream,
+// which it cuts into batches from the front each time, so a user who edits between a lost ack and the reconnect
 // makes session 2 send `[O1, O2]` where session 1 sent `[O1]`: different
 // content, a `Fresh` append, and `O1` stored twice. Re-applying it is harmless
 // — ops are idempotent — but the relay pays the disk and fan-out cost, and

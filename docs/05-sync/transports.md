@@ -51,6 +51,7 @@ from the handlers themselves:
 |---|---|
 | `POST /api/v1/sync/session` | open a session; negotiate versions and capabilities |
 | `POST /api/v1/sync/subscribe` | declare the streams this session wants |
+| `POST /api/v1/sync/heads` | ask how far the relay's log of each stream reaches, per device |
 | `GET /api/v1/sync/events` | the `text/event-stream` fan-out |
 | `POST /api/v1/sync/ops` | upstream ops, answered with a typed `Ack` |
 | `POST /api/v1/sync/session/refresh` | credential renewal |

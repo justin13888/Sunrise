@@ -29,7 +29,7 @@ pub struct LimitsConfig {
     pub account_per_min: u32,
     /// The four blob routes, per client address.
     pub blob_per_min: u32,
-    /// The five sync routes, per client address: a backstop, sized for an
+    /// The six sync routes, per client address: a backstop, sized for an
     /// office or a carrier NAT behind one address. What bounds one client is
     /// `sync_requests_per_min`; the default is ten devices' worth of it.
     pub sync_per_min: u32,
@@ -38,7 +38,7 @@ pub struct LimitsConfig {
     /// `401`s per client address per five minutes. Past it, a request to an
     /// authenticated route is refused before its bearer is verified.
     pub failed_auth_per_5min: u32,
-    /// Requests per device per minute across the five sync routes, or per
+    /// Requests per device per minute across the six sync routes, or per
     /// account where the caller signed with no device. The default is twice the
     /// ten commits a second the propagation budget is measured at, each its own
     /// `POST`, so a device in a bulk edit has room for its cursors and retries.

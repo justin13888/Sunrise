@@ -959,6 +959,7 @@ until its row says so.
 | `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 2 MiB | `blob` |
 | `POST /api/v1/sync/session` | bearer+sig | 2 MiB | `sync`, `sync_requests`, `sessions` |
 | `POST /api/v1/sync/subscribe` | bearer+sig +session | 2 MiB | `sync`, `sync_requests` |
+| `POST /api/v1/sync/heads` | bearer+sig +session | 2 MiB | `sync`, `sync_requests` |
 | `POST /api/v1/sync/ops` | bearer+sig +session | 2 MiB | `sync`, `sync_requests`, `ops` |
 | `POST /api/v1/sync/session/refresh` | bearer+sig +session | 2 MiB | `sync`, `sync_requests` |
 | `GET /api/v1/sync/events` | bearer+sig +session | — | `sync`, `sync_requests`, `streams` |
@@ -1003,7 +1004,7 @@ refills continuously.
 | `bootstrap` | `POST /api/v1/accounts`, `POST /api/v1/devices` | bearer | 10 / min (`bootstrap_per_min`) |
 | `account` | `GET /api/v1/accounts/me`, `GET /api/v1/accounts/me/recovery_blob`, `PUT /api/v1/accounts/me/recovery_blob`, `POST /api/v1/accounts/me/delete/initiate`, `DELETE /api/v1/accounts/me`, `GET /api/v1/devices`, `DELETE /api/v1/devices/{device_id}`, `DELETE /api/v1/devices/by-vault-id/{vault_device_id}`, `POST /api/v1/devices/by-vault-id/{vault_device_id}/reinstate`, `PUT /api/v1/devices/me/nickname`, `POST /api/v1/devices/push-tokens`, `POST /api/v1/sync/grants`, `POST /api/v1/sync/grants/claim`, `GET /api/v1/sync/grants`, `DELETE /api/v1/sync/grants/{grant_id}` | bearer+sig | 60 / min (`account_per_min`) |
 | `blob` | `POST /api/v1/blobs/init`, `PUT /api/v1/blobs/{upload_id}/{chunk_idx}`, `POST /api/v1/blobs/finalize`, `GET /api/v1/blobs/{blob_id}`, `DELETE /api/v1/blobs/{blob_id}`, `GET /api/v1/snapshots/{stream_id}`, `PUT /api/v1/snapshots/{stream_id}`, `GET /api/v1/accounts/me/key_bundle`, `PUT /api/v1/accounts/me/key_bundle`, `GET /api/v1/accounts/me/identity_chain`, `PUT /api/v1/accounts/me/identity_chain` | bearer+sig | 600 / min (`blob_per_min`) |
-| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
+| `sync` | `POST /api/v1/sync/session`, `POST /api/v1/sync/session/refresh`, `POST /api/v1/sync/subscribe`, `POST /api/v1/sync/heads`, `POST /api/v1/sync/ops`, `GET /api/v1/sync/events` | bearer+sig (+session) | 12,000 / min (`sync_per_min`), a backstop: one device is held to `sync_requests_per_min` below |
 | `pairing` | `POST /api/v1/pairing/send`, `POST /api/v1/pairing/receive`, `POST /api/v1/pairing/abort`, `POST /api/v1/pairing/resolve` | bearer | 600 / min (`pairing_per_min`) |
 
 **Failed authentication.** Every `401` an address earns on a `bootstrap`,
@@ -1047,7 +1048,7 @@ and its refusals are labelled `scope="account"`.
 
 | Budget | Route | Cost | Default |
 |---|---|---|---|
-| Sync requests | the five `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
+| Sync requests | the six `sync` routes | one | 1,200 / min per device (`sync_requests_per_min`) |
 | Op uploads | `POST /api/v1/sync/ops` | ops in the batch | 50 / s per device, bursting to 500 (`ops_per_sec`; the 10 s window [`backpressure-and-quotas.md`](../05-sync/backpressure-and-quotas.md) proposed) |
 | Blob upload | `PUT /api/v1/blobs/{upload_id}/{chunk_idx}` | chunk bytes | 64 MiB / min per device (`blob_upload_bytes_per_min`) |
 | Blob download | `GET /api/v1/blobs/{blob_id}` | the blob's whole size, charged before the first byte | 256 MiB / min per device (`blob_download_bytes_per_min`) |
