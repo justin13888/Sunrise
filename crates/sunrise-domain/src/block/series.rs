@@ -19,7 +19,7 @@ use crate::common::NoteBody;
 use crate::routine_gen::{
     civil_frame_rule, expand, parse_occurrence_key, ExpandError, OccurrenceKey, SplitError,
 };
-use crate::rrule::RRule;
+use crate::rrule::{Frequency, RRule};
 use crate::time::SunriseTime;
 use crate::unknown::Unknowns;
 use jiff::civil::DateTime;
@@ -126,6 +126,10 @@ pub enum BlockSeriesError {
     /// The end is of another kind or zone than the anchor, or not after it.
     #[error("a recurring block's end must be of its start's kind and after it")]
     End,
+    /// The rule repeats after completion, and a block is not completed
+    /// (ADR-0082).
+    #[error("a block repeats on a calendar and not after it is done")]
+    Rule,
     /// The rule could not be expanded over the window.
     #[error(transparent)]
     Expand(#[from] ExpandError),
@@ -174,15 +178,27 @@ fn civil_utc(civil: DateTime) -> Option<Timestamp> {
     TimeZone::UTC.to_zoned(civil).ok().map(|z| z.timestamp())
 }
 
+/// Whether a block can repeat by `rule`. One that repeats after completion is
+/// a routine's (ADR-0082): a block has no completion to count from.
+pub(super) fn repeats_a_block(rule: &RRule) -> bool {
+    rule.freq != Frequency::AfterCompletion
+}
+
 impl BlockSeries {
-    /// Check the series' anchor rules: a `zoned` or `floating` start, and an
-    /// end of the same kind, in the same zone, strictly after it in civil
-    /// terms.
+    /// Check that a block can repeat by this series: a `zoned` or `floating`
+    /// start, an end of the same kind, in the same zone, strictly after it in
+    /// civil terms, and a rule that repeats on a calendar.
     ///
     /// # Errors
-    /// [`BlockSeriesError::Anchor`] or [`BlockSeriesError::End`].
+    /// [`BlockSeriesError::Anchor`], [`BlockSeriesError::End`] or
+    /// [`BlockSeriesError::Rule`].
     pub fn validate(&self) -> Result<(), BlockSeriesError> {
-        self.anchor().map(|_| ())
+        self.anchor()?;
+        if repeats_a_block(&self.rrule) {
+            Ok(())
+        } else {
+            Err(BlockSeriesError::Rule)
+        }
     }
 
     fn anchor(&self) -> Result<Anchor, BlockSeriesError> {
@@ -509,7 +525,7 @@ pub fn split_block_id(root: &EntityRef, key: &str) -> EntityRef {
 ///
 /// # Errors
 /// [`BlockSeriesError::Anchor`] or [`BlockSeriesError::End`] when the series
-/// breaks its anchor rules ([`BlockSeries::validate`]), and
+/// breaks its anchor rules, and
 /// [`BlockSeriesError::Expand`] when the window is too large to expand.
 pub fn expand_block(
     series: &BlockSeries,

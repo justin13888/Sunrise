@@ -204,7 +204,7 @@ pub fn moved_block_patch(
     // A night that skips an hour can show an event with no length, which is
     // moved like any other.
     form.ends_at_ms = end_ms.unwrap_or(start_ms.saturating_add(lasts.max(1)));
-    if block.rrule.is_some() {
+    if block.recurs() {
         return if end_ms.is_some() {
             series_patch(block, block, &form, reader)
         } else {

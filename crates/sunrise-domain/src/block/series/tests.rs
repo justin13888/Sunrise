@@ -49,6 +49,18 @@ fn keys(occ: &[BlockOccurrence]) -> Vec<&str> {
     occ.iter().map(|o| o.key.as_str()).collect()
 }
 
+/// A block is not completed, so a rule that repeats after completion is no
+/// series of it (#1584).
+#[test]
+fn a_rule_that_repeats_after_completion_is_no_block_series() {
+    let after = BlockSeries {
+        rrule: RRule::parse("FREQ=AFTER_COMPLETION;UNIT=day").unwrap(),
+        ..deep_work()
+    };
+    assert_eq!(after.validate(), Err(BlockSeriesError::Rule));
+    assert_eq!(deep_work().validate(), Ok(()));
+}
+
 #[test]
 fn a_weekly_block_yields_each_week_at_its_wall_clock() {
     let tz = TimeZone::UTC;

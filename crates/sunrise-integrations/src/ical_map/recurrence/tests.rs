@@ -290,6 +290,14 @@ fn a_rule_a_block_cannot_hold_imports_the_first_occurrence_and_says_so() {
             },
             "longer than any rule",
         ),
+        // Sunrise's own frequency for routines (ADR-0082).
+        (
+            ICalEvent {
+                rrule: Some("FREQ=AFTER_COMPLETION;INTERVAL=1;UNIT=day".into()),
+                ..standup()
+            },
+            "after it is done",
+        ),
         (
             ICalEvent {
                 dtstart: Some(ICalTime::Date(civil::date(2026, 3, 2))),
