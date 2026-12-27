@@ -218,6 +218,45 @@ pub fn series_editor_edit(
     .map_err(editor_error)
 }
 
+/// The clock times every event of a series gets from an edit of one of them.
+/// See [`editor::SeriesTimes`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SeriesTimesItem {
+    /// When each starts, on the edited event's day: `floating`, so no zone's
+    /// clock change moves it.
+    pub starts_at: TimeValue,
+    /// When each ends, `floating` too.
+    pub ends_at: TimeValue,
+    /// The zone the two are told in, when it is not the reader's.
+    pub timezone: Option<String>,
+}
+
+/// What to say before `form`, opened on the occurrence `key` of a repeating
+/// block, is sent to more than that event: the times every event will have,
+/// or `None` where they are the ones the form shows. `keeps_length` is a move
+/// of the whole event. See [`sunrise_client_core::editor::series_times`].
+#[uniffi::export]
+pub fn series_edit_times(
+    event: BlockItem,
+    key: String,
+    form: BlockEditorForm,
+    keeps_length: bool,
+    tz: String,
+) -> Result<Option<SeriesTimesItem>, BindingError> {
+    let told = editor::series_times(
+        &event.to_domain(),
+        &key,
+        &form.into(),
+        keeps_length,
+        &zone(&tz)?,
+    );
+    Ok(told.map(|t| SeriesTimesItem {
+        starts_at: TimeValue::from(&SunriseTime::floating(t.starts_at)),
+        ends_at: TimeValue::from(&SunriseTime::floating(t.ends_at)),
+        timezone: t.timezone,
+    }))
+}
+
 impl From<BlockEditorForm> for editor::BlockForm {
     fn from(form: BlockEditorForm) -> Self {
         Self {
