@@ -191,16 +191,43 @@ pub fn block_editor_edit(
     form: BlockEditorForm,
     tz: String,
 ) -> Result<BlockEdit, BindingError> {
-    let form = editor::BlockForm {
-        title: form.title,
-        title_track_task: form.title_track_task,
-        starts_at_ms: form.starts_at_ms,
-        ends_at_ms: form.ends_at_ms,
-        kind: form.kind,
-    };
-    editor::block_patch(&block.to_domain(), &form, &zone(&tz)?)
+    editor::block_patch(&block.to_domain(), &form.into(), &zone(&tz)?)
         .map(block_edit)
         .map_err(editor_error)
+}
+
+/// The edit the block editor's `form`, opened on the event `event` of a
+/// repeating block, makes to every event of the series anchored at `anchor`.
+/// With `event` as its own anchor, the edit for *this and following events*.
+/// No event is lengthened by an hour that repeats on the edited one's night.
+/// See [`sunrise_client_core::editor::series_patch`].
+#[uniffi::export]
+pub fn series_editor_edit(
+    event: BlockItem,
+    anchor: BlockItem,
+    form: BlockEditorForm,
+    tz: String,
+) -> Result<BlockEdit, BindingError> {
+    editor::series_patch(
+        &event.to_domain(),
+        &anchor.to_domain(),
+        &form.into(),
+        &zone(&tz)?,
+    )
+    .map(block_edit)
+    .map_err(editor_error)
+}
+
+impl From<BlockEditorForm> for editor::BlockForm {
+    fn from(form: BlockEditorForm) -> Self {
+        Self {
+            title: form.title,
+            title_track_task: form.title_track_task,
+            starts_at_ms: form.starts_at_ms,
+            ends_at_ms: form.ends_at_ms,
+            kind: form.kind,
+        }
+    }
 }
 
 /// The routine editor's form for `routine`, seeded from what is stored.

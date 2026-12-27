@@ -188,10 +188,9 @@ extension PlannedDragTests {
         _ vault: borrowing TestVault, _ model: CalendarModel, _ title: String, from: Double, to: Double
     ) async throws {
         let row = try row(model, title)
-        let zone = model.timeZone
-        var edit = BlockEdit()
-        edit.startsAt = CalendarModel.sameKind(as: row.block.startsAt, ms: hour(model, from), timeZone: zone)
-        edit.endsAt = CalendarModel.sameKind(as: row.block.endsAt, ms: hour(model, to), timeZone: zone)
+        let edit = try movedBlockEdit(
+            block: row.block, startMs: hour(model, from), endMs: hour(model, to), tz: model.timeZone
+        )
         _ = try await vault.bridge.submit(.updateBlock(id: row.block.id, edit: edit))
     }
 
@@ -382,7 +381,7 @@ extension PlannedDragTests {
     /// event* until the drop is answered, and an answer changes only the
     /// reach. A block that does not recur sends the plain intents.
     @Test
-    func aRepeatingEventsDragNamesItsOccurrenceAndItsReach() {
+    func aRepeatingEventsDragNamesItsOccurrenceAndItsReach() throws {
         func row(_ key: String?) -> BlockGridRow {
             BlockGridRow(
                 block: BlockItem(
@@ -405,9 +404,9 @@ extension PlannedDragTests {
         let at = TimeValue.instant(at: 11 * 3_600_000)
         let toMs: Int64 = 11 * 3_600_000
 
-        let move = CalendarPlanner.intent(for: row("k1"), mode: .move, toMs: toMs, timeZone: "UTC")
+        let move = try CalendarPlanner.intent(for: row("k1"), mode: .move, toMs: toMs, timeZone: "UTC")
         #expect(move == .moveBlockOccurrence(block: "blk_1", key: "k1", scope: .this, toStart: at))
-        let resize = CalendarPlanner.intent(
+        let resize = try CalendarPlanner.intent(
             for: row("k1"), mode: .resizeEnd, toMs: toMs, timeZone: "UTC", scope: .all
         )
         #expect(resize == .resizeBlockOccurrence(block: "blk_1", key: "k1", scope: .all, edge: .end, to: at))
@@ -415,7 +414,7 @@ extension PlannedDragTests {
         #expect(move.reaching(.all) == all)
         #expect(move.occurrenceKey == "k1")
 
-        let plain = CalendarPlanner.intent(for: row(nil), mode: .move, toMs: toMs, timeZone: "UTC")
+        let plain = try CalendarPlanner.intent(for: row(nil), mode: .move, toMs: toMs, timeZone: "UTC")
         #expect(plain == .moveBlock(block: "blk_1", toStart: at))
         #expect(plain.reaching(.all) == plain)
         #expect(plain.occurrenceKey == nil)

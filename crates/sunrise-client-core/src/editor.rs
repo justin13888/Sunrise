@@ -18,6 +18,7 @@
 //! by [`crate::civil::field_edit`].
 
 use jiff::tz::TimeZone;
+use sunrise_domain::planner::{carried, edited_event, EndPick, SeriesPick};
 use sunrise_domain::{
     Block, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy, RoutinePatch,
     SunriseTime, Task, TaskPatch, TaskTemplate,
@@ -25,7 +26,10 @@ use sunrise_domain::{
 use sunrise_id::EntityRef;
 use thiserror::Error;
 
-use crate::civil::{field_edit, same_kind_at, seed_ms, value_at, CivilError, PickedTime, TimeKind};
+use crate::civil::{
+    field_edit, instant, same_kind_at, seed_ms, stored_end, value_at, CivilError, PickedTime,
+    TimeKind,
+};
 
 /// Why a form could not become a patch.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -218,7 +222,7 @@ pub const fn block_picker_kind(value: &SunriseTime) -> TimeKind {
 
 /// Whether a moved bound can keep its stored kind: everything but an all-day
 /// date (a grid gives it a time of day) and a kind this build cannot write.
-const fn keeps_kind_on_grid(value: &SunriseTime) -> bool {
+pub(crate) const fn keeps_kind_on_grid(value: &SunriseTime) -> bool {
     matches!(
         TimeKind::of(value),
         Some(TimeKind::Instant | TimeKind::Zoned | TimeKind::Floating)
@@ -264,7 +268,9 @@ pub fn block_form(block: &Block, reader: &TimeZone) -> BlockForm {
 /// picker's kind in this device's zone, which re-pinned a Berlin 09:00 to
 /// wherever the editor was opened. A changed kind writes both bounds fresh in
 /// the reader's zone, so the two stay the same kind
-/// (`docs/10-cross-cutting/time.md` §1).
+/// (`docs/10-cross-cutting/time.md` §1). An end is written by
+/// [`crate::civil::stored_end`], so the block is never shorter than the form
+/// shows.
 ///
 /// # Errors
 /// [`EditorError::EndNotAfterStart`] when the form's end is not after its
@@ -274,46 +280,168 @@ pub fn block_patch(
     form: &BlockForm,
     reader: &TimeZone,
 ) -> Result<BlockPatch, EditorError> {
-    if form.ends_at_ms <= form.starts_at_ms {
-        return Err(EditorError::EndNotAfterStart);
-    }
-    let title = form.title.trim();
-    let title = (Some(title) != block.title.as_deref().or(Some("")))
-        .then(|| (!title.is_empty()).then(|| title.to_owned()));
-    let bounds = [
-        (&block.starts_at, form.starts_at_ms),
-        (&block.ends_at, form.ends_at_ms),
-    ];
-    let moved = bounds.map(|(stored, ms)| ms != seed_ms(stored, reader));
-    // Both bounds are rewritten in the picker's kind when the kind changed,
-    // or when a bound that moved has no picker entry of its own (all-day, or
-    // unknown): either way the stored kind cannot be kept, and rewriting one
-    // bound alone would leave the two of different kinds.
-    let rewrite = form.kind != block_picker_kind(&block.starts_at)
-        || bounds
-            .iter()
-            .zip(moved)
-            .any(|((stored, _), m)| m && !keeps_kind_on_grid(stored));
-    let mut next = [None, None];
-    for (slot, ((stored, ms), m)) in next.iter_mut().zip(bounds.into_iter().zip(moved)) {
-        let value = if rewrite {
-            Some(value_at(ms, form.kind, reader)?)
-        } else if m {
-            same_kind_at(stored, ms, reader)?
+    let edit = TimesEdit::of(block, form, reader)?;
+    let written = |stored: &SunriseTime, ms: i64, moved: bool| {
+        if edit.rewrite {
+            value_at(ms, form.kind, reader).map(Some)
+        } else if moved {
+            same_kind_at(stored, ms, reader)
         } else {
-            None
-        };
-        *slot = value.filter(|v| v != stored);
-    }
-    let [starts_at, ends_at] = next;
+            Ok(None)
+        }
+    };
+    let starts_at = written(&block.starts_at, form.starts_at_ms, edit.moved[0])?;
+    let ends_at = written(&block.ends_at, form.ends_at_ms, edit.moved[1])?
+        .map(|end| stored_end(&end, form.ends_at_ms, reader))
+        .transpose()?;
     Ok(BlockPatch {
-        starts_at,
-        ends_at,
-        title,
+        starts_at: starts_at.filter(|t| *t != block.starts_at),
+        ends_at: ends_at.filter(|t| *t != block.ends_at),
+        ..title_patch(block, form)
+    })
+}
+
+/// The patch the block editor's `form`, opened on the event `event` of a
+/// repeating block, makes to every event of the series anchored at `anchor`.
+///
+/// Each bound moves the anchor's by the distance on the clock between what the
+/// form showed and what was picked, the domain's one rule for an edit of a
+/// series ([`edited_event`], [`carried`]), which a drag follows too. With
+/// `event` as its own anchor this is the patch of the block that continues the
+/// series from it, for *this and following events*.
+///
+/// # Errors
+/// What [`block_patch`] raises.
+pub fn series_patch(
+    event: &Block,
+    anchor: &Block,
+    form: &BlockForm,
+    reader: &TimeZone,
+) -> Result<BlockPatch, EditorError> {
+    let end = EndPick::At(instant(form.ends_at_ms)?);
+    series_edit(event, anchor, form, end, reader)
+}
+
+/// The patch of an edit of the event `event` that reaches the series anchored
+/// at `anchor`: `form` with its end read as `end` says, unless the form left
+/// the end alone.
+pub(crate) fn series_edit(
+    event: &Block,
+    anchor: &Block,
+    form: &BlockForm,
+    end: EndPick,
+    reader: &TimeZone,
+) -> Result<BlockPatch, EditorError> {
+    let title = title_patch(event, form);
+    let edit = TimesEdit::of(event, form, reader)?;
+    let Some(kind) = edit.kind(event, form, reader)? else {
+        return Ok(title);
+    };
+    // A changed kind rewrites both bounds, each from what the form shows.
+    let [start_moved, end_moved] = edit.moved.map(|moved| moved || edit.rewrite);
+    let pick = SeriesPick {
+        start: start_moved
+            .then(|| instant(form.starts_at_ms))
+            .transpose()?,
+        end: if end_moved || end == EndPick::KeepsLength {
+            end
+        } else {
+            EndPick::Stays
+        },
+    };
+    let (starts_at, ends_at) = if TimeKind::of(&kind) == Some(TimeKind::Instant) {
+        // An instant has no clock time: each bound moves by the time picked.
+        let by = |bound: &SunriseTime, was: &SunriseTime, to: i64| {
+            let moved = seed_ms(bound, reader).saturating_add(to - seed_ms(was, reader));
+            Ok::<_, EditorError>(SunriseTime::instant(instant(moved)?))
+        };
+        (
+            by(&anchor.starts_at, &event.starts_at, form.starts_at_ms)?,
+            by(&anchor.ends_at, &event.ends_at, form.ends_at_ms)?,
+        )
+    } else {
+        let was = (&event.starts_at, &event.ends_at);
+        let (start, end) =
+            edited_event(was, pick, &kind, reader).ok_or(EditorError::EndNotAfterStart)?;
+        let carry = |bound: &SunriseTime, was: &SunriseTime, now: &SunriseTime, ms: i64| {
+            carried(bound, was, now, reader).ok_or(CivilError::OutOfRange { ms })
+        };
+        (
+            carry(&anchor.starts_at, was.0, &start, form.starts_at_ms)?,
+            carry(&anchor.ends_at, was.1, &end, form.ends_at_ms)?,
+        )
+    };
+    Ok(BlockPatch {
+        starts_at: Some(starts_at).filter(|t| *t != anchor.starts_at),
+        ends_at: Some(ends_at).filter(|t| *t != anchor.ends_at),
+        ..title
+    })
+}
+
+/// Which of a block's times a form changes.
+struct TimesEdit {
+    /// Whether the start and the end were moved.
+    moved: [bool; 2],
+    /// Whether both are rewritten in the kind the form picks: when that kind
+    /// changed, or when a bound that moved has no picker entry of its own
+    /// (all-day, or unknown). Either way the stored kind cannot be kept, and
+    /// rewriting one bound alone would leave the two of different kinds.
+    rewrite: bool,
+}
+
+impl TimesEdit {
+    fn of(block: &Block, form: &BlockForm, reader: &TimeZone) -> Result<Self, EditorError> {
+        let bounds = [
+            (&block.starts_at, form.starts_at_ms),
+            (&block.ends_at, form.ends_at_ms),
+        ];
+        let moved = bounds.map(|(stored, ms)| ms != seed_ms(stored, reader));
+        let rewrite = form.kind != block_picker_kind(&block.starts_at)
+            || bounds
+                .iter()
+                .zip(moved)
+                .any(|((stored, _), m)| m && !keeps_kind_on_grid(stored));
+        let edit = Self { moved, rewrite };
+        // A night that skips an hour can show an event with no length. Saving
+        // it untouched changes nothing, so there is nothing to refuse.
+        if edit.changes() && form.ends_at_ms <= form.starts_at_ms {
+            return Err(EditorError::EndNotAfterStart);
+        }
+        Ok(edit)
+    }
+
+    fn changes(&self) -> bool {
+        self.rewrite || self.moved.contains(&true)
+    }
+
+    /// A value of the kind and zone the times are written in, or `None` when
+    /// the form changes neither.
+    fn kind(
+        &self,
+        block: &Block,
+        form: &BlockForm,
+        reader: &TimeZone,
+    ) -> Result<Option<SunriseTime>, CivilError> {
+        Ok(if self.rewrite {
+            Some(value_at(form.starts_at_ms, form.kind, reader)?)
+        } else {
+            self.changes().then(|| block.starts_at.clone())
+        })
+    }
+}
+
+/// The fields of the patch that are not times.
+fn title_patch(block: &Block, form: &BlockForm) -> BlockPatch {
+    let title = form.title.trim();
+    BlockPatch {
+        starts_at: None,
+        ends_at: None,
+        title: (Some(title) != block.title.as_deref().or(Some("")))
+            .then(|| (!title.is_empty()).then(|| title.to_owned())),
         title_track_task: (form.title_track_task != block.title_track_task)
             .then_some(form.title_track_task),
         stream_id: None,
-    })
+    }
 }
 
 /// The routine fields the routine editor shows, as stored.
@@ -485,5 +613,7 @@ fn changed<T: PartialEq>(stored: Option<&T>, next: Option<T>) -> Option<Option<T
     (stored != next.as_ref()).then_some(next)
 }
 
+#[cfg(test)]
+mod series_tests;
 #[cfg(test)]
 mod tests;

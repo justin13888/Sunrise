@@ -768,9 +768,9 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `last_completed_at`. The next open folds the vault again, which moves what
 /// an older build wrote in those fields to `extra`.
 ///
-/// `65` is migration `0065_task_never_stale.sql` (#1473): `tasks.never_stale`,
+/// `67` is migration `0067_task_never_stale.sql` (#1473): `tasks.never_stale`,
 /// 0 for every existing row. The rebuild `FOLD_V` 13 forces fills it.
-pub const STORAGE_V: u16 = 65;
+pub const STORAGE_V: u16 = 67;
 
 #[cfg(test)]
 mod tests;

@@ -648,7 +648,7 @@ fn a_v63_vaults_routines_lose_their_derived_columns_after_0064() {
     );
 }
 
-/// Migration 0065 (#1473) over a real v64 vault: every task the fixture held
+/// Migration 0067 (#1473) over a real v64 vault: every task the fixture held
 /// survives, and none of them is exempt from going stale.
 #[test]
 fn a_v64_vault_gains_tasks_that_can_go_stale() {

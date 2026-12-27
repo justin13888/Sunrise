@@ -188,7 +188,7 @@ pub(super) use versions::{heads, precedes};
 /// build wrote in one of them is an unknown field, in `extra`, where a build
 /// before it had a column; and it shows a routine occurrence the engine took
 /// back but a user touched ([`touched`]), which a build before it hid.
-/// `13` projects `Task.never_stale` into its column (migration 0065, #1473),
+/// `13` projects `Task.never_stale` into its column (migration 0067, #1473),
 /// where a build before it kept it in `extra`.
 pub(crate) const FOLD_V: u32 = 13;
 

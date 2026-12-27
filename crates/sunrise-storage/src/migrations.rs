@@ -293,9 +293,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0064_routine_derived_columns.sql"),
     },
     Migration {
-        id: 65,
+        id: 67,
         name: "task_never_stale",
-        sql: include_str!("../migrations/0065_task_never_stale.sql"),
+        sql: include_str!("../migrations/0067_task_never_stale.sql"),
     },
 ];
 
