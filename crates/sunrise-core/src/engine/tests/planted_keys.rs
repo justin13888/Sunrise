@@ -17,6 +17,7 @@ use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
 mod holders;
+mod limits;
 mod older_build;
 mod passed_on;
 mod unheard;

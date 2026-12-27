@@ -596,11 +596,20 @@ an epoch more than 64 above its highest.
   has not heard shares what it wrote when it hears. Another `core-v0.2.0` device
   takes the key for its sender's and writes under it, whatever it knows, until a
   newer device writes above.
+- It answers a certificate with every key it holds, whether or not it has all its
+  maker wrote. Where it was sent an epoch and not the revocation before it, which
+  takes a relay that holds an op back, it seals that epoch to the revoked device.
+  It seals what it sends under the vault-meta epoch it writes under, so the
+  revoked device opens it where the new vault-meta epoch was held back as well.
+  That device then reads what was written under the epoch, until the next one.
+  Updating every device before one is removed avoids it
+  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
 - It does not share what *it* wrote under a planted key, so that stays closed to
   every device it did not pass the key on to. Where that was an op on the
-  vault-meta stream, the others never have its whole log either. They then cannot
-  tell that a later epoch it mints is its own, and each such epoch costs one
-  above it.
+  vault-meta stream, those devices do not have its whole log either. They then
+  cannot tell that a later epoch it mints is its own, and each such epoch costs
+  one above it. A newer device that was passed the key shares it when it next
+  applies a certificate, and that ends it.
 - A pairing grant it gives carries planted keys, on the vault-meta stream too. A
   newer device it pairs writes no Stream under one, but its certificate can be
   sealed under one. The devices that lack the key then learn of the new device
@@ -617,6 +626,13 @@ an epoch more than 64 above its highest.
   the propagation half of the read bound, and it ends when the revocation
   arrives. What it wrote under a planted key in that time reaches the others
   then.
+- *A relay that reorders.* A device mints for a revocation it was sent, so an
+  honest relay, which keeps the order ops reached it in, sends the others that
+  revocation before the epoch. One that sends the epoch first, and then a
+  certificate of the revoked device, has a device that has not heard seal the
+  epoch to it. A hole in the minting device's own log is noticed. The absence of
+  another device's op is not
+  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
 - *A device that is itself revoked* and has not heard that it was taken back. It
   may not mint, so what it writes to the vault-meta stream goes under the epoch
   the others share, also where another device it knows is cut off reads that.

@@ -184,8 +184,11 @@ impl Run {
                 );
             }
         }
-        // A device that knows it is cut off itself may not mint, and stays on
-        // the vault-meta epoch the others share (`Engine::ensure_stream_epoch`).
+        // Narrowed (1 of 4): what a device writes that knows it is cut off
+        // itself is not held to be closed to R. It may not mint, and stays on
+        // the vault-meta epoch the others share. ADR-0041 §Decision 4, "What is
+        // left open". Shown by
+        // `limits::a_revoked_device_writes_where_another_one_reads`.
         if self.is_older(who) || self.knows_is_cut(who, who) {
             return;
         }
@@ -367,16 +370,32 @@ impl Run {
         for s in steps {
             match s {
                 Step::One { from, to, op } => {
-                    let envs = all_envs(&self.n[*from].db);
+                    let log = arrived(&self.n[*from].db);
+                    let at = op.index(log.len());
+                    // Narrowed (4 of 4): a key comes after whatever its sender
+                    // had by then, which can be the revocation it was minted
+                    // for, and so it does in `settle_in_order`. An honest relay
+                    // keeps that order and another one need not (#1600). Shown by
+                    // `limits::a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device`
+                    // and, for an older B,
+                    // `limits::an_older_build_passes_an_epoch_on_without_its_revocation`.
+                    //
+                    // Anything else comes in any order. A refused op is an
+                    // adversary's or an early one, and the last round delivers
+                    // everything again.
+                    let first = if self.n[*from].seals_a_key(&log[at]) {
+                        0
+                    } else {
+                        at
+                    };
                     let to = &mut self.n[*to];
-                    // A refused op is an adversary's or an early one, and the
-                    // last round delivers everything again.
-                    let _ =
-                        to.e.apply_remote_all(&mut to.db, &envs[op.index(envs.len())]);
+                    for env in &log[first..=at] {
+                        let _ = to.e.apply_remote_all(&mut to.db, env);
+                    }
                 }
                 Step::All { from, to } if from != to => {
                     let (to, from) = two(&mut self.n, *to, *from);
-                    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+                    pass_on_what_arrived(from, to);
                 }
                 Step::Write { who } => self.write(*who, honest.contains(who)),
                 Step::Publish { who, to } if who != to => {
@@ -454,6 +473,60 @@ fn a_revocation_is_read_by_everybody_who_is_sent_its_epoch() -> Result<(), TestC
     })
 }
 
+/// **A key a cut-off device minted before it heard is kept back like one it
+/// planted.** R rotates for Q's cut, which it hears of before its own.
+#[test]
+fn a_key_a_cut_off_device_minted_is_not_owed_to_anybody() -> Result<(), TestCaseError> {
+    let all = |from, to| Step::All { from, to };
+    check(&Case {
+        b_out: vec![
+            Step::Publish {
+                who: A,
+                to: FOUNDER,
+            },
+            all(A, FOUNDER),
+        ],
+        q_out: vec![all(C, R), all(A, R)],
+        b_back: vec![all(R, FOUNDER)],
+        after: vec![all(C, A)],
+        ..Case::default()
+    })
+}
+
+/// **An epoch of an older build that lost touch costs one above it, whoever
+/// writes first.** B wrote under R's vault-meta key and passed it to the founder,
+/// which can follow B's log. A cannot, and mints once.
+#[test]
+fn an_older_build_that_lost_touch_costs_one_epoch() -> Result<(), TestCaseError> {
+    let plant = |to, meta, at| Step::Plant {
+        to,
+        meta,
+        at,
+        ground: false,
+        names: Names::Nobody,
+        hidden: false,
+    };
+    check(&Case {
+        b_out: vec![
+            Step::Publish {
+                who: B,
+                to: FOUNDER,
+            },
+            plant(B, true, At::Live),
+        ],
+        q_out: vec![
+            plant(Q, false, At::Above(3)),
+            Step::Write { who: B },
+            Step::Publish {
+                who: FOUNDER,
+                to: A,
+            },
+        ],
+        older_b: true,
+        ..Case::default()
+    })
+}
+
 fn steps() -> impl Strategy<Value = Vec<Step>> {
     proptest::collection::vec(step(), 0..16)
 }
@@ -504,11 +577,11 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     prop_assert_eq!(run.n[A].withdraw(b).outcome, WithdrawalOutcome::Reinstated);
     run.play(b_back, &STAYED);
     run.play(after, &MEMBERS);
-    settle_with(&mut run.n, false);
+    settle_in_order(&mut run.n);
     // ADR-0056 §4: an epoch a third device minted before it heard of the
     // withdrawal reaches B when the withdrawal is repeated.
     run.n[A].withdraw(b);
-    settle_with(&mut run.n, false);
+    settle_in_order(&mut run.n);
 
     for who in MEMBERS {
         prop_assert!(CUT.iter().all(|&target| run.knows_is_cut(who, target)));
@@ -518,26 +591,31 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     for who in STAYED {
         run.write(who, true);
     }
-    settle_with(&mut run.n, false);
+    settle_in_order(&mut run.n);
     let apart = run.is_b_apart();
     let members = if apart { &MEMBERS[..3] } else { &MEMBERS[..] };
     run.write(B, !apart);
-    settle_with(&mut run.n, false);
+    settle_in_order(&mut run.n);
     let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
     for (before, settled) in before.iter().zip(&settled) {
         prop_assert!(*settled <= before + 2, "one mint for each Stream at most");
     }
-    // An older B that wrote to the vault-meta stream under R's key has a log
-    // the others cannot follow. The epoch it has just minted may then not be
-    // one they write under, and costs one more.
+    // Narrowed (3 of 4): beside an older B that lost touch, each device that
+    // stayed writes once more before the account has to be settled. Only those B
+    // passed R's key to can follow B's log. The epoch B has just minted is one
+    // the others may not write under, and the first of them to write mints one
+    // above. ADR-0041 §Decision 4, "Beside `core-v0.2.0`". Shown by
+    // `limits::an_older_build_that_lost_touch_costs_one_epoch`.
     if apart {
-        run.write(FOUNDER, true);
-        settle_with(&mut run.n, false);
+        for who in STAYED {
+            run.write(who, true);
+            settle_in_order(&mut run.n);
+        }
     }
     let settled = MEMBERS.map(|who| unheard::minted(&run.n[who]));
     for &who in members {
         run.write(who, true);
-        settle_with(&mut run.n, false);
+        settle_in_order(&mut run.n);
         for stream in STREAMS {
             let live = writes_under(&mut run.n[who], stream);
             for i in members {
@@ -564,6 +642,61 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     check_what_is_read(&mut run, apart)
 }
 
+/// The ids of the keys `n` minted.
+fn made_by(n: &Node) -> Vec<[u8; 8]> {
+    let sql = "SELECT key_id FROM stream_keys WHERE source = 'local'";
+    let mut stmt = n.db.conn().prepare(sql).unwrap();
+    let ids = stmt.query_map([], |r| r.get(0)).unwrap();
+    ids.collect::<rusqlite::Result<_>>().unwrap()
+}
+
+/// Every op `db` holds in the order it came, which is the order a relay sends
+/// them on in: nothing before what its author had read.
+fn arrived(db: &Db) -> Vec<Vec<u8>> {
+    let sql = "SELECT envelope FROM ops ORDER BY rowid";
+    let mut stmt = db.conn().prepare(sql).unwrap();
+    let envs = stmt.query_map([], |r| r.get(0)).unwrap();
+    envs.collect::<rusqlite::Result<_>>().unwrap()
+}
+
+/// Give `to` everything `from` has that it lacks, in that order.
+fn pass_on_what_arrived(from: &Node, to: &mut Node) {
+    let held: BTreeSet<Vec<u8>> = arrived(&to.db).into_iter().collect();
+    for env in arrived(&from.db) {
+        if !held.contains(&env) {
+            let _ = to.e.apply_remote_all(&mut to.db, &env);
+        }
+    }
+}
+
+/// [`settle_with`], in the order a relay keeps between authors too.
+fn settle_in_order(nodes: &mut [Node]) {
+    let count = |nodes: &[Node]| -> i64 { nodes.iter().map(|n| op_count(&n.db)).sum() };
+    for _ in 0..8 {
+        let before = count(nodes);
+        for i in 0..nodes.len() {
+            for j in 0..nodes.len() {
+                if i != j {
+                    let (to, from) = two(nodes, i, j);
+                    pass_on_what_arrived(from, to);
+                }
+            }
+        }
+        if count(nodes) == before {
+            return;
+        }
+    }
+    panic!("the account never settled");
+}
+
+impl Node {
+    fn seals_a_key(&self, env: &[u8]) -> bool {
+        let inner = self.e.keychain.open_op(env).ok();
+        let inner = inner.and_then(|blob| decode_inner_op(&blob).ok());
+        matches!(inner, Some(InnerOp::KeyEnvelope(_)))
+    }
+}
+
 /// What each device reads at the end. `apart` says that B has lost touch.
 fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
     for target in CUT {
@@ -585,15 +718,22 @@ fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
                 "B lacks a task A reads"
             );
         }
-        // Every key, but for R's own that only a cut-off device wrote under.
+        // Narrowed (2 of 4): B is not owed a key a cut-off device made and only
+        // such a device wrote under. R and Q mint too, until they hear that they
+        // are cut off, and such a key is kept back like a planted one. ADR-0041
+        // §Decision 4, "What a backfill sends". Shown by
+        // `limits::a_key_a_cut_off_device_minted_is_kept_back`.
+        let mut theirs = run.planted.clone();
+        for i in CUT {
+            theirs.extend(made_by(&run.n[i]));
+        }
         let Node { e, db } = &mut run.n[A];
-        let planted = &run.planted;
         let keys = db
             .with_tx(|tx| {
                 let mut keys = Vec::new();
                 for k in e.keychain.account_stream_keys_tx(tx).unwrap() {
                     let at = [(k.epoch, k.key.clone())];
-                    if !planted.contains(&stream_key_id(&k.key))
+                    if !theirs.contains(&stream_key_id(&k.key))
                         || !written_under(tx, &k.stream_id, &at, Author::NotCutOff)?.is_empty()
                     {
                         keys.push(k);

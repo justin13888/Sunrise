@@ -1,0 +1,156 @@
+//! What the rule of ADR-0041 §Decision 4 does not give, as it is today. The
+//! randomized test (`adversary`) leaves each of these out and names the test
+//! here. One that starts to fail is a limit that has gone, and the narrowing it
+//! stands for goes with it.
+
+use super::passed_on::{all_but_the_reason, own_meta_ops};
+use super::unheard::{assert_settled, holds, minted, rotate};
+use super::*;
+
+fn pass(n: &mut [Node], from: usize, to: usize) {
+    let (to, from) = two(n, to, from);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+}
+
+/// **A device that is itself revoked writes to the vault-meta stream where
+/// another one it knows is revoked reads.** It may not mint, and stays on the
+/// epoch it shares with the others.
+#[test]
+fn a_revoked_device_writes_where_another_one_reads() {
+    let mut n = account(4);
+    let (b, r) = (n[B].id(), n[R].id());
+    n[A].revoke(b);
+    n[A].revoke(r);
+    pass(&mut n, A, B);
+    let knows = |target| n[B].e.is_read_bounded(n[B].db.conn(), target).unwrap();
+    assert!(knows(&b) && knows(&r));
+    let live = writes_under(&mut n[B], META_STREAM);
+    assert!(holds(&n[R], META_STREAM, &live));
+}
+
+/// **A key a cut-off device minted before it heard is kept back** from a device
+/// that is sent the account's keys, like one it planted. Nobody else wrote under
+/// it.
+#[test]
+fn a_key_a_cut_off_device_minted_is_kept_back() {
+    let mut n = account(4);
+    let (b, r) = (n[B].id(), n[R].id());
+    n[A].revoke(b);
+    settle(&mut n);
+    n[A].revoke(r);
+    rotate(&mut n[R], META_STREAM);
+    let minted_by_r = writes_under(&mut n[R], META_STREAM);
+    pass(&mut n, R, A);
+    assert!(holds(&n[A], META_STREAM, &minted_by_r));
+    n[A].withdraw(b);
+    settle_with(&mut n, false);
+    n[A].withdraw(b);
+    settle_with(&mut n, false);
+    assert!(!holds(&n[B], META_STREAM, &minted_by_r));
+    assert_settled(&mut n, &[A, FOUNDER, B], &[R]);
+}
+
+/// **An epoch of an older build whose log the others cannot follow costs one
+/// above it**, from the first of them to write, and no more. B wrote to the
+/// vault-meta stream under a key only it and R have.
+#[test]
+fn an_older_build_that_lost_touch_costs_one_epoch() {
+    let mut n = account(4);
+    let r_id = n[R].id();
+    n[B].is_older_build(true);
+    let (live, _) = writes_under(&mut n[B], META_STREAM);
+    let (r, b) = two(&mut n, R, B);
+    plant(r, b, META_STREAM, live + 1, &StreamKey::from_bytes([7; 32]));
+    n[B].publish_cert();
+    n[A].revoke(r_id);
+    settle_with(&mut n, false);
+    n[A].write("above R's key");
+    settle_with(&mut n, false);
+
+    rotate(&mut n[B], PRIVATE_DOMAIN_BYTES);
+    settle_with(&mut n, false);
+    let count = |n: &[Node]| minted(&n[A]) + minted(&n[FOUNDER]);
+    let before = count(&n);
+    for _ in 0..2 {
+        for who in [A, FOUNDER] {
+            n[who].write("after B's epoch");
+            settle_with(&mut n, false);
+        }
+    }
+    assert_eq!(count(&n), before + 1);
+}
+
+/// **A relay that sends an epoch before the revocation it was minted for has it
+/// sealed to the revoked device** (#1600). A revokes R, and the founder mints for
+/// it. C is sent the epoch and R's certificate, and not A's revocation. Nothing
+/// is missing from the founder's own log, so C cannot tell.
+#[test]
+fn a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device() {
+    let c = 4;
+    let mut n = account(5);
+    let r_id = n[R].id();
+    n[A].revoke(r_id);
+    pass(&mut n, A, FOUNDER);
+    rotate(&mut n[FOUNDER], META_STREAM);
+    let epoch = writes_under(&mut n[FOUNDER], META_STREAM);
+    assert!(!holds(&n[R], META_STREAM, &epoch));
+
+    pass(&mut n, FOUNDER, c);
+    assert!(holds(&n[c], META_STREAM, &epoch));
+    n[R].publish_cert();
+    pass(&mut n, R, c);
+    pass(&mut n, c, R);
+    assert!(holds(&n[R], META_STREAM, &epoch), "#1600 is fixed");
+
+    // It ends once a device that knows of R writes, having heard from C.
+    settle_with(&mut n, false);
+    assert_settled(&mut n, &[A, FOUNDER, B, c], &[R]);
+}
+
+/// **`core-v0.2.0` does so even where the minting device's own log has a hole**
+/// (#1600), which a newer device notices
+/// (`passed_on::an_epoch_whose_minter_was_not_heard_out_is_not_passed_on`). It
+/// cannot be changed. Updating every device before one is removed avoids it.
+///
+/// That build seals what it sends under the vault-meta epoch it writes under, so
+/// the revoked device opens it only where the relay held back C's vault-meta
+/// epoch too.
+#[test]
+fn an_older_build_passes_an_epoch_on_without_its_revocation() {
+    let (c, q) = (4, 5);
+    for meta_epoch_arrives in [false, true] {
+        let mut n = account(6);
+        let q_id = n[q].id();
+        n[B].is_older_build(true);
+        n[c].revoke(q_id);
+        let live = writes_under(&mut n[c], PRIVATE_DOMAIN_BYTES);
+        if meta_epoch_arrives {
+            all_but_the_reason(&mut n, c, B);
+        } else {
+            only_the_epochs_of(&mut n, c, B, PRIVATE_DOMAIN_BYTES);
+        }
+        assert!(holds(&n[B], PRIVATE_DOMAIN_BYTES, &live));
+        n[q].publish_cert();
+        pass(&mut n, q, B);
+        pass(&mut n, B, q);
+        assert_eq!(
+            holds(&n[q], PRIVATE_DOMAIN_BYTES, &live),
+            !meta_epoch_arrives
+        );
+    }
+}
+
+/// Give `to` the keys of `stream` that `minter` sent, and nothing else.
+fn only_the_epochs_of(n: &mut [Node], minter: usize, to: usize, stream: [u8; 16]) {
+    let sent: Vec<_> = own_meta_ops(&n[minter])
+        .into_iter()
+        .filter(|env| {
+            let inner = decode_inner_op(&n[minter].e.keychain.open_op(env).unwrap()).unwrap();
+            matches!(inner, InnerOp::KeyEnvelope(p) if p.stream_id == stream)
+        })
+        .collect();
+    let to = &mut n[to];
+    for env in &sent {
+        let _ = to.e.apply_remote_all(&mut to.db, env);
+    }
+}

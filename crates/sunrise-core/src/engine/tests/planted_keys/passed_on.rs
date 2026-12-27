@@ -230,7 +230,7 @@ fn what_a_joiner_wrote_under_a_granted_planted_key_opens() {
 }
 
 /// Every vault-meta op `n` wrote, in order.
-fn own_meta_ops(n: &Node) -> Vec<Vec<u8>> {
+pub(super) fn own_meta_ops(n: &Node) -> Vec<Vec<u8>> {
     let sql = "SELECT envelope FROM ops WHERE device_id = ? AND stream_id = ? ORDER BY seq";
     let mut stmt = n.db.conn().prepare(sql).unwrap();
     stmt.query_map(params![&n.id()[..], &META_STREAM[..]], |r| r.get(0))
@@ -321,6 +321,27 @@ fn a_pairing_mints_nothing() {
     }
 }
 
+/// Give `to` what `minter` wrote to the vault-meta stream, but for what says
+/// that a device is cut off.
+pub(super) fn all_but_the_reason(n: &mut [Node], minter: usize, to: usize) {
+    let says_why = |env: &Vec<u8>| {
+        let inner = decode_inner_op(&n[minter].e.keychain.open_op(env).unwrap()).unwrap();
+        matches!(
+            inner,
+            InnerOp::DeviceRevoke(_)
+                | InnerOp::DeviceRevokeByIdentity(_)
+                | InnerOp::DeviceReadBound(_)
+        )
+    };
+    let (held_up, arrives): (Vec<_>, Vec<_>) =
+        own_meta_ops(&n[minter]).into_iter().partition(says_why);
+    assert!(!held_up.is_empty());
+    let to = &mut n[to];
+    for env in &arrives {
+        let _ = to.e.apply_remote_all(&mut to.db, env);
+    }
+}
+
 /// **An epoch is not passed on before the revocation it was minted for.** C
 /// revokes Q, and what reaches the founder first is the new epoch. The hole in
 /// C's log says that something C wrote is missing, so a certificate from Q does
@@ -333,21 +354,7 @@ fn an_epoch_whose_minter_was_not_heard_out_is_not_passed_on() {
     let q_id = n[q].id();
     n[c].revoke(q_id);
     let live = writes_under(&mut n[c], META_STREAM);
-    let says_why = |env: &Vec<u8>| {
-        let inner = decode_inner_op(&n[c].e.keychain.open_op(env).unwrap()).unwrap();
-        matches!(
-            inner,
-            InnerOp::DeviceRevoke(_)
-                | InnerOp::DeviceRevokeByIdentity(_)
-                | InnerOp::DeviceReadBound(_)
-        )
-    };
-    let (held_up, arrives): (Vec<_>, Vec<_>) = own_meta_ops(&n[c]).into_iter().partition(says_why);
-    assert!(!held_up.is_empty());
-    for env in &arrives {
-        let to = &mut n[FOUNDER];
-        let _ = to.e.apply_remote_all(&mut to.db, env);
-    }
+    all_but_the_reason(&mut n, c, FOUNDER);
     assert!(holds(&n[FOUNDER], META_STREAM, &live));
     assert!(!n[FOUNDER]
         .e

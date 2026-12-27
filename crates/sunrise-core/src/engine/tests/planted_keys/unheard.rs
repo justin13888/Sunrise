@@ -15,7 +15,7 @@ pub(super) fn minted(n: &Node) -> i64 {
         .unwrap()
 }
 
-fn rotate(n: &mut Node, stream: [u8; 16]) {
+pub(super) fn rotate(n: &mut Node, stream: [u8; 16]) {
     let stream = EntityRef::new(EntityKind::Stream, stream);
     n.e.apply(&mut n.db, Command::RotateStreamKey { stream })
         .unwrap();
