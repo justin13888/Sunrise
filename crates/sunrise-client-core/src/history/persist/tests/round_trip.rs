@@ -674,6 +674,9 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
                 occurrence_key,
             })
             .boxed(),
+        (id(), ids())
+            .prop_map(|(id, items)| Command::RestoreStream { id, items })
+            .boxed(),
     ]
 }
 
@@ -720,6 +723,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::DeleteShift(_) => 34,
         Cmd::SkipOccurrence { .. } => 35,
         Cmd::UnskipOccurrence { .. } => 36,
+        Cmd::RestoreStream { .. } => 37,
     }
 }
 
@@ -728,7 +732,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 37, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 38, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();

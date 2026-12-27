@@ -12,10 +12,11 @@
 
 use super::block::read_block;
 use super::ids::{blob16, decode_unknowns, domain_bytes, ms_to_ts, require_writable_stream};
+use super::merge::UNEDITED;
 use super::query::sort_listing;
 use super::routine::read_routine;
-use super::snapshot::in_tx;
-use super::task::{read_task, TaskWrite};
+use super::task::read_task;
+use super::write::PatchBuilder;
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
 use crate::feature::STREAM_CIVIL_TIMES_FEATURE;
@@ -219,67 +220,180 @@ impl Engine {
                 Some(to)
             }
         };
-        let conn = db.conn();
-        let mut members: Vec<(InnerOp, [u8; 16])> = Vec::new();
-        let mut tasks = Vec::new();
-        for raw in live_ids_in(conn, "tasks", "id", "stream_id", id.bytes())? {
-            if let Some(mut task) = read_task(conn, &raw)? {
-                task.stream_id = target;
-                task.updated_at = now;
-                tasks.push(TaskWrite::plain(task));
-            }
-        }
-        for raw in live_ids_in(conn, "blocks", "id", "stream_id", id.bytes())? {
-            if let Some(mut block) = read_block(conn, &raw)? {
-                block.stream_id = target;
-                block.updated_at = now;
-                let domain = domain_bytes(target);
-                members.push((InnerOp::BlockUpdate(Box::new(block)), domain));
-            }
-        }
-        let mut routines = Vec::new();
-        for raw in live_ids_in(conn, "routines", "id", "stream_id", id.bytes())? {
-            if let Some(mut routine) = read_routine(conn, &raw)? {
-                routine.template.stream_id = target;
-                routine.updated_at = now;
-                routines.push(routine);
-            }
-        }
-        for routine in routines {
-            self.require_routine_features(db, &routine)?;
-            members.push((InnerOp::RoutineUpdate(Box::new(routine)), META_STREAM));
-        }
-        let mut children = Vec::new();
-        let conn = db.conn();
-        for raw in live_ids_in(conn, "streams", "stream_id", "parent_id", id.bytes())? {
-            if let Some(mut child) = read_stream(conn, &raw)? {
-                child.parent_id = None;
-                child.updated_at = now;
-                children.push(child);
-            }
-        }
-        // Each stream op carries the expiry it holds, so a civil one is
-        // written only as `stream_op_form` allows.
-        for child in children {
-            let form = self.stream_op_form(db, &child)?;
-            members.push((InnerOp::StreamUpdate(form), META_STREAM));
-        }
+        let items = Self::stream_items(db.conn(), id)?;
+        // A child becomes top-level whatever the disposition.
+        let home = |item: EntityRef| target.filter(|_| item.kind() != EntityKind::Stream);
+        let members = self.refile(db, &items, home, now)?;
         stream.deleted = true;
         stream.rehomed_to = target;
         stream.updated_at = now;
         let stream = self.stream_op_form(db, &stream)?;
-        let done = in_tx(db, |tx| {
-            let mut all: Vec<(InnerOp, [u8; 16])> = Vec::with_capacity(members.len() + 1);
-            // The tombstone first, so the command's own result is its op.
-            all.push((InnerOp::StreamDelete(stream.clone()), META_STREAM));
-            for w in &tasks {
-                all.extend(w.op_in(tx)?);
+        // The tombstone first, so the command's own result is its op.
+        let all = std::iter::once((InnerOp::StreamDelete(stream), META_STREAM))
+            .chain(members)
+            .collect();
+        let done = db.with_tx(|tx| self.append_and_fold_group(tx, all, now_ms))?;
+        let done = super::write::Appended::first_of(&done);
+        Ok(CommandResult::new(id, None, done.op_id, done.seq))
+    }
+
+    /// [`Command::RestoreStream`](crate::commands::Command::RestoreStream):
+    /// take back stream `id`'s tombstone and file `items` in it, as one group.
+    ///
+    /// The restore is the `Patch` that `Command::Restore` writes. An
+    /// occurrence its routine generated since the deletion was filed where the
+    /// deletion had sent the routine, so it follows the routine back as it
+    /// follows a template edit, while no user has edited it.
+    pub(super) fn restore_stream(
+        &self,
+        db: &mut Db,
+        id: EntityRef,
+        items: &[EntityRef],
+    ) -> Result<CommandResult, EngineError> {
+        require_writable_stream(id)?;
+        let now_ms = self.clock.now_ms();
+        let now = ms_to_ts(now_ms.cast_signed());
+        let conn = db.conn();
+        let stream = read_stream(conn, id.bytes())?
+            .ok_or_else(|| EngineError::NotFound(format!("stream {id}")))?;
+        if !stream.deleted {
+            return Err(EngineError::Invalid(format!("{id} is not deleted")));
+        }
+        let mut named = BTreeSet::new();
+        if let Some(twice) = items.iter().find(|item| !named.insert(**item)) {
+            return Err(EngineError::Invalid(format!(
+                "{twice} appears twice among the items of {id}"
+            )));
+        }
+        let mut made_since = Vec::new();
+        for item in items.iter().filter(|i| i.kind() == EntityKind::Routine) {
+            let Some(routine) = read_routine(conn, item.bytes())? else {
+                continue;
+            };
+            for mut task in Self::open_occurrences(conn, *item, UNEDITED)? {
+                if task.stream_id == routine.template.stream_id && !named.contains(&task.id) {
+                    task.stream_id = Some(id);
+                    task.updated_at = now;
+                    made_since.push(task);
+                }
             }
+        }
+        let members = self.refile(db, items, |_| Some(id), now)?;
+        let done = db.with_tx(|tx| {
+            let restore = PatchBuilder::new(id)
+                .set("deleted", ciborium::value::Value::Bool(false))
+                .build(tx)?;
+            // First, so the command's own result is its op.
+            let mut all: Vec<_> = restore.map(|op| (op, META_STREAM)).into_iter().collect();
             all.extend(members.iter().cloned());
-            Ok(self.append_and_fold_group(tx, all, now_ms)?)
+            for task in &made_since {
+                all.extend(Self::generated_update(tx, task)?);
+            }
+            self.append_and_fold_group(tx, all, now_ms)
         })?;
         let done = super::write::Appended::first_of(&done);
         Ok(CommandResult::new(id, None, done.op_id, done.seq))
+    }
+
+    /// What stream `id` holds: every live task, block and routine filed in it
+    /// and every live stream under it, which is what its deletion moves out.
+    pub(super) fn stream_items(
+        conn: &rusqlite::Connection,
+        id: EntityRef,
+    ) -> rusqlite::Result<Vec<EntityRef>> {
+        const HOLDS: [(EntityKind, &str, &str, &str); 4] = [
+            (EntityKind::Task, "tasks", "id", "stream_id"),
+            (EntityKind::Block, "blocks", "id", "stream_id"),
+            (EntityKind::Routine, "routines", "id", "stream_id"),
+            (EntityKind::Stream, "streams", "stream_id", "parent_id"),
+        ];
+        let mut out = Vec::new();
+        for (kind, table, key, column) in HOLDS {
+            let ids = live_ids_in(conn, table, key, column, id.bytes())?;
+            out.extend(ids.into_iter().map(|raw| EntityRef::new(kind, raw)));
+        }
+        Ok(out)
+    }
+
+    /// The write of each of `items` into the stream `home` gives for it, and
+    /// the key domain it is sealed in: the new home's for a task or a block,
+    /// vault-meta for a routine or a stream.
+    fn refile(
+        &self,
+        db: &mut Db,
+        items: &[EntityRef],
+        home: impl Fn(EntityRef) -> Option<EntityRef>,
+        now: jiff::Timestamp,
+    ) -> Result<Vec<(InnerOp, [u8; 16])>, EngineError> {
+        let mut out = Vec::with_capacity(items.len());
+        for &item in items {
+            let home = home(item);
+            out.push(match Self::refiled(db.conn(), item, home, now)? {
+                InnerOp::RoutineUpdate(routine) => {
+                    self.require_routine_features(db, &routine)?;
+                    (InnerOp::RoutineUpdate(routine), META_STREAM)
+                }
+                // A stream op carries the expiry it holds, so a civil one is
+                // written only as `stream_op_form` allows.
+                InnerOp::StreamUpdate(child) => {
+                    let form = self.stream_op_form(db, &child)?;
+                    (InnerOp::StreamUpdate(form), META_STREAM)
+                }
+                op => (op, domain_bytes(home)),
+            });
+        }
+        Ok(out)
+    }
+
+    /// The live `item` as it is with `home` as the stream it is in, or under.
+    ///
+    /// # Errors
+    /// [`EngineError::NotFound`] for an item that is deleted or not held, and
+    /// [`EngineError::Invalid`] for a kind no stream holds.
+    pub(super) fn refiled(
+        conn: &rusqlite::Connection,
+        item: EntityRef,
+        home: Option<EntityRef>,
+        now: jiff::Timestamp,
+    ) -> Result<InnerOp, EngineError> {
+        let id = item.bytes();
+        let gone = || EngineError::NotFound(format!("{item} is not live"));
+        Ok(match item.kind() {
+            EntityKind::Task => {
+                let task = read_task(conn, id)?.filter(|t| !t.deleted);
+                let mut task = task.ok_or_else(gone)?;
+                task.stream_id = home;
+                task.updated_at = now;
+                InnerOp::TaskUpdate(task)
+            }
+            EntityKind::Block => {
+                let block = read_block(conn, id)?.filter(|b| !b.deleted);
+                let mut block = block.ok_or_else(gone)?;
+                block.stream_id = home;
+                block.updated_at = now;
+                InnerOp::BlockUpdate(Box::new(block))
+            }
+            EntityKind::Routine => {
+                let routine = read_routine(conn, id)?.filter(|r| !r.deleted);
+                let mut routine = routine.ok_or_else(gone)?;
+                routine.template.stream_id = home;
+                routine.updated_at = now;
+                InnerOp::RoutineUpdate(Box::new(routine))
+            }
+            EntityKind::Stream => {
+                let child = read_stream(conn, id)?.filter(|s| !s.deleted);
+                let mut child = child.ok_or_else(gone)?;
+                child.parent_id = home;
+                child.updated_at = now;
+                InnerOp::StreamUpdate(child)
+            }
+            other => {
+                return Err(EngineError::Invalid(format!(
+                    "a {} is in no stream",
+                    other.tag()
+                )))
+            }
+        })
     }
 
     /// [`Query::Inbox`](crate::queries::Query::Inbox): the open, live tasks

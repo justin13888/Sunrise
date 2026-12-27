@@ -21,7 +21,8 @@
 //!   attachment is made again, under a fresh id
 //!   ([`sunrise_client_core::undo::redo_of_create`]).
 //! * **Undoing a delete restores the entity** (`CoreCommand::Restore`,
-//!   ADR-0065 §3). [`UndoRefusal::Deleted`] is kept for the Swift code that
+//!   ADR-0065 §3), and a stream with the items its deletion moved out, but for
+//!   those moved or deleted since. [`UndoRefusal::Deleted`] is kept for the Swift code that
 //!   matches on it, and is no longer produced: a step that cannot be inverted
 //!   is [`UndoRefusal::Unsupported`].
 //! * **A defer's counter does not come back down.** `deferred_count` is a
@@ -169,6 +170,8 @@ pub struct ReplayedStep {
     pub left_out: u32,
 }
 
+/// `stream_alone` is not carried: it is only ever set by a step read back from
+/// an undo file, and a session behind this seam keeps its history in memory.
 impl From<sunrise_client_core::history::ReplayedStep> for ReplayedStep {
     fn from(step: sunrise_client_core::history::ReplayedStep) -> Self {
         Self {

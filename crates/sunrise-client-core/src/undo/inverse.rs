@@ -75,8 +75,9 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
         }
         // A delete is undone by a later write of `deleted = false`, which
         // brings the entity back as it was (ADR-0065 §3).
-        // A stream's restore brings the stream back, and what its deletion
-        // re-homed stays where it went: each was its own write (ADR-0046 §4).
+        // What a stream's deletion moves out is known only once it has been
+        // applied, so the history names those items then, and the restore is
+        // one of the stream with them (`Command::RestoreStream`).
         Command::DeleteTask(id)
         | Command::DeleteStream { id, .. }
         | Command::DeleteContext(id)
@@ -93,7 +94,9 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
         Command::UpdatePlace { id, patch } => invert_place_edit(state, *id, patch),
         Command::UpdateShift { id, patch } => invert_shift_edit(state, *id, patch),
         Command::EndShift { id, .. } => invert_shift_end(state, *id),
-        Command::Restore(id) => delete_of(*id).ok_or(NotUndoable::Unsupported),
+        Command::Restore(id) | Command::RestoreStream { id, .. } => {
+            delete_of(*id).ok_or(NotUndoable::Unsupported)
+        }
         // A bulk command is undone by one bulk command, so the undo is as
         // atomic as the write: each item's inverse, in reverse.
         Command::BulkTasks(items) => {
