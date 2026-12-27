@@ -366,8 +366,16 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     ///
     /// The auditor names the row in some runs and no element in others, on
     /// the same build, so the unnamed form is accepted too. The two share one
-    /// count: a second contrast finding on Browse fails the test, whatever
-    /// it names.
+    /// count: once it is spent, another contrast finding on Browse fails the
+    /// test unless one of the named contrast exceptions in
+    /// ``acceptsIssue(_:)`` covers it.
+    ///
+    /// The limit of this: an unnamed finding cannot be tied to the row, and
+    /// nothing checks that the misreading happened. If a later iOS or Xcode
+    /// stops misreading the row, one real contrast defect the auditor reports
+    /// with no element would pass here unseen. An unused allowance does not
+    /// fail the test, because the auditor's reports vary between runs. Remove
+    /// the allowance once an iOS or Xcode version no longer reports the row.
     private func isRoutinesRowMisread(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         guard issue.auditType == .contrast, routinesRowMisreads > 0 else { return false }
         if let element = issue.element, element.identifier != "sidebar.routines" { return false }
