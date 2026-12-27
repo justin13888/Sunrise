@@ -323,7 +323,8 @@ impl ReplacedVault {
                  WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3
                  UNION
                  SELECT recipient, x'' FROM key_envelope_recipients
-                 WHERE stream_id = ?1 AND epoch = ?2",
+                 WHERE stream_id = ?1 AND epoch = ?2
+                   AND recipient NOT IN (SELECT device_id FROM local_identity)",
             )?)
         } else {
             None

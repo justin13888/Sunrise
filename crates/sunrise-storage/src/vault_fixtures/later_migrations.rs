@@ -4,7 +4,9 @@
 
 use super::contents::{STREAM_ALPHA, TASK_IN_ALPHA};
 use super::seed::{BLOCK_NO_STREAM, INBOX_SENTINEL, TASK_NO_STREAM};
-use super::{fixture_name, open_migrated, row_count};
+use super::{fixture_dir, fixture_key, fixture_name, open_migrated, row_count};
+use crate::backup::replaced::ReplacedVault;
+use crate::db::Db;
 
 /// Migration 0041 (#506, ADR-0066 §2) over a real v40 vault: the routine's
 /// times gain the kinds their bare instants mean, a zoned anchor and end in
@@ -709,4 +711,67 @@ fn an_epochs_recipients_become_holders_of_its_keys_in_0068() {
         rows,
         ["2:21:0B:", "2:21:0B:0B", "2:21:0C:", "2:22:0B:", "2:22:0C:"]
     );
+}
+
+/// Stream, epoch, key id, holder, and who named it.
+type Statement = (Vec<u8>, u32, Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// A restore that replaced a file from before 0068 takes from it who holds each
+/// key as the migration would have, this device left out (D3): its own row would
+/// make a planted key count as the account's.
+#[test]
+fn a_replaced_file_from_before_0068_names_the_holders_the_migration_does() {
+    let name = fixture_name(64);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(&name);
+    std::fs::copy(fixture_dir().join(&name), &path).unwrap();
+    // The fixture says who sent a key and does not hold it. Here it does, and
+    // the key was sealed to a retired device as well as to this one.
+    let older = rusqlite::Connection::open(&path).unwrap();
+    Db::apply_sqlcipher_key(&older, &fixture_key()).unwrap();
+    older
+        .execute_batch(
+            "INSERT INTO stream_keys (stream_id, epoch, key_id, wrapped, source, created_at_ms)
+             SELECT stream_id, epoch, key_id, zeroblob(8), 'envelope', 1 FROM stream_key_senders;
+             INSERT INTO key_envelope_recipients (stream_id, epoch, recipient, recorded_at_ms)
+             SELECT stream_id, epoch, x'f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7', 1
+             FROM stream_key_senders;",
+        )
+        .unwrap();
+    drop(older);
+    let replaced = ReplacedVault::open(&path, &fixture_key()).unwrap();
+    let mut read = Vec::new();
+    replaced
+        .for_each_stream_key(|key| {
+            for (holder, named_by) in key.holders {
+                read.push((
+                    key.stream_id.to_vec(),
+                    key.epoch,
+                    key.key_id.clone(),
+                    holder,
+                    named_by,
+                ));
+            }
+        })
+        .unwrap();
+    drop(replaced);
+    read.sort();
+    assert_eq!(read.len(), 2, "the sender and the retired device");
+
+    let db = Db::open(&path, &fixture_key()).unwrap();
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT stream_id, epoch, key_id, holder_device_id, named_by
+             FROM stream_key_holders ORDER BY 1, 2, 3, 4, 5",
+        )
+        .unwrap();
+    let migrated: Vec<Statement> = stmt
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(read, migrated);
 }
