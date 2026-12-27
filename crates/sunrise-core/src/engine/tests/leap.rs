@@ -69,7 +69,7 @@ impl Leapt {
 
     /// Where the peer asks the relay to start for the writer.
     fn asks_from(&self) -> u64 {
-        let cursors = Engine::subscribe_cursors(&self.peer_db, &INBOX).unwrap();
+        let cursors = Engine::subscribe_cursors(&self.peer_db, &INBOX, None).unwrap();
         let me = self.writer.keychain.device_id();
         cursors.iter().find(|c| c.0 == me).map_or(0, |c| c.1)
     }
@@ -92,9 +92,11 @@ fn a_subscribe_starts_above_a_leap() {
     assert_eq!((it.asks_from(), it.skipped()), (top + 2, 1));
     let writer = it.writer.keychain.device_id();
     assert_eq!(cursor_for(&it.peer_db, &INBOX, &writer), 2);
-    // The writer asks for no more of its own.
-    let own = Engine::subscribe_cursors(&it.writer_db, &INBOX).unwrap();
-    assert_eq!(own, [(writer, top + 2)]);
+    // The writer was not sent what it wrote above the leap, so that says nothing
+    // of what the relay has below it. It asks once.
+    let asks = |unasked| Engine::subscribe_cursors(&it.writer_db, &INBOX, unasked).unwrap();
+    assert_eq!(asks(Some(writer)), [(writer, 2)]);
+    assert_eq!(asks(None), [(writer, top + 2)]);
 }
 
 /// A gap that is not a leap still holds the cursor back.

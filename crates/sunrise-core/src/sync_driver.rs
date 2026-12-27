@@ -1376,7 +1376,9 @@ async fn handle_frame(
             } else if let Ok(cu) = CaughtUpPayload::decode(&payload) {
                 shared.note_stream_caught_up(cu.stream_id);
                 caught_up.insert(cu.stream_id);
-                recovery.replay_ended(shared, cu.stream_id);
+                if recovery.replay_ended(shared, cu.stream_id) && !shared.has_unnamed_gap() {
+                    core.note_own_replayed(cu.stream_id);
+                }
             } else {
                 deadlines.note_loss(LossEvidence::UndecodableFrame);
             }

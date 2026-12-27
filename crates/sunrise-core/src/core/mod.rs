@@ -170,6 +170,10 @@ pub struct Core {
     published_snapshots: Mutex<std::collections::HashMap<[u8; 16], [u8; 16]>>,
     /// The pins this process looked at, for the repair of ADR-0084.
     pin_looks: Mutex<pin::PinLooks>,
+    /// The streams the relay has replayed to the end since this vault was
+    /// opened, so that this device has every op of its own that is there
+    /// ([`Self::note_own_replayed`]).
+    own_replayed: Mutex<HashSet<[u8; 16]>>,
     /// The manifest digest of the key bundle this process last saw the relay
     /// hold at least as much as (ADR-0069). Memory only, as
     /// `published_snapshots` is.
@@ -439,6 +443,7 @@ impl Core {
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
             pin_looks: Mutex::default(),
+            own_replayed: Mutex::default(),
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,
@@ -1441,7 +1446,9 @@ impl Core {
         }
         let mut entries = Vec::with_capacity(streams.len());
         for stream_id in streams {
-            let cursors = Engine::subscribe_cursors(&db, &stream_id)?
+            let replayed = self.own_replayed.lock().contains(&stream_id);
+            let unasked = (!replayed).then(|| self.device_id());
+            let cursors = Engine::subscribe_cursors(&db, &stream_id, unasked)?
                 .into_iter()
                 .map(|(device_id, last_applied_seq)| CursorEntry {
                     device_id,

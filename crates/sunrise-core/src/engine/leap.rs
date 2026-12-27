@@ -10,6 +10,12 @@
 //! a device that does not hold it leaves out, and no other gap is as wide. The
 //! prefix still ends below the gap, since a prefix is what a digest and a
 //! snapshot record state. Only what the relay is asked for goes past it.
+//!
+//! A peer that holds the op above a leap was sent it, and the relay sends the
+//! ops of a device in order, so it has been sent whatever the relay has below.
+//! The device that leapt wrote that op itself, and what its restore lost may
+//! still be on the relay. It asks from the end of its prefix until a replay
+//! from there has ended.
 
 use rusqlite::{params, Connection};
 use sunrise_crypto::decode_envelope;
@@ -104,18 +110,25 @@ fn past_leaps(
 impl Engine {
     /// The cursors a `Subscribe` to `stream_id` names: the end of each device's
     /// contiguous prefix, or of the run above it where what is between is a leap
-    /// ([`past_leaps`]).
+    /// ([`past_leaps`]). `unasked` is this device, where the relay has yet to
+    /// replay what it has of its own below a leap.
     ///
     /// # Errors
     /// Storage failures.
     pub(crate) fn subscribe_cursors(
         db: &Db,
         stream_id: &[u8; 16],
+        unasked: Option<[u8; 16]>,
     ) -> Result<Vec<([u8; 16], u64)>, EngineError> {
         let conn = db.conn();
         let mut out = Vec::new();
         for (device, prefix) in prefixes(conn, stream_id)? {
-            out.push((device, past_leaps(conn, stream_id, &device, prefix)?.0));
+            let from = if unasked == Some(device) {
+                prefix
+            } else {
+                past_leaps(conn, stream_id, &device, prefix)?.0
+            };
+            out.push((device, from));
         }
         Ok(out)
     }

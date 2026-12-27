@@ -171,3 +171,40 @@ async fn a_hole_the_relay_does_not_know_of_is_filled_from_its_pin() {
     assert_eq!(status(behind).await.missing_ops, 0);
     wait_state(behind, SyncState::Live).await;
 }
+
+/// A device that leapt over what its restore lost asks the relay for its own ops
+/// below the leap until a replay has ended, and then for none of them again. A
+/// restore is made while the vault is closed, so each start asks once more.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_leapt_asks_once_for_what_its_restore_lost() {
+    let mut account = Account::of(1).await;
+    let core = &account.devices[0];
+    let me = core.device_id();
+    let asks = |core: &Core| {
+        let entries = core.sync_subscribe_entries().unwrap();
+        let inbox = entries.into_iter().find(|e| e.stream_id == INBOX).unwrap();
+        let mine = inbox.cursors.iter().find(|c| c.device_id == me);
+        mine.unwrap().last_applied_seq
+    };
+    write(core, "In the snapshot").await;
+    let prefix = asks(core);
+    let leap = 1_i64 << 20;
+    core.db()
+        .conn()
+        .execute(
+            "INSERT INTO own_seq_floor (stream_id, seq) VALUES (x'', ?1)",
+            [leap],
+        )
+        .unwrap();
+    write(core, "After the restore").await;
+    assert_eq!(asks(core), prefix, "what is between may be on the relay");
+
+    let relay = relay_pinning(None);
+    connect(core, &relay);
+    wait_state(core, SyncState::Live).await;
+    assert!(asks(core) > u64::try_from(leap).unwrap());
+
+    account.stop(0).await;
+    account.start(0).await;
+    assert_eq!(asks(&account.devices[0]), prefix);
+}

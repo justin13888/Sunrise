@@ -30,6 +30,17 @@ impl Core {
         Ok(lag)
     }
 
+    /// The relay has replayed `stream` to the end, and reported no gap in it.
+    ///
+    /// Until then a `Subscribe` starts at the end of this device's own prefix,
+    /// though it leapt (ADR-0086 §4): a restore that could not read what it
+    /// replaced may have lost ops that are on the relay, and above a leap nothing
+    /// would ask for them. It is kept for as long as the vault is open, since a
+    /// restore is made in one that is closed.
+    pub(crate) fn note_own_replayed(&self, stream: [u8; 16]) {
+        self.own_replayed.lock().insert(stream);
+    }
+
     /// Whether this device wrote an op of `stream` that the relay has not
     /// acknowledged. A read failure says yes: nothing is claimed for the relay
     /// then.

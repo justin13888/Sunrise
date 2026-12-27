@@ -428,18 +428,20 @@ impl GapRecovery {
     /// brought everything past this device's cursors, so whatever gap was open
     /// on the stream is closed: the ops came another way, such as a key that
     /// released ones already held.
-    pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) {
+    /// Returns whether it brought all of it, with no gap reported.
+    pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) -> bool {
         if stream == META_STREAM {
             self.meta_unread = [false, self.meta_unread[0]];
         }
         if self.gapped.remove(&stream) {
-            return;
+            return false;
         }
         shared.clear_needs_update(&stream);
         if self.deferred.remove(&stream) | self.failed.remove(&stream) {
             self.tried.remove(&stream);
             self.settle(shared, true);
         }
+        true
     }
 
     /// Take [`SyncState::Degraded`] back once no gap is open. `closed` is

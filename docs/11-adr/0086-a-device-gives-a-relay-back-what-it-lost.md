@@ -103,6 +103,12 @@ both must go on saying that nothing is known between. So the cursor sent to the
 relay is worked out each time and stored nowhere. An op that names one inside the
 gap brings it back down, and the relay is asked for all of it again.
 
+That is safe for a peer. It was sent the op above the leap, and the relay sends a
+device's ops in order, so it has been sent what the relay has below. The device that
+leapt wrote that op itself, and what its restore lost may still be on the relay. So
+each time its vault is opened it asks from the end of its own prefix, until one
+replay has ended.
+
 A leap is counted as skipped and not as missing.
 
 ### 5. Each client says it in words
