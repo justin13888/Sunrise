@@ -1,7 +1,7 @@
 //! One rule for every edit that reaches more than one event of a series
-//! (#1544), over generated edits on the nights a clock changes and on
-//! ordinary ones: every other event changes by exactly what was asked, the
-//! edited one shows what was picked, and saving an untouched form changes
+//! (#1544, #1576), over generated edits on the nights a clock changes and on
+//! ordinary ones: every other event gets the clock time that was picked, the
+//! edited one shows it, and saving an untouched form changes
 //! nothing. The planner's drags are held to the same rule by
 //! `sunrise_domain::planner`'s own tests.
 
@@ -67,23 +67,17 @@ impl Clock {
         instant(at).unwrap().to_zoned(self.0.clone()).datetime()
     }
 
-    /// Whether the night skips this clock time, so it is shown as another.
-    fn skips(&self, civil: DateTime) -> bool {
-        self.read(self.at(civil)) != civil
-    }
-
     /// Whether the moment is in the second pass of a repeated hour, which no
     /// clock time says.
     fn repeats(&self, at: i64) -> bool {
         self.at(self.read(at)) != at
     }
 
-    /// How far the form moved a bound stored as `stored` by picking `at`: the
-    /// distance on the clock from what it showed. From a skipped time, which
-    /// is on no clock, it is the time that passed.
+    /// How far the form moved a bound stored as `stored` by picking `at`: to
+    /// the clock time picked, or nowhere where that is what it showed.
     fn asked(&self, stored: DateTime, at: i64) -> SignedDuration {
-        if self.skips(stored) {
-            SignedDuration::from_millis(at - self.at(stored))
+        if at == self.at(stored) {
+            SignedDuration::ZERO
         } else {
             self.read(at).duration_since(stored)
         }
@@ -119,6 +113,127 @@ fn patched(b: &Block, patch: &BlockPatch) -> Block {
         b.ends_at = t.clone();
     }
     b
+}
+
+const NY: &str = "America/New_York";
+
+fn ms(s: &str) -> i64 {
+    s.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+}
+
+/// A changed kind writes both bounds again, and one that was not picked keeps
+/// the clock time it stores, not the one a skipped hour shows (#1576).
+#[test]
+fn a_changed_kind_keeps_a_skipped_time_that_was_not_picked() {
+    let tz = reader_zone(NY).unwrap();
+    let on = |s: &str| SunriseTime::floating(s.parse().unwrap());
+    let zoned = |s: &str| SunriseTime::zoned(s.parse().unwrap(), NY);
+    let event = series(on("2026-03-08T02:15"), on("2026-03-08T02:45"));
+    let mut form = block_form(&event, &tz);
+    form.kind = TimeKind::Zoned;
+    let patch = series_patch(&event, &event, &form, &tz).unwrap();
+    assert_eq!(patch.starts_at, Some(zoned("2026-03-08T02:15")));
+    assert_eq!(patch.ends_at, Some(zoned("2026-03-08T02:45")));
+    form.ends_at_ms = ms("2026-03-08T08:00Z");
+    let patch = series_patch(&event, &event, &form, &tz).unwrap();
+    assert_eq!(patch.starts_at, Some(zoned("2026-03-08T02:15")));
+    assert_eq!(patch.ends_at, Some(zoned("2026-03-08T04:00")));
+}
+
+/// What the person is told before an edit is sent to more than the one event:
+/// the times every event gets, wherever those are not the ones on screen
+/// (#1576).
+#[test]
+fn times_that_are_not_the_ones_on_screen_are_told_first() {
+    let tz = reader_zone(NY).unwrap();
+    // The event as stored, the bounds picked (`None` for an end a drag kept),
+    // and the times told.
+    let cases = [
+        // Both picked, from the skipped hour and on an ordinary night.
+        (
+            ("2026-03-08T02:15", "2026-03-08T02:45"),
+            ("2026-03-08T14:00Z", Some("2026-03-08T14:30Z")),
+            None,
+        ),
+        (
+            ("2026-07-08T09:00", "2026-07-08T10:00"),
+            ("2026-07-08T14:00Z", None),
+            None,
+        ),
+        // Nothing picked.
+        (
+            ("2026-03-08T02:15", "2026-03-08T02:45"),
+            ("2026-03-08T07:15Z", Some("2026-03-08T07:45Z")),
+            None,
+        ),
+        // Only the end: the start is shown at 03:15 and stays at 02:15.
+        (
+            ("2026-03-08T02:15", "2026-03-08T02:45"),
+            ("2026-03-08T07:15Z", Some("2026-03-08T07:50Z")),
+            Some(("2026-03-08T02:15", "2026-03-08T03:50")),
+        ),
+        // An end at 01:30 EST, an hour after the 01:30 every night has.
+        (
+            ("2026-11-01T00:30", "2026-11-01T01:00"),
+            ("2026-11-01T04:30Z", Some("2026-11-01T06:30Z")),
+            Some(("2026-11-01T00:30", "2026-11-01T02:30")),
+        ),
+        // Two hours that night, and one on every other.
+        (
+            ("2026-11-01T01:00", "2026-11-01T02:00"),
+            ("2026-11-01T14:00Z", None),
+            Some(("2026-11-01T09:00", "2026-11-01T10:00")),
+        ),
+    ];
+    for (stored, (from, to), told) in cases {
+        for zoned in [false, true] {
+            let time = |s: &str| {
+                let civil = s.parse().unwrap();
+                if zoned {
+                    SunriseTime::zoned(civil, NY)
+                } else {
+                    SunriseTime::floating(civil)
+                }
+            };
+            let event = series(time(stored.0), time(stored.1));
+            let mut form = block_form(&event, &tz);
+            let lasts = form.ends_at_ms - form.starts_at_ms;
+            form.starts_at_ms = ms(from);
+            form.ends_at_ms = to.map_or(form.starts_at_ms + lasts, ms);
+            let want = told.map(|(from, to)| SeriesTimes {
+                starts_at: from.parse().unwrap(),
+                ends_at: to.parse().unwrap(),
+                timezone: None,
+            });
+            let got = series_times(&event, stored.0, &form, to.is_none(), &tz);
+            assert_eq!(got, want, "{stored:?} to {from} {to:?}");
+        }
+    }
+}
+
+/// A series in another zone is told in its own clock, which every event keeps,
+/// and nothing is told of an event moved on its own, whose series keeps its
+/// distance from it.
+#[test]
+fn told_times_name_a_zone_that_is_not_the_readers() {
+    let tz = reader_zone("Asia/Kolkata").unwrap();
+    let on = |s: &str| SunriseTime::zoned(s.parse().unwrap(), NY);
+    let mut event = series(on("2026-03-08T02:15"), on("2026-03-08T02:45"));
+    let mut form = block_form(&event, &tz);
+    form.ends_at_ms = ms("2026-03-08T07:50Z");
+    let key = "2026-03-08T02:15";
+    let told = series_times(&event, key, &form, false, &tz).unwrap();
+    assert_eq!(told.timezone.as_deref(), Some(NY));
+    assert_eq!(told.starts_at, date(2026, 3, 8).at(2, 15, 0, 0));
+
+    event.exceptions.insert(
+        key.into(),
+        sunrise_domain::BlockException {
+            starts_at: Some(event.starts_at.clone()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(series_times(&event, key, &form, false, &tz), None);
 }
 
 proptest! {
@@ -187,8 +302,8 @@ proptest! {
             prop_assert!(grown.is_zero(), "a kept length is kept as clock times");
             return Ok(());
         };
-        // The end by its own distance, or where that cannot be said on a
-        // clock, by as much as the edit changed how long the event lasts.
+        // The end by its own pick, or where that cannot be said on a clock, by
+        // as much as the edit changed how long the event lasts.
         let asked = clock.asked(end, to);
         let longer = SignedDuration::from_millis(
             (to - from) - (form.ends_at_ms - form.starts_at_ms),
@@ -201,16 +316,26 @@ proptest! {
             prop_assert_eq!(grown, longer, "the length");
         }
 
-        // The edited event shows what was picked, but for the two times a
-        // series cannot say: one in the second pass of a repeated hour, which
-        // reads as the first, and one moved later from a skipped time.
+        // What is not the clock time on screen is told before it is saved.
+        let on_screen = (clock.read(from), clock.read(to));
+        let told = series_times(&event, "", &BlockForm {
+            starts_at_ms: from, ends_at_ms: to, ..form.clone()
+        }, false, &clock.0);
+        let gets = event_of(&next, days);
+        let untouched = (from, to) == (form.starts_at_ms, form.ends_at_ms);
+        prop_assert_eq!(
+            told.map(|t| (t.starts_at, t.ends_at)),
+            (gets != on_screen && !untouched).then_some(gets)
+        );
+
+        // The edited event shows what was picked, but for the one time a series
+        // cannot say: one in the second pass of a repeated hour, which reads
+        // as the first.
         let shows = event_of(&next, days);
-        let later_from_skipped = clock.skips(start) && from > form.starts_at_ms;
-        if !clock.repeats(from) && !later_from_skipped {
+        if !clock.repeats(from) {
             prop_assert_eq!(clock.at(shows.0), from, "the start shown");
         }
-        let later_from_skipped = clock.skips(end) && to > form.ends_at_ms;
-        if by_distance && !later_from_skipped {
+        if !clock.repeats(to) {
             prop_assert_eq!(clock.at(shows.1), to, "the end shown");
         }
     }
