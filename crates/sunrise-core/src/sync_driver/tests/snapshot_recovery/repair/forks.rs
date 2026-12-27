@@ -127,6 +127,52 @@ async fn the_compactor_keeps_what_a_repair_added() {
     assert_eq!(titles(&fresh).await, all);
 }
 
+/// #1589: a pin signed by this device is not always this vault's. A second copy
+/// of the vault, or this one before it was restored, can have pinned a record
+/// that holds the other side of a fork under a frontier this vault covers. It is
+/// joined like any member's, or that side would leave the relay unread.
+#[tokio::test]
+async fn a_pin_a_copy_of_this_vault_wrote_is_joined_before_it_is_replaced() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let (copy, _copy_dir) = account.fork(0).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    let one = write(forked, "One side").await;
+    read(compactor, &one).await;
+    read(&copy, &one).await;
+    read(holder, &write(&twin, "The other").await).await;
+    copy.join_fork(&record_of(holder, INBOX)).unwrap();
+    let theirs = record_of(&copy, INBOX);
+    account.pass(DAY);
+    compactor.compact_op_log().unwrap();
+    acknowledged(compactor);
+    let all = ["One side", "The other"];
+    assert_eq!(titles(&copy).await, all);
+    assert!(crate::engine::covers(&record_of(compactor, INBOX), &theirs));
+    let relay = relay_pinning(Some(theirs));
+    let mut it = publisher(compactor, &relay);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+    assert_eq!(titles(compactor).await, all);
+    let fresh = tempfile::tempdir().unwrap();
+    let founder = &account.devices[account.founder];
+    let fresh = behind_as(9, founder, repair_cfg(&account.clock, fresh.path())).await;
+    read_meta(compactor, &fresh).await;
+    fresh.apply_stream_snapshot(&it.pinned().unwrap()).unwrap();
+    assert_eq!(titles(&fresh).await, all);
+
+    // Its own record of the day after is replaced without being read again: this
+    // process pinned it, so this vault has all of it.
+    account.pass(DAY);
+    write(compactor, "The day after").await;
+    compactor.compact_op_log().unwrap();
+    acknowledged(compactor);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+}
+
 /// #1538: a compactor of an older build refuses the other history and puts its
 /// own record back every day. What that takes out is added again, and since the
 /// two would go on for good, the device that repairs stops after eight times.

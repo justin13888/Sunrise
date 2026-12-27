@@ -47,11 +47,6 @@ impl PinClaim {
         self.entities.is_some()
     }
 
-    /// Whether `device` signed it.
-    pub(crate) fn is_by(&self, device: &[u8; 16]) -> bool {
-        self.signed_by.as_ref() == Some(device)
-    }
-
     /// Whether it says it reaches everything `held` does.
     pub(crate) fn reaches(&self, held: &Reach) -> bool {
         held.iter().all(|(device, seq)| {
