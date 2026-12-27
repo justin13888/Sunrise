@@ -128,6 +128,37 @@ struct RowWalkTests {
         await vault.bridge.shutdown()
     }
 
+    /// A held key, or a busy machine, moves the cursor several times between
+    /// two frames. The list ends on the row the last move reached, and not on
+    /// one before it (#1592).
+    @Test(arguments: Container.here)
+    func movesWithinOneFrameEndOnTheLastRow(_ container: Container) async throws {
+        let vault = try await TestVault()
+        let model = try await fill(vault)
+        await model.show(container.kind)
+        let (selection, sight) = (ListSelection(), RowSight())
+        let wide = container != .agenda
+        let stage = Stage(width: wide ? 700 : 390, height: 420) {
+            Rows(model: model, selection: selection, sight: sight)
+                .environment(\.horizontalSizeClass, wide ? .regular : .compact)
+        }
+        #expect(await Stage.eventually { selection.ids.count > 9 })
+
+        var unread: [String] = []
+        for direction in [SelectionMove.down, .up, .down, .up] {
+            for _ in selection.ids.dropLast() {
+                selection.move(direction)
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            let cursor = try #require(selection.cursor)
+            if await !Stage.eventually({ sight.canSee(cursor) }) { unread.append("\(direction)") }
+        }
+        #expect(unread.isEmpty, "\(unread)")
+
+        stage.close()
+        await vault.bridge.shutdown()
+    }
+
     /// ⌥→ puts what the move would do over the top of the grid. The chip it is
     /// about comes out from under it, so the next ⌥→ is not refused.
     @Test
