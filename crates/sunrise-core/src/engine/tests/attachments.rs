@@ -247,6 +247,15 @@ fn attachment_counts_hold_the_live_ones_of_every_task() {
         e.apply(&mut db, Command::DetachFile(id)).unwrap();
     }
     assert_eq!(counts(&db), [(two, 1)]);
+
+    // Undoing an attach is a detach, and redoing it attaches the file again;
+    // client-core's `redone_creates` does both through the undo history.
+    let again = [attach(&mut db, two), attach(&mut db, one)];
+    assert_eq!(counts(&db), both);
+    for id in again {
+        e.apply(&mut db, Command::DetachFile(id)).unwrap();
+    }
+    assert_eq!(counts(&db), [(two, 1)]);
 }
 
 #[test]
