@@ -671,17 +671,16 @@ is mostly not shell: a TOML `run = '''` fence and a YAML scalar with an
 apostrophe in it are both unbalanced quotations to a shell lexer, and blocking a
 merge for one is how a gate gets switched off. The tally is printed rather than
 kept quiet, so that a number which grew from forty-odd to four hundred would say
-so. On this repository it is 87: **64** of `mise.toml`'s triple-quote fences,
+so. On this repository it is 84: **64** of `mise.toml`'s triple-quote fences,
 the first and last lines of the single-quoted `python3 -c` program `ios-app`
 picks its simulator with, and three unclosed `$(` at `mise.toml:634`, `:930`
 and `:1301`; **three** in `.github/scripts/sparkle-tools.sh` where one `awk`
 program's single-quoted body spans three lines inside a `$( )`, **four** in
 `.github/scripts/grep-gate.sh` where two such `awk` programs each count at their
-opening and closing line, **six** in `ci.yml` where the `fuzz-plan` and
-`fuzz-pr-plan` jobs each pipe `$(cargo metadata …` into a multi-line `jq`
-program, and **five** `- name:` scalars whose English apostrophe is an
-unbalanced quotation — three in `ci.yml`, two in `release.yml`. Eighteen of the
-87 are not in `mise.toml`, which matters because the five `- name:` entries are
+opening and closing line, **three** in `ci.yml` where the `fuzz-plan` job
+pipes `$(cargo metadata …` into a multi-line `jq` program, and **five**
+`- name:` scalars whose English apostrophe is an unbalanced quotation — three in `ci.yml`, two in `release.yml`. Fifteen of the
+84 are not in `mise.toml`, which matters because the five `- name:` entries are
 the visible half of the limit two paragraphs up: the gate cannot tell an
 executable line from prose.
 Prose that does not lex lands in this tally and is skipped, which is the safe
@@ -1060,7 +1059,7 @@ What is wired today, in one place:
 | Check | Where | Runs on |
 |---|---|---|
 | Every fuzz target, 30 minutes each | `ci.yml` `fuzz` | nightly, and a `workflow_dispatch` with `nightly` set |
-| The fuzz targets a pull request's changed paths reach, 120 seconds each | `ci.yml` `fuzz-pr-plan` and `fuzz-pr` | a pull request touching `crates/sunrise-cbor/`, `crates/sunrise-crypto/`, `crates/sunrise-wire-protocol/`, `crates/sunrise-pairing/`, `crates/sunrise-core/`, `crates/sunrise-http-sig/`, `crates/sunrise-server/src/auth/` or `fuzz/` |
+| The fuzz targets a change reaches, 120 seconds each | `ci.yml` `fuzz-pr-plan` and `fuzz-pr`, contract in `test_fuzz_pr_plan.py` | a push to `master`, nightly, and a `workflow_dispatch` |
 | No variable-time `==` over a secret-named value | `ci.yml` `constant-time`, contract in `constant-time-gate-contract` | every trigger |
 | External cryptographic review | [`../03-crypto/audit-scope.md`](../03-crypto/audit-scope.md) | scoped, not yet commissioned |
 
@@ -1110,10 +1109,10 @@ because a surface only a fuzzer can reach is one no attacker reaches either.
 | `pairing_messages` | the five pairing decoders that read the other device's or a camera's bytes (`sunrise-pairing`): `decode_pairing_offer`, `decode_pairing_request`, `decode_pairing_grant`, `decode_pairing_payload`, and `decode_qr_payload` on UTF-8 input. Every input goes through all five. | Whatever a decoder accepts, its encoder encodes, the encoding decodes to the same value, and encoding that yields the same bytes. Byte identity with the input is not asserted: each decoder skips unknown keys and none demands canonical input. |
 | `core_snapshot` | the snapshot record reader `Engine::apply_snapshot` (`sunrise-core`, ADR-0059): magic prefix, canonical map and frontier parse, writer lookup and signature check, against one in-memory vault stood up once on a fixed clock and a seeded generator and reused for every input. | Every refusal is `EngineError::SnapshotRefused`, or `EngineError::NewerBuild` where the input has a snapshot prefix with a version above `SNAPSHOT_FORMAT_V` and nowhere else (ADR-0083 §4); a record that is accepted carries the vault's own record's fields one to ten (everything the signature covers, and the signature), and is `Covered`, writing nothing. |
 
-No target drives `sunrise-http-sig` (`header_sig_v2`). A pull request touching
-it still runs the fuzz plan, which names no target for it; the external review
-in [`audit-scope.md`](../03-crypto/audit-scope.md) covers it instead, and a
-harness for it is the obvious next target.
+No target drives `sunrise-http-sig` (`header_sig_v2`), so the fuzz plan names
+none for a change to it; the external review in
+[`audit-scope.md`](../03-crypto/audit-scope.md) covers it instead, and a harness
+for it is the obvious next target.
 
 One scope has been corrected against the original specification. `oauth_state`
 was written as "OAuth/PKCE state-machine transitions in `sunrise-server::auth`",
@@ -1249,23 +1248,29 @@ wires a narrower version of it:
   `nightly` set exactly like the `mutants` job, on the floating `nightly`. A finding uploads
   its reproducer as an artifact. Its timeout is derived rather than measured,
   and the job's comment says so.
-- **A pull request that touches a decoder — wired, path-filtered.**
-  `fuzz-pr-plan` reads the merge commit's diff against its base and names the
-  targets the changed paths reach: `crates/sunrise-cbor/` the eight that
-  decode through it (`op_envelope`, `recovery_blob`, `identity_transition`,
-  `device_cert`, `key_bundle`, `identity_chain`, `wire_frame` and
-  `pairing_messages`),
-  `crates/sunrise-crypto/` the seven crypto targets (`op_envelope`,
-  `recovery_blob`, `identity_transition`, `device_cert`, `key_envelope`,
-  `key_bundle` and `identity_chain`),
-  `crates/sunrise-wire-protocol/` `wire_frame`,
-  `crates/sunrise-pairing/` `pairing_messages`,
-  `crates/sunrise-server/src/auth/` `oauth_state`,
-  `crates/sunrise-core/` `core_snapshot`, a target's own harness or
-  seeds that target, and `fuzz/Cargo.toml` or `fuzz/Cargo.lock` every target.
+- **A change that touches a decoder — wired, path-filtered, after the merge.**
+  `.github/scripts/fuzz-pr-plan.py`, in the `fuzz-pr-plan` job, reads what a
+  push landed on `master`, or everything a dispatched branch changed since it
+  left `master`, and names the targets that change reaches:
+  - A change to a crate picks every target whose harness names that crate, read
+    from the harnesses and from `fuzz/Cargo.toml`'s path dependencies rather
+    than from a list. `crates/sunrise-domain/` picks `capture`, `annotate`,
+    `rrule` and `core_snapshot`; `crates/sunrise-integrations/` picks `ical`.
+  - Two exceptions are written in the script. `crates/sunrise-cbor/` also picks
+    the targets of `sunrise-crypto`, `sunrise-pairing` and
+    `sunrise-wire-protocol`, which decode through it. `crates/sunrise-server/`
+    picks `oauth_state` only for `src/auth/`.
+  - A crate's own tests, benches and Markdown pick nothing.
+  - A target's own harness or seeds pick that target, and `fuzz/Cargo.toml` or
+    `fuzz/Cargo.lock` every target.
+
+  A crate that a harness compiles but does not name picks nothing, because
+  almost every target compiles the crates at the bottom of the tree; the nightly
+  job covers it. The plan fails, rather than name no target, when it cannot make
+  its comparison or finds no changed file. `test_fuzz_pr_plan.py` fails when no
+  change to a crate can start some target.
   `fuzz-pr` then runs each named target for 120 seconds from the committed
-  seeds, and a pull request touching none of those paths runs no fuzzer at
-  all. A finding uploads its reproducer, and the reproducer joins
+  seeds. A finding uploads its reproducer, and the reproducer joins
   `fuzz/seeds/<target>/` in the commit that fixes it.
 - **The two objections the earlier text raised, and what answers them.** A
   nightly rustc on a pull request's critical path: `fuzz-pr` uses the

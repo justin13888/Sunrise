@@ -1238,7 +1238,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["sync", "status"],
         "",
-        "{badge, pending, known_incomplete, needs_update}",
+        "{badge, pending, known_incomplete, needs_update, forked}",
         PLAIN,
     ),
 ];
