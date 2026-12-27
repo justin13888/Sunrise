@@ -31,7 +31,8 @@ pub(super) async fn undo(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 }
 
 /// Print what an undo or a redo did, `said` being the line for it, and how
-/// many items it left as they are.
+/// many items it left as they are, and whether a stream came back without
+/// what it held.
 fn print_replayed(ctx: &Ctx<'_>, step: &ReplayedStep, said: &str) {
     if ctx.json {
         sunrise_cli::json::print(&sunrise_cli::json::replayed(step));
@@ -41,6 +42,9 @@ fn print_replayed(ctx: &Ctx<'_>, step: &ReplayedStep, said: &str) {
     if step.left_out > 0 {
         let count = i64::try_from(step.left_out).unwrap_or(i64::MAX);
         println!("{}", strings::undo::left_out(count));
+    }
+    if step.stream_alone {
+        println!("{}", strings::undo::stream_alone());
     }
 }
 

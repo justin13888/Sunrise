@@ -1,5 +1,5 @@
 use super::super::{read, ICalNotice, NoticeCode};
-use super::{cut, EventNotices, Notices, MAX_LISTED, MAX_QUOTED};
+use super::{cut, EventNotices, Notices, MAX_LISTED, MAX_LISTED_IN_FILE, MAX_QUOTED};
 use crate::ical_map::{group_events, map_event, MappedEvent, MAX_RULE_STEPS};
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -49,6 +49,15 @@ fn far(rule: &str, i: u32) -> String {
         "BEGIN:VEVENT\nUID:{i}\nDTSTART:20000101T090000\nDTEND:20000101T100000\n\
          RRULE:{rule}\nEXDATE:22720101T090000\nEND:VEVENT\n"
     )
+}
+
+/// `count` events of 120-byte `UID`s with 50 unknown properties each, named by
+/// `name` from how many came before them in the file.
+fn many_small_events(count: u32, name: impl Fn(u32) -> u32) -> String {
+    events(count, |i| {
+        let lines = many(50, |j| format!("X-{:X}:\n", name(i * 50 + j)));
+        format!("BEGIN:VEVENT\nUID:{i:0>120}\n{lines}END:VEVENT\n")
+    })
 }
 
 /// Files whose zone definitions are made to cost more than their size.
@@ -141,6 +150,28 @@ fn shapes() -> Vec<(&'static str, String)> {
         (
             "many counted events of centuries, each without one day",
             events(3_000, |i| far("FREQ=WEEKLY;COUNT=99999", i)),
+        ),
+        (
+            "many small events with a long UID and many properties each",
+            many_small_events(1_000, |i| i % 676),
+        ),
+        (
+            "many small events, each with properties of its own",
+            many_small_events(800, |i| i),
+        ),
+        (
+            "many small events, each with more properties than are listed",
+            events(1_000, |i| {
+                let lines = many(60, |j| format!("X-{j}:\n"));
+                format!("BEGIN:VEVENT\nUID:{i}\n{lines}END:VEVENT\n")
+            }),
+        ),
+        (
+            "many components of no event",
+            format!(
+                "BEGIN:VCALENDAR\n{}END:VCALENDAR\n",
+                "BEGIN:VTODO\nEND:VTODO\n".repeat(20_000)
+            ),
         ),
         (
             "many events with long rules",
@@ -379,6 +410,14 @@ fn a_large_ordinary_export_is_never_cut() {
     assert!(spent < MAX_RULE_STEPS / 10, "{spent} steps");
 }
 
+/// What `notices` take in memory, in bytes.
+fn bytes_of(notices: &[ICalNotice]) -> usize {
+    notices
+        .iter()
+        .map(|n| size_of::<ICalNotice>() + n.detail.len() + n.uid.as_ref().map_or(0, String::len))
+        .sum()
+}
+
 /// What an import holds and what it does stay in proportion to the file,
 /// whichever two things the file has many of.
 #[test]
@@ -387,12 +426,7 @@ fn no_file_makes_an_import_hold_or_do_more_than_its_size_allows() {
         assert!((100_000..500_000).contains(&text.len()), "{shape}");
         WORK.with(|work| work.set(0));
         let (_, notices) = imported(&text);
-        let held: usize = notices
-            .iter()
-            .map(|n| {
-                size_of::<ICalNotice>() + n.detail.len() + n.uid.as_ref().map_or(0, String::len)
-            })
-            .sum();
+        let held = bytes_of(&notices);
         assert!(held < text.len(), "{shape}: {held} bytes held");
         // For each value of the file, a notice's length at most, or looking in
         // one zone's rules or one period of an event's.
@@ -452,7 +486,7 @@ fn an_event_lists_each_kind_to_its_limit_and_counts_the_rest() {
 
 /// A thing said of no event, or of one with no `UID`, is no repeat of another.
 #[test]
-fn what_no_event_is_named_for_is_always_kept() {
+fn what_no_event_is_named_for_is_no_repeat() {
     let mut notices = Notices::default();
     for _ in 0..2 {
         notices.push(NoticeCode::UnsupportedComponent, "same");
@@ -463,6 +497,108 @@ fn what_no_event_is_named_for_is_always_kept() {
     let all = notices.into_vec();
     assert_eq!(all.len(), 4);
     assert!(all.iter().all(|n| n.uid.is_none()));
+}
+
+/// How many losses of kind `code` the notices stand for: one each, or as many
+/// as a count says.
+fn stood_for(notices: &[ICalNotice], code: NoticeCode) -> usize {
+    notices
+        .iter()
+        .filter(|n| n.code == code)
+        .map(|n| match n.detail.split_once(" more of this kind") {
+            Some((more, _)) => more.parse().expect("a number"),
+            None => 1,
+        })
+        .sum()
+}
+
+/// A file lists so much of each kind, whichever events it is about, and the
+/// rest is counted by kind: the counts and the lines add up to every loss.
+#[test]
+fn a_file_lists_each_kind_to_its_limit_and_counts_the_rest() {
+    let of_kind = |notices: &[ICalNotice], code| notices.iter().filter(|n| n.code == code).count();
+    // Each event says 60 things of its own of one kind, and one that every
+    // event says of another.
+    let mut notices = Notices::default();
+    for i in 0..700 {
+        let mut own = EventNotices::default();
+        for j in 0..MAX_LISTED + 10 {
+            own.push(NoticeCode::UnmappedProperty, &format!("{i} {j}"));
+        }
+        own.push(NoticeCode::Skipped, "same");
+        notices.of_event(&format!("{i}"), own);
+    }
+    notices.push(NoticeCode::BadValue, "alone");
+    let all = notices.into_vec();
+    let last = |code| {
+        let last = all.iter().rfind(|n| n.code == code).expect("a notice");
+        (last.uid.as_deref(), last.detail.as_str())
+    };
+
+    let unmapped = NoticeCode::UnmappedProperty;
+    assert_eq!(stood_for(&all, unmapped), 700 * (MAX_LISTED + 10));
+    assert!(of_kind(&all, unmapped) <= 2 * MAX_LISTED_IN_FILE + 1);
+    // One count for all of it: no event's own count leaves out what the file
+    // did not list of that event.
+    let counts = all
+        .iter()
+        .filter(|n| n.detail.contains(" more of this kind"));
+    assert_eq!(counts.filter(|n| n.code == unmapped).count(), 1);
+    assert!(last(unmapped).1.ends_with("in this file, not listed"));
+
+    // The first to say it, and the repeats that have room.
+    assert_eq!(stood_for(&all, NoticeCode::Skipped), 700);
+    assert_eq!(
+        of_kind(&all, NoticeCode::Skipped),
+        MAX_LISTED_IN_FILE / 2 + 2
+    );
+    assert_eq!(
+        last(NoticeCode::Skipped),
+        (None, "449 more of this kind in this file, not listed")
+    );
+    assert_eq!(last(NoticeCode::BadValue), (None, "alone"));
+}
+
+/// Ten thousand meetings with attendees do not hide the one whose rule was
+/// dropped, though both are losses of one kind.
+#[test]
+fn what_many_events_repeat_does_not_hide_what_one_says() {
+    let meetings = events(10_000, |i| {
+        let rule = if i == 9_999 {
+            "RRULE:FREQ=HOURLY\n"
+        } else {
+            ""
+        };
+        format!(
+            "BEGIN:VEVENT\nUID:{i}\nDTSTART:20260302T090000Z\nDTEND:20260302T100000Z\n\
+             ATTENDEE:mailto:a@example.com\n{rule}END:VEVENT\n"
+        )
+    });
+    let (_, notices) = imported(&meetings);
+    let rules: Vec<_> = notices
+        .iter()
+        .filter(|n| n.detail.starts_with("RRULE"))
+        .collect();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].uid.as_deref(), Some("9999"));
+    assert_eq!(stood_for(&notices, NoticeCode::UnmappedProperty), 10_001);
+}
+
+/// Nor do three hundred with attendees and an organizer hide forty that all lose
+/// the same rule: what two texts repeat leaves room for a third.
+#[test]
+fn what_most_events_repeat_does_not_hide_what_some_repeat() {
+    let meetings = events(300, |i| {
+        let rule = if i < 260 { "" } else { "RRULE:FREQ=HOURLY\n" };
+        format!(
+            "BEGIN:VEVENT\nUID:{i}\nDTSTART:20260302T090000Z\nDTEND:20260302T100000Z\n\
+             ATTENDEE:mailto:a@example.com\nORGANIZER:mailto:b@example.com\n{rule}END:VEVENT\n"
+        )
+    });
+    let (_, notices) = imported(&meetings);
+    let rules = notices.iter().filter(|n| n.detail.starts_with("RRULE"));
+    assert_eq!(rules.filter(|n| n.uid.is_some()).count(), 40);
+    assert_eq!(stood_for(&notices, NoticeCode::UnmappedProperty), 640);
 }
 
 /// A file cut short inside an event still says what it had found there.

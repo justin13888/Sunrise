@@ -123,3 +123,47 @@ async fn a_task_with_no_stream_crosses_the_seam_the_shipped_client_reads() {
     assert_eq!(inbox(&core).await.len(), 2);
     core.shutdown().await;
 }
+
+/// A stream deleted through the undo history comes back with its task, and the
+/// redo moves the task out again.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_streams_deletion_puts_its_task_back() {
+    let (_dir, core) = open_core().await;
+    let draft_of = StreamDraftIn {
+        name: "A".into(),
+        description: None,
+        color: None,
+        parent_id: None,
+        review_cadence: None,
+        reminder_lead_s: None,
+        icon: None,
+        default_context: None,
+    };
+    let id = core
+        .submit(CoreCommand::CreateStream { draft: draft_of })
+        .await
+        .expect("create A")
+        .entity;
+    let filed = core
+        .submit(CoreCommand::CreateTask {
+            draft: TaskDraftIn {
+                stream_id: Some(id),
+                ..draft("Filed")
+            },
+        })
+        .await
+        .expect("create filed")
+        .entity;
+    let out = core
+        .submit_undoable(CoreCommand::DeleteStream { id }, "delete A".into())
+        .await
+        .expect("delete A");
+    assert_eq!(out.not_undoable, None);
+    assert_eq!(task(&core, filed).await.home_stream, None);
+    let undone = core.undo().await.expect("undo").expect("a step");
+    assert_eq!((undone.wrote, undone.left_out), (true, 0));
+    assert_eq!(task(&core, filed).await.home_stream, Some(id));
+    core.redo().await.expect("redo").expect("a step");
+    assert_eq!(task(&core, filed).await.home_stream, None);
+    core.shutdown().await;
+}

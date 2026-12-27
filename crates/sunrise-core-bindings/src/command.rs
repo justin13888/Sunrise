@@ -282,7 +282,8 @@ pub enum CoreCommand {
         target: PreferenceTarget,
     },
     /// Bring back a deleted task, stream, context, routine or block. See
-    /// [`sunrise_core::Command::Restore`]; undo of a delete submits it.
+    /// [`sunrise_core::Command::Restore`]; undo of a delete does the same, and
+    /// for a stream also puts back what the deletion moved out of it.
     Restore {
         /// Target.
         id: EntityRef,
