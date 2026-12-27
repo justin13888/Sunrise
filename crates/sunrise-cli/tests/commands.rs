@@ -764,6 +764,21 @@ fn a_file_is_attached_and_removed() {
         &["attachment", "add", &task, file.to_str().unwrap()],
     ));
     assert!(ok(v, &["attachments", &task]).contains("lease.txt"));
+    // The row says so in the list, in its JSON and in `show`.
+    let row = |args: &[&str]| {
+        ok(v, args)
+            .lines()
+            .find(|l| l.contains(&task))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        row(&["inbox"]),
+        format!("[ ] {task}  Scan the lease  (1 attachment)")
+    );
+    assert!(row(&["search", "lease"]).ends_with("Scan the lease  (1 attachment)"));
+    assert_eq!(json_of(v, &["inbox"])[0]["attachments"], 1);
+    assert_eq!(field(&ok(v, &["show", &task]), "attached"), "1");
     let copy = v.join("copy.txt");
     ok(v, &["attachment", "get", &att, copy.to_str().unwrap()]);
     assert_eq!(std::fs::read(&copy).unwrap(), b"the lease");
@@ -776,6 +791,8 @@ fn a_file_is_attached_and_removed() {
     };
     assert!(told(&["attachment", "remove", &att]));
     assert!(!ok(v, &["attachments", &task]).contains("lease.txt"));
+    assert_eq!(row(&["inbox"]), format!("[ ] {task}  Scan the lease"));
+    assert_eq!(json_of(v, &["inbox"])[0]["attachments"], 0);
     let other = first_id(&ok(v, &["capture", "Sign the lease"]));
     assert!(!told(&["drop", &other]));
     ok(v, &["restore", &other]);
@@ -890,7 +907,7 @@ fn documented_keys(group: &str) -> BTreeSet<String> {
 const TASK: &str = "{id, title, state, stream, contexts, priority, energy, estimate_s, \
                     scheduled_at, due_at, target_at, completed_at, deferred_count, blocked_by, \
                     note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, \
-                    routine, hard_constraint_violated}";
+                    routine, hard_constraint_violated, attachments}";
 const TIME: &str = "{kind, value, zone, at_ms}";
 const LATENESS: &str = "{state, since_ms}";
 const BLOCK: &str = "{id, title, stream, starts_at, ends_at, tasks}";

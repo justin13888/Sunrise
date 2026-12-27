@@ -4324,6 +4324,23 @@ pub mod ical {
 pub mod attachments {
     use super::rt;
 
+    /// {count, plural, one {# attachment} other {# attachments}}
+    #[must_use]
+    pub fn marker(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" attachment");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" attachments");
+            }
+        }
+        out
+    }
+
     /// ```text
     /// usage: attachments <task-id>
     /// ```

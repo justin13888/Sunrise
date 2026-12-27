@@ -267,15 +267,13 @@ async fn move_stream(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 /// `search` already join theirs.
 pub(super) async fn stream_tasks(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let id = resolve_stream(ctx.core, &rest.join(" "), Archived::Include).await?;
-    super::tasks::list(ctx, ctx.core.query(Query::StreamTasks(id)).await?);
-    Ok(())
+    super::tasks::list(ctx, ctx.core.query(Query::StreamTasks(id)).await?).await
 }
 
 /// `context <id|name>` — the tasks carrying one context.
 pub(super) async fn context_tasks(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let id = resolve_context(ctx.core, &rest.join(" "), Archived::Include).await?;
-    super::tasks::list(ctx, ctx.core.query(Query::ContextTasks(id)).await?);
-    Ok(())
+    super::tasks::list(ctx, ctx.core.query(Query::ContextTasks(id)).await?).await
 }
 
 /// `contexts [create|edit|archive|unarchive|delete …]`.

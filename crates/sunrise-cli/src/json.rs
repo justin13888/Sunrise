@@ -53,10 +53,14 @@ fn opt_time(v: Option<&SunriseTime>, reader: &TimeZone) -> Value {
     v.map_or(Value::Null, |v| time(v, reader))
 }
 
+/// How many files each task has, as `Query::AttachmentCounts` answers;
+/// `None` for tasks of a shared stream, whose files this vault does not count.
+pub type Files<'a> = Option<&'a BTreeMap<EntityRef, u32>>;
+
 /// A task: every field a triage pass reads. `note` is the note as plain
 /// text (Markdown), `null` when there is none.
 #[must_use]
-pub fn task(t: &Task, reader: &TimeZone) -> Value {
+pub fn task(t: &Task, reader: &TimeZone, files: Files<'_>) -> Value {
     let note = t.body.as_ref().filter(|b| !b.is_empty()).map(|b| {
         sunrise_domain::note_body_to_markdown(&sunrise_domain::decode_note_body(b).blocks)
     });
@@ -82,6 +86,7 @@ pub fn task(t: &Task, reader: &TimeZone) -> Value {
         "late_acknowledged_at_ms": t.late_acknowledged_at.map(jiff::Timestamp::as_millisecond),
         "routine": t.routine_id.map(|r| r.to_str()),
         "hard_constraint_violated": t.hard_constraint_violated,
+        "attachments": files.map(|f| f.get(&t.id).copied().unwrap_or(0)),
     })
 }
 
@@ -99,8 +104,8 @@ pub fn lateness(l: &sunrise_domain::LatenessState) -> Value {
 /// (`planned`, `carried_over`, `due_today`, `late`), `deadline` (`hard` or
 /// `target` for a `due_today` row, else `null`) and `lateness`.
 #[must_use]
-pub fn today_row(r: &sunrise_core::TodayRow, reader: &TimeZone) -> Value {
-    let mut v = task(&r.task, reader);
+pub fn today_row(r: &sunrise_core::TodayRow, reader: &TimeZone, files: Files<'_>) -> Value {
+    let mut v = task(&r.task, reader, files);
     if let Value::Object(map) = &mut v {
         map.insert("today_group".into(), r.group.as_str().into());
         map.insert(
@@ -117,8 +122,8 @@ pub fn today_row(r: &sunrise_core::TodayRow, reader: &TimeZone) -> Value {
 
 /// A list of tasks.
 #[must_use]
-pub fn tasks(ts: &[Task], reader: &TimeZone) -> Value {
-    Value::Array(ts.iter().map(|t| task(t, reader)).collect())
+pub fn tasks(ts: &[Task], reader: &TimeZone, files: Files<'_>) -> Value {
+    Value::Array(ts.iter().map(|t| task(t, reader, files)).collect())
 }
 
 /// A saved view: `{id, name, view, spec, query, contexts, context_ids,
@@ -168,7 +173,12 @@ fn highlighted(h: &Highlighted) -> Value {
 /// `snippet` `null` when the body did not match, and `task` the whole task
 /// for a task hit, else `null`. Each notice is `{code, start, end, detail}`.
 #[must_use]
-pub fn search(r: &SearchResults, tasks: &BTreeMap<EntityRef, Task>, reader: &TimeZone) -> Value {
+pub fn search(
+    r: &SearchResults,
+    tasks: &BTreeMap<EntityRef, Task>,
+    reader: &TimeZone,
+    files: Files<'_>,
+) -> Value {
     json!({
         "canonical": r.canonical,
         "notices": r.notices.iter().map(|n| json!({
@@ -185,7 +195,7 @@ pub fn search(r: &SearchResults, tasks: &BTreeMap<EntityRef, Task>, reader: &Tim
                 "opens": h.opens.to_str(),
                 "title": highlighted(&h.title),
                 "snippet": h.snippet.as_ref().map_or(Value::Null, highlighted),
-                "task": tasks.get(&h.entity).map_or(Value::Null, |t| task(t, reader)),
+                "task": tasks.get(&h.entity).map_or(Value::Null, |t| task(t, reader, files)),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
@@ -277,7 +287,7 @@ pub fn block(b: &Block, title: Option<&str>, reader: &TimeZone) -> Value {
 /// in the reader's zone (23 or 25 hours apart on a DST day); each no-date
 /// group is `{stream, no_stream, tasks, total}`.
 #[must_use]
-pub fn upcoming(u: &sunrise_core::queries::Upcoming, reader: &TimeZone) -> Value {
+pub fn upcoming(u: &sunrise_core::queries::Upcoming, reader: &TimeZone, files: Files<'_>) -> Value {
     let days: Vec<Value> = u
         .days
         .iter()
@@ -291,9 +301,9 @@ pub fn upcoming(u: &sunrise_core::queries::Upcoming, reader: &TimeZone) -> Value
                     .iter()
                     .map(|r| block(&r.block, r.title.as_deref(), reader))
                     .collect::<Vec<_>>(),
-                "planned": tasks(&d.planned, reader),
-                "due": tasks(&d.due, reader),
-                "targets": tasks(&d.targets, reader),
+                "planned": tasks(&d.planned, reader, files),
+                "due": tasks(&d.due, reader, files),
+                "targets": tasks(&d.targets, reader, files),
             })
         })
         .collect();
@@ -304,7 +314,7 @@ pub fn upcoming(u: &sunrise_core::queries::Upcoming, reader: &TimeZone) -> Value
             json!({
                 "stream": g.stream.to_str(),
                 "no_stream": g.no_stream,
-                "tasks": tasks(&g.tasks, reader),
+                "tasks": tasks(&g.tasks, reader, files),
                 "total": g.total,
             })
         })
@@ -465,7 +475,7 @@ mod tests {
             priority: Some(1),
             ..sunrise_test_task()
         };
-        let v = task(&t, &ny());
+        let v = task(&t, &ny(), Some(&BTreeMap::new()));
         let keys: std::collections::BTreeSet<&str> = v
             .as_object()
             .expect("a task is an object")
@@ -494,6 +504,7 @@ mod tests {
             "late_acknowledged_at_ms",
             "routine",
             "hard_constraint_violated",
+            "attachments",
         ]);
         assert_eq!(keys, documented);
         assert_eq!(v["title"], "Renew passport");
@@ -504,6 +515,12 @@ mod tests {
         assert_eq!(v["late_acknowledged_at_ms"], Value::Null);
         assert_eq!(v["routine"], Value::Null);
         assert_eq!(v["hard_constraint_violated"], false);
+        assert_eq!(v["attachments"], 0);
+        assert_eq!(
+            task(&t, &ny(), Some(&BTreeMap::from([(t.id, 2)])))["attachments"],
+            2
+        );
+        assert_eq!(task(&t, &ny(), None)["attachments"], Value::Null);
     }
 
     #[test]

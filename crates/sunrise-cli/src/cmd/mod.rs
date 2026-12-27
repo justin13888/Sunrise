@@ -147,10 +147,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "import" => import::import(ctx, rest).await,
         "today" => tasks::today(ctx).await,
         "upcoming" => upcoming::upcoming(ctx, rest).await,
-        "inbox" => {
-            tasks::list(ctx, ctx.core.query(Query::Inbox).await?);
-            Ok(())
-        }
+        "inbox" => tasks::list(ctx, ctx.core.query(Query::Inbox).await?).await,
         "search" => search::search(ctx, rest).await,
         "show" => tasks::show(ctx, rest).await,
         "done" => tasks::done(ctx, rest).await,

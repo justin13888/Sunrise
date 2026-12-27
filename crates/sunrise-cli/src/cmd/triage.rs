@@ -9,13 +9,15 @@
 //! `triage <id>...` still takes tasks out of the Inbox (`MarkTriaged`,
 //! ADR-0046), as it did before the queue existed.
 
+use std::collections::BTreeMap;
+
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when::{self, When};
 use sunrise_core::{Command, Query, QueryResult, TriageRow};
 use sunrise_domain::{DeferTarget, SunriseTime, TriageAction};
 use sunrise_id::EntityRef;
 
-use super::{read_task, split_task_ids, CmdResult, Ctx};
+use super::{files, read_task, split_task_ids, CmdResult, Ctx};
 
 /// `triage ...`.
 pub(super) async fn triage(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -40,8 +42,10 @@ async fn list(ctx: &Ctx<'_>) -> CmdResult {
         return Err(strings::general::unexpected_result().into());
     };
     let reader = ctx.reader();
+    let counts = files::counts(ctx).await?;
     if ctx.json {
-        let rows: Vec<serde_json::Value> = rows.iter().map(|r| row_json(r, &reader)).collect();
+        let rows: Vec<serde_json::Value> =
+            rows.iter().map(|r| row_json(r, &reader, &counts)).collect();
         sunrise_cli::json::print(&serde_json::Value::Array(rows));
         return Ok(());
     }
@@ -50,7 +54,7 @@ async fn list(ctx: &Ctx<'_>) -> CmdResult {
         return Ok(());
     }
     for r in &rows {
-        println!("{}", row_line(r));
+        println!("{}{}", row_line(r), files::mark(&counts, r.task.id));
     }
     Ok(())
 }
@@ -79,8 +83,12 @@ fn row_line(r: &TriageRow) -> String {
 }
 
 /// A row as JSON: the task, with its `lateness` and `hard_violation`.
-fn row_json(r: &TriageRow, reader: &jiff::tz::TimeZone) -> serde_json::Value {
-    let mut v = sunrise_cli::json::task(&r.task, reader);
+fn row_json(
+    r: &TriageRow,
+    reader: &jiff::tz::TimeZone,
+    counts: &BTreeMap<EntityRef, u32>,
+) -> serde_json::Value {
+    let mut v = sunrise_cli::json::task(&r.task, reader, Some(counts));
     if let serde_json::Value::Object(map) = &mut v {
         map.insert("lateness".into(), sunrise_cli::json::lateness(&r.lateness));
         map.insert("hard_violation".into(), r.hard_violation.into());
@@ -254,7 +262,7 @@ mod tests {
         let line = row_line(&flagged);
         let cols: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(cols[1..4], ["on_track", "hard_violation", "Pay"], "{line}");
-        let json = row_json(&flagged, &jiff::tz::TimeZone::UTC);
+        let json = row_json(&flagged, &jiff::tz::TimeZone::UTC, &BTreeMap::new());
         assert_eq!(json["hard_violation"], true);
         assert_eq!(json["lateness"]["state"], "on_track");
 
@@ -268,7 +276,7 @@ mod tests {
             "the title starts in the same column"
         );
         assert_eq!(
-            row_json(&plain, &jiff::tz::TimeZone::UTC)["hard_violation"],
+            row_json(&plain, &jiff::tz::TimeZone::UTC, &BTreeMap::new())["hard_violation"],
             false
         );
     }

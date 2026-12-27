@@ -81,6 +81,5 @@ async fn stream_tasks(ctx: &Ctx<'_>, stream: EntityRef) -> CmdResult<Vec<sunrise
 /// The stream's tasks in manual order: the table, or with `--json` the list.
 async fn print_list(ctx: &Ctx<'_>, stream: EntityRef) -> CmdResult {
     let tasks = stream_tasks(ctx, stream).await?;
-    super::tasks::list(ctx, QueryResult::StreamTasks(tasks));
-    Ok(())
+    super::tasks::list(ctx, QueryResult::StreamTasks(tasks)).await
 }
