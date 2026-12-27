@@ -1,26 +1,34 @@
 import { taskStateGlyph } from "@sunrise/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
+import { PassphraseSettings } from "./PassphraseSettings";
 import { ServerSettings } from "./ServerSettings";
-import { effectiveTaskState, loadCore, type Task } from "./wasm";
+import { UnlockScreen } from "./UnlockScreen";
+import {
+    type CoreApi,
+    effectiveTaskState,
+    loadVault,
+    type Task,
+    type Vault,
+} from "./wasm";
 
 export function App() {
-    const [tasks, setTasks] = useState<Task[]>([]);
-    const [error, setError] = useState<string | null>(null);
+    // `null` until the worker has said whether the vault is open, which a
+    // vault held by another tab puts off until that tab closes.
+    const [vault, setVault] = useState<Vault | null>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const heading = useRef<HTMLHeadingElement>(null);
 
     useEffect(() => {
-        loadCore()
-            .then(async (core) => {
-                const today = await core.queryToday();
-                setTasks(today);
-            })
-            .catch((e) => setError(String(e)));
+        loadVault().then(setVault, (e) =>
+            setVault({ kind: "unavailable", reason: String(e) }),
+        );
     }, []);
 
     return (
         <main
             style={{ fontFamily: "system-ui", padding: 16, maxInlineSize: 720 }}
+            aria-busy={vault === null}
         >
             <header
                 style={{
@@ -30,7 +38,7 @@ export function App() {
                     gap: 8,
                 }}
             >
-                <h1>
+                <h1 ref={heading} tabIndex={-1} style={{ outline: "none" }}>
                     {settingsOpen ? t.web.settings.title() : t.web.app.title()}
                 </h1>
                 <button
@@ -44,32 +52,112 @@ export function App() {
                 </button>
             </header>
             {settingsOpen ? (
-                <ServerSettings />
-            ) : error ? (
-                <p style={{ color: "tomato" }}>{error}</p>
-            ) : (
-                <ul style={{ listStyle: "none", padding: 0 }}>
-                    {tasks.length === 0 ? (
-                        <li>{t.web.app.empty()}</li>
-                    ) : (
-                        tasks.map((task) => (
-                            <li
-                                key={task.id}
-                                style={{ paddingBlock: 4, paddingInline: 0 }}
-                            >
-                                <span style={{ fontFamily: "monospace" }}>
-                                    {
-                                        taskStateGlyph[
-                                            effectiveTaskState(task.state)
-                                        ]
-                                    }
-                                </span>{" "}
-                                {task.title}
-                            </li>
-                        ))
+                <>
+                    {vault?.kind === "open" && (
+                        <PassphraseSettings
+                            vault={vault}
+                            onProtection={(protection) =>
+                                setVault({ ...vault, protection })
+                            }
+                        />
                     )}
-                </ul>
+                    <ServerSettings />
+                </>
+            ) : (
+                <VaultView
+                    vault={vault}
+                    onSetPassphrase={() => setSettingsOpen(true)}
+                    onOpen={(opened) => {
+                        setVault(opened);
+                        // The field that had the focus is gone.
+                        heading.current?.focus();
+                    }}
+                />
             )}
         </main>
+    );
+}
+
+function VaultView({
+    vault,
+    onSetPassphrase,
+    onOpen,
+}: {
+    vault: Vault | null;
+    onSetPassphrase: () => void;
+    onOpen: (vault: Vault) => void;
+}) {
+    const text = t.web.vault;
+    switch (vault?.kind) {
+        case undefined:
+            return null;
+        case "locked":
+            return <UnlockScreen vault={vault} onOpen={onOpen} />;
+        case "unavailable":
+            return (
+                <section role="alert">
+                    <h2>{text.unavailableHeading()}</h2>
+                    <p>{text.unavailable()}</p>
+                    <p style={{ opacity: 0.75 }}>
+                        {text.unavailableReason({ reason: vault.reason })}
+                    </p>
+                </section>
+            );
+        case "stub":
+            return (
+                <>
+                    <p>{text.unprotectedStub()}</p>
+                    <TodayList core={vault.core} />
+                </>
+            );
+        case "open":
+            return (
+                <>
+                    {vault.protection === "none" && (
+                        <>
+                            <p>{text.unprotected()}</p>
+                            <button type="button" onClick={onSetPassphrase}>
+                                {text.setPassphrase()}
+                            </button>
+                        </>
+                    )}
+                    {vault.protection === "incomplete" && (
+                        <p role="alert">{text.incomplete()}</p>
+                    )}
+                    <TodayList core={vault.core} />
+                </>
+            );
+    }
+}
+
+function TodayList({ core }: { core: CoreApi }) {
+    const [tasks, setTasks] = useState<Task[]>([]);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        core.queryToday().then(setTasks, (e) => setError(String(e)));
+    }, [core]);
+
+    if (error) {
+        return <p style={{ color: "tomato" }}>{error}</p>;
+    }
+    return (
+        <ul style={{ listStyle: "none", padding: 0 }}>
+            {tasks.length === 0 ? (
+                <li>{t.web.app.empty()}</li>
+            ) : (
+                tasks.map((task) => (
+                    <li
+                        key={task.id}
+                        style={{ paddingBlock: 4, paddingInline: 0 }}
+                    >
+                        <span style={{ fontFamily: "monospace" }}>
+                            {taskStateGlyph[effectiveTaskState(task.state)]}
+                        </span>{" "}
+                        {task.title}
+                    </li>
+                ))
+            )}
+        </ul>
     );
 }

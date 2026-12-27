@@ -6,12 +6,13 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { ROOT_BYTES } from "../src/vault-root";
 import type { Task } from "../src/wasm";
-import { ROOT_BYTES } from "../src/worker-core";
 import {
     captureCoreWorker,
     coreCall,
     missingBundle,
+    NO_CORE,
     ROOT_FILE,
     readRootFile,
     readVaultFile,
@@ -19,12 +20,6 @@ import {
     writeRootFile,
     writeVaultFile,
 } from "./harness";
-
-/**
- * A same-origin document that does not start the core: the bundle's own
- * loader, which is always there when these run.
- */
-const NO_CORE = "/wasm/sunrise_core_wasm.js";
 
 /**
  * A vault `Core::open` wrote at commit 702c6178, when `STORAGE_V` was 61, and
@@ -43,6 +38,9 @@ const OLDER_VAULT = {
     task: { id: "tsk_01M16HNP0031S26MRGQ1PFV9YJ", title: "Water the plants" },
 };
 
+/** An open vault with no passphrase, which is what each of these starts as. */
+const READY = { kind: "ready", protection: "none" };
+
 const skipReason = missingBundle();
 test.skip(skipReason !== null, skipReason ?? "");
 
@@ -54,7 +52,7 @@ test("opens a vault in OPFS, creates a task, and reads it back after a reload", 
     page,
 }) => {
     await page.goto("/");
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     // A fresh vault: nothing on Today, nothing in the Inbox.
     expect(JSON.parse(await coreCall(page, "today", Date.now()))).toEqual([]);
     expect(JSON.parse(await coreCall(page, "inbox", null))).toEqual([]);
@@ -72,7 +70,7 @@ test("opens a vault in OPFS, creates a task, and reads it back after a reload", 
 
     // A new document and a new worker: nothing survives but OPFS.
     await page.reload();
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     expect(await readRootFile(page)).toEqual(root);
     const reread = JSON.parse(await coreCall(page, "inbox", null)) as Task[];
     expect(reread).toContainEqual(
@@ -87,16 +85,17 @@ test("opens a vault in OPFS, creates a task, and reads it back after a reload", 
 });
 
 /**
- * What the docs say of the web vault (ADR-0055's amendment), both halves: the
- * database is encrypted, and the vault root stored beside it is all it takes
- * to open it. This is not a claim that the vault is safe at rest. It is not:
- * whoever can read the one file can read the other.
+ * What the docs say of a web vault with no passphrase (ADR-0055's amendment),
+ * both halves: the database is encrypted, and the vault root stored beside it
+ * is all it takes to open it. This is not a claim that such a vault is safe at
+ * rest. It is not: whoever can read the one file can read the other.
+ * `passphrase.e2e.ts` covers a vault that has a passphrase.
  */
 test("encrypts the vault file, under the key it stores unprotected beside it", async ({
     page,
 }) => {
     await page.goto("/");
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     const title = `e2e secret ${Date.now()}`;
     await coreCall(page, "createTask", title);
 
@@ -127,7 +126,7 @@ test("encrypts the vault file, under the key it stores unprotected beside it", a
     await page.goto(NO_CORE);
     await writeRootFile(page, root ?? []);
     await page.goto("/");
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     const inbox = JSON.parse(await coreCall(page, "inbox", null)) as Task[];
     expect(inbox).toContainEqual(expect.objectContaining({ title }));
 });
@@ -137,13 +136,13 @@ test("migrates an older vault and rebuilds its projection when it opens it", asy
 }) => {
     // A first open makes the pool, for the older vault to take a slot in.
     await page.goto("/");
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     await page.goto(NO_CORE);
     await writeRootFile(page, OLDER_VAULT.root);
     await writeVaultFile(page, readFileSync(OLDER_VAULT.file));
 
     await page.goto("/");
-    expect(await workerOutcome(page)).toEqual({ kind: "ready" });
+    expect(await workerOutcome(page)).toEqual(READY);
     const inbox = JSON.parse(await coreCall(page, "inbox", null)) as Task[];
     expect(inbox).toEqual([expect.objectContaining(OLDER_VAULT.task)]);
 });

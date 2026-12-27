@@ -1,19 +1,31 @@
 /**
  * The web client's bridge to the core (ADR-0055).
  *
- * `loadCore()` runs the real `sunrise-core`, compiled to wasm, in a dedicated
+ * `loadVault()` runs the real `sunrise-core`, compiled to wasm, in a dedicated
  * worker (`core.worker.ts`) when the browser can host it: workers, OPFS and
  * `navigator.locks`. Where it cannot, or where the worker fails to open the
  * vault (no wasm bundle was built, or OPFS refused a sync access handle), it
  * falls back to a `localStorage` stub with the same surface, so the shell
  * still renders.
  *
- * Everything below `loadCore` is pure and is what `wasm.test.ts` drives: the
+ * It never does that to a vault with a passphrase (ADR-0087). A stub in its
+ * place would show an empty list as if the vault were gone, and take new
+ * tasks into storage nothing protects. So a vault that is `locked` or
+ * `unavailable` says so, and the stub is used only where the page has seen
+ * for itself that no wrapped root exists.
+ *
+ * Everything below `loadVault` is pure and is what `wasm.test.ts` drives: the
  * call each method makes, and how a reply becomes `Task`s. The calls are the
  * web core's typed ones (`crates/sunrise-core-wasm/src/calls.rs`), so no
  * command or query JSON is spelled here: the page names a call and its
  * argument, and the core builds its own `Command` and `Query`.
  */
+
+import {
+    type Protection,
+    type RootDirectory,
+    wrappedRootPresence,
+} from "./vault-root";
 
 export type TaskState = "todo" | "in_progress" | "done" | "cancelled";
 
@@ -64,10 +76,33 @@ export interface CoreRequest {
     arg: string | number | null;
 }
 
+/**
+ * What the page asks the worker about the passphrase. Passphrases cross as
+ * UTF-8 bytes, transferred, so the page keeps no copy and the worker can wipe
+ * the one there is.
+ */
+export type PassphraseRequest = { id: number; passphrase: Uint8Array } & (
+    | { ask: "unlock" | "set" | "remove" }
+    | { ask: "change"; next: Uint8Array }
+);
+
+export type WorkerRequest = CoreRequest | PassphraseRequest;
+
+/**
+ * `wrong` is a passphrase that does not open the vault root. A `failed` one
+ * says what protects the vault now, where that is known.
+ */
+export type PassphraseOutcome =
+    | { kind: "done"; protection: Protection }
+    | { kind: "wrong" }
+    | { kind: "failed"; reason: string; protection?: Protection };
+
 /** What the worker answers with. */
 export type WorkerMessage =
-    | { kind: "ready" }
+    | { kind: "ready"; protection: Protection }
+    | { kind: "locked" }
     | { kind: "failed"; reason: string }
+    | { kind: "passphrase"; id: number; outcome: PassphraseOutcome }
     | { kind: "reply"; id: number; ok: true; json: string }
     | { kind: "reply"; id: number; ok: false; error: string };
 
@@ -80,13 +115,44 @@ export type CoreCall = (
     arg: CoreRequest["arg"],
 ) => Promise<string>;
 
-let cached: Promise<CoreApi> | null = null;
+/** The passphrase over an open vault. */
+export interface PassphraseControl {
+    set(passphrase: string): Promise<PassphraseOutcome>;
+    change(current: string, next: string): Promise<PassphraseOutcome>;
+    remove(current: string): Promise<PassphraseOutcome>;
+}
+
+export interface OpenVault {
+    kind: "open";
+    core: CoreApi;
+    protection: Protection;
+    passphrase: PassphraseControl;
+}
+
+export interface LockedVault {
+    kind: "locked";
+    /** Resolves to the open vault, or to why it is still locked. */
+    unlock(
+        passphrase: string,
+    ): Promise<OpenVault | Exclude<PassphraseOutcome, { kind: "done" }>>;
+}
+
+export type Vault =
+    | OpenVault
+    | LockedVault
+    /** No vault, and none that could be hidden: tasks go to `localStorage`. */
+    | { kind: "stub"; core: CoreApi }
+    /** There is, or may be, a protected vault, and it did not open. */
+    | { kind: "unavailable"; reason: string };
+
+let cached: Promise<Vault> | null = null;
 
 /**
- * Returns the core. Cached, so every caller shares one worker and one vault.
+ * Returns the vault. Cached, so every caller shares one worker and one vault,
+ * and once it is unlocked finds it so.
  */
-export function loadCore(): Promise<CoreApi> {
-    cached ??= openWorkerCore().then((core) => core ?? makeStub());
+export function loadVault(): Promise<Vault> {
+    cached ??= openWorkerVault();
     return cached;
 }
 
@@ -102,8 +168,7 @@ export interface WorkerEnv {
 /**
  * Whether this browser can host the worker core: a dedicated worker for the
  * SAHPool VFS, OPFS for the vault, and `navigator.locks` for single-tab
- * ownership. Private windows that withhold OPFS answer `false` here or fail
- * in the worker; both land on the stub.
+ * ownership.
  */
 export function supportsWorkerCore(env: WorkerEnv): boolean {
     return (
@@ -149,47 +214,81 @@ export function makeWorkerCore(call: CoreCall, now: () => number): CoreApi {
 }
 
 /**
- * Start the worker and wait for it to open the vault. `null` means use the
- * stub.
+ * What to show when no worker can open the vault. The stub, but only once the
+ * page has looked in OPFS and found no wrapped root. A browser that has OPFS
+ * and will not say (a private window, a storage error) gets no stub either.
+ */
+async function withoutWorker(env: WorkerEnv, reason: string): Promise<Vault> {
+    const storage = env.navigator?.storage as
+        | { getDirectory?: () => Promise<RootDirectory> }
+        | undefined;
+    const presence =
+        typeof storage?.getDirectory === "function"
+            ? await wrappedRootPresence(async () => {
+                  // Called on `storage`, which the browser insists on.
+                  return (await storage.getDirectory?.()) as RootDirectory;
+              })
+            : "absent";
+    if (presence !== "absent") {
+        console.warn(`the vault did not open: ${reason}`);
+        return { kind: "unavailable", reason };
+    }
+    console.warn(`web core unavailable, using the stub: ${reason}`);
+    return { kind: "stub", core: makeStub() };
+}
+
+/**
+ * Start the worker and wait for it to open the vault, or to say that it is
+ * locked.
  *
  * Waits as long as another tab holds the vault: the worker queues on the
- * lock, and opens the vault when that tab closes (ADR-0055 §4).
+ * lock, and goes on when that tab closes (ADR-0055 §4).
  */
-async function openWorkerCore(): Promise<CoreApi | null> {
-    if (!supportsWorkerCore(globalThis as WorkerEnv)) {
-        return null;
+async function openWorkerVault(): Promise<Vault> {
+    const env = globalThis as WorkerEnv;
+    if (!supportsWorkerCore(env)) {
+        return withoutWorker(env, "this browser cannot host the core");
     }
     const worker = new Worker(new URL("./core.worker.ts", import.meta.url), {
         type: "module",
     });
-    const pending = new Map<
+    const calls = new Map<
         number,
         { resolve: (json: string) => void; reject: (e: Error) => void }
     >();
-    const opened = new Promise<boolean>((resolve) => {
+    const asked = new Map<number, (outcome: PassphraseOutcome) => void>();
+    type Opening = Extract<
+        WorkerMessage,
+        { kind: "ready" | "locked" | "failed" }
+    >;
+    const opening = await new Promise<Opening>((resolve) => {
         worker.addEventListener("error", (event) => {
-            // Before `ready` this falls back to the stub; after it, no reply
-            // is coming for what is in flight, so say so rather than hang.
-            resolve(false);
-            for (const waiter of pending.values()) {
-                waiter.reject(new Error(`web core worker: ${event.message}`));
+            // Before the worker has said anything this is the answer; after
+            // it, no reply is coming for what is in flight, so say so rather
+            // than hang.
+            const reason = `web core worker: ${event.message}`;
+            resolve({ kind: "failed", reason });
+            for (const waiter of calls.values()) {
+                waiter.reject(new Error(reason));
             }
-            pending.clear();
+            calls.clear();
+            for (const answer of asked.values()) {
+                answer({ kind: "failed", reason });
+            }
+            asked.clear();
         });
         worker.addEventListener(
             "message",
             (event: MessageEvent<WorkerMessage>) => {
                 const msg = event.data;
-                if (msg.kind === "ready") {
-                    resolve(true);
-                } else if (msg.kind === "failed") {
-                    console.warn(
-                        `web core unavailable, using the stub: ${msg.reason}`,
-                    );
-                    resolve(false);
+                if (msg.kind === "passphrase") {
+                    asked.get(msg.id)?.(msg.outcome);
+                    asked.delete(msg.id);
+                } else if (msg.kind !== "reply") {
+                    resolve(msg);
                 } else {
-                    const waiter = pending.get(msg.id);
-                    pending.delete(msg.id);
+                    const waiter = calls.get(msg.id);
+                    calls.delete(msg.id);
                     if (msg.ok) {
                         waiter?.resolve(msg.json);
                     } else {
@@ -199,18 +298,64 @@ async function openWorkerCore(): Promise<CoreApi | null> {
             },
         );
     });
-    if (!(await opened)) {
+    if (opening.kind === "failed") {
         worker.terminate();
-        return null;
+        return withoutWorker(env, opening.reason);
     }
+
     let next = 0;
     const call: CoreCall = (name, arg) =>
         new Promise((resolve, reject) => {
             const id = next++;
-            pending.set(id, { resolve, reject });
+            calls.set(id, { resolve, reject });
             worker.postMessage({ id, call: name, arg } satisfies CoreRequest);
         });
-    return makeWorkerCore(call, Date.now);
+    const utf8 = new TextEncoder();
+    const ask = (
+        name: PassphraseRequest["ask"],
+        current: string,
+        changed = "",
+    ): Promise<PassphraseOutcome> =>
+        new Promise((resolve) => {
+            const id = next++;
+            asked.set(id, resolve);
+            const passphrase = utf8.encode(current);
+            const changedTo = utf8.encode(changed);
+            const request: PassphraseRequest =
+                name === "change"
+                    ? { id, ask: name, passphrase, next: changedTo }
+                    : { id, ask: name, passphrase };
+            const moved = [passphrase.buffer];
+            if (name === "change") {
+                moved.push(changedTo.buffer);
+            }
+            worker.postMessage(request, moved);
+        });
+    const opened = (protection: Protection): OpenVault => ({
+        kind: "open",
+        core: makeWorkerCore(call, Date.now),
+        protection,
+        passphrase: {
+            set: (passphrase) => ask("set", passphrase),
+            change: (current, changed) => ask("change", current, changed),
+            remove: (current) => ask("remove", current),
+        },
+    });
+    if (opening.kind === "ready") {
+        return opened(opening.protection);
+    }
+    return {
+        kind: "locked",
+        async unlock(passphrase) {
+            const outcome = await ask("unlock", passphrase);
+            if (outcome.kind !== "done") {
+                return outcome;
+            }
+            const vault = opened(outcome.protection);
+            cached = Promise.resolve(vault);
+            return vault;
+        },
+    };
 }
 
 /**

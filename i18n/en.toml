@@ -95,6 +95,80 @@ unsupported_scheme = "The address must start with https://."
 insecure_remote = "Plain http:// is allowed only for a server on this computer. Use https://."
 not_an_origin = "Give only the scheme, host and port, with no path, query or password."
 
+[web.vault]
+# Above the task list while the vault has no passphrase. Must keep that
+# nothing protects the tasks on this device, whatever is encrypted (ADR-0055),
+# and must not say that what leaves the device is encrypted: nothing leaves.
+unprotected = "Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, set a passphrase."
+# The same where no passphrase can be set, because the browser cannot run the
+# real app. "The Sunrise app" is the installed one.
+unprotected_stub = "Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, use the Sunrise app."
+# The same after the browser failed to delete the old, unprotected key. Must
+# not suggest that the passphrase protects anything yet.
+incomplete = "This vault has a passphrase, but the browser has not deleted the unprotected copy of its key, so the passphrase does not protect it yet. Reload the page and unlock the vault to try again."
+# The button under the first of those; it opens the settings view.
+set_passphrase = "Set a passphrase"
+# Heading of the screen shown instead of the list while the vault is locked.
+locked_heading = "Your vault is locked"
+# Label of the field on that screen.
+passphrase_field = "Passphrase"
+# The button that opens the vault, and what is announced while it works,
+# which takes about a second.
+unlock = "Unlock"
+unlocking = "Unlocking…"
+# Under the button. Must keep that there is no way back in.
+no_reset = "A forgotten passphrase cannot be reset."
+# The typed passphrase does not open the vault. It is kept in the field.
+wrong_passphrase = "That passphrase does not open this vault."
+# The passphrase was not refused, but the vault did not open. {reason} is
+# technical and in English.
+unlock_failed = "The vault did not open, and nothing in it was changed. {reason}"
+# Heading and body shown instead of the list when a vault that has, or may
+# have, a passphrase cannot be opened at all. Must keep that the tasks are not
+# known to be lost. {reason} is technical and in English.
+unavailable_heading = "Sunrise cannot open your vault"
+unavailable = "Nothing in the vault was changed. Reload the page to try again."
+unavailable_reason = "Reason: {reason}"
+
+[web.passphrase]
+# Heading of the passphrase section of the settings view, and which of the two
+# states the vault is in.
+heading = "Passphrase"
+state_none = "This vault has no passphrase. Anyone who can use this browser profile can read it."
+state_set = "This vault opens only with its passphrase."
+# Before a passphrase is set or changed: what it costs and what it does not
+# do. None may be dropped or softened. No recovery of any kind exists.
+about_forgotten = "If you forget the passphrase, the vault is lost. Nobody can reset it."
+# Before a first passphrase only: the key was stored as it was until now.
+about_old_key = "Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too."
+about_browser = "If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it."
+about_session = "The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it."
+# Field labels. "New" is used for a first passphrase too.
+new_field = "New passphrase"
+repeat_field = "New passphrase again"
+current_field = "Current passphrase"
+# The three buttons; two are also headings of their part of the section.
+set = "Set passphrase"
+change = "Change passphrase"
+remove = "Remove passphrase"
+# Before the passphrase is removed.
+about_remove = "Without a passphrase the vault's key is stored unprotected again, and anyone who can use this browser profile can read your tasks."
+# Announced while any of the three runs, which takes a few seconds.
+working = "Working…"
+# Announced after each of the three.
+set_done = "Passphrase set. You will be asked for it the next time you open this page."
+change_done = "Passphrase changed."
+remove_done = "Passphrase removed. This vault is no longer protected on this device."
+# Why a new passphrase was not accepted. {min} is a count of characters.
+too_short = "{min, plural, one {Use at least # character. A few unrelated words are easier to remember.} other {Use at least # characters. A few unrelated words are easier to remember.}}"
+mismatch = "The two passphrases are not the same."
+# The browser failed part-way. The section says which state the vault is in.
+# {reason} is technical and in English.
+failed = "Sunrise could not finish that. {reason}"
+# The same while changing the passphrase. Must keep that either one may be the
+# one in force.
+change_failed = "Sunrise could not finish changing the passphrase. If one of the two does not open the vault, use the other. {reason}"
+
 [docs.site]
 # The documentation site's title, beside the logo and in the browser tab.
 title = "Sunrise"

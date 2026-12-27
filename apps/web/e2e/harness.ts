@@ -15,8 +15,8 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { JSHandle, Page } from "@playwright/test";
+import { ROOT_FILE } from "../src/vault-root";
 import type { CoreCallName, CoreRequest, WorkerMessage } from "../src/wasm";
-import { ROOT_FILE } from "../src/worker-core";
 
 export { ROOT_FILE };
 
@@ -35,7 +35,7 @@ export function missingBundle(): string | null {
 /** The page-side record the init script keeps. */
 interface Harness {
     workers: Worker[];
-    /** Every non-reply message the page's worker posted: `ready` or `failed`. */
+    /** What the page's worker posted that answers no request. */
     lifecycle: WorkerMessage[];
     nextId: number;
 }
@@ -62,7 +62,7 @@ export async function captureCoreWorker(page: Page): Promise<void> {
                 this.addEventListener(
                     "message",
                     (event: MessageEvent<WorkerMessage>) => {
-                        if (event.data.kind !== "reply") {
+                        if (!("id" in event.data)) {
                             harness.lifecycle.push(event.data);
                         }
                     },
@@ -72,7 +72,10 @@ export async function captureCoreWorker(page: Page): Promise<void> {
     });
 }
 
-/** The first thing the page's worker said: `ready`, or `failed` and why. */
+/**
+ * The first thing the page's worker said: `ready`, `locked`, or `failed` and
+ * why.
+ */
 export async function workerOutcome(page: Page): Promise<WorkerMessage> {
     const handle = await page.waitForFunction(
         () => window.__sunriseE2E?.lifecycle[0],
@@ -119,6 +122,13 @@ export function coreCall(
     );
 }
 
+/**
+ * A same-origin document that does not start the core: the bundle's own
+ * loader, which is always there when these run. Going to it ends the worker,
+ * which lets go of its files in OPFS.
+ */
+export const NO_CORE = "/wasm/sunrise_core_wasm.js";
+
 /** The vault-root file's bytes in this origin's OPFS, or `null` if absent. */
 export function readRootFile(page: Page): Promise<number[] | null> {
     return page.evaluate(async (name) => {
@@ -133,8 +143,12 @@ export function readRootFile(page: Page): Promise<number[] | null> {
     }, ROOT_FILE);
 }
 
-/** Replace the vault-root file in this origin's OPFS with `bytes`. */
-export function writeRootFile(page: Page, bytes: number[]): Promise<void> {
+/** Replace a vault-root file in this origin's OPFS with `bytes`. */
+export function writeRootFile(
+    page: Page,
+    bytes: number[],
+    file = ROOT_FILE,
+): Promise<void> {
     return page.evaluate(
         async ([name, bytes]) => {
             const dir = await navigator.storage.getDirectory();
@@ -143,7 +157,7 @@ export function writeRootFile(page: Page, bytes: number[]): Promise<void> {
             await writable.write(new Uint8Array(bytes));
             await writable.close();
         },
-        [ROOT_FILE, bytes] as const,
+        [file, bytes] as const,
     );
 }
 
@@ -215,4 +229,109 @@ export async function writeVaultFile(page: Page, bytes: Buffer): Promise<void> {
         },
         [VAULT_SLOT.header, bytes.toString("base64")] as const,
     );
+}
+
+/** One thing this origin stores, and its bytes. */
+export interface Stored {
+    where: string;
+    bytes: Buffer;
+}
+
+/**
+ * Everything in this origin's OPFS, IndexedDB, `localStorage` and
+ * `sessionStorage`: every file whole, every pool slot included, and every key
+ * and value. On `vaultSlot`'s terms.
+ */
+export async function dumpStorage(page: Page): Promise<Stored[]> {
+    const dump = await page.evaluate(async () => {
+        const out: { where: string; base64: string }[] = [];
+        const base64 = (blob: Blob) =>
+            new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const url = String(reader.result);
+                    resolve(url.slice(url.indexOf(",") + 1));
+                };
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(blob);
+            });
+        const add = async (where: string, blob: Blob) => {
+            out.push({ where, base64: await base64(blob) });
+        };
+
+        const walk = async (dir: FileSystemDirectoryHandle, path: string) => {
+            for await (const [name, handle] of dir.entries()) {
+                if (handle instanceof FileSystemDirectoryHandle) {
+                    await walk(handle, `${path}/${name}`);
+                } else {
+                    const file = await (
+                        handle as FileSystemFileHandle
+                    ).getFile();
+                    await add(`${path}/${name}`, file);
+                }
+            }
+        };
+        await walk(await navigator.storage.getDirectory(), "opfs:");
+
+        for (const [name, storage] of [
+            ["localStorage", localStorage],
+            ["sessionStorage", sessionStorage],
+        ] as const) {
+            await add(name, new Blob([JSON.stringify(storage)]));
+        }
+
+        const done = <T>(request: IDBRequest<T>) =>
+            new Promise<T>((resolve, reject) => {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        // Bytes as bytes, so a key kept as an array is found like any other.
+        const parts = (value: unknown): BlobPart[] => {
+            if (value instanceof Blob || value instanceof ArrayBuffer) {
+                return [value];
+            }
+            if (ArrayBuffer.isView(value)) {
+                return [value as Uint8Array<ArrayBuffer>];
+            }
+            return value !== null && typeof value === "object"
+                ? Object.entries(value).flat().flatMap(parts)
+                : [String(value)];
+        };
+        for (const { name } of await indexedDB.databases()) {
+            const db = await done(indexedDB.open(name ?? ""));
+            for (const store of db.objectStoreNames) {
+                const objects = db.transaction(store).objectStore(store);
+                const rows = await Promise.all([
+                    done(objects.getAllKeys()),
+                    done(objects.getAll()),
+                ]);
+                await add(`indexedDB:/${name}/${store}`, new Blob(parts(rows)));
+            }
+            db.close();
+        }
+        return out;
+    });
+    return dump.map(({ where, base64 }) => ({
+        where,
+        bytes: Buffer.from(base64, "base64"),
+    }));
+}
+
+/**
+ * Where `secret` is stored: as it is, or as hexadecimal, base64 or the two
+ * bytes a character Chromium keeps some strings in.
+ */
+export function storedPlaces(dump: Stored[], secret: Buffer): string[] {
+    const forms = [
+        secret,
+        Buffer.from(secret.toString("hex")),
+        Buffer.from(secret.toString("hex").toUpperCase()),
+        Buffer.from(secret.toString("base64").replace(/=+$/, "")),
+        Buffer.from(secret.toString("base64url")),
+        Buffer.from(JSON.stringify([...secret]).slice(1, -1)),
+        Buffer.from(secret.toString("latin1"), "utf16le"),
+    ];
+    return dump
+        .filter(({ bytes }) => forms.some((form) => bytes.includes(form)))
+        .map(({ where }) => where);
 }

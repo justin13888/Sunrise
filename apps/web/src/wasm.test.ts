@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-    type CoreApi,
     type CoreCall,
-    type CoreRequest,
     effectiveTaskState,
     makeWorkerCore,
     supportsWorkerCore,
     tasksFromRows,
+    type Vault,
     type WorkerMessage,
+    type WorkerRequest,
 } from "./wasm";
 
 /**
@@ -107,7 +107,8 @@ describe("the web core bridge", () => {
  */
 class FakeWorker {
     static built: FakeWorker[] = [];
-    readonly posted: CoreRequest[] = [];
+    readonly posted: WorkerRequest[] = [];
+    readonly moved: Transferable[] = [];
     terminated = false;
     private readonly listeners = {
         message: [] as ((event: { data: WorkerMessage }) => void)[],
@@ -125,8 +126,9 @@ class FakeWorker {
         this.listeners[type].push(listener);
     }
 
-    postMessage(request: CoreRequest) {
+    postMessage(request: WorkerRequest, moved: Transferable[] = []) {
         this.posted.push(request);
+        this.moved.push(...moved);
     }
 
     terminate() {
@@ -147,22 +149,38 @@ class FakeWorker {
 }
 
 /**
- * `loadCore` end to end over a fake `Worker`: which path it takes, and how
+ * `loadVault` end to end over a fake `Worker`: which path it takes, and how
  * replies find their callers. Each case imports a fresh module, because
- * `loadCore` caches its core for the life of the page.
+ * `loadVault` caches its vault for the life of the page.
  */
-describe("loadCore", () => {
+describe("loadVault", () => {
     const store = new Map<string, string>();
+
+    /** OPFS as the page sees it: which files it holds, or how it fails. */
+    function storageWith(files: string[] | Error) {
+        return {
+            getDirectory: async () => {
+                if (files instanceof Error) {
+                    throw files;
+                }
+                return {
+                    getFileHandle: async (name: string) => {
+                        if (!files.includes(name)) {
+                            throw new DOMException(name, "NotFoundError");
+                        }
+                    },
+                };
+            },
+        };
+    }
 
     beforeEach(() => {
         vi.resetModules();
         FakeWorker.built = [];
         store.clear();
         vi.stubGlobal("Worker", FakeWorker);
-        vi.stubGlobal("navigator", {
-            storage: { getDirectory: () => {} },
-            locks: {},
-        });
+        vi.stubGlobal("navigator", { storage: storageWith([]), locks: {} });
+        vi.spyOn(console, "warn").mockImplementation(() => {});
         vi.stubGlobal("localStorage", {
             getItem: (key: string) => store.get(key) ?? null,
             setItem: (key: string, value: string) => store.set(key, value),
@@ -175,18 +193,33 @@ describe("loadCore", () => {
     });
 
     async function start() {
-        const { loadCore } = await import("./wasm");
-        const core = loadCore();
+        const { loadVault } = await import("./wasm");
+        const vault = loadVault();
         const worker = FakeWorker.built.at(-1);
-        return { core, worker, loadCore };
+        return { vault, worker, loadVault };
+    }
+
+    /** The open vault behind a worker that says it is ready. */
+    async function ready() {
+        const { vault, worker, loadVault } = await start();
+        worker?.say({ kind: "ready", protection: "none" });
+        const opened = await vault;
+        if (opened.kind !== "open" || !worker) {
+            throw new Error(`the vault is ${opened.kind}`);
+        }
+        return { opened, api: opened.core, worker, loadVault };
     }
 
     /** The stub keeps tasks in `localStorage` and posts nothing. */
     async function expectStub(
         worker: FakeWorker | undefined,
-        core: Promise<CoreApi>,
+        vault: Promise<Vault>,
     ) {
-        const api = await core;
+        const stub = await vault;
+        if (stub.kind !== "stub") {
+            throw new Error(`the vault is ${stub.kind}`);
+        }
+        const api = stub.core;
         const { id } = await api.createTask("Offline");
         expect(id).toMatch(/^tsk_/);
         expect((await api.queryInbox()).map((t) => t.title)).toEqual([
@@ -198,37 +231,153 @@ describe("loadCore", () => {
     }
 
     it("builds no worker where the browser cannot host one", async () => {
-        vi.stubGlobal("navigator", { storage: { getDirectory: () => {} } });
-        const { core, worker } = await start();
-        expect(worker).toBeUndefined();
-        await expectStub(worker, core);
+        for (const navigator of [{ storage: storageWith([]) }, { locks: {} }]) {
+            vi.resetModules();
+            store.clear();
+            vi.stubGlobal("navigator", navigator);
+            const { vault, worker } = await start();
+            expect(worker).toBeUndefined();
+            await expectStub(worker, vault);
+        }
     });
 
     it("falls back to the stub when the worker cannot open the vault", async () => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const { core, worker } = await start();
+        const { vault, worker } = await start();
         expect(worker?.url.pathname).toMatch(/core\.worker\.ts$/);
         expect(worker?.options).toEqual({ type: "module" });
         worker?.say({ kind: "failed", reason: "no wasm bundle" });
-        await expectStub(worker, core);
+        await expectStub(worker, vault);
         expect(worker?.terminated).toBe(true);
-        expect(warn).toHaveBeenCalledWith(
+        expect(console.warn).toHaveBeenCalledWith(
             expect.stringContaining("no wasm bundle"),
         );
     });
 
     it("falls back to the stub when the worker errors before ready", async () => {
-        const { core, worker } = await start();
+        const { vault, worker } = await start();
         worker?.crash("import failed");
-        await expectStub(worker, core);
+        await expectStub(worker, vault);
         expect(worker?.terminated).toBe(true);
     });
 
+    /**
+     * Whatever failed: a stub in place of a protected vault would show it as
+     * empty, and store what is captured next where nothing protects it.
+     */
+    describe("where a wrapped root may exist", () => {
+        const failures: [string, (worker?: FakeWorker) => void][] = [
+            [
+                "the worker fails",
+                (worker) =>
+                    worker?.say({ kind: "failed", reason: "no bundle" }),
+            ],
+            ["the worker errors", (worker) => worker?.crash("no bundle")],
+        ];
+        const storages: [string, string[] | Error][] = [
+            ["a wrapped root", ["sunrise-vault-root-wrapped"]],
+            ["a half-made change", ["sunrise-vault-root-wrapped.next"]],
+            ["an OPFS that will not say", new Error("SecurityError")],
+        ];
+        for (const [what, fail] of failures) {
+            for (const [where, files] of storages) {
+                it(`never uses the stub when ${what} with ${where}`, async () => {
+                    vi.stubGlobal("navigator", {
+                        storage: storageWith(files),
+                        locks: {},
+                    });
+                    const { vault, worker } = await start();
+                    fail(worker);
+                    expect(await vault).toEqual({
+                        kind: "unavailable",
+                        reason: expect.stringContaining("no bundle"),
+                    });
+                    expect(worker?.terminated).toBe(true);
+                    expect(store.size).toBe(0);
+                });
+            }
+        }
+
+        it("never uses the stub in a browser that cannot host the core", async () => {
+            vi.stubGlobal("navigator", {
+                storage: storageWith(["sunrise-vault-root-wrapped"]),
+            });
+            const { vault, worker } = await start();
+            expect(worker).toBeUndefined();
+            expect((await vault).kind).toBe("unavailable");
+        });
+    });
+
+    it("unlocks with the passphrase, moved and not copied, then stays open", async () => {
+        const { vault, worker, loadVault } = await start();
+        worker?.say({ kind: "locked" });
+        const locked = await vault;
+        if (locked.kind !== "locked" || !worker) {
+            throw new Error(`the vault is ${locked.kind}`);
+        }
+        const wrong = locked.unlock("wrong one");
+        const [request] = worker.posted;
+        expect(request).toEqual({
+            id: 0,
+            ask: "unlock",
+            passphrase: new TextEncoder().encode("wrong one"),
+        });
+        expect(worker.moved).toEqual([
+            (request as { passphrase: Uint8Array }).passphrase.buffer,
+        ]);
+        worker.say({ kind: "passphrase", id: 0, outcome: { kind: "wrong" } });
+        expect(await wrong).toEqual({ kind: "wrong" });
+        expect((await loadVault()).kind).toBe("locked");
+
+        const right = locked.unlock("right one");
+        worker.say({
+            kind: "passphrase",
+            id: 1,
+            outcome: { kind: "done", protection: "passphrase" },
+        });
+        const opened = await right;
+        expect(opened).toMatchObject({
+            kind: "open",
+            protection: "passphrase",
+        });
+        expect(await loadVault()).toBe(opened);
+        expect(worker.terminated).toBe(false);
+    });
+
+    it("carries each passphrase question and its answer", async () => {
+        const { opened, worker } = await ready();
+        const utf8 = (value: string) => new TextEncoder().encode(value);
+        const { passphrase } = opened;
+        const asked = [
+            passphrase.set("one"),
+            passphrase.change("one", "two"),
+            passphrase.remove("two"),
+        ];
+        expect(worker.posted).toEqual([
+            { id: 0, ask: "set", passphrase: utf8("one") },
+            {
+                id: 1,
+                ask: "change",
+                passphrase: utf8("one"),
+                next: utf8("two"),
+            },
+            { id: 2, ask: "remove", passphrase: utf8("two") },
+        ]);
+        expect(worker.moved).toHaveLength(4);
+        const done = { kind: "done", protection: "none" } as const;
+        worker.say({ kind: "passphrase", id: 2, outcome: done });
+        expect(await asked[2]).toEqual(done);
+        // The rest are answered too when the worker dies.
+        worker.crash("out of memory");
+        const failed = {
+            kind: "failed",
+            reason: "web core worker: out of memory",
+        };
+        expect(await Promise.all(asked.slice(0, 2))).toEqual([failed, failed]);
+    });
+
     it("routes each reply to its caller by id, in any order", async () => {
-        const { core, worker, loadCore } = await start();
-        worker?.say({ kind: "ready" });
-        const api = await core;
-        expect(await loadCore()).toBe(api);
+        const { opened, api, worker, loadVault } = await ready();
+        expect(await loadVault()).toBe(opened);
         expect(worker?.terminated).toBe(false);
 
         const created = api.createTask("Renew passport");
@@ -264,9 +413,7 @@ describe("loadCore", () => {
     });
 
     it("rejects the calls in flight when the worker errors after ready", async () => {
-        const { core, worker } = await start();
-        worker?.say({ kind: "ready" });
-        const api = await core;
+        const { api, worker } = await ready();
 
         const first = api.queryInbox();
         const second = api.createTask("T");
