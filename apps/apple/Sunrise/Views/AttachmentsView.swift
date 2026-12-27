@@ -35,6 +35,12 @@ struct AttachmentsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("attachments-erased-later")
             }
+            #if os(iOS)
+            Text(L10n.Attachments.photoLocation)
+                .font(.caption)
+                .foregroundStyle(.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            #endif
             preview
         }
         .padding(12)
@@ -42,7 +48,11 @@ struct AttachmentsView: View {
         .modifier(AttachmentIntake(model: model))
         .task { await model.refresh() }
         .task { await model.follow() }
-        .onDisappear { model.closePreview() }
+        .onAppear { model.paneOpened() }
+        .onDisappear {
+            model.closePreview()
+            model.paneClosed()
+        }
         .confirmationDialog(
             confirmTitle,
             isPresented: Binding(

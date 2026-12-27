@@ -1789,10 +1789,16 @@ photo_number = "Photo {number, number}"
 # {filenames} a list such as "a.pdf and b.png".
 not_added = "{filename} was not added: {reason}"
 added = "Added: {filenames}"
+# Above those lines when the task's editor is closed by then. {title} is the
+# task's title.
+adding_to = "Adding files to “{title}”:"
 # The reason above when the other app or the photo library handed over nothing.
 unavailable = "it could not be read"
 # A Live Photo is a still picture and a short video. {filename} is its name.
 live_photo = "{filename} is a Live Photo. Its still picture was added, without its motion."
+# iPhone and iPad, under a task's attachments. "Location" is where a photo was
+# taken, and "Options" the name of the button in Apple's photo picker.
+photo_location = "Photos keep their location. To leave it out, use Options in the photo picker."
 # Icon-only buttons on an attachment row (spoken names). "Open in…" hands the
 # file to another app.
 open = "Open in…"

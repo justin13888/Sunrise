@@ -99,13 +99,6 @@ final class AttachmentsModel {
     /// Decoded thumbnails, by attachment. Filled as the sync driver fetches
     /// them; a row without one draws its type's symbol.
     private(set) var thumbnails: [EntityRef: Data] = [:]
-    /// What the files last added came to, when there is anything to say. Kept
-    /// apart from ``errorMessage``, which every ``refresh()`` clears, and the
-    /// upload of the files that were added brings several.
-    private(set) var attachReport: AttachReport?
-    /// How many ``attach(_:)`` calls are running.
-    private var attaching = 0
-    var isBusy: Bool { attaching > 0 }
     /// The transfers running now, uploads and downloads, read from the core
     /// while there are any.
     private(set) var transfers: [EntityRef: AttachmentTransferItem] = [:]
@@ -120,7 +113,9 @@ final class AttachmentsModel {
 
     private let bridge: CoreBridge
     private let source: any AttachmentTransferSource
-    private let task: EntityRef
+    let task: EntityRef
+    private let title: String
+    let reports: AttachReports
     /// Whether this device syncs, which is when "not uploaded yet" is news.
     private let syncs: Bool
     /// The `fetchAttachment` calls in flight, one per row.
@@ -134,12 +129,16 @@ final class AttachmentsModel {
     init(
         bridge: CoreBridge,
         task: EntityRef,
+        title: String = "",
         syncs: Bool,
+        reports: AttachReports? = nil,
         source: (any AttachmentTransferSource)? = nil
     ) {
         self.bridge = bridge
         self.source = source ?? bridge
         self.task = task
+        self.title = title
+        self.reports = reports ?? AttachReports()
         self.syncs = syncs
     }
 
@@ -260,10 +259,8 @@ final class AttachmentsModel {
     /// it, and those that were.
     func attach(_ files: [IncomingFile]) async {
         guard !files.isEmpty else { return }
-        // A second batch started while one runs adds to its report.
-        if attaching == 0 { attachReport = nil }
-        attaching += 1
-        defer { attaching -= 1 }
+        reports.begin(task, title: title)
+        defer { reports.end(task) }
         for file in files {
             var report = AttachReport()
             do {
@@ -273,7 +270,7 @@ final class AttachmentsModel {
             } catch {
                 report.failed = [.init(name: file.name, reason: error.localizedDescription)]
             }
-            attachReport = (attachReport ?? AttachReport()) + report
+            reports.add(report, to: task)
             await refresh()
         }
     }
@@ -299,8 +296,6 @@ final class AttachmentsModel {
 
     /// The system's file picker could not say what was picked.
     func pickingFailed(_ error: any Error) { errorMessage = error.localizedDescription }
-
-    func dismissReport() { attachReport = nil }
 
     /// Download one attachment's bytes, whatever its size.
     ///

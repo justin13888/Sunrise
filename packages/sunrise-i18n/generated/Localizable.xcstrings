@@ -1277,6 +1277,17 @@
         }
       }
     },
+    "apple.attachments.adding_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding files to “%1$@”:"
+          }
+        }
+      }
+    },
     "apple.attachments.attach": {
       "extractionState": "manual",
       "localizations": {
@@ -1504,6 +1515,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pasted image %1$@"
+          }
+        }
+      }
+    },
+    "apple.attachments.photo_location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos keep their location. To leave it out, use Options in the photo picker."
           }
         }
       }

@@ -226,6 +226,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Tasks/ActivityModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/AttachmentCacheModel.swift": PLATFORM,
     "apps/apple/Sunrise/Tasks/AttachmentsModel.swift": SEAM,
+    "apps/apple/Sunrise/Tasks/AttachReports.swift": PRESENTATION,
     "apps/apple/Sunrise/Tasks/IncomingFiles.swift": PLATFORM,
     "apps/apple/Sunrise/Tasks/PhotoLibraryFiles.swift": PLATFORM,
     "apps/apple/Sunrise/Tasks/CaptureModel.swift": SEAM,

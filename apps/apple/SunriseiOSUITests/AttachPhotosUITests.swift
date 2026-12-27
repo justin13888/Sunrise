@@ -16,6 +16,11 @@ final class AttachPhotosUITests: SunriseUITestCase {
         activate(app.staticTexts["Renew passport"], named: "the Renew passport row")
         activate(app.segmentedControls.buttons["Attachments"], named: "the page's Attachments pane")
 
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Photos keep their location'"))
+                .firstMatch.appears(within: 10),
+            "the page says that a photo's location goes along"
+        )
         activate(app.buttons["Attach…"].firstMatch, named: "the Attach menu")
         XCTAssertTrue(app.buttons["Choose Files…"].appears(within: 10), "the menu offers files too")
         activate(app.buttons["Choose Photos…"], named: "Choose Photos in the menu")

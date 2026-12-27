@@ -60,6 +60,7 @@ struct TaskEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.editGate) private var editGate
+    @Environment(\.attachReports) private var attachReports
     @State private var pane: TaskEditorPane = .details
     /// The form, built when the editor first appears rather than in `init`.
     /// SwiftUI rebuilds this struct on every redraw of whatever holds it, and
@@ -353,7 +354,8 @@ extension TaskEditorView {
         switch pane {
         case .attachments where attachments == nil:
             attachments = AttachmentsModel(
-                bridge: bridge, task: task.id, syncs: AppSettings().syncIsConfigured
+                bridge: bridge, task: task.id, title: task.title,
+                syncs: AppSettings().syncIsConfigured, reports: attachReports
             )
         case .activity where activity == nil:
             activity = ActivityModel(bridge: bridge, entity: task.id)

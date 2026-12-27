@@ -2387,12 +2387,18 @@ enum L10n {
         static func added(filenames: String) -> String {
             L10n.tr("apple.attachments.added", filenames)
         }
+        /// Adding files to “{title}”:
+        static func addingTo(title: String) -> String {
+            L10n.tr("apple.attachments.adding_to", title)
+        }
         /// it could not be read
         static var unavailable: String { L10n.tr("apple.attachments.unavailable") }
         /// {filename} is a Live Photo. Its still picture was added, without its motion.
         static func livePhoto(filename: String) -> String {
             L10n.tr("apple.attachments.live_photo", filename)
         }
+        /// Photos keep their location. To leave it out, use Options in the photo picker.
+        static var photoLocation: String { L10n.tr("apple.attachments.photo_location") }
         /// Open in…
         static var `open`: String { L10n.tr("apple.attachments.open") }
         /// Download
