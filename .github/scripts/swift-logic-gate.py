@@ -107,6 +107,8 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Calendar/BlockLayout.swift": SEAM,
     "apps/apple/Sunrise/Calendar/CalendarCommands.swift": SHELL,
     "apps/apple/Sunrise/Calendar/CalendarModel+Reach.swift": SEAM,
+    # CalendarModel.swift's two row lookups, moved unchanged by `file_length`.
+    "apps/apple/Sunrise/Calendar/CalendarModel+Rows.swift": SEAM,
     "apps/apple/Sunrise/Calendar/CalendarModel.swift": SEAM,
     "apps/apple/Sunrise/Calendar/CalendarPlanner.swift": SEAM,
     "apps/apple/Sunrise/Calendar/DayScheduleModel.swift": SEAM,
