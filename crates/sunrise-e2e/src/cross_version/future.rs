@@ -1,9 +1,9 @@
 //! A writer from a build newer than any in the run.
 //!
 //! The property needs ops carrying kinds, fields and enum values that only a
-//! newer build has. `HEAD` has none of those relative to itself, and none
-//! relative to `core-v0.2.0` that a task carries, so the harness supplies them:
-//! it takes a real device of the account (paired by `HEAD`, holding a real cert
+//! newer build has. `HEAD` has none of those relative to itself, and one
+//! relative to `core-v0.2.0` that a task carries ([`FutureWrite::NeverStale`]),
+//! so the harness supplies the rest: it takes a real device of the account (paired by `HEAD`, holding a real cert
 //! and the Stream's key), and seals ops that device's build could not have
 //! written, the way the next build will write them. Each is built from a `HEAD`
 //! `Task` — so it is exactly the shape `HEAD` itself writes — and then given
@@ -33,13 +33,16 @@ pub const FUTURE_TIME_KIND: &str = "x326_lunar";
 /// The op kind a newer build writes.
 pub const FUTURE_OP_KIND: &str = "X326Annotate";
 
-/// The five shapes of newer-build write the harness generates. Each names the
+/// The six shapes of newer-build write the harness generates. Each names the
 /// rule in `docs/02-domain/schema-versioning.md` §Compatibility rules it
 /// exercises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FutureWrite {
     /// A top-level field the reader does not model (rule 1, top level).
     Field,
+    /// `Task.never_stale` (#1473): a field `HEAD` models and `core-v0.2.0`
+    /// does not (rule 1, top level).
+    NeverStale,
     /// An enum value the reader does not know (rule 2).
     EnumValue,
     /// A nested value of a kind the reader does not know: a `SunriseTime`
@@ -54,8 +57,9 @@ pub enum FutureWrite {
 
 impl FutureWrite {
     /// Every shape, for strategies and for documentation tables.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Field,
+        Self::NeverStale,
         Self::EnumValue,
         Self::NestedKind,
         Self::OpKind,
@@ -125,6 +129,11 @@ impl FutureWriter {
                     FUTURE_FIELD.to_owned(),
                     CborValue(Value::Text(format!("note {n}"))),
                 );
+                update(&t)
+            }
+            FutureWrite::NeverStale => {
+                let mut t = current.clone();
+                t.never_stale = true;
                 update(&t)
             }
             FutureWrite::EnumValue => {

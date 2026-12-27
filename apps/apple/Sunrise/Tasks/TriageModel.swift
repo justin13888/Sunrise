@@ -1,7 +1,7 @@
 import Foundation
 
 /// The triage queue (ADR-0047 §3–§4): the late and stale tasks waiting on a
-/// decision, and the four actions that take one.
+/// decision, and the actions that take one.
 ///
 /// The core decides everything that matters here — which tasks are in the
 /// queue, in what order, and why each one is — and this model renders its
@@ -65,10 +65,11 @@ final class TriageModel {
         }
     }
 
-    /// The moment Already done opens on, and the latest its picker offers.
+    /// The core's clock as a date picker opens: the latest moment Already done
+    /// offers, and the earliest a deferral does.
     /// Read when the picker opens: a queue left open since yesterday would
     /// otherwise offer nothing later than its last read.
-    func openDonePicker() async -> Date {
+    func openDatePicker() async -> Date {
         nowMs = await bridge.nowMs()
         return now
     }
@@ -80,7 +81,34 @@ final class TriageModel {
     /// Defer: the core moves each plan to the next free slot and counts the
     /// deferral.
     func deferToNextFreeSlot(_ ids: [EntityRef]) async {
-        await run(.deferToNextFreeSlot, on: ids, label: L10n.Triage.deferAction)
+        await run(.deferToNextFreeSlot, on: ids, label: L10n.Triage.deferConfirm)
+    }
+
+    /// Defer to a day of the user's own, or to a time on it. Its kind is the
+    /// one the Schedule sheet writes: a day is a day, a time is that time
+    /// wherever the user is.
+    func deferTo(_ ids: [EntityRef], date: Date, hasTime: Bool) async {
+        let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        do {
+            let to = try scheduledTimeValue(
+                ms: ms, kind: hasTime ? .floating : .allDay, tz: TimeZone.current.identifier
+            )
+            await run(.deferTo(to: to), on: ids, label: L10n.Triage.deferConfirm)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Never ask about them for lying untouched again.
+    func exempt(_ ids: [EntityRef]) async {
+        await run(.neverStale, on: ids, label: L10n.Triage.never)
+    }
+
+    /// Whether every one of `ids` can be exempted: the core refuses a task
+    /// with a target or a deadline, which would win over it.
+    func canExempt(_ ids: [EntityRef]) -> Bool {
+        let named = Set(ids)
+        return rows.allSatisfy { !named.contains($0.task.id) || $0.canExempt }
     }
 
     /// Already done, at `date`. An instant rather than a day, because the

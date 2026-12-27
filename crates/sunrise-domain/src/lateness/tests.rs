@@ -7,6 +7,7 @@ use super::*;
 use crate::day_schedule::DayWindow;
 use crate::task::TaskState;
 use crate::time::SunriseTime;
+use crate::triage::can_exempt;
 use crate::unknown::Unknowns;
 use jiff::civil::{date, time, DateTime};
 use std::collections::BTreeSet;
@@ -56,6 +57,7 @@ fn task(hard: Option<SunriseTime>, target: Option<SunriseTime>, touched: Timesta
         triaged_at: None,
         cancel_reason: None,
         late_acknowledged_at: None,
+        never_stale: false,
         archived: false,
         deleted: false,
         unknown: Unknowns::new(),
@@ -549,4 +551,71 @@ fn deadline_and_start_reduce_to_the_civil_rules_with_no_schedule() {
             );
         }
     }
+}
+
+/// The flag stops a task going stale and nothing else: a target or a deadline
+/// overrides it when read, so a pair of concurrent edits that leave a task
+/// with both still answers by the date.
+#[test]
+fn never_stale_exempts_only_a_task_with_no_date() {
+    let ny = "America/New_York";
+    let touched = at(ny, date(2026, 1, 5).at(9, 0, 0, 0));
+    let now = at(ny, date(2026, 3, 10).at(9, 0, 0, 0));
+    let read = |t: &Task| lateness(t, now, &tz(ny), &DaySchedule::default(), 14).state;
+    let day = |d| Some(SunriseTime::AllDay { date: d });
+    let with = |hard, target| Task {
+        never_stale: true,
+        ..task(hard, target, touched)
+    };
+
+    assert_eq!(read(&task(None, None, touched)), Lateness::Stale);
+    assert_eq!(read(&with(None, None)), Lateness::OnTrack);
+    assert!(can_exempt(&with(None, None)));
+
+    let past = date(2026, 3, 1);
+    assert_eq!(read(&with(day(past), None)), Lateness::LateHard);
+    assert_eq!(read(&with(None, day(past))), Lateness::LateSoft);
+    assert!(!can_exempt(&with(day(past), None)));
+    assert!(!can_exempt(&with(None, day(past))));
+}
+
+/// A row's words follow the planner day and its colour the lateness, so they
+/// agree with the group Today puts the row in.
+#[test]
+fn a_rows_days_follow_the_planner_day_and_its_lateness() {
+    let ny = "America/New_York";
+    let mut schedule = DaySchedule::default();
+    let window = DayWindow::new(time(7, 0, 0, 0), time(1, 0, 0, 0)).expect("window");
+    schedule.weekday = std::array::from_fn(|_| Some(window));
+    let friday = SunriseTime::all_day(date(2026, 3, 6));
+    let day = |v: &SunriseTime, open, now| {
+        let (word, late) = deadline_day(v, open, at(ny, now), &tz(ny), &schedule);
+        let (planned, _) = planned_day(v, at(ny, now), &tz(ny), &schedule);
+        assert_eq!(word, planned);
+        (word, late)
+    };
+
+    // 00:30 on Saturday, in bed by 01:00: still Friday, and not missed.
+    let up_late = date(2026, 3, 7).at(0, 30, 0, 0);
+    assert_eq!(day(&friday, true, up_late), ("today".into(), false));
+    assert!(!planned_day(&friday, at(ny, up_late), &tz(ny), &schedule).1);
+    let noon = date(2026, 3, 7).at(12, 0, 0, 0);
+    assert_eq!(day(&friday, true, noon), ("yesterday".into(), true));
+    assert_eq!(
+        day(&friday, false, noon),
+        ("yesterday".into(), false),
+        "done"
+    );
+
+    // Missed at 09:00 and read at 09:01: late, and still today.
+    let nine = SunriseTime::floating(date(2026, 3, 7).at(9, 0, 0, 0));
+    let after = date(2026, 3, 7).at(9, 1, 0, 0);
+    assert_eq!(day(&nine, true, after), ("today".into(), true));
+    assert!(!planned_day(&nine, at(ny, after), &tz(ny), &schedule).1);
+
+    let unknown = SunriseTime::Unknown {
+        kind: "lunar".into(),
+        raw: Unknowns::new(),
+    };
+    assert_eq!(day(&unknown, true, noon), ("unknown".into(), false));
 }

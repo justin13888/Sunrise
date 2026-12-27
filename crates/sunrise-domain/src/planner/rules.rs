@@ -2,8 +2,9 @@
 //! §Severity), and the violations a set of positions leaves.
 
 use super::{to_ts, Class, PlanViolation, Pos, World};
-use crate::constraint::{ConstraintSeverity, ScheduleConstraint, WeekdaySet};
-use crate::time::SunriseTime;
+use crate::constraint::{
+    list_violations, ConstraintSeverity, PlannedFor, ScheduleConstraint, WeekdaySet,
+};
 use jiff::civil::Date;
 use sunrise_id::EntityRef;
 
@@ -101,11 +102,7 @@ pub(crate) fn rules_at(world: &World<'_>, i: usize, s: i64, e: i64, pos: &[Pos])
                 None => out.push((PlanRule::BeforeBlocker, PlanSeverity::Info, Some(b.task))),
             }
         }
-        for c in &t.constraints {
-            if let Some(rule) = constraint_rule(world, c, s) {
-                out.push((rule, severity_of(c), None));
-            }
-        }
+        out.extend(constraint_rules(&t.constraints, &moment(world, s)));
     }
     if item.class != Class::Fixed {
         if let Some(d) = world.day_at(s) {
@@ -125,9 +122,9 @@ pub(crate) fn rules_at(world: &World<'_>, i: usize, s: i64, e: i64, pos: &[Pos])
 /// `i`: a position no rippled item may take (ADR-0048 §4).
 pub(crate) fn blocks_at(world: &World<'_>, i: usize, s: i64) -> bool {
     world.items[i].task.is_some_and(|t| {
-        t.constraints.iter().any(|c| {
-            c.severity == ConstraintSeverity::Hard && constraint_rule(world, c, s).is_some()
-        })
+        !t.constraints.is_empty()
+            && constraint_rules(&t.constraints, &moment(world, s))
+                .any(|b| b.1 == PlanSeverity::Blocking)
     })
 }
 
@@ -139,22 +136,25 @@ pub(crate) fn blocks_on_day(world: &World<'_>, i: usize, d: Date) -> bool {
         .any(|b| b.1 == PlanSeverity::Blocking)
 }
 
-/// The constraint rules task `i` breaks with no time on day `d`, read as an
-/// ordinary submit reads an all-day plan: at the start of the day in the
+/// The constraint rules task `i` breaks with no time on day `d`: judged as an
+/// ordinary submit judges an all-day plan, by its whole civil day in the
 /// reader's zone. A `hard` one is Blocking there too, so the no-time lane is
 /// not a way around it.
 pub(crate) fn day_rules(world: &World<'_>, i: usize, d: Date) -> Vec<Broken> {
     let Some(t) = world.items[i].task else {
         return Vec::new();
     };
-    let Some(s) = SunriseTime::all_day(d).resolve_in(&world.inputs.zone) else {
-        return Vec::new();
-    };
-    let s = s.as_second();
-    t.constraints
-        .iter()
-        .filter_map(|c| constraint_rule(world, c, s).map(|rule| (rule, severity_of(c), None)))
-        .collect()
+    constraint_rules(
+        &t.constraints,
+        &PlannedFor::Day(d, world.inputs.zone.clone()),
+    )
+    .collect()
+}
+
+/// A slot starting at `s`, as constraints read it: its start, in the reader's
+/// zone, which is what an ordinary submit checks a plan at.
+fn moment(world: &World<'_>, s: i64) -> PlannedFor {
+    PlannedFor::Moment(to_ts(s).to_zoned(world.inputs.zone.clone()))
 }
 
 fn severity_of(c: &ScheduleConstraint) -> PlanSeverity {
@@ -165,37 +165,39 @@ fn severity_of(c: &ScheduleConstraint) -> PlanSeverity {
     }
 }
 
-/// The dimension of `c` that a slot starting at `s` breaks, or `None`.
-///
-/// Checked at the start, as an ordinary submit checks a plan
-/// (`docs/02-domain/scheduling-constraints.md`), so Blocking here is exactly
-/// what that submit would refuse.
-fn constraint_rule(world: &World<'_>, c: &ScheduleConstraint, s: i64) -> Option<PlanRule> {
-    let zone = &world.inputs.zone;
-    let at = |x: i64| to_ts(x).to_zoned(zone.clone());
-    let points = [at(s)];
-    if points.iter().all(|z| c.is_satisfied_at(z)) {
-        return None;
-    }
-    let only = |time_of_day, days_of_week, date_range| ScheduleConstraint {
+/// The rules `plan` breaks among `constraints`, one per violated constraint,
+/// combined as every other reader combines them ([`list_violations`]): of two
+/// windows of one kind, either will do. So Blocking here is exactly what an
+/// ordinary submit would refuse (`docs/02-domain/scheduling-constraints.md`).
+fn constraint_rules<'a>(
+    constraints: &'a [ScheduleConstraint],
+    plan: &'a PlannedFor,
+) -> impl Iterator<Item = Broken> + 'a {
+    list_violations(constraints, plan)
+        .into_iter()
+        .map(move |i| {
+            let c = &constraints[i];
+            (broken_dimension(c, plan), severity_of(c), None)
+        })
+}
+
+/// The first dimension of `c`, which `plan` violates, that `plan` breaks.
+fn broken_dimension(c: &ScheduleConstraint, plan: &PlannedFor) -> PlanRule {
+    let only = |time_of_day, days_of_week| ScheduleConstraint {
         time_of_day,
         days_of_week,
-        date_range,
+        date_range: None,
         at_place: Vec::new(),
         severity: c.severity.clone(),
         unknown: crate::unknown::Unknowns::default(),
     };
-    if let Some(t) = &c.time_of_day {
-        let tod = only(Some(t.clone()), WeekdaySet::default(), None);
-        if !points.iter().all(|z| tod.is_satisfied_at(z)) {
-            return Some(PlanRule::OutsideTimeOfDay);
-        }
+    if !only(c.time_of_day.clone(), WeekdaySet::default()).is_satisfied_by(plan) {
+        PlanRule::OutsideTimeOfDay
+    } else if !only(c.time_of_day.clone(), c.days_of_week.clone()).is_satisfied_by(plan) {
+        PlanRule::WrongDayOfWeek
+    } else {
+        PlanRule::OutsideDateRange
     }
-    let dow = only(c.time_of_day.clone(), c.days_of_week.clone(), None);
-    if !points.iter().all(|z| dow.is_satisfied_at(z)) {
-        return Some(PlanRule::WrongDayOfWeek);
-    }
-    Some(PlanRule::OutsideDateRange)
 }
 
 /// Every violation on a movable item or a subject at `pos`. `invalid` names a

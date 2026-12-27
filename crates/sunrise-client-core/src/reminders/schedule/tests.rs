@@ -208,6 +208,60 @@ async fn the_soonest_fill_the_limit() {
     core.shutdown().await;
 }
 
+/// A task dropped, as `sunrise drop` and the triage sheet do, or deleted has
+/// its reminder and its deadline withdrawn, whether they wait or are on screen.
+/// Both are read from the vault, so every device does the same.
+#[tokio::test]
+async fn a_dropped_or_deleted_task_reminds_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let (_, dropped) = task_in(&core, "Dropped", 10).await;
+    let (_, deleted) = task_in(&core, "Deleted", 20).await;
+    for id in [dropped, deleted] {
+        let due = jiff::Timestamp::from_millisecond(at(NOW) + 3 * 3_600_000).unwrap();
+        let patch = sunrise_domain::TaskPatch {
+            hard_due_at: Some(Some(SunriseTime::instant(due))),
+            ..Default::default()
+        };
+        core.submit(Command::UpdateTask { id, patch })
+            .await
+            .unwrap();
+    }
+    let first = plan(&core).await;
+    let mut gone: Vec<String> = about_tasks(&first)
+        .iter()
+        .map(|n| n.identifier.clone())
+        .collect();
+    assert_eq!(gone.len(), 4, "a reminder and a deadline each");
+    let delivered = about_tasks(&first)
+        .iter()
+        .map(|n| DeliveredNotification {
+            identifier: n.identifier.clone(),
+            occurrence: Some(n.occurrence.clone()),
+        })
+        .collect();
+
+    core.submit(Command::Triage {
+        ids: vec![dropped],
+        action: sunrise_domain::TriageAction::Drop { reason: None },
+    })
+    .await
+    .unwrap();
+    core.submit(Command::DeleteTask(deleted)).await.unwrap();
+    let after = ScheduleRequest {
+        delivered,
+        ..request(held(&first))
+    };
+    let mut after = schedule(&core, after).await.unwrap();
+    assert!(about_tasks(&after).is_empty());
+    gone.sort();
+    after.changes.cancel.sort();
+    after.changes.clear.sort();
+    assert_eq!(after.changes.cancel, gone);
+    assert_eq!(after.changes.clear, gone);
+    core.shutdown().await;
+}
+
 /// Once a sleep time is set the plan carries a wind-down an hour before it,
 /// and a zone change re-plans it to the same wall clock in the new zone under
 /// the same identifier.

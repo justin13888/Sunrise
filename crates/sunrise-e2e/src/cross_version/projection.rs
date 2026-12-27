@@ -22,6 +22,8 @@ pub enum Field {
     DueKind,
     /// The newer build's top-level field.
     Note,
+    /// `never_stale`.
+    NeverStale,
     /// `stream_id`. Every task the scenario makes is created in the Inbox:
     /// by a baseline as the sentinel stream, by `HEAD` with no stream. Read
     /// by `HEAD` it is no stream either way (ADR-0046 §5).
@@ -30,13 +32,14 @@ pub enum Field {
 
 impl Field {
     /// Every field, in projection order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Title,
         Self::Priority,
         Self::Deleted,
         Self::State,
         Self::DueKind,
         Self::Note,
+        Self::NeverStale,
         Self::Stream,
     ];
 }
@@ -47,6 +50,7 @@ impl FutureWrite {
     pub const fn field(self) -> Option<Field> {
         match self {
             Self::Field => Some(Field::Note),
+            Self::NeverStale => Some(Field::NeverStale),
             Self::EnumValue => Some(Field::State),
             Self::NestedKind => Some(Field::DueKind),
             Self::OpKind | Self::Unreadable => None,
@@ -75,6 +79,7 @@ pub fn project(t: &Task) -> Projection {
             .get(FUTURE_FIELD)
             .and_then(|v| v.get().as_text().map(str::to_owned)),
     );
+    p.insert(Field::NeverStale, Some(t.never_stale.to_string()));
     p.insert(Field::Stream, t.stream_id.map(|s| s.to_str()));
     p
 }

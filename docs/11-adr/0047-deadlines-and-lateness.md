@@ -28,7 +28,7 @@ about the world. A user who has all three can record two.
 The consequences are visible in the tree:
 
 - **A slipped plan is silent.** A task scheduled for an earlier day stays in
-  the `Scheduled` section (`crates/sunrise-domain/src/planning.rs#TodaySection`),
+  the `Scheduled` section (`TodaySection`, which C16 removed),
   and only `due_at` can make a task overdue
   (`crates/sunrise-domain/src/planning.rs#is_overdue`). No rule notices an
   undated task that nobody has touched in a month.
@@ -290,6 +290,8 @@ decision above.
 | C12 | `cancel_reason` and `late_acknowledged_at` are **quiet** registers, absent on the wire when unset, so a peer before `DOC_SCHEMA_V` 21 keeps them as unknown fields and writes them back; no feature is needed. A Drop's reason is trimmed, blank is none, and at most 512 characters. A reader shows the reason only while the task is cancelled (`Task::drop_reason`; the UniFFI `TaskItem.cancelReason` and the CLI's `cancel_reason` are already filtered). `TaskPatch.late_acknowledged_at`, `completed_at` and `cancel_reason` exist only for an undo. | Two devices dropping one task with two reasons is not a conflict worth surfacing; the drop is the decision. A newer field an older build cannot read is the case `triaged_at` and `target_at` already are. |
 | C13 | Undo of a triage action is one `BulkTasks` putting back, per task, the field the action wrote: the plan (the deferral count stays, as a counter only grows), the state with the completion and the reason it had, or the acknowledgement. | One undo step per command, as atomic as the write (#575). |
 | C14 | "Nothing is automatic" is held by a test (`engine/tests/triage.rs#nothing_changes_a_task_without_a_command`): every read of the queue and the views, the clock passing 1, 15 and 40 days, a zone change, routine materialization and a rebuild write no task op and leave `state`, `planned_at`, `completed_at` and `late_acknowledged_at` as they were. | §4 asks for the test. |
+| C15 | A fifth action, `NeverStale` ([#1473](https://github.com/justin13888/Sunrise/issues/1473)), sets `Task.never_stale`, a quiet register absent on the wire when false (`DOC_SCHEMA_V` 37, migration 0064, `FOLD_V` 12), which a `TaskPatch` also writes either way. `lateness` answers `OnTrack` instead of `Stale` for such a task. Any `target_at` or `hard_due_at` overrides the flag, in `lateness` and nowhere else; the action refuses a task with either (`sunrise_domain::can_exempt`). | Keep restarts the stale clock, so a task with no end date came back every fortnight. Per-field merges cannot prevent the flag and a deadline meeting on one task, so the rule is one of reading. A peer before v37 keeps the flag as an unknown field and still calls the task stale. |
+| C16 | Today's groups replaced the Scheduled, Due and Overdue sections everywhere ([#1479](https://github.com/justin13888/Sunrise/issues/1479)): the Apple apps, the widget and the menu bar read `CoreQuery.todayView`, and `TodaySection` with its `today_section` functions is gone (C4 kept them for the Swift that classified with them). | Two classifications of Today disagreed about a late target, a slipped plan and the hours before wake. |
 
 ## Delivered (2026-10)
 
@@ -317,6 +319,5 @@ surface (`CoreQuery.triage`, `CoreCommand.triage`, `TriageActionIn`,
 `TaskItem.cancelReason`/`lateAcknowledgedAt`).
 
 What is left: Apple delivery of the deadline reminder (C8); `NextFreeSlot`
-from the planner (#343); and the Apple client's Today on `CoreQuery.todayView`,
-its editor's target picker, its lateness badges and its triage list with
-multi-select, the four actions and their key hints (#348), a Mac pass.
+from the planner (#343). The Apple client's triage list came with #348, and its
+Today, its target picker and `NeverStale` with #1479 (C15, C16).

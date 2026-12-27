@@ -502,7 +502,7 @@ fn parse_relative(rest: &str, now: Timestamp, tz: &TimeZone) -> Option<Timestamp
         .map(|z| z.timestamp())
 }
 
-fn parse_weekday(s: &str) -> Option<Weekday> {
+pub(crate) fn parse_weekday(s: &str) -> Option<Weekday> {
     Some(match s {
         "mon" | "monday" => Weekday::Monday,
         "tue" | "tues" | "tuesday" => Weekday::Tuesday,
@@ -530,7 +530,7 @@ fn next_weekday(from: Date, wd: Weekday, next_week: bool) -> Date {
 }
 
 /// `9am`, `9pm`, `9:30`, `09:30`, `14:00`, `9:30pm`.
-fn parse_time(s: &str) -> Option<Time> {
+pub(crate) fn parse_time(s: &str) -> Option<Time> {
     let s = s.trim();
     let (body, ampm) = if let Some(b) = s.strip_suffix("am") {
         (b, Some(false))

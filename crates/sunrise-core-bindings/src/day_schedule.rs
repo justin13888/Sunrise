@@ -1,7 +1,6 @@
 //! The day schedule across the seam (`docs/02-domain/day-schedule.md`, #338):
 //! the schedule and the reader's planner day as `CoreQuery::DaySchedule`
-//! answers them, the keys a settings screen writes one entry at a time, and
-//! the Today section over planner days.
+//! answers them, and the keys a settings screen writes one entry at a time.
 //!
 //! Additive only. An entry is written with the existing
 //! `CoreCommand::SetPreference` / `ClearPreference`, its key from
@@ -9,11 +8,8 @@
 //! `PreferenceValue::NoSchedule` for a date with none). Nothing here changes
 //! a record or an enum case Swift already reads.
 
-use sunrise_domain::{
-    DayOverride, DaySchedule, DayScheduleEntry, DayWindow, SunriseTime, TodaySection, Weekday,
-};
+use sunrise_domain::{DayOverride, DaySchedule, DayScheduleEntry, DayWindow, Weekday};
 
-use crate::dto::TimeValue;
 use crate::BindingError;
 
 /// See [`sunrise_domain::DayWindow`]: a wake and a sleep time; a sleep at or
@@ -221,30 +217,6 @@ pub fn day_schedule_key(entry: DayScheduleEntryItem) -> Result<String, BindingEr
         }
     };
     Ok(entry.key())
-}
-
-/// Which section of Today a row belongs in, with "today" and "overdue" read
-/// against the planner days of `schedule`
-/// ([`sunrise_client_core::vocab::today_section_in`]). With an empty schedule
-/// it is `today_section`.
-#[uniffi::export]
-#[must_use]
-pub fn today_section_in_schedule(
-    scheduled_at: Option<TimeValue>,
-    due_at: Option<TimeValue>,
-    now_ms: u64,
-    tz: String,
-    schedule: DayScheduleItem,
-) -> TodaySection {
-    let scheduled = scheduled_at.map(SunriseTime::from);
-    let due = due_at.map(SunriseTime::from);
-    sunrise_client_core::vocab::today_section_in(
-        scheduled.as_ref(),
-        due.as_ref(),
-        now_ms,
-        &tz,
-        &DaySchedule::from(&schedule),
-    )
 }
 
 #[cfg(test)]
