@@ -272,3 +272,25 @@ async fn a_fork_whose_pin_was_not_answered_is_added_once_more() {
     }
     assert_eq!(uploads_over(&account, &mut it, 12).await, 1);
 }
+
+/// #1590: a device back from an absence hands in an edit older than a week. In
+/// a stream with a fork, too, it counts as held from when it arrived here: a
+/// repair for it now would be one of the eight, and the compactor has had no
+/// time to pin it.
+#[tokio::test]
+async fn an_old_edit_that_just_arrived_in_a_forked_stream_is_not_overdue() {
+    let mut account = Account::of(4).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder, away] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    let old = write(away, "Written offline").await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(holder, &relay);
+    assert_eq!(uploads_over(&account, &mut it, 10).await, 1, "the fork's");
+    read(holder, &old).await;
+    assert_eq!(uploads_over(&account, &mut it, 6).await, 0);
+    assert_eq!(uploads_over(&account, &mut it, 6).await, 1, "overdue now");
+}
