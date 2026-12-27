@@ -13655,6 +13655,171 @@
         }
       }
     },
+    "apple.sync_health.catching_up": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes are still arriving."
+          }
+        }
+      }
+    },
+    "apple.sync_health.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        }
+      }
+    },
+    "apple.sync_health.forked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One of your devices has two different histories of %1$@. A few changes may be on some of your devices only."
+          }
+        }
+      }
+    },
+    "apple.sync_health.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg change is missing here. Another device has yet to send it."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg changes are missing here. Another device has yet to send them."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.sync_health.nothing_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is known to be missing."
+          }
+        }
+      }
+    },
+    "apple.sync_health.relay_behind_restored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay had lost changes to %1$@. It has them again."
+          }
+        }
+      }
+    },
+    "apple.sync_health.relay_behind_sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay lost changes to %1$@. This device is sending them again."
+          }
+        }
+      }
+    },
+    "apple.sync_health.relay_behind_stuck": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay lost changes to %1$@ that this device cannot send again yet. Open Sunrise on your other devices."
+          }
+        }
+      }
+    },
+    "apple.sync_health.skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "A device skipped ahead in numbering its changes after a restore. Nothing is missing there."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Devices skipped ahead in numbering their changes after a restore, %arg times. Nothing is missing there."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.sync_health.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes"
+          }
+        }
+      }
+    },
+    "apple.sync_health.unfillable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them."
+          }
+        }
+      }
+    },
     "apple.tabs.browse": {
       "extractionState": "manual",
       "localizations": {

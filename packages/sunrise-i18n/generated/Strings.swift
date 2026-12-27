@@ -1206,6 +1206,43 @@ enum L10n {
         static var readOnlySome: String { L10n.tr("apple.sync.read_only_some") }
     }
 
+    enum SyncHealth {
+        /// Changes
+        static var title: String { L10n.tr("apple.sync_health.title") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.sync_health.checking") }
+        /// Nothing is known to be missing.
+        static var nothingMissing: String { L10n.tr("apple.sync_health.nothing_missing") }
+        /// Changes are still arriving.
+        static var catchingUp: String { L10n.tr("apple.sync_health.catching_up") }
+        /// The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them.
+        static var unfillable: String { L10n.tr("apple.sync_health.unfillable") }
+        /// {count, plural, one {# change is missing here. Another device has yet to send it.} other {# changes are missing here. Another device has yet to send them.}}
+        static func missing(count: Int) -> String {
+            L10n.tr("apple.sync_health.missing", count)
+        }
+        /// One of your devices has two different histories of {stream}. A few changes may be on some of your devices only.
+        static func forked(stream: String) -> String {
+            L10n.tr("apple.sync_health.forked", stream)
+        }
+        /// The relay lost changes to {stream}. This device is sending them again.
+        static func relayBehindSending(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_sending", stream)
+        }
+        /// The relay had lost changes to {stream}. It has them again.
+        static func relayBehindRestored(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_restored", stream)
+        }
+        /// The relay lost changes to {stream} that this device cannot send again yet. Open Sunrise on your other devices.
+        static func relayBehindStuck(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_stuck", stream)
+        }
+        /// {count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}
+        static func skipped(count: Int) -> String {
+            L10n.tr("apple.sync_health.skipped", count)
+        }
+    }
+
     enum Platform {
         /// Done
         static var checklistDone: String { L10n.tr("apple.platform.checklist_done") }

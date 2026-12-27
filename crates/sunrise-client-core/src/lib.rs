@@ -52,6 +52,7 @@
 //! * [`relay_url`] — the one rule for what a relay URL is, shared with the
 //!   web client through `vectors/relay-url.json`.
 //! * [`sync_status`] — the sync badge and the sync plan, as codes.
+//! * [`sync_health`] — what the vault knows is missing, forked or skipped.
 //! * [`links`] — `sunrise://` deep links, parsed and built.
 //! * [`share`] — what shared text, a link and images become as an Inbox task.
 //! * [`pairing_flow`] — a pairing as a screen walks it: transport, legs,
@@ -137,6 +138,7 @@ pub mod selection;
 pub mod share;
 #[cfg(feature = "relay")]
 pub mod sync;
+pub mod sync_health;
 pub mod sync_status;
 pub mod task_change;
 pub mod task_order;
