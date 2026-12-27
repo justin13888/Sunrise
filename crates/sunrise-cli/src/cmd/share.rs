@@ -457,7 +457,8 @@ fn shared_tasks(ctx: &Ctx<'_>, typed: &str) -> CmdResult {
         eprintln!("{}", strings::share::tasks_none(&name));
         return Ok(());
     }
-    super::tasks::list(ctx, sunrise_core::QueryResult::StreamTasks(tasks));
+    // Their files are the owner's, and not in this vault's own tables.
+    super::tasks::print_list(ctx, &tasks, None);
     Ok(())
 }
 

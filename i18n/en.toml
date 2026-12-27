@@ -1649,6 +1649,9 @@ priority = "Priority {priority, number}"
 # Tooltip on the icon of a task blocked by another, also read as part of the
 # row's spoken state.
 waiting = "Waiting on another task"
+# Tooltip on the paperclip of a task with files, also read as part of the
+# row's spoken state.
+attachments = "{count, plural, one {# attachment} other {# attachments}}"
 # Spoken state of a row ticked into a multi-selection.
 selected = "Selected"
 # Row chip. {when} is a relative date such as "tomorrow" or "overdue 2d".
@@ -1848,9 +1851,40 @@ arrival_body = "{count, plural, one {# task for here} other {# tasks for here}}"
 [apple.attachments]
 title = "Attachments"
 empty_title = "No attachments"
-# "Attach" names the button beside it.
-empty_message = "Drop a file here, or use Attach."
+# "Attach" names the button beside it. The first is the Mac's, the second the
+# iPhone's and iPad's.
+empty_message = "Drop or paste a file here, or use Attach."
+empty_message_touch = "Use Attach to add files or photos."
 attach = "Attach…"
+# iPhone and iPad: the two entries of the Attach menu. Each opens the system's
+# picker.
+choose_files = "Choose Files…"
+choose_photos = "Choose Photos…"
+# File names. {when} is a date and time in digits, "2026-12-27 14.03.05", with
+# the file's extension after it. For an image pasted with no name of its own,
+# and for a photo the system hands over without one. No characters a file name
+# cannot hold, such as a slash or a colon.
+pasted_image = "Pasted image {when}"
+photo_taken = "Photo {when}"
+# What a pasted file, or the {number}th photo picked, is called in the message
+# below when it could not be read and so has no better name.
+pasted_file = "Pasted file"
+photo_number = "Photo {number, number}"
+# After adding files, when some could not be added: one line for each, then one
+# with those that were. {reason} is a sentence without a full stop, and
+# {filenames} a list such as "a.pdf and b.png".
+not_added = "{filename} was not added: {reason}"
+added = "Added: {filenames}"
+# Above those lines when the task's editor is closed by then. {title} is the
+# task's title.
+adding_to = "Adding files to “{title}”:"
+# The reason above when the other app or the photo library handed over nothing.
+unavailable = "it could not be read"
+# A Live Photo is a still picture and a short video. {filename} is its name.
+live_photo = "{filename} is a Live Photo. Its still picture was added, without its motion."
+# iPhone and iPad, under a task's attachments. "Location" is where a photo was
+# taken, and "Options" the name of the button in Apple's photo picker.
+photo_location = "Photos keep their location. To leave it out, use Options in the photo picker."
 # Icon-only buttons on an attachment row (spoken names). "Open in…" hands the
 # file to another app.
 open = "Open in…"
@@ -3816,6 +3850,8 @@ source_needs_name = "--source needs a name"
 source_needs_text = "--source needs a non-empty name"
 
 [cli.attachments]
+# After a task's title in a list, in parentheses: "(2 attachments)".
+marker = "{count, plural, one {# attachment} other {# attachments}}"
 list_usage = "usage: attachments <task-id>"
 usage = "usage: attachment get <attachment-id> [path] | attachment cancel <id> | attachment add <task-id> <path> | attachment remove <id>"
 add_usage = "usage: attachment add <task-id> <path> [--name <filename>] [--mime <type>]"

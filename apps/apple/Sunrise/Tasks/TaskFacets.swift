@@ -15,7 +15,7 @@ struct DayLabel: Equatable {
 }
 
 /// What a row needs that is not in its own task: the core's answers, read once
-/// for a list and never worked out here.
+/// for a list and never worked out here, so a row costs no read of its own.
 struct RowMarks: Equatable {
     /// Waiting on a task that is still open (`CoreQuery.blocked`).
     var blocked: Set<EntityRef> = []
@@ -25,6 +25,9 @@ struct RowMarks: Equatable {
     /// When the vault's days begin, so a row says the day its group does.
     /// Empty is midnight.
     var schedule = DayScheduleItem(weekday: [], monthDay: [], date: [])
+    /// How many files each task has; a task with none is not in it
+    /// (`CoreQuery.attachmentCounts`).
+    var attachments: [EntityRef: UInt32] = [:]
 
     /// Read them all. Advisory: a read that fails marks no row rather than
     /// failing the screen.
@@ -36,6 +39,9 @@ struct RowMarks: Equatable {
             .map(\.task))
         if case let .daySchedule(day)? = try? await bridge.query(.daySchedule(atMs: bridge.nowMs())) {
             marks.schedule = day.schedule
+        }
+        if case let .attachmentCounts(counts)? = try? await bridge.query(.attachmentCounts) {
+            marks.attachments = counts
         }
         return marks
     }
@@ -76,6 +82,8 @@ struct TaskFacets: Equatable {
     /// (`TaskPlaceStatusItem.notActionableHere`). Said on the row; it never
     /// blocks a write, and an unknown evaluation never sets it.
     let notActionableHere: Bool
+    /// How many files it has, removed ones not counted.
+    let attachments: UInt32
 
     init(
         task: TaskItem,
@@ -109,6 +117,7 @@ struct TaskFacets: Equatable {
         isBlocked = marks.blocked.contains(task.id)
         deferrals = task.deferredCount
         notActionableHere = marks.notActionableHere.contains(task.id)
+        attachments = marks.attachments[task.id] ?? 0
     }
 }
 
