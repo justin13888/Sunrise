@@ -648,10 +648,10 @@ fn a_v63_vaults_routines_lose_their_derived_columns_after_0064() {
     );
 }
 
-/// Migration 0065 (#1558) over a real v64 vault: what the two older tables said
+/// Migration 0068 (#1558) over a real v64 vault: what the two older tables said
 /// of each key is in the new one, and they keep what they had.
 #[test]
-fn a_v64_vaults_key_holders_are_carried_by_0065() {
+fn a_v64_vaults_key_holders_are_carried_by_0068() {
     let (_dir, db) = open_migrated(&fixture_name(64));
     let kept = |table| row_count(&db, table);
     assert_eq!(
@@ -677,7 +677,7 @@ fn a_v64_vaults_key_holders_are_carried_by_0065() {
 /// Each device an epoch was sealed to becomes a holder of every key held at that
 /// epoch, named by nobody, and this device of none.
 #[test]
-fn an_epochs_recipients_become_holders_of_its_keys_in_0065() {
+fn an_epochs_recipients_become_holders_of_its_keys_in_0068() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE local_identity (device_id BLOB);
@@ -692,7 +692,7 @@ fn an_epochs_recipients_become_holders_of_its_keys_in_0065() {
              (x'01', 2, x'0b'), (x'01', 2, x'0c'), (x'01', 2, x'0a'), (x'01', 3, x'0c');",
     )
     .unwrap();
-    conn.execute_batch(include_str!("../../migrations/0065_stream_key_holders.sql"))
+    conn.execute_batch(include_str!("../../migrations/0068_stream_key_holders.sql"))
         .unwrap();
     let mut stmt = conn
         .prepare(

@@ -199,7 +199,7 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("identity_transitions", Source),
         ("stream_keys", Source),
         ("stream_key_holders", Source),
-        // Both read by nothing since migration 0065, and kept.
+        // Both read by nothing since migration 0068, and kept.
         ("stream_key_senders", Source),
         ("key_envelope_recipients", Source),
         ("devices", Source),

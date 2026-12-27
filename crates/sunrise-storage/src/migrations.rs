@@ -293,9 +293,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0064_routine_derived_columns.sql"),
     },
     Migration {
-        id: 65,
+        id: 68,
         name: "stream_key_holders",
-        sql: include_str!("../migrations/0065_stream_key_holders.sql"),
+        sql: include_str!("../migrations/0068_stream_key_holders.sql"),
     },
 ];
 

@@ -89,7 +89,7 @@ impl Keychain {
     /// [#107](https://github.com/justin13888/Sunrise/issues/107).
     ///
     /// The cost of the wider set is real and is bounded twice over.
-    /// `stream_key_holders` (migration 0065) records who has been sent
+    /// `stream_key_holders` (migration 0068) records who has been sent
     /// which key, so each one is sealed to a given device **at
     /// most once per replica** however many certs it republishes — the `S x E x
     /// D` figure is the worst case of a first backfill, not a recurring one.

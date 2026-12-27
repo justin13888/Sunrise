@@ -46,7 +46,7 @@ from the issue.
 ledger the register folds from) and `0028_device_read_bounds.sql` (the monotone
 read bound the register can no longer be). §Decision 4 took `STORAGE_V` to 29
 with `0029_stream_key_senders.sql` (who delivered each absorbed Stream key), and
-to 65 with `0065_stream_key_holders.sql` (who is said to hold each, and by whom).
+to 68 with `0068_stream_key_holders.sql` (who is said to hold each, and by whom).
 §Decision 5 took it to 30 with `0030_read_bounds_from_sponsor.sql` (which read
 bounds a paired device adopted), and added one optional field to the pairing
 grant and the pairing payload. No new op and no primitive change:
@@ -256,7 +256,7 @@ nothing about the claim is checkable. A revoked device's reads are bounded by
 the rotation and its writes were bounded by nothing, so it could make such a
 claim about a key it could not read, to withhold it. That claim is not believed.
 
-It used not to be stored either. `stream_key_holders` (migration 0065) stores it
+It used not to be stored either. `stream_key_holders` (migration 0068) stores it
 with its author, and whoever reads the table asks whether the author is
 read-bounded then. So a claim made before the revocation arrived stops counting
 when it does.
@@ -358,7 +358,7 @@ opens one learns the whole list with the key and does not depend on the order
 the other envelopes arrive in. An envelope addressed to somebody else counts
 too, although it cannot be opened: that is how an epoch minted by a build that
 lists nobody, `core-v0.2.0` included, is known to have been sealed to a revoked
-device. `stream_key_holders` (migration 0065) stores each statement with the
+device. `stream_key_holders` (migration 0068) stores each statement with the
 device that made it. **A statement is believed only while its author is not
 read-bounded here**, except that a key a device sent, and that opened, proves
 that device holds it. Statements are stored whoever makes them and believed when
@@ -537,7 +537,7 @@ an epoch more than 64 above its highest.
 - *Exhausting the epochs.* A cut-off device can raise what counts as reached by
   64 with each envelope it sends, and an unaware device it plants the last key
   with mints there. That takes 2^26 envelopes to one Stream.
-- *Keys from before migration 0065.* `key_envelope_recipients` had no key id, so
+- *Keys from before migration 0068.* `key_envelope_recipients` had no key id, so
   each device it named at an epoch is taken to hold every key there. Where that
   is wrong it costs one rotation. A key absorbed before `STORAGE_V` 29 has no
   recorded sender.

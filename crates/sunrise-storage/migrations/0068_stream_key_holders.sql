@@ -1,4 +1,4 @@
--- 0065: who is said to hold each Stream key, and who says so (issues #1558,
+-- 0068: who is said to hold each Stream key, and who says so (issues #1558,
 -- #1559 and #1574, ADR-0041 section "Decision" 4).
 --
 -- Two tables answered this before, and neither whole.

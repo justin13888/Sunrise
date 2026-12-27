@@ -296,7 +296,7 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
-        // 0065: the retired device is named as holding the key above.
+        // 0068: the retired device is named as holding the key above.
         table: "stream_key_holders",
         values: &[
             ("stream_id", B(&STREAM_ALPHA)),

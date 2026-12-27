@@ -311,7 +311,7 @@ impl ReplacedVault {
         if !self.has_table("deferred_ops")? {
             return Ok(());
         }
-        // An older file is read as 0065 reads one.
+        // An older file is read as 0068 reads one.
         let mut holders_of = if self.has_table("stream_key_holders")? {
             Some(self.conn.prepare(
                 "SELECT holder_device_id, named_by FROM stream_key_holders
