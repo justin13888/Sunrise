@@ -82,7 +82,7 @@ class SunriseUITestCase: XCTestCase {
     /// filter, and iOS gave the test that process, started with no arguments.
     /// It opened the simulator's own vault rather than the scratch one, and a
     /// sheet no test expects covered the tabs. The app marks a launch that has
-    /// its arguments (`UITestHarness.session`), so one without is ended and
+    /// its arguments (`UITestTouchWatch.start`), so one without is ended and
     /// made again.
     private func launchInFront(file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
@@ -271,8 +271,22 @@ class SunriseUITestCase: XCTestCase {
         #if os(macOS)
         element.click()
         #else
+        let cancelled = cancelledTouches
         element.tap()
+        guard cancelledTouches > cancelled else { return }
+        // The simulator took the finger away before it lifted, so the app was
+        // never sent the tap (`UITestTouchWatch` says how).
+        XCTContext.runActivity(named: "The simulator cancelled the tap on \(subject): tap again") { _ in
+            element.tap()
+        }
         #endif
+    }
+
+    /// How many touches the app under test was sent and then had cancelled:
+    /// one byte each in ``launchMark``, written by `UITestTouchWatch`.
+    private var cancelledTouches: Int {
+        guard let launchMark else { return 0 }
+        return (try? Data(contentsOf: launchMark).count) ?? 0
     }
 
     /// Type into an empty field, and fail unless the field then holds exactly

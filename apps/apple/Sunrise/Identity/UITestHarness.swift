@@ -241,10 +241,9 @@ enum UITestHarness {
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> SessionModel? {
         guard let scratch = scratchVault(arguments: arguments) else { return nil }
-        // Tells the test that this process has its arguments. The system can start
-        // the app too, without them (`SunriseUITestCase.launchInFront()`).
-        let mark = scratch.lastPathComponent + ".launched"
-        try? Data().write(to: scratch.deletingLastPathComponent().appending(path: mark))
+        #if os(iOS)
+        UITestTouchWatch.start(scratch: scratch)
+        #endif
         if let relayURL = relay(arguments: arguments) {
             return relaySession(scratch: scratch, relayURL: relayURL, appVersion: appVersion)
         }
