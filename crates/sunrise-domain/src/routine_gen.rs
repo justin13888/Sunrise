@@ -198,6 +198,13 @@ fn period_start_date(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The periods this thread's expansions have built: what a walk of a rule
+    /// costs, for a test to count.
+    pub(crate) static PERIODS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Build the candidate date set for interval period `p`, applying the
 /// `BYMONTH` / `BYMONTHDAY` / `BYDAY` filters. When no relevant `BY*` rule
 /// constrains a level, the anchor's own value fills in (RFC 5545's implicit
@@ -210,6 +217,8 @@ fn period_candidates(
     p: i64,
     interval: i64,
 ) -> Vec<Date> {
+    #[cfg(test)]
+    PERIODS_BUILT.with(|n| n.set(n.get() + 1));
     match rrule.freq {
         Frequency::Daily => {
             let Some(d) =
@@ -516,6 +525,18 @@ pub fn expand(
         return Err(ExpandError::WindowTooLarge);
     }
     Ok(out)
+}
+
+/// Whether [`expand`] over a window that ends at `end`, in UTC, looks at every
+/// period up to it before [`MAX_PERIODS`] stops it.
+pub(crate) fn within_reach(rrule: &RRule, anchor: DateTime, end: Timestamp) -> bool {
+    let wkst = rrule.wkst.as_ref().and_then(Weekday::to_jiff);
+    let wkst = wkst.unwrap_or(JiffWeekday::Monday);
+    let interval = i64::from(rrule.interval.max(1));
+    let last = i64::try_from(MAX_PERIODS - 1).unwrap_or(i64::MAX);
+    let day = end.to_zoned(TimeZone::UTC).date();
+    period_start_date(rrule, anchor.date(), wkst, last, interval)
+        .is_none_or(|from| day.tomorrow().is_ok_and(|after| from > after))
 }
 
 /// Deterministically derive a materialized task's id from its routine and the
