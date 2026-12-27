@@ -54,6 +54,7 @@ struct AccountView: View {
 
     @State private var pairing: PairingModel?
     @State private var newVaultName = ""
+    @State private var keyEditor = KeyBindingEditor()
     @State private var addingVault = false
     @State private var switching = false
 
@@ -121,7 +122,7 @@ struct AccountView: View {
             }
             #endif
 
-            KeyboardSettingsSection(preferences: keyboard)
+            KeyboardSettingsSection(preferences: keyboard, editor: keyEditor)
 
             notificationSections
 
@@ -140,6 +141,7 @@ struct AccountView: View {
         .formStyle(.grouped)
         .macSheetFrame(width: 520)
         .padding(.vertical, 8)
+        .modifier(KeyBindingsPresenter(editor: keyEditor, preferences: keyboard))
         .sheet(item: $pairing.endingThePairingOnDismiss) { model in
             PairingView(model: model) { pairing = nil }
         }

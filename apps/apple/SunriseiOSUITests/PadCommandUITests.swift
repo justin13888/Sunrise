@@ -12,7 +12,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
         let field = openPalette()
         field.typeText("gti")
 
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn()
 
         XCTAssertTrue(waitUntil(timeout: 10) { !field.exists }, "Return closed the palette")
         XCTAssertTrue(app.navigationBars["Inbox"].appears(within: 10), "and went to the Inbox")
@@ -27,7 +27,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
         field.typeText("passp")
         XCTAssertTrue(app.buttons["Renew passport, Task"].appears(within: 10), "the task is listed")
 
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn()
 
         let title = app.descendants(matching: .any)["taskEditor.title"].firstMatch
         XCTAssertTrue(title.appears(within: 10), "Return opened the task")
@@ -148,7 +148,9 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// in a free slot, a planning key moves it, Return writes it.
     func testATaskIsPlacedFromTheTrayByKeyboard() throws {
         openVault()
-        capture("Renew passport", listedHere: true)
+        // From the Inbox, so it has no day and is in the tray whatever is shown.
+        showInbox()
+        capture("Renew passport")
         XCTAssertTrue(
             pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
             "⌥⌘P opened the calendar with its tray"
@@ -160,14 +162,14 @@ final class PadCommandUITests: PadKeyboardTestCase {
 
         let apply = app.buttons["calendar-tray.apply"]
         XCTAssertTrue(
-            pressing(until: { apply.exists }, { app.typeKey(.return, modifierFlags: []) }),
+            pressing(until: { apply.exists }, { pressReturn() }),
             "Return planned it"
         )
         let when = app.staticTexts["calendar-tray.when"]
         let first = when.label
         app.typeKey(.downArrow, modifierFlags: .option)
         XCTAssertTrue(waitUntil(timeout: 5) { when.label != first }, "⌥↓ moved the plan from \(first)")
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn()
 
         XCTAssertTrue(waitUntil(timeout: 10) { !row.exists }, "it has a time, so it left the tray")
         XCTAssertTrue(label("Renew passport").appears(within: 10), "and is on the grid")
@@ -180,7 +182,9 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// The same by dragging the row onto the grid.
     func testATaskIsDraggedFromTheTray() throws {
         openVault()
-        capture("Renew passport", listedHere: true)
+        // From the Inbox, so it has no day and is in the tray whatever is shown.
+        showInbox()
+        capture("Renew passport")
         XCTAssertTrue(
             pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
             "⌥⌘P opened the calendar with its tray"

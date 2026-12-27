@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings › Keyboard: vim mode, and the way to every key binding.
 struct KeyboardSettingsSection: View {
     @Bindable var preferences: KeyboardPreferences
-    @State private var customizing = false
+    let editor: KeyBindingEditor
 
     var body: some View {
         Section(L10n.Account.Keyboard.title) {
@@ -13,7 +13,7 @@ struct KeyboardSettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(.muted)
             LabeledContent(L10n.Account.Keyboard.shortcuts) {
-                Button(L10n.Account.Keyboard.customize) { customizing = true }
+                Button(L10n.Account.Keyboard.customize) { editor.isPresented = true }
                     .accessibilityIdentifier("account.keys")
             }
             Text(L10n.Account.Keyboard.shortcutsCaption(
@@ -22,7 +22,26 @@ struct KeyboardSettingsSection: View {
             .font(.caption)
             .foregroundStyle(.muted)
         }
-        .sheet(isPresented: $customizing) { KeyBindingsSheet(preferences: preferences) }
+    }
+}
+
+/// The sheet the section's button opens, on the form and not on the section: a
+/// section hands its modifiers to every row, and a sheet from each of them
+/// closes the others and Settings with them.
+struct KeyBindingsPresenter: ViewModifier {
+    @Bindable var editor: KeyBindingEditor
+    let preferences: KeyboardPreferences
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(
+                isPresented: $editor.isPresented,
+                onDismiss: { editor.stop(preferences) },
+                content: { KeyBindingsSheet(preferences: preferences, editor: editor) }
+            )
+            // Settings closed with the sheet still up: the menus must not be
+            // left waiting for a key.
+            .onDisappear { editor.stop(preferences) }
     }
 }
 
@@ -30,9 +49,9 @@ struct KeyboardSettingsSection: View {
 /// keys and the way to change them.
 struct KeyBindingsSheet: View {
     let preferences: KeyboardPreferences
+    let editor: KeyBindingEditor
 
     @Environment(\.dismiss) private var dismiss
-    @State private var editor = KeyBindingEditor()
 
     var body: some View {
         NavigationStack {
@@ -71,14 +90,17 @@ struct KeyBindingsSheet: View {
             }
         }
         .macSheetFrame(minWidth: 520, minHeight: 520)
-        .onDisappear { editor.stop(preferences) }
     }
 }
 
 /// Which binding is being changed, and why the last key tried would not do.
+///
+/// Kept outside the sheet: SwiftUI may build the sheet's contents again while
+/// it is on screen, and tells them they disappeared when it does.
 @MainActor
 @Observable
 final class KeyBindingEditor {
+    var isPresented = false
     private(set) var recording: KeySlot?
     /// Whether the key recorded joins the ones the binding has, rather than
     /// replacing them.
@@ -151,6 +173,8 @@ private struct KeyBindingRow: View {
                 Label(refusal.why.explanation, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(refusal.why.explanation)
                     .accessibilityIdentifier("keys.refusal")
             }
         }

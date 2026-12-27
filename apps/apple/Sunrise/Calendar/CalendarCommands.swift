@@ -22,6 +22,7 @@ extension CalendarModel {
     /// beside it.
     func planToday() {
         tray.isOpen = true
+        tray.wantsKeyboard = true
         if span != .day { span = .day }
         Task { await goToToday() }
     }

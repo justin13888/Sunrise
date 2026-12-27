@@ -48,7 +48,9 @@ struct SymbolKeyCommands: ViewModifier {
         content.background {
             if isLive, KeyboardClass.isDesktopClass {
                 ForEach(keymap.symbolBindings(in: scopes, vim: vim), id: \.chord) { binding in
-                    Button(binding.action.title) { perform(binding.action) }
+                    // No text: an accessibility audit reads a hidden one's
+                    // contrast all the same.
+                    Button { perform(binding.action) } label: { Color.clear.frame(width: 1, height: 1) }
                         .keyboardShortcut(KeyChord.shifted(binding.chord))
                         .opacity(0)
                         .accessibilityHidden(true)

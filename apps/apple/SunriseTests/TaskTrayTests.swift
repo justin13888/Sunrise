@@ -73,10 +73,12 @@ struct TaskTrayTests {
         #expect(!model.press(.longer, placing: task), "a task has no end to move")
         #expect(model.tasks.isEmpty, "nothing is written yet")
 
-        // The preview of the later slot is a task of its own.
-        try await until { model.planner.plan?.moves.first.map { self.start($0, model) } == first + 900_000 }
+        // Not waiting for the later slot's preview: what is written is the
+        // time the row showed.
         #expect(model.press(.commit, placing: task))
         try await until { model.tasks.contains { $0.id == task.id } }
+        let placed = try #require(model.tasks.first { $0.id == task.id }?.scheduledAt)
+        #expect(timeValueMs(value: placed, tz: model.timeZone) == first + 900_000)
         #expect(model.aim(of: task.id) == nil)
         #expect(model.tray.tasks.isEmpty, "it has a time now")
         await finish(model, vault)
@@ -111,6 +113,7 @@ struct TaskTrayTests {
         model.planToday()
         #expect(model.span == .day)
         #expect(model.tray.isOpen)
+        #expect(model.tray.wantsKeyboard, "also when it was open already")
         try await until {
             (model.windowStartMs..<model.windowEndMs).contains(Int64(model.nowMs))
         }
@@ -136,11 +139,6 @@ struct TaskTrayTests {
         #expect(model.block(from: first.id, by: -1)?.id == first.id)
         #expect(model.block(from: nil, by: -1)?.row.title == "Late")
         await finish(model, vault)
-    }
-
-    private func start(_ move: PlanMoveItem, _ model: CalendarModel) -> Int64? {
-        guard case let .slot(start, _) = move.after else { return nil }
-        return timeValueMs(value: start, tz: model.timeZone)
     }
 
     private func until(_ condition: () -> Bool) async throws {

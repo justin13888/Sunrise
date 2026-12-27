@@ -54,15 +54,6 @@ struct CommandPaletteView: View {
                     model.moveHighlight(.down)
                     return .handled
                 }
-                #if os(iOS)
-                // A hardware Return on an iPad does not submit a field with
-                // no form around it, so the press is taken here. A software
-                // Return is no key press, and still submits.
-                .onKeyPress(.return) {
-                    commit()
-                    return .handled
-                }
-                #endif
         }
         .padding(12)
     }

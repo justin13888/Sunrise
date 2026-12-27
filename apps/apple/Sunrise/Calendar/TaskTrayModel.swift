@@ -14,8 +14,13 @@ final class TaskTrayModel {
         didSet {
             guard isOpen != oldValue else { return }
             defaults.set(isOpen, forKey: Self.openKey)
+            wantsKeyboard = isOpen
         }
     }
+
+    /// Whether the first row is still to be given the keyboard: set as the
+    /// tray is opened, and not when it was open already as the calendar came.
+    var wantsKeyboard = false
 
     static let openKey = "calendar.tray.open"
 
@@ -34,6 +39,8 @@ final class TaskTrayModel {
     struct Aim: Equatable {
         let task: EntityRef
         let startMs: Int64
+        /// Whether a planning key put it there, rather than the planner.
+        var isMoved = false
     }
 
     /// Every row, in the order they are drawn: what ↑ and ↓ walk.
@@ -126,8 +133,15 @@ extension CalendarModel {
         case .nextDay: moved = Self.shift(start, days: 1, timeZone: timeZone)
         case .shorter, .longer: return false
         case .commit:
+            let (moved, zone) = (tray.aim?.isMoved == true, timeZone)
             Task {
-                await planner.commitPlan()
+                // At the time the row shows, which the plan on screen may not
+                // have caught up with yet.
+                if moved {
+                    await planner.dropTask(task.id, atMs: start, timeZone: zone)
+                } else {
+                    await planner.commitPlan()
+                }
                 // Kept when it was refused, with its plan.
                 if !planner.moves(task.id) { tray.aim = nil }
             }
@@ -136,7 +150,7 @@ extension CalendarModel {
             stopPlacing()
             return true
         }
-        tray.aim = TaskTrayModel.Aim(task: task.id, startMs: moved)
+        tray.aim = TaskTrayModel.Aim(task: task.id, startMs: moved, isMoved: true)
         let zone = timeZone
         Task { await planner.previewTask(task.id, toMs: moved, timeZone: zone) }
         return true

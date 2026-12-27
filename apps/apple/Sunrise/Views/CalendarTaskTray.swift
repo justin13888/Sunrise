@@ -31,9 +31,24 @@ struct CalendarTaskTray: View {
                 rows
             }
         }
+        .task(id: tray.wantsKeyboard) { await takeKeyboard() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L10n.Calendar.Tray.title)
         .accessibilityIdentifier("calendar-tray")
+    }
+
+    /// Give the first row the keyboard. Refused until the panel has settled
+    /// and its rows are read, and nothing says when, so it is asked for again
+    /// for two seconds.
+    private func takeKeyboard() async {
+        guard tray.wantsKeyboard else { return }
+        for _ in 0..<40 {
+            let first = tray.tasks.first.map { Self.focusID($0.id) }
+            if let first, focus.wrappedValue == first { break }
+            focus.wrappedValue = first
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+        }
+        tray.wantsKeyboard = false
     }
 
     private var header: some View {
@@ -98,6 +113,10 @@ struct CalendarTaskTray: View {
     }
 
     private func run(_ action: AppAction, on task: TaskItem) -> Bool {
+        // Return and Esc are the plan's while there is one. Said here because
+        // the planning keys are not always asked first: iPadOS asks this one.
+        if action == .placeTask, press(.commit, on: task) { return true }
+        if action == .taskTray, press(.cancel, on: task) { return true }
         switch action {
         case .placeTask: Task { await model.place(task) }
         case .taskTray: tray.isOpen = false
@@ -218,10 +237,7 @@ struct CalendarTray: ViewModifier {
                 }
                 .onChange(of: tray.isOpen) { _, open in
                     guard open else { return model.stopPlacing() }
-                    Task {
-                        await tray.read(for: model.days, timeZone: model.timeZone)
-                        focus.wrappedValue = tray.tasks.first.map { CalendarTaskTray.focusID($0.id) }
-                    }
+                    Task { await tray.read(for: model.days, timeZone: model.timeZone) }
                 }
         } else {
             content
