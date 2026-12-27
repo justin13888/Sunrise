@@ -600,3 +600,32 @@ A frozen test set in `sunrise-crypto`'s test suite covers:
 - Detection of forged signatures with a swapped device key.
 - Constant test vectors for every HPKE role with a frozen recipient keypair.
 - Constant test vectors for blob chunk nonce derivation.
+
+## Passphrase-wrapped vault root
+
+The web client's vault root, sealed under a passphrase, as it keeps it in OPFS
+beside the database ([ADR-0087](../11-adr/0087-web-vault-passphrase.md)). It is
+local to one browser and never sent. Implemented in
+`crates/sunrise-crypto/src/passphrase.rs`; frozen by
+`crates/sunrise-crypto/tests/frozen_wrapped_root.rs`.
+
+```
+header = magic("SR", 0x0A, u16be 1) || salt(16) || nonce(24)     45 bytes
+key    = Argon2id(password = NFC(passphrase) in UTF-8, salt,
+                  version = 0x13, m = 65536 KiB, t = 3, p = 1, out_len = 32)
+file   = header || XChaCha20-Poly1305_seal(
+             key, nonce,
+             plaintext = vault_root(32),
+             aad       = "sunrise.vault_root.passphrase.v1" || header)
+                                                                 93 bytes
+```
+
+- **The salt and the nonce** are fresh from the CSPRNG each time a root is
+  wrapped.
+- **The version fixes the Argon2id parameters**, which the file does not state. A
+  different set is a new version.
+- **Reader order**: magic and kind; version, where a later one is reported as a
+  newer build's file and never overwritten; the length, which is exact; then the
+  AEAD. A wrong passphrase and an altered file fail alike.
+- **An empty passphrase is refused.** The web client also asks for at least 12
+  characters, which is its policy and no part of the format.

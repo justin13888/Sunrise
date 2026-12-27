@@ -448,6 +448,7 @@ Two things are deliberately not done:
 | `sunrise.stream_key_id.v1` | `KDF_VECTORS` and the truncation assertion |
 | `sunrise.wrap.stream_key.v1` | a frozen wrapped key that opens **only** at its own `(stream_id, epoch)`, and the committed keychain vault |
 | `sunrise.recovery_blob.v1` | a whole frozen blob, which also pins the magic prefix, the Argon2id parameters and the payload's CBOR field numbering |
+| `sunrise.vault_root.passphrase.v1` | a whole frozen file, which also pins the magic prefix, the Argon2id parameters and the header layout |
 | `sunrise.local_identity.v1`, `…dh.v1`, `…identity.sign.v2`, `…identity.dh.v2` | the four AADs as literals, and the committed keychain vault |
 | `sunrise.meta_genesis_key.v1` | a frozen key, and the committed keychain vault |
 | `sunrise.sqlcipher_key.v1` | the committed keychain vault, and `sunrise-storage`'s committed old-vault fixtures |

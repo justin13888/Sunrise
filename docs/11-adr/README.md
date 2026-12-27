@@ -72,7 +72,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0052 | [Search indexes every entity kind twice (words and trigrams), parses an operator grammar in Rust, and stays inside the vault](./0052-search-v2.md) | accepted (amends 0008) |
 | 0053 | [The source device makes a JPEG or PNG thumbnail as its own blob, clients render only what their platform decodes natively, and a core-owned LRU bounds the local copy](./0053-attachment-thumbnails-and-native-rendering.md) | accepted |
 | 0054 | [User-visible strings are compiled from one TOML catalog into committed bindings, in a MessageFormat subset every client renders the same way](./0054-string-catalog-pipeline.md) | accepted (amends `i18n.md` §String catalog and §Plural-rule test coverage; follows 0029) |
-| 0055 | [The web client runs `sunrise-core` compiled to wasm, over SQLite in OPFS, one tab at a time](./0055-web-wasm-core.md) | accepted (supersedes 0012; amended: the database is SQLCipher, its key stored unprotected beside it) |
+| 0055 | [The web client runs `sunrise-core` compiled to wasm, over SQLite in OPFS, one tab at a time](./0055-web-wasm-core.md) | accepted (supersedes 0012; amended: the database is SQLCipher, its key stored unprotected beside it); amended by 0087: unless a passphrase wraps the key |
 | 0056 | [A revocation is withdrawn only by the device that made it, and the withdrawal waits for unknown op kinds to be parked](./0056-a-revocation-is-withdrawn-only-by-its-author.md) | accepted (amends 0041 §"What a user sees" item 4; depends on 0045 §4 and §7; built by #383) |
 | 0057 | [Cross-version merges are tested by driving a pinned baseline build out of process](./0057-cross-version-merge-harness.md) | accepted (tests 0042 §2 and 0045; baselines start at the 0042 floor; built by #326); amended by 0083 |
 | 0058 | [The account identity is the authority for membership, and its revocations are never gated and never discounted](./0058-the-account-identity-is-the-membership-authority.md) | accepted (amends 0041 §"What a user sees" item 4; answers 0056's revisit item 4; depends on 0045 §4 and §7; answers #394) |
@@ -102,6 +102,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0082 | [A routine can repeat after it was last done, as another kind of rule in the same register](./0082-completion-relative-routines.md) | accepted (amends `routines-and-recurrence.md`; depends on 0044, 0045 and 0065; built by #1465) |
 | 0083 | [Every build writes one format from `core-v0.2.0` on, and data from a newer build waits or is named, never dropped](./0083-one-write-format.md) | accepted (amends 0065 §7 and its D9, D11, D13, D19 and D21, 0045 §4, 0057 §6, 0042 §2, 0059 §4 and 0074 §6; built by #1466) |
 | 0084 | [Any device repairs a pinned snapshot record that lacks what it holds](./0084-any-device-repairs-an-incomplete-snapshot-pin.md) | accepted (amends 0068 §2: a device other than the compactor publishes where the pin is overdue; built by #1538) |
+| 0087 | [A passphrase protects the web vault at rest by wrapping its root, it is optional, and nothing remembers it](./0087-web-vault-passphrase.md) | accepted (amends 0055 §3, §4 and its amendment; built by #1549) |
 
 ## When to write a new ADR
 

@@ -7,6 +7,7 @@
 //! - `docs/03-crypto/data-encryption-format.md` — `OpEnvelope` byte-exact codec.
 //! - `docs/03-crypto/key-rotation.md` — Stream-key wrap/unwrap.
 //! - `docs/03-crypto/recovery.md` — Argon2id-derived recovery blob.
+//! - `docs/03-crypto/data-encryption-format.md` §Passphrase-wrapped vault root.
 //! - `docs/03-crypto/sharing-with-others.md` — the viewer `share_grant`
 //!   payload, sealed to another identity.
 //!
@@ -47,6 +48,7 @@ pub mod key_bundle;
 pub mod keys;
 pub mod merkle;
 pub mod op_envelope;
+pub mod passphrase;
 pub mod recovery;
 pub mod share_grant;
 pub mod stream_key;
@@ -100,6 +102,10 @@ pub use op_envelope::{
     decode_envelope, encode_chained_envelope, encode_envelope, op_hash, open_envelope_unverified,
     seal_envelope, sign_envelope, verify_envelope, ChainHead, ChainLinks, OpEnvelope,
     OpEnvelopeError, MAX_CHAIN_HEADS,
+};
+pub use passphrase::{
+    check_wrapped_root, unwrap_vault_root, wrap_vault_root, WrappedRootError,
+    WRAPPED_ROOT_FORMAT_V, WRAPPED_ROOT_LEN,
 };
 pub use recovery::{
     retired_check_matches, seal_recovery_blob, unseal_recovery_blob, RecoveryError,

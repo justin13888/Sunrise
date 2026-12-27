@@ -275,6 +275,7 @@ magic prefix (`crates/sunrise-cbor/src/magic.rs#MagicKind`):
 | 7 | `0x07` | Pairing payload (QR contents, base64url JSON inside) | pairing version | 1 |
 | 8 | `0x08` | Key bundle ([ADR-0069](../11-adr/0069-the-accounts-keys-travel-as-an-identity-sealed-bundle.md); see [03-crypto/data-encryption-format.md](../03-crypto/data-encryption-format.md) §Key bundle) | key bundle format version (`KEY_BUNDLE_FORMAT_V`) | 1 |
 | 9 | `0x09` | Identity chain record ([ADR-0070](../11-adr/0070-a-recovery-code-survives-a-rotation-that-carries-it.md); see [03-crypto/data-encryption-format.md](../03-crypto/data-encryption-format.md) §Identity chain record) | identity chain format version (`IDENTITY_CHAIN_FORMAT_V`) | 1 |
+| 10 | `0x0A` | Passphrase-wrapped vault root ([ADR-0087](../11-adr/0087-web-vault-passphrase.md); see [03-crypto/data-encryption-format.md](../03-crypto/data-encryption-format.md) §Passphrase-wrapped vault root) | wrapped root format version (`WRAPPED_ROOT_FORMAT_V`), which also fixes its Argon2id parameters | 1 |
 
 All version fields are written big-endian.
 
