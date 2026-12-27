@@ -250,6 +250,12 @@ impl SseTransport {
     /// that carries none, which is what keeps an older client working against a
     /// newer relay.
     ///
+    /// A body with no code is often not the relay's at all: a gateway in front
+    /// of it answers `502` or `504` with a page of its own, and says nothing of
+    /// the request. Every `5xx`, and the `4xx` that ask for another try, is
+    /// read as the network's failure, so no reader takes it for a refusal
+    /// (#1579).
+    ///
     /// A refused *binding* additionally gets [`binding_advice`] appended, since
     /// the code alone still leaves the user with nothing to do.
     pub(super) fn refuse(&self, reply: &Reply) -> TransportError {
@@ -265,7 +271,9 @@ impl SseTransport {
             .unwrap_or_else(|| reply.status.as_str().to_owned());
         let by_status = match reply.status.as_u16() {
             401 | 403 => "AUTH_TOKEN_INVALID",
+            429 => "RATE_LIMITED",
             503 => "RELAY_STORAGE_UNAVAILABLE",
+            408 | 425 | 500..=599 => "SYNC_NETWORK_UNAVAILABLE",
             _ => "SYNC_OP_INVALID",
         };
         let code = sunrise_error::ErrorCode::from_wire_str(&reported)
