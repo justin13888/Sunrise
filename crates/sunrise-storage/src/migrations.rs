@@ -298,6 +298,16 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0065_pin_repairs.sql"),
     },
     Migration {
+        id: 66,
+        name: "blob_lifecycle",
+        sql: include_str!("../migrations/0066_blob_lifecycle.sql"),
+    },
+    Migration {
+        id: 67,
+        name: "task_never_stale",
+        sql: include_str!("../migrations/0067_task_never_stale.sql"),
+    },
+    Migration {
         id: 68,
         name: "stream_key_holders",
         sql: include_str!("../migrations/0068_stream_key_holders.sql"),

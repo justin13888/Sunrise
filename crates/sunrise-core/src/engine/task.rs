@@ -24,7 +24,7 @@ use crate::inner_op::InnerOp;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::{
-    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, OccurrenceKey,
+    resolve_cycles, violations_by_severity, DependencyGraph, NoteBody, OccurrenceKey, PlannedFor,
     ScheduleConstraint, SunriseTime, SuppressedEdge, Task, TaskDraft, TaskPatch, TaskState,
     ValidationError,
 };
@@ -169,7 +169,7 @@ impl Engine {
         let touches_schedule = patch.planned_at.is_some() || patch.scheduling_constraints.is_some();
         let touches_times =
             patch.planned_at.is_some() || patch.target_at.is_some() || patch.hard_due_at.is_some();
-        let touches_blockers = patch.blocked_by.is_some();
+        let mut added_blockers = BTreeSet::new();
 
         if let Some(t) = patch.title {
             task.title = t.trim().to_string();
@@ -236,7 +236,8 @@ impl Engine {
             task.scheduling_constraints = list;
         }
         if let Some(bs) = patch.blocked_by {
-            task.blocked_by = bs.into_iter().collect();
+            let held = std::mem::replace(&mut task.blocked_by, bs.into_iter().collect());
+            added_blockers = task.blocked_by.difference(&held).copied().collect();
         }
         if let Some(a) = patch.assignee {
             task.assignee = a;
@@ -253,6 +254,9 @@ impl Engine {
         if let Some(ack) = patch.late_acknowledged_at {
             task.late_acknowledged_at = ack;
         }
+        if let Some(never) = patch.never_stale {
+            task.never_stale = never;
+        }
         // Re-check the structural invariants on the patched Task (an invalid
         // constraint list would otherwise pass silently). The order of the
         // three times is reported, never refused (ADR-0047 §1), and only
@@ -267,13 +271,14 @@ impl Engine {
         } else {
             Vec::new()
         };
-        if touches_blockers {
+        if !added_blockers.is_empty() {
             // Local cycle/self-block check over the dependency index, per
             // docs/02-domain/tasks.md §Validation. Deliberately local: a cycle
             // formed concurrently on two devices is broken at read time by
-            // the cycle rule (`resolved_dependencies`, #333), not here.
+            // the cycle rule (`resolved_dependencies`, #333), not here. So only
+            // an added edge is checked: one a merge brought is not refused now.
             let graph = read_dependency_graph(conn)?;
-            if graph.would_cycle(task.id, &task.blocked_by) {
+            if graph.would_cycle(task.id, &added_blockers) {
                 return Err(ValidationError::BlockedByCycle.into());
             }
         }
@@ -755,19 +760,6 @@ impl TaskWrite {
     }
 }
 
-/// The zone a task's scheduling constraints are evaluated in
-/// (`docs/10-cross-cutting/time.md` §5): a routine occurrence planned `zoned`
-/// (its routine is pinned) in that zone, everything else in the reader's.
-/// A zone this build does not know is the reader's.
-fn constraint_zone(task: &Task, reader: &jiff::tz::TimeZone) -> jiff::tz::TimeZone {
-    match (&task.planned_at, task.routine_id) {
-        (Some(SunriseTime::Zoned { tz, .. }), Some(_)) => {
-            jiff::tz::TimeZone::get(tz).unwrap_or_else(|_| reader.clone())
-        }
-        _ => reader.clone(),
-    }
-}
-
 /// Whether `task` is open, unarchived and planned where it breaks a `hard`
 /// scheduling constraint for a reader in `reader`: what a zone change
 /// reports ([`Engine::hard_constraint_violations`]) and what the triage queue
@@ -785,11 +777,8 @@ pub(super) fn breaks_hard_constraint(task: &Task, reader: &jiff::tz::TimeZone) -
 /// `task`'s violated constraints at its plan, `(hard, soft)`, for a reader in
 /// `reader`.
 ///
-/// Constraints are civil windows, so the plan is resolved first (a zone-less
-/// one in the reader's zone) and converted to civil time in the evaluation
-/// zone ([`constraint_zone`]); no window bound is resolved (time.md §3). A
-/// plan this build cannot place on the timeline is checked against nothing:
-/// its stand-in instant would invent a violation.
+/// The plan is read as [`PlannedFor::new`] reads it; one it cannot read is
+/// checked against nothing.
 pub(super) fn constraint_violations(
     task: &Task,
     reader: &jiff::tz::TimeZone,
@@ -797,11 +786,10 @@ pub(super) fn constraint_violations(
     if task.scheduling_constraints.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let Some(at) = task.planned_at.as_ref().and_then(|s| s.resolve_in(reader)) else {
-        return (Vec::new(), Vec::new());
-    };
-    let zdt = at.to_zoned(constraint_zone(task, reader));
-    violations_by_severity(&task.scheduling_constraints, &zdt)
+    PlannedFor::new(task.planned_at.as_ref(), task.routine_id.is_some(), reader)
+        .map_or_else(Default::default, |plan| {
+            violations_by_severity(&task.scheduling_constraints, &plan)
+        })
 }
 
 // ---- table operations ----
@@ -1038,7 +1026,7 @@ pub(super) fn read_task(
                     planned_at_civil, hard_due_at_civil, completed_at_civil, sort_order,
                     triaged_at_ms, target_at_ms, target_at_kind, target_at_tz, target_at_civil,
                     cancel_reason, late_acknowledged_at_ms,
-                    hard_constraint_violated
+                    hard_constraint_violated, never_stale
              FROM tasks WHERE id = ?",
             params![id_blob],
             |r| {
@@ -1084,6 +1072,7 @@ pub(super) fn read_task(
                     (
                         r.get::<_, Option<String>>(35)?,
                         r.get::<_, Option<i64>>(36)?,
+                        r.get::<_, i64>(38)?,
                     ),
                 ))
             },
@@ -1154,6 +1143,7 @@ pub(super) fn read_task(
         triaged_at: t.30.map(ms_to_ts),
         cancel_reason: t.32 .0,
         late_acknowledged_at: t.32 .1.map(ms_to_ts),
+        never_stale: t.32 .2 != 0,
         archived: t.10 != 0,
         deleted: t.11 != 0,
         unknown: decode_unknowns(t.24),

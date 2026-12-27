@@ -362,7 +362,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// known to hold the key, which a recipient records so that it does not write
 /// under a key a revoked device planted. A v37 build ignores the field and
 /// stores the key as it always did: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 38;
+///
+/// `39` adds `Task.never_stale` (#1473), omitted when false. A v38 build keeps
+/// it as an unknown field and still calls the task stale: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 39;
 
 mod fingerprint;
 #[cfg(test)]
@@ -768,6 +771,15 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `65` is migration `0065_pin_repairs.sql` (#1538, ADR-0084): `pin_repairs`,
 /// what this device remembers of the snapshot records the relay pins, which
 /// starts empty. No row is otherwise rewritten and no projection moves.
+///
+/// `66` is migration `0066_blob_lifecycle.sql` (#1490): `blob_staging`,
+/// `blob_removals` and `blob_returns`, which start empty, `blob_checks`, which
+/// starts with every attachment's blobs, `blob_cache.complete`,
+/// `blob_uploads.last_error` and two indexes over `attachments`. All local to
+/// the device; no row is rewritten and no projection moves. Not wire.
+///
+/// `67` is migration `0067_task_never_stale.sql` (#1473): `tasks.never_stale`,
+/// 0 for every existing row. The rebuild `FOLD_V` 13 forces fills it.
 ///
 /// `68` is migration `0068_stream_key_holders.sql` (#1558, ADR-0041
 /// §Decision 4): `stream_key_holders`, one row per statement that a device

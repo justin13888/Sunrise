@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use sunrise_cli::{undo_file, vault::open_or_create};
+use sunrise_client_core::history::UndoHistory;
+use sunrise_core::{Command as Write, Facet};
+
 fn run_in(vault: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_sunrise"))
         .args(args)
@@ -177,7 +181,7 @@ fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
     let listed = |id: &str| ok(v, &["inbox"]).contains(id);
     ok(v, &["contexts", "create", "errands"]);
 
-    ok(v, &["drop", theirs, ours]);
+    ok(v, &["delete", theirs, ours]);
     ok(v, &["contexts", "edit", "errands", "--name", "chores"]);
     elsewhere(v, &["contexts", "create", "errands"]);
     let undid = ok(v, &["undo"]);
@@ -186,22 +190,96 @@ fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
     assert!(!undid.contains("undid"), "{undid}");
     assert!(ok(v, &["contexts"]).contains("chores"));
 
-    // Brought back and dropped again there, so that drop is not this step's.
+    // Brought back and deleted again there, so that deletion is not this step's.
     elsewhere(v, &["restore", theirs]);
-    elsewhere(v, &["drop", theirs]);
+    elsewhere(v, &["delete", theirs]);
     let undid = json_of(v, &["undo"]);
     assert_eq!(undid["wrote"], true, "{undid}");
     assert_eq!(undid["left_out"], 1, "{undid}");
     assert!(undid["action"].is_string(), "{undid}");
     assert!(listed(ours) && !listed(theirs));
 
-    elsewhere(v, &["drop", ours]);
+    elsewhere(v, &["delete", ours]);
     let redid = json_of(v, &["redo"]);
     assert_eq!(redid["wrote"], false, "{redid}");
     assert_eq!(redid["left_out"], 1, "{redid}");
     // The step before it is the context's create.
     let undid = ok(v, &["undo"]);
     assert!(undid.contains("errands"), "{undid}");
+}
+
+/// A deleted stream comes back with its task, each command its own process,
+/// but for a task another device has moved since.
+#[test]
+fn undoing_a_streams_deletion_puts_its_tasks_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    for name in ["Home", "Work", "Third"] {
+        ok(v, &["streams", "create", name]);
+    }
+    let ids = ["A", "B"].map(|t| first_id(&ok(v, &["capture", &format!("{t} #home")])));
+    let [theirs, ours] = [ids[0].as_str(), ids[1].as_str()];
+    let holds = |name: &str, id: &str| ok(v, &["stream", name]).contains(id);
+    for delete in [
+        &["streams", "delete", "Home"][..],
+        &["streams", "delete", "Home", "--move-to", "Work"],
+    ] {
+        ok(v, delete);
+        assert!(!ok(v, &["streams"]).contains("Home"));
+        let undid = json_of(v, &["undo"]);
+        assert_eq!(undid["wrote"], true, "{undid}");
+        assert_eq!(undid["left_out"], 0, "{undid}");
+        assert_eq!(undid["stream_alone"], false, "{undid}");
+        assert!(holds("Home", ours) && holds("Home", theirs));
+        ok(v, &["redo"]);
+        assert!(!ok(v, &["streams"]).contains("Home"));
+        ok(v, &["undo"]);
+        assert!(holds("Home", ours) && holds("Home", theirs));
+    }
+    ok(v, &["streams", "delete", "Home"]);
+    elsewhere(v, &["edit", theirs, "#third"]);
+    let undid = ok(v, &["undo"]);
+    assert!(undid.contains("1 item was left as it is"), "{undid}");
+    assert!(holds("Home", ours) && holds("Third", theirs));
+}
+
+/// The history as a build before the items were recorded left it: the newest
+/// step's undo restores the stream alone, and it holds no home.
+fn as_an_older_build_recorded(vault: &Path) {
+    let rng = sunrise_core::SystemRng;
+    let root = open_or_create(vault, &vault.join("keystore"), &rng).unwrap();
+    let mut stacks = undo_file::load(vault, &root).history.snapshot();
+    let mut step = stacks.take_undo().expect("a step");
+    let [Write::RestoreStream { id, .. }] = step.backward[..] else {
+        panic!("{:?}", step.backward);
+    };
+    step.backward = vec![Write::Restore(id)];
+    step.held.retain(|held| held.facet == Facet::Deletion);
+    stacks.push(step);
+    undo_file::save(vault, &root, &UndoHistory::from_stacks(stacks), &rng).unwrap();
+}
+
+/// A deletion an older build recorded brings the stream back empty, and
+/// `undo` says so, in words and in `--json`.
+#[test]
+fn undoing_a_deletion_an_older_build_recorded_says_the_stream_is_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    ok(v, &["streams", "create", "Home"]);
+    let id = first_id(&ok(v, &["capture", "A #home"]));
+    ok(v, &["streams", "delete", "Home"]);
+    as_an_older_build_recorded(v);
+    let undid = ok(v, &["undo"]);
+    let said =
+        "what the stream held was not put back: an older version recorded this step without it";
+    assert_eq!(undid.lines().last(), Some(said), "{undid}");
+    assert!(!ok(v, &["stream", "Home"]).contains(&id));
+
+    ok(v, &["redo"]);
+    as_an_older_build_recorded(v);
+    let undid = json_of(v, &["undo"]);
+    assert_eq!(undid["wrote"], true, "{undid}");
+    assert_eq!(undid["stream_alone"], true, "{undid}");
 }
 
 #[test]
@@ -764,8 +842,23 @@ fn a_file_is_attached_and_removed() {
         &["attachment", "add", &task, file.to_str().unwrap()],
     ));
     assert!(ok(v, &["attachments", &task]).contains("lease.txt"));
-    ok(v, &["attachment", "remove", &att]);
+    let copy = v.join("copy.txt");
+    ok(v, &["attachment", "get", &att, copy.to_str().unwrap()]);
+    assert_eq!(std::fs::read(&copy).unwrap(), b"the lease");
+    assert_eq!(ok(v, &["attachment", "get", &att]), "the lease");
+    // Removing it, and deleting a task that has one, says how long it is kept.
+    let told = |args: &[&str]| {
+        let out = run_in(v, args);
+        assert!(out.status.success());
+        String::from_utf8(out.stderr).unwrap().contains("30 days")
+    };
+    assert!(told(&["attachment", "remove", &att]));
     assert!(!ok(v, &["attachments", &task]).contains("lease.txt"));
+    let other = first_id(&ok(v, &["capture", "Sign the lease"]));
+    assert!(!told(&["delete", &other]));
+    ok(v, &["restore", &other]);
+    ok(v, &["attachment", "add", &other, file.to_str().unwrap()]);
+    assert!(told(&["delete", &other]));
 }
 
 fn json_of(vault: &Path, args: &[&str]) -> serde_json::Value {
@@ -875,7 +968,7 @@ fn documented_keys(group: &str) -> BTreeSet<String> {
 const TASK: &str = "{id, title, state, stream, contexts, priority, energy, estimate_s, \
                     scheduled_at, due_at, target_at, completed_at, deferred_count, blocked_by, \
                     note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, \
-                    routine, hard_constraint_violated}";
+                    never_stale, constraints, routine, hard_constraint_violated}";
 const TIME: &str = "{kind, value, zone, at_ms}";
 const LATENESS: &str = "{state, since_ms}";
 const BLOCK: &str = "{id, title, stream, starts_at, ends_at, tasks}";
@@ -941,6 +1034,8 @@ fn vault_for_the_json_table(v: &Path) -> (String, String) {
     );
     ok(v, &["views", "save", "papers", "search", "--query", "bank"]);
     ok(v, &["views", "save", "loose", "inbox"]);
+    let edit = format!("prefer:weekdays blocked:{second}");
+    ok(v, &["edit", &first, &edit]);
     let file = v.join("lease.txt");
     std::fs::write(&file, b"the lease").unwrap();
     ok(v, &["attachment", "add", &first, file.to_str().unwrap()]);
@@ -958,7 +1053,6 @@ type JsonObject = (
 );
 
 const PLAIN: &[&str] = &[];
-const WITH_LATENESS: &[&str] = &["lateness"];
 const TRIAGE_ROW: &[&str] = &["lateness", "hard_violation"];
 
 const JSON_OBJECTS: &[JsonObject] = &[
@@ -975,7 +1069,14 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (&["context", "errands"], "/0", TASK, PLAIN),
     (&["views", "apply", "loose"], "/0", TASK, PLAIN),
     (&["move", FIRST, "after", SECOND], "/0", TASK, PLAIN),
-    (&["show", FIRST], "", TASK, WITH_LATENESS),
+    (&["show", FIRST], "", TASK, &["lateness", "blockers"]),
+    (&["show", FIRST], "/blockers/0", "{id, title, open}", PLAIN),
+    (
+        &["show", FIRST],
+        "/constraints/0",
+        "{severity, time_of_day: {start, end}, days, dates: {start, end}, places}",
+        PLAIN,
+    ),
     (&["triage"], "/0", TASK, TRIAGE_ROW),
     (&["triage", "list"], "/0", TASK, TRIAGE_ROW),
     (
@@ -1090,7 +1191,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["attachments", FIRST],
         "/0",
-        "{id, filename, mime_type, size_bytes, state, upload_pending}",
+        "{id, filename, mime_type, size_bytes, state, upload_hold, upload_pending}",
         PLAIN,
     ),
     (
@@ -1203,7 +1304,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["sync", "status"],
         "",
-        "{badge, pending, known_incomplete, needs_update, forked}",
+        "{badge, pending, known_incomplete, needs_update, relay_keeps_files, forked}",
         PLAIN,
     ),
 ];

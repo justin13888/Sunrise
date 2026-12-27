@@ -6,15 +6,6 @@ import Foundation
 /// nothing is patched locally on the way. That is slower by one round trip and
 /// it is the reason a completion made on another device and a completion made
 /// here look identical on screen.
-/// One entry of a "move to stream" picker.
-///
-/// A named type rather than the tuple it wants to be, because `ForEach` needs a
-/// key path to the id and Swift has none for a tuple label.
-struct StreamChoice: Identifiable, Hashable, Sendable {
-    let id: EntityRef
-    let name: String
-}
-
 @MainActor
 @Observable
 final class TaskListModel {
@@ -46,9 +37,9 @@ final class TaskListModel {
     /// typed here that says another day or another stream is saved there, and
     /// would otherwise just vanish. Gone at the next action or list.
     private(set) var captureNote: String?
-    /// Open tasks whose `hard` place requirement evaluates `Violated` now,
-    /// read with every refresh. A status, never a filter: the rows stay.
-    private(set) var notActionableHere: Set<EntityRef> = []
+    /// The blocked and "not actionable here" rows, read with every refresh. A
+    /// status, never a filter: the rows stay.
+    private(set) var marks = RowMarks()
 
     /// The device's zone, resolved once per refresh so two rows in one list
     /// cannot disagree about what "today" is.
@@ -116,9 +107,7 @@ final class TaskListModel {
         timeZone = currentZone()
         nowMs = await bridge.nowMs()
         names = await NameBook.load(from: bridge)
-        // Advisory: a read that fails shows no row as not actionable rather
-        // than failing the list. The briefs read it through the same helper.
-        notActionableHere = await DailyBrief.notActionableHere(bridge: bridge)
+        marks = await RowMarks.read(from: bridge)
         guard kind.isWorthQuerying else {
             tasks = []
             groups = []
@@ -147,9 +136,11 @@ final class TaskListModel {
             // can be arranged by hand is the vault's manual order.
             let rows = FocusFilter.scoping(queried, to: focusScope)
             tasks = rows
-            groups = kind.isToday
-                ? TaskGrouping.today(tasks: rows, nowMs: nowMs, timeZone: timeZone)
-                : []
+            groups = []
+            if case let .todayView(today) = result {
+                let kept = Set(rows.map(\.id))
+                groups = TodayGroup.groups(of: today.filter { kept.contains($0.task.id) })
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -261,7 +252,7 @@ final class TaskListModel {
             nowMs: nowMs,
             timeZone: timeZone,
             names: names,
-            notActionableHere: notActionableHere.contains(task.id)
+            marks: marks
         )
     }
 
@@ -304,11 +295,21 @@ final class TaskListModel {
 
     func delete(_ task: TaskItem) async { await write(.delete, to: [task]) }
 
+    /// Take `task` out of the Inbox and leave it with no stream and no date:
+    /// the answer "this needs neither" (ADR-0046 §3).
+    func keepWithoutStream(_ task: TaskItem) async {
+        await run(.markTriaged(ids: [task.id]), label: L10n.Undo.keepWithoutStream(title: task.title))
+    }
+
     /// Push a task out to `days` days from today, keeping its time of day and
     /// the kind of its plan.
     func defer_(_ task: TaskItem, byDays days: Int) async { await defer_([task], byDays: days) }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async { await write(.edit(edit: edit), to: [task]) }
+    /// Write an editor's changes; `false`, with ``errorMessage``, if refused.
+    @discardableResult
+    func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
+        await write(.edit(edit: edit), to: [task])
+    }
 
     /// Bind a task to a time block, which is what a drop onto the grid does
     /// from the other direction.
@@ -484,9 +485,9 @@ final class TaskListModel {
         return true
     }
 
-    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
-        guard !tasks.isEmpty else { return }
-        await commit { try await bridge.change(tasks, by: change, timeZone: currentZone()) }
+    @discardableResult private func write(_ change: TaskChange, to tasks: [TaskItem]) async -> Bool {
+        guard !tasks.isEmpty else { return false }
+        return await commit { try await bridge.change(tasks, by: change, timeZone: currentZone()) }
     }
 
     /// `accepted` runs once the core has taken the command and before the
@@ -504,7 +505,7 @@ final class TaskListModel {
     /// on the click rather than one broadcast hop later. It runs after a
     /// failure too, and the message is set afterwards, because a successful
     /// re-read clears it.
-    private func commit(_ body: () async throws -> Void) async {
+    @discardableResult private func commit(_ body: () async throws -> Void) async -> Bool {
         captureNote = nil
         var failure: String?
         do {
@@ -514,5 +515,6 @@ final class TaskListModel {
         }
         await refresh()
         if let failure { errorMessage = failure }
+        return failure == nil
     }
 }

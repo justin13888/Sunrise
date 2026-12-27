@@ -651,3 +651,26 @@ async fn a_recurring_block_exports_and_re_imports_as_the_same_series() {
 
     core.shutdown().await;
 }
+
+/// A rule only a routine can follow leaves the event on its first day, and the
+/// report says the rest was lost (#1584).
+#[tokio::test]
+async fn an_event_that_repeats_after_completion_imports_on_its_first_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nSUMMARY:Probe\n\
+                DTSTART:20260302T090000Z\nDTEND:20260302T100000Z\n\
+                RRULE:FREQ=AFTER_COMPLETION;INTERVAL=1;UNIT=day\n\
+                END:VEVENT\nEND:VCALENDAR\n";
+    let report = import(&core, text, None, ICS_SOURCE).await.expect("import");
+    assert_eq!((report.created(), report.failed), (1, 0));
+    assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+    assert!(report.notices[0]
+        .detail
+        .starts_with("RRULE:FREQ=AFTER_COMPLETION;INTERVAL=1;UNIT=day was dropped"));
+    let rows = week_blocks(&core).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title.as_deref(), Some("Probe"));
+    assert_eq!(rows[0].occurrence_key, None);
+    assert_eq!(stored(&core, "x").await.rrule, None);
+}

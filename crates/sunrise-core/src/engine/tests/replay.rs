@@ -134,3 +134,59 @@ fn a_refused_replay_names_the_rows() {
         FailureClass::Refused
     );
 }
+
+/// A stream's deletion names the home of each item it moved out, as it was
+/// and as it is, and leaves those out of the watched facets it changed. Its
+/// undo names the items that are no longer there to go back.
+#[test]
+fn a_deletion_names_the_homes_it_emptied() {
+    let mut db = db();
+    let e = engine();
+    let draft = StreamDraft {
+        name: "s".into(),
+        ..Default::default()
+    };
+    let stream = e.apply(&mut db, Command::CreateStream(draft)).unwrap();
+    let id = stream.entity;
+    let (a, b) = (new_task(&e, &mut db, "a"), new_task(&e, &mut db, "b"));
+    for task in [a, b] {
+        e.apply(
+            &mut db,
+            Command::PromoteToStream {
+                id: task,
+                stream: id,
+            },
+        )
+        .unwrap();
+    }
+    let homes = [(a, Facet::Home), (b, Facet::Home)];
+    let before = e.marks(&db, &homes).unwrap();
+    let delete = Command::DeleteStream {
+        id,
+        disposition: sunrise_domain::Disposition::Detach,
+    };
+    let watched = [homes[0], homes[1], (id, Facet::Deletion)];
+    let Replay::Applied { moved, rehomed, .. } = e.replay(&mut db, &delete, &[], &watched).unwrap()
+    else {
+        panic!("applied");
+    };
+    let after = e.marks(&db, &homes).unwrap();
+    assert_eq!(rehomed.len(), 2);
+    for (was, now) in rehomed {
+        assert!(before.contains(&was));
+        assert!(after.iter().any(|m| m.id == was.id && m.mark == now));
+        assert_ne!(was.mark, now);
+    }
+    let moved: Vec<_> = moved.iter().map(|(was, _)| (was.id, was.facet)).collect();
+    assert_eq!(moved, [(id, Facet::Deletion)]);
+
+    e.apply(&mut db, Command::DeleteTask(b)).unwrap();
+    let items = vec![a, b];
+    match e
+        .replay(&mut db, &Command::RestoreStream { id, items }, &after, &[])
+        .unwrap()
+    {
+        Replay::Refused { rows } => assert_eq!(rows, [b]),
+        other => panic!("{other:?}"),
+    }
+}

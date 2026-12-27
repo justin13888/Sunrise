@@ -198,6 +198,34 @@ struct RowSightTests {
         #expect(seen(sight, of: 5).isEmpty)
     }
 
+    /// A jump past a stretch with no rows in it, which the headings of empty
+    /// days are at a large text size (#1571). The list is asked for the row
+    /// and draws somewhere else.
+    @Test(arguments: [("19", CGFloat(0)), ("19", 9_000), ("0", 0)])
+    func aJumpCrossesAScreenWithNoRows(_ row: String, _ landing: CGFloat) async {
+        let sight = RowSight()
+        let gap = { Color.clear.frame(maxWidth: .infinity, minHeight: 1_000, maxHeight: 1_000) }
+        let stage = Stage {
+            UpcomingStack {
+                rows(0..<10, sight)
+                gap()
+                rows(10..<20, sight)
+                gap()
+            }
+        }
+        defer { stage.close() }
+        #expect(await Stage.eventually { sight.canSee("0") })
+        if row == "0" {
+            sight.bring("19", among: (0..<20).map(String.init)) {}
+            #expect(await Stage.eventually { sight.canSee("19") })
+        }
+
+        sight.bring(row, among: (0..<20).map(String.init)) {
+            if landing > 0 { stage.scroll(to: landing) }
+        }
+        #expect(await Stage.eventually { sight.canSee(row) }, "\(seen(sight, of: 20))")
+    }
+
     #if os(macOS)
     /// A popover is a window over this one.
     @Test

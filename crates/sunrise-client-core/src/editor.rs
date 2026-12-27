@@ -17,11 +17,12 @@
 //! construction. Times cross as [`PickedTime`]s and are compared and written
 //! by [`crate::civil::field_edit`].
 
+use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use sunrise_domain::planner::{carried, edited_event, EndPick, SeriesPick};
 use sunrise_domain::{
-    Block, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy, RoutinePatch,
-    SunriseTime, Task, TaskPatch, TaskTemplate,
+    Block, BlockException, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy,
+    RoutinePatch, SunriseTime, Task, TaskPatch, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 use thiserror::Error;
@@ -178,6 +179,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     } = patch;
@@ -199,6 +201,7 @@ pub fn task_patch_is_empty(patch: &TaskPatch) -> bool {
         && archived.is_none()
         && sort_order.is_none()
         && late_acknowledged_at.is_none()
+        && never_stale.is_none()
         && completed_at.is_none()
         && cancel_reason.is_none()
 }
@@ -302,9 +305,10 @@ pub fn block_patch(
 /// The patch the block editor's `form`, opened on the event `event` of a
 /// repeating block, makes to every event of the series anchored at `anchor`.
 ///
-/// Each bound moves the anchor's by the distance on the clock between what the
-/// form showed and what was picked, the domain's one rule for an edit of a
-/// series ([`edited_event`], [`carried`]), which a drag follows too. With
+/// A bound that was picked is the clock time picked, on every event, and one
+/// left alone keeps the time it stores: the domain's one rule for an edit of a
+/// series ([`edited_event`], [`carried`]), which a drag follows too. Where the
+/// result is not what the form shows, [`series_times`] says so. With
 /// `event` as its own anchor this is the patch of the block that continues the
 /// series from it, for *this and following events*.
 ///
@@ -373,6 +377,68 @@ pub(crate) fn series_edit(
         starts_at: Some(starts_at).filter(|t| *t != anchor.starts_at),
         ends_at: Some(ends_at).filter(|t| *t != anchor.ends_at),
         ..title
+    })
+}
+
+/// The clock times every event of a series gets from an edit of one of them,
+/// where those are not the ones on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesTimes {
+    /// When each starts, on the edited event's day.
+    pub starts_at: DateTime,
+    /// When each ends.
+    pub ends_at: DateTime,
+    /// The zone the two are told in, when it is not the reader's.
+    pub timezone: Option<String>,
+}
+
+/// What to tell the person before `form`, opened on the occurrence `key` of a
+/// series, is sent to more than that event: the clock times every event will
+/// have, or `None` where they are the ones the form shows (#1576).
+///
+/// They differ on a night the clock changes: a bound left alone in the hour it
+/// skips is shown later than every event has it, and an end picked in the
+/// second pass of a repeated hour has no clock time. `keeps_length` is a move
+/// of the whole event, whose length that night can be another. Nothing is told
+/// of an event an exception moved, whose series keeps its distance from it, nor
+/// of an edit that will be refused.
+#[must_use]
+pub fn series_times(
+    event: &Block,
+    key: &str,
+    form: &BlockForm,
+    keeps_length: bool,
+    reader: &TimeZone,
+) -> Option<SeriesTimes> {
+    if event.exceptions.get(key).is_some_and(BlockException::moves) {
+        return None;
+    }
+    let end = if keeps_length {
+        EndPick::KeepsLength
+    } else {
+        EndPick::At(instant(form.ends_at_ms).ok()?)
+    };
+    let patch = series_edit(event, event, form, end, reader).ok()?;
+    if patch.starts_at.is_none() && patch.ends_at.is_none() {
+        return None;
+    }
+    let gets = |new: Option<SunriseTime>, stored: &SunriseTime, shown: i64| {
+        let (civil, name) = match new.unwrap_or_else(|| stored.clone()) {
+            SunriseTime::Floating { civil } => (civil, None),
+            SunriseTime::Zoned { civil, tz } => (civil, Some(tz)),
+            _ => return None,
+        };
+        let clock = name.as_deref().and_then(|n| TimeZone::get(n).ok());
+        let clock = clock.unwrap_or_else(|| reader.clone());
+        let same = instant(shown).ok()?.to_zoned(clock).datetime() == civil;
+        Some((civil, name, same))
+    };
+    let (starts_at, name, same_start) = gets(patch.starts_at, &event.starts_at, form.starts_at_ms)?;
+    let (ends_at, _, same_end) = gets(patch.ends_at, &event.ends_at, form.ends_at_ms)?;
+    (!same_start || !same_end).then(|| SeriesTimes {
+        starts_at,
+        ends_at,
+        timezone: name.filter(|n| reader.iana_name() != Some(n.as_str())),
     })
 }
 
@@ -511,6 +577,55 @@ pub fn routine_form(stored: &RoutineFields) -> RoutineForm {
         timezone: stored.timezone.clone(),
         catchup_policy: stored.catchup_policy.clone(),
         ends_at: stored.ends_at.clone(),
+    }
+}
+
+/// `form`, opened on `opened` and saved over `stored`: a field the form left
+/// as it opened takes the routine's value now. The patch writes the template
+/// whole, so without this a save would put back every field of it another
+/// device changed while the editor was open.
+#[must_use]
+pub fn routine_form_onto(
+    form: RoutineForm,
+    opened: &RoutineFields,
+    stored: &RoutineFields,
+) -> RoutineForm {
+    fn pick<T: PartialEq>(form: T, opened: &T, stored: T) -> T {
+        if form == *opened {
+            stored
+        } else {
+            form
+        }
+    }
+    let (opened, stored) = (routine_form(opened), routine_form(stored));
+    RoutineForm {
+        title: pick(form.title, &opened.title, stored.title),
+        stream_id: pick(form.stream_id, &opened.stream_id, stored.stream_id),
+        priority: pick(form.priority, &opened.priority, stored.priority),
+        energy: pick(form.energy, &opened.energy, stored.energy),
+        estimated_duration_s: pick(
+            form.estimated_duration_s,
+            &opened.estimated_duration_s,
+            stored.estimated_duration_s,
+        ),
+        target_offset: pick(
+            form.target_offset,
+            &opened.target_offset,
+            stored.target_offset,
+        ),
+        hard_due_offset: pick(
+            form.hard_due_offset,
+            &opened.hard_due_offset,
+            stored.hard_due_offset,
+        ),
+        rrule: pick(form.rrule, &opened.rrule, stored.rrule),
+        timezone: pick(form.timezone, &opened.timezone, stored.timezone),
+        catchup_policy: pick(
+            form.catchup_policy,
+            &opened.catchup_policy,
+            stored.catchup_policy,
+        ),
+        ends_at: pick(form.ends_at, &opened.ends_at, stored.ends_at),
     }
 }
 

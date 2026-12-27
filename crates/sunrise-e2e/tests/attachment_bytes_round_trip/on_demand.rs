@@ -108,7 +108,7 @@ async fn an_attachment_over_the_auto_fetch_threshold_arrives_when_it_is_asked_fo
 
 /// "The 'Cancel' button during transfer aborts and marks the attachment
 /// `partial: true` in cache", and "re-tapping a `partial: true` attachment
-/// retries from byte 0" — over a real relay, or rather over the absence of one.
+/// goes on from there" — over a real relay, or rather over the absence of one.
 ///
 /// The relay is killed once B holds the metadata, which makes the timing
 /// deterministic: the request cannot complete, so it is reliably outstanding

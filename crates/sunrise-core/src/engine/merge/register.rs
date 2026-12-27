@@ -161,6 +161,9 @@ impl Frontiers {
     }
 }
 
+/// The register a delete and a restore write.
+const DELETED: &str = "deleted";
+
 /// What a register held when it was loaded.
 #[derive(Debug, Default)]
 struct Held {
@@ -329,6 +332,7 @@ impl Registers {
     /// `merge_registers` and `register_losers`.
     pub(in crate::engine) fn flush(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
         let none = Held::default();
+        let deleted_was = self.held.get(DELETED).and_then(|h| h.winner.as_ref());
         for field in &self.dirty {
             let members = self.fields.get(field).map_or(&[][..], Vec::as_slice);
             let held = self.held.get(field).unwrap_or(&none);
@@ -366,6 +370,15 @@ impl Registers {
             if let (true, Some(w)) = (conflicted, won) {
                 self.log_conflict(field, w, held);
             }
+        }
+        // The op that wins `deleted` is what an attachment's file is kept or
+        // erased by, even where it leaves the value as it was.
+        let deleted_is = self
+            .fields
+            .get(DELETED)
+            .and_then(|m| winner(class_of(self.spec, DELETED), m));
+        if matches!(self.spec.tag, "attachment" | "task") && deleted_is != deleted_was {
+            crate::blob_removal::note_change(tx, &self.id)?;
         }
         Ok(())
     }

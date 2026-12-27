@@ -52,8 +52,8 @@ struct WidgetPublisherTests {
         let snapshot = WidgetSnapshot(
             writtenAtMs: 1_700_000_000_000,
             outstanding: 2,
-            overdue: 1,
-            rows: [.init(id: "tsk_1", title: "One", section: .overdue, link: URL(string: "sunrise://x"))]
+            late: 1,
+            rows: [.init(id: "tsk_1", title: "One", section: .late, link: URL(string: "sunrise://x"))]
         )
 
         try store.write(snapshot)
@@ -67,7 +67,7 @@ struct WidgetPublisherTests {
     func aSnapshotFromAnotherVersionReadsAsAbsent() throws {
         let store = scratchStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        var snapshot = WidgetSnapshot(writtenAtMs: 0, outstanding: 0, overdue: 0, rows: [])
+        var snapshot = WidgetSnapshot(writtenAtMs: 0, outstanding: 0, late: 0, rows: [])
         snapshot.version = WidgetSnapshot.currentVersion + 1
 
         try store.write(snapshot)
@@ -79,7 +79,7 @@ struct WidgetPublisherTests {
     func erasingIsIdempotent() throws {
         let store = scratchStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        try store.write(WidgetSnapshot(writtenAtMs: 0, outstanding: 0, overdue: 0, rows: []))
+        try store.write(WidgetSnapshot(writtenAtMs: 0, outstanding: 0, late: 0, rows: []))
 
         try store.erase()
         try store.erase()
@@ -90,11 +90,11 @@ struct WidgetPublisherTests {
 
     @Test
     func theStampAloneDoesNotMakeADifferentWidget() {
-        let base = WidgetSnapshot(writtenAtMs: 1, outstanding: 1, overdue: 0, rows: [])
+        let base = WidgetSnapshot(writtenAtMs: 1, outstanding: 1, late: 0, rows: [])
         var later = base
         later.writtenAtMs = 2
         var different = base
-        different.overdue = 1
+        different.late = 1
 
         #expect(base.drawsTheSameAs(later))
         #expect(!base.drawsTheSameAs(different))
@@ -105,7 +105,7 @@ struct WidgetPublisherTests {
     @Test
     func aStreamTileFindsItsStreamById() {
         let travel = WidgetSnapshot.StreamTile(id: "str_travel", name: "Travel", outstanding: 0, rows: [])
-        let snapshot = WidgetSnapshot(writtenAtMs: 0, outstanding: 0, overdue: 0, rows: [], streams: [travel])
+        let snapshot = WidgetSnapshot(writtenAtMs: 0, outstanding: 0, late: 0, rows: [], streams: [travel])
 
         #expect(snapshot.stream("str_travel") == travel)
         #expect(snapshot.stream("str_gone") == nil)
@@ -118,10 +118,10 @@ struct WidgetPublisherTests {
     @Test
     func theSnapshotIsTodaysOpenTasksInTheCoresSections() async throws {
         let vault = try await TestVault()
-        let now = await vault.bridge.nowMs()
-        let midnight = startOfToday(now)
+        let midnight = startOfToday(await vault.bridge.nowMs())
+        let today = ConstraintsModel.civilDate(Date(timeIntervalSince1970: Double(midnight) / 1000))
         let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
-        await list.create(draft("Due earlier today", dueAt: .instant(at: midnight + 60_000)))
+        await list.create(draft("Due today", dueAt: .allDay(date: today)))
         await list.create(draft("Was due yesterday", dueAt: .instant(at: midnight - 60_000)))
         await list.create(draft("Already done", dueAt: .instant(at: midnight + 120_000)))
         await list.create(draft("Undated, so Inbox"))
@@ -135,9 +135,9 @@ struct WidgetPublisherTests {
         let snapshot = try #require(store.read())
         #expect(publisher.errorMessage == nil)
         #expect(snapshot.outstanding == 2, "a completed task is not left to do")
-        #expect(snapshot.overdue == 1)
+        #expect(snapshot.late == 1)
         let sections = Dictionary(uniqueKeysWithValues: snapshot.rows.map { ($0.title, $0.section) })
-        #expect(sections == ["Due earlier today": .due, "Was due yesterday": .overdue])
+        #expect(sections == ["Due today": .dueToday, "Was due yesterday": .late])
         for row in snapshot.rows {
             let link = try #require(row.link)
             #expect(DeepLink(url: link) == .task(row.id, .open))

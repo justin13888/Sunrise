@@ -17,9 +17,10 @@
 
 use crate::common::NoteBody;
 use crate::routine_gen::{
-    civil_frame_rule, expand, parse_occurrence_key, ExpandError, OccurrenceKey, SplitError,
+    civil_frame_rule, expand, parse_occurrence_key, within_reach, ExpandError, OccurrenceKey,
+    SplitError,
 };
-use crate::rrule::RRule;
+use crate::rrule::{Frequency, RRule};
 use crate::time::SunriseTime;
 use crate::unknown::Unknowns;
 use jiff::civil::DateTime;
@@ -126,6 +127,10 @@ pub enum BlockSeriesError {
     /// The end is of another kind or zone than the anchor, or not after it.
     #[error("a recurring block's end must be of its start's kind and after it")]
     End,
+    /// The rule repeats after completion, and a block is not completed
+    /// (ADR-0082).
+    #[error("a block repeats on a calendar and not after it is done")]
+    Rule,
     /// The rule could not be expanded over the window.
     #[error(transparent)]
     Expand(#[from] ExpandError),
@@ -174,15 +179,27 @@ fn civil_utc(civil: DateTime) -> Option<Timestamp> {
     TimeZone::UTC.to_zoned(civil).ok().map(|z| z.timestamp())
 }
 
+/// Whether a block can repeat by `rule`. One that repeats after completion is
+/// a routine's (ADR-0082): a block has no completion to count from.
+pub(super) fn repeats_a_block(rule: &RRule) -> bool {
+    rule.freq != Frequency::AfterCompletion
+}
+
 impl BlockSeries {
-    /// Check the series' anchor rules: a `zoned` or `floating` start, and an
-    /// end of the same kind, in the same zone, strictly after it in civil
-    /// terms.
+    /// Check that a block can repeat by this series: a `zoned` or `floating`
+    /// start, an end of the same kind, in the same zone, strictly after it in
+    /// civil terms, and a rule that repeats on a calendar.
     ///
     /// # Errors
-    /// [`BlockSeriesError::Anchor`] or [`BlockSeriesError::End`].
+    /// [`BlockSeriesError::Anchor`], [`BlockSeriesError::End`] or
+    /// [`BlockSeriesError::Rule`].
     pub fn validate(&self) -> Result<(), BlockSeriesError> {
-        self.anchor().map(|_| ())
+        self.anchor()?;
+        if repeats_a_block(&self.rrule) {
+            Ok(())
+        } else {
+            Err(BlockSeriesError::Rule)
+        }
     }
 
     fn anchor(&self) -> Result<Anchor, BlockSeriesError> {
@@ -264,6 +281,37 @@ impl BlockSeries {
         .into_iter()
         .find(|o| o.key.as_str() == key)
         .map(|o| o.civil)
+    }
+
+    /// The intended wall-clock starts of the occurrences the rule produces
+    /// among `keys`, by key: [`Self::occurrence_civil`] of each, in one walk
+    /// of the rule however many there are (#1570).
+    fn occurrence_civils<'k>(
+        &self,
+        anchor: &Anchor,
+        keys: impl Iterator<Item = &'k str>,
+    ) -> BTreeMap<String, DateTime> {
+        let rule = self.civil_frame_rule();
+        // A key too far on for an expansion names no occurrence, and must not
+        // take the others with it.
+        let spans: BTreeMap<&str, (Timestamp, Timestamp)> = keys
+            .filter_map(|key| {
+                let at = civil_utc(parse_occurrence_key(key)?)?;
+                let end = at.checked_add(SignedDuration::from_mins(1)).ok()?;
+                within_reach(&rule, anchor.start, end).then_some((key, (at, end)))
+            })
+            .collect();
+        let from = spans.values().map(|(at, _)| *at).min();
+        let to = spans.values().map(|(_, end)| *end).max();
+        let (Some(from), Some(to)) = (from, to) else {
+            return BTreeMap::new();
+        };
+        expand(&rule, anchor.start, &TimeZone::UTC, (from, to))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|o| spans.contains_key(o.key.as_str()))
+            .map(|o| (o.key.into_string(), o.civil))
+            .collect()
     }
 
     /// Whether the rule produces occurrence `key`, before its exceptions.
@@ -509,7 +557,7 @@ pub fn split_block_id(root: &EntityRef, key: &str) -> EntityRef {
 ///
 /// # Errors
 /// [`BlockSeriesError::Anchor`] or [`BlockSeriesError::End`] when the series
-/// breaks its anchor rules ([`BlockSeries::validate`]), and
+/// breaks its anchor rules, and
 /// [`BlockSeriesError::Expand`] when the window is too large to expand.
 pub fn expand_block(
     series: &BlockSeries,
@@ -552,8 +600,10 @@ pub fn expand_block(
 
     // A moved occurrence lands wherever its exception says, so it is placed
     // from its key rather than found by the window.
-    for (key, x) in series.exceptions.iter().filter(|(_, x)| x.moves()) {
-        let Some(civil) = series.occurrence_civil(key) else {
+    let moved = || series.exceptions.iter().filter(|(_, x)| x.moves());
+    let civils = series.occurrence_civils(&anchor, moved().map(|(key, _)| key.as_str()));
+    for (key, x) in moved() {
+        let Some(&civil) = civils.get(key) else {
             continue;
         };
         let Some((rule_start, rule_end)) = series.bounds_of(&anchor, civil) else {

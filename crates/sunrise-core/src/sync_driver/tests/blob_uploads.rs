@@ -106,15 +106,15 @@ async fn an_upload_refused_for_its_id_counts_an_attempt_and_drops_the_id() {
     };
 
     assert_eq!(
-        crate::blob_sync::upload_queued_blobs(&core, &mut relay).await,
-        Ok(())
+        crate::blob_upload::upload_queued_blobs(&core, &mut relay).await,
+        Ok(true)
     );
     assert_eq!(relay.inits, 0, "the reserved id is tried first");
     assert_eq!(relay.puts, 1);
     assert_eq!(upload_row(&core, &blob_id), Some((1, None)));
 
     make_due(&core);
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert_eq!(relay.inits, 1, "a dropped id is replaced by a fresh init");
@@ -132,7 +132,7 @@ async fn an_upload_that_fails_otherwise_counts_an_attempt_and_keeps_the_id() {
         puts: 0,
     };
 
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert_eq!(
@@ -140,7 +140,7 @@ async fn an_upload_that_fails_otherwise_counts_an_attempt_and_keeps_the_id() {
         Some((1, Some("up_reserved".into())))
     );
     make_due(&core);
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert_eq!(relay.inits, 0, "the kept id is re-used");
@@ -163,7 +163,7 @@ async fn an_upload_over_a_transport_without_blob_routes_is_not_charged() {
     };
 
     assert_eq!(
-        crate::blob_sync::upload_queued_blobs(&core, &mut relay).await,
+        crate::blob_upload::upload_queued_blobs(&core, &mut relay).await,
         Err(())
     );
     assert_eq!(
@@ -186,8 +186,8 @@ async fn an_upload_whose_chunks_are_gone_leaves_the_queue_unsent() {
     };
 
     assert_eq!(
-        crate::blob_sync::upload_queued_blobs(&core, &mut relay).await,
-        Ok(())
+        crate::blob_upload::upload_queued_blobs(&core, &mut relay).await,
+        Ok(true)
     );
     assert_eq!((relay.inits, relay.puts), (0, 0));
     assert_eq!(upload_row(&core, &blob_id), None);
@@ -348,7 +348,7 @@ async fn an_upload_that_failed_eleven_times_still_uploads_once_the_relay_works()
 
     let mut down = ScriptedRelay::new(|_| Some(refused()));
     for _ in 0..11 {
-        crate::blob_sync::upload_queued_blobs(&core, &mut down)
+        crate::blob_upload::upload_queued_blobs(&core, &mut down)
             .await
             .unwrap();
         clock.advance(HOUR_MS);
@@ -358,7 +358,7 @@ async fn an_upload_that_failed_eleven_times_still_uploads_once_the_relay_works()
 
     let mut changes = core.changes();
     let mut up = ScriptedRelay::new(|_| None);
-    crate::blob_sync::upload_queued_blobs(&core, &mut up)
+    crate::blob_upload::upload_queued_blobs(&core, &mut up)
         .await
         .unwrap();
     assert_eq!(up.committed, 1);
@@ -387,7 +387,7 @@ async fn a_row_stuck_at_the_old_cutoff_resumes() {
     clock.advance(HOUR_MS);
 
     let mut up = ScriptedRelay::new(|_| None);
-    crate::blob_sync::upload_queued_blobs(&core, &mut up)
+    crate::blob_upload::upload_queued_blobs(&core, &mut up)
         .await
         .unwrap();
     assert_eq!(up.committed, 1);
@@ -405,7 +405,7 @@ async fn a_failed_upload_is_not_retried_on_every_drain() {
     let mut down = ScriptedRelay::new(|_| Some(refused()));
 
     for _ in 0..50 {
-        crate::blob_sync::upload_queued_blobs(&core, &mut down)
+        crate::blob_upload::upload_queued_blobs(&core, &mut down)
             .await
             .unwrap();
     }
@@ -414,7 +414,7 @@ async fn a_failed_upload_is_not_retried_on_every_drain() {
     // A drain a second for a day: the doubling, then one an hour.
     for _ in 0..(24 * 60 * 60) {
         clock.advance(1_000);
-        crate::blob_sync::upload_queued_blobs(&core, &mut down)
+        crate::blob_upload::upload_queued_blobs(&core, &mut down)
             .await
             .unwrap();
     }
@@ -440,7 +440,7 @@ async fn blobs_the_relay_refuses_do_not_starve_the_one_behind_them() {
 
     // Hours apart, so every refused blob is due again each time.
     for _ in 0..2 {
-        crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+        crate::blob_upload::upload_queued_blobs(&core, &mut relay)
             .await
             .unwrap();
         clock.advance(HOUR_MS);
@@ -458,18 +458,18 @@ async fn a_failing_link_is_retried_within_minutes_however_long_it_failed() {
     attach_files(&core, &clock, 1).await;
     let mut offline = ScriptedRelay::new(|_| Some(TransportError::Unavailable("reset".into())));
     for _ in 0..30 {
-        crate::blob_sync::upload_queued_blobs(&core, &mut offline)
+        crate::blob_upload::upload_queued_blobs(&core, &mut offline)
             .await
             .unwrap();
         clock.advance(HOUR_MS);
     }
-    crate::blob_sync::upload_queued_blobs(&core, &mut offline)
+    crate::blob_upload::upload_queued_blobs(&core, &mut offline)
         .await
         .unwrap();
 
     clock.advance(6 * 60 * 1_000);
     let mut up = ScriptedRelay::new(|_| None);
-    crate::blob_sync::upload_queued_blobs(&core, &mut up)
+    crate::blob_upload::upload_queued_blobs(&core, &mut up)
         .await
         .unwrap();
     assert_eq!(up.committed, 1);
@@ -490,7 +490,7 @@ async fn an_upload_last_tried_in_the_future_is_due() {
         )
         .unwrap();
     let mut up = ScriptedRelay::new(|_| None);
-    crate::blob_sync::upload_queued_blobs(&core, &mut up)
+    crate::blob_upload::upload_queued_blobs(&core, &mut up)
         .await
         .unwrap();
     assert_eq!(up.committed, 1);
@@ -521,7 +521,7 @@ async fn a_rate_limited_chunk_waits_and_continues_the_same_attempt() {
             rate_limited(1)
         })
     });
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert_eq!((relay.puts.len(), relay.committed), (4, 1));
@@ -537,7 +537,7 @@ async fn a_relay_that_only_rate_limits_does_not_hold_the_session() {
     let att = attach_files(&core, &clock, 1).await.remove(0);
     let mut relay = ScriptedRelay::new(|_| Some(rate_limited(1)));
     let started = tokio::time::Instant::now();
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert!(started.elapsed() <= Duration::from_secs(120));
@@ -560,7 +560,7 @@ async fn a_long_wait_within_the_total_continues_the_same_attempt() {
         })
     });
     let started = tokio::time::Instant::now();
-    crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+    crate::blob_upload::upload_queued_blobs(&core, &mut relay)
         .await
         .unwrap();
     assert_eq!((relay.puts.len(), relay.committed), (4, 1));
@@ -578,7 +578,7 @@ async fn a_wait_past_the_total_ends_the_attempt_without_waiting() {
         let att = attach_files(&core, &clock, 1).await.remove(0);
         let mut relay = ScriptedRelay::new(|_| Some(rate_limited(wait_secs)));
         let started = tokio::time::Instant::now();
-        crate::blob_sync::upload_queued_blobs(&core, &mut relay)
+        crate::blob_upload::upload_queued_blobs(&core, &mut relay)
             .await
             .unwrap();
         assert_eq!((relay.puts.len(), relay.committed), (puts, 0));

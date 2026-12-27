@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use sunrise_sync::{SnapshotPinned, Transport, TransportError};
 
 use super::{blob_id_of, upload, Publishable};
+use crate::blob_transfer::read_record;
 use crate::bytes::hex_short;
 use crate::core::{Core, MetaRead, NoSeal, PinRead, PinReadiness};
 use crate::engine::{covers, SnapshotRefusal};
@@ -125,7 +126,7 @@ async fn is_complete<T: Transport + ?Sized>(
     if let Some(complete) = core.pin_is_complete(stream, pin.blob_id).map_err(local)? {
         return Ok(complete);
     }
-    match transport.blob_fetch(&pin.blob_id).await? {
+    match read_record(transport, &pin.blob_id, None).await? {
         Some(record) if blob_id_of(&record) == pin.blob_id => {
             if core
                 .note_pin_claim(stream, pin.blob_id, &record)
@@ -419,7 +420,7 @@ async fn weigh<T: Transport + ?Sized>(
 ) -> Result<Weighed, TransportError> {
     // Twice, so that one damaged transfer does not cost the record.
     for _ in 0..2 {
-        match transport.blob_fetch(pinned).await? {
+        match read_record(transport, pinned, None).await? {
             Some(record) if blob_id_of(&record) == *pinned => {
                 let covered = own.is_none_or(|own| covers(&own.record, &record))
                     && core.holds_all_of(stream, &record).map_err(local)?;

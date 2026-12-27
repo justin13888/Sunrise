@@ -52,6 +52,21 @@ pub enum Command {
         /// Patch.
         patch: TaskPatch,
     },
+    /// Make a Task wait on `blocker`, or stop it waiting on it (#1477).
+    ///
+    /// One edge, read and written in the command, so an edge another device
+    /// added stays whatever the caller last saw; an [`Command::UpdateTask`]
+    /// that sets `blocked_by` replaces the whole set. Refused as that is for a
+    /// task waiting on itself or a cycle. An edge already as asked is a
+    /// success that logs nothing.
+    SetBlocker {
+        /// The task that waits.
+        id: EntityRef,
+        /// The task it waits on.
+        blocker: EntityRef,
+        /// Whether it waits.
+        waits: bool,
+    },
     /// Set Task state to `Done`.
     CompleteTask(EntityRef),
     /// Defer a Task: set `planned_at` to `to`, keeping the kind it was
@@ -82,6 +97,23 @@ pub enum Command {
     /// with `NotFound` for an entity this replica does not hold, and `Invalid`
     /// for one that is not deleted or of another kind.
     Restore(EntityRef),
+    /// Bring back a deleted Stream, and put `items` back in it, in one commit
+    /// (ADR-0065 §6): what undo of a [`Self::DeleteStream`] submits. A Task,
+    /// a Block and a routine template go back into the stream, a child Stream
+    /// back under it. An occurrence that one of the routines generated while
+    /// the stream was gone, and nobody has edited, goes with its routine.
+    ///
+    /// Refused whole for a stream that is not deleted, and for an item that
+    /// is deleted, unknown, named twice or of a kind no stream holds. Where
+    /// the items are now is not looked at: an undo history asks only for the
+    /// ones still where the deletion put them ([`crate::Facet::Home`]).
+    RestoreStream {
+        /// The Stream.
+        id: EntityRef,
+        /// What goes back into it. None restores the stream alone, as
+        /// [`Self::Restore`] does.
+        items: Vec<EntityRef>,
+    },
     /// Settle one field's conflict (ADR-0065 §4): write `value` to `field`
     /// as a version that descends from every version this device has applied,
     /// which clears the field's unresolved set wherever it is applied.
@@ -106,7 +138,7 @@ pub enum Command {
     /// Apply one action to each of several Tasks, all or nothing: the
     /// "bulk is atomic" rule of ADR-0047 §Triage
     /// (`docs/11-adr/0047-deadlines-and-lateness.md`, #335), over the actions
-    /// this build has; [`Self::Triage`] is ADR-0047's own four actions.
+    /// this build has; [`Self::Triage`] is ADR-0047's own.
     ///
     /// Every item is validated against the vault as it stands before any is
     /// written, exactly as the single command it names would be, and one
@@ -121,9 +153,11 @@ pub enum Command {
     /// (ADR-0047 §4, issue #335): Defer (`planned_at` and one more
     /// `deferred_count`, to a time or to the next free slot), Already done
     /// (`done` with a backdated `completed_at`, not after now and not before
-    /// the task was created), Drop (`cancelled`, with an optional reason) or
+    /// the task was created), Drop (`cancelled`, with an optional reason),
     /// Keep (`late_acknowledged_at` set to now, so the task leaves the queue
-    /// until its next lateness transition).
+    /// until its next lateness transition) or Never stale (`never_stale` set,
+    /// so a task with no deadline leaves it for good; refused for one with a
+    /// deadline).
     ///
     /// Any selection, not only the queue's. Every id is checked and every
     /// write planned before any is logged: an empty batch, a repeated,

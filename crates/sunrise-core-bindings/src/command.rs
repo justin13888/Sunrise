@@ -282,7 +282,8 @@ pub enum CoreCommand {
         target: PreferenceTarget,
     },
     /// Bring back a deleted task, stream, context, routine or block. See
-    /// [`sunrise_core::Command::Restore`]; undo of a delete submits it.
+    /// [`sunrise_core::Command::Restore`]; undo of a delete does the same, and
+    /// for a stream also puts back what the deletion moved out of it.
     Restore {
         /// Target.
         id: EntityRef,
@@ -358,6 +359,16 @@ pub enum CoreCommand {
     MarkTriaged {
         /// The tasks.
         ids: Vec<EntityRef>,
+    },
+    /// Make a task wait on another, or stop it, leaving every other task it
+    /// waits on alone. See [`sunrise_core::Command::SetBlocker`].
+    SetBlocker {
+        /// The task that waits.
+        id: EntityRef,
+        /// The task it waits on.
+        blocker: EntityRef,
+        /// Whether it waits.
+        waits: bool,
     },
     /// Undo `MarkTriaged`. See [`sunrise_core::Command::ReturnToInbox`].
     ReturnToInbox {
@@ -630,6 +641,7 @@ impl CoreCommand {
             },
             Self::MarkTriaged { ids } => Command::MarkTriaged { ids },
             Self::ReturnToInbox { ids } => Command::ReturnToInbox { ids },
+            Self::SetBlocker { id, blocker, waits } => Command::SetBlocker { id, blocker, waits },
             Self::Triage { ids, action } => Command::Triage {
                 ids,
                 action: action.into(),

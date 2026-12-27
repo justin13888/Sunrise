@@ -123,10 +123,10 @@ One rule, on every write path:
 ### All-day plans
 
 An `all_day` plan names a day, not a moment, so it satisfies a time-of-day window
-when any part of that day does. Weekday and date dimensions judge the date.
-
-*Today* the core tests the start of the day instead, so an all-day plan breaks
-most windows and a `hard` one refuses the write ([#1474](https://github.com/justin13888/Sunrise/issues/1474)).
+when any part of that day does. Weekday and date dimensions judge the date
+itself: the wrapped tail of Friday's `22:00–02:00` does not make an all-day
+Saturday a Friday. A day has a part in the window when its clock shows a time in
+it, so only a window a DST gap swallows whole is on no part of a day.
 
 ### Evaluation zone
 
@@ -161,6 +161,33 @@ no write is rejected for it. A planner preview may annotate a slot with it at
 `Info` severity and never higher ([ADR-0051](../11-adr/0051-places.md) §4). The
 dimension drives the "here now" view, arrival notifications, and the "not
 actionable here" flag for a `hard` violation.
+
+## Editing
+
+One editor serves tasks and routines: `sunrise_client_core::constraint_rules`
+holds what a rule may be, and `sunrise_client_core::places::requirement` the
+places. Each rule restricts one dimension (time of day, weekdays or dates), so
+two of a kind are alternatives and two kinds both apply, by §Combination. A rule
+a newer build or another client wrote with several dimensions is shown in one
+line, and can be removed or have its severity changed. A rule that is not valid
+yet (no day picked, two equal times, an end before its start) stays on screen
+and nothing is written until it is. So does a `hard` rule that does not allow
+the time or day the task is planned at, which the core would refuse: the editor
+says so, and saves the rule once the plan or the rule changes.
+
+The CLI's `sunrise edit <id>` and `sunrise routines create|edit --rules` read the
+same rules as tokens:
+
+| Token | Meaning |
+|---|---|
+| `only:<rule>` | a `hard` requirement |
+| `prefer:<rule>` | a `soft` one |
+| `only:-<rule>`, `prefer:-<rule>` | remove that rule, or that place |
+| `only:-`, `prefer:-` | remove every one of that severity |
+
+A `<rule>` is a time window (`9am-12pm`, `22:00-02:00`), weekdays (`mon,wed`,
+`mon-fri`, `weekdays`, `weekends`), dates (`2026-08-03..2026-08-17`, or
+`today..` with no end), or a place (`at:office`).
 
 ## Dependencies
 
@@ -256,6 +283,9 @@ SQL; evaluation happens in Rust. See
   (`crates/sunrise-core/src/engine/task.rs#hard_constraint_violations`). A
   routine occurrence generated against one carries
   `hard_constraint_violated`.
+- An all-day plan is judged as its whole civil day, on every path that checks a
+  plan and by the planner's no-time lane
+  (`crates/sunrise-domain/src/constraint/mod.rs#is_satisfied_on`).
 - `Query::Triage` recomputes the violation on every read, in the reader's
   zone now (`crates/sunrise-core/src/engine/task.rs#breaks_hard_constraint`):
   an open, unarchived `todo` or `in_progress` task whose plan breaks a `hard`

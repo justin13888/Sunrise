@@ -3,6 +3,8 @@ use jiff::civil;
 
 /// An edit that moves the anchor, and the exceptions that move with it.
 mod follow_anchor;
+/// What finding the occurrences an exception moved costs.
+mod moved;
 
 const LA: &str = "America/Los_Angeles";
 
@@ -47,6 +49,18 @@ fn window(from: DateTime, to: DateTime, tz: &TimeZone) -> (Timestamp, Timestamp)
 
 fn keys(occ: &[BlockOccurrence]) -> Vec<&str> {
     occ.iter().map(|o| o.key.as_str()).collect()
+}
+
+/// A block is not completed, so a rule that repeats after completion is no
+/// series of it (#1584).
+#[test]
+fn a_rule_that_repeats_after_completion_is_no_block_series() {
+    let after = BlockSeries {
+        rrule: RRule::parse("FREQ=AFTER_COMPLETION;UNIT=day").unwrap(),
+        ..deep_work()
+    };
+    assert_eq!(after.validate(), Err(BlockSeriesError::Rule));
+    assert_eq!(deep_work().validate(), Ok(()));
 }
 
 #[test]
