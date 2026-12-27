@@ -106,6 +106,48 @@ An attachment's `parent` is a **Task** or a **Note**.
   repeat on every occurrence; a stream or block attachment is a note with one
   attachment.
 
+## Ways in
+
+| Client | How a file gets onto a task |
+|---|---|
+| macOS | **Attach…** (several at once), a drop of several files, **Paste** and ⌘V |
+| iOS / iPadOS | **Attach…**: photos, or files, several at once; a drop on iPad; an image shared from another app ([`../07-clients/mobile-ios.md`](../07-clients/mobile-ios.md)) |
+| CLI | `sunrise attachment add <task-id> <path>` |
+
+The camera and the document scanner are
+[#1596](https://github.com/justin13888/Sunrise/issues/1596). Every one of them
+ends in [the byte path](#the-byte-path) below, so the size limit, the thumbnail
+and the upload are the same for all.
+
+**Nothing is changed or left out silently.** The bytes attached are the ones
+handed over. A pasted image keeps the format it was copied in (the compressed
+one where the clipboard also offers TIFF), and a photo keeps its HEIC encoding
+and its metadata. That includes where it was taken, unless the user turned that
+off in the picker's own Options. Of a Live Photo only the still picture can be
+attached, and the pane says so.
+
+**Names.** A file keeps its own. A pasted image takes the name it was copied
+with, or `Pasted image 2026-12-27 14.03.05.png`. A photo keeps the library's
+name, such as `IMG_0042.HEIC`, or is `Photo 2026-12-27 14.03.05.heic` where the
+system hands it over without one. The MIME type is the platform's answer for the
+file.
+
+**Several at once** are attached one after another, each whole or not at all. One
+that fails stops none of the others. The pane then names each file that was not
+added, with the reason, and the ones that were. The message stays while the
+task is open, until it is closed or more files are added.
+
+**Paste** attaches the copied files, or the copied image when there is no file.
+⌘V does so while the Attachments pane has the focus. A text field that has the
+focus keeps every paste: text goes in as text, and an image does nothing there.
+It is not attached instead, because the field may be another screen's, such as
+the capture bar.
+
+**The marker.** A task with files has a paperclip on its row, which a screen
+reader reads as "2 attachments", and the CLI ends its row with
+`(2 attachments)`. `Query::AttachmentCounts` answers for every task in one read,
+so a list costs the same however long it is. A removed attachment is not counted.
+
 ## Write-once metadata
 
 An Attachment is created and thereafter only tombstoned. Every field but
@@ -116,8 +158,8 @@ attachment, which is what content addressing already implies. The same holds
 for the thumbnail: it is written with the attachment or never, and a later
 device does not add one.
 
-The two commands are `AttachFile` and `DetachFile`; the read is
-`Query::TaskAttachments`.
+The two commands are `AttachFile` and `DetachFile`; the reads are
+`Query::TaskAttachments` and `Query::AttachmentCounts`.
 
 `blob_key` is generated **client-side, before upload** — the file has to be
 sealed under it to be uploadable at all, so the core cannot mint it after the

@@ -105,7 +105,7 @@ value's round-trippable rendering, `zone` a zoned value's own zone (else
 placed). A **task** is `{id, title, state, stream, contexts, priority, energy,
 estimate_s, scheduled_at, due_at, target_at, completed_at, deferred_count,
 blocked_by, note, updated_at_ms, sort_order, cancel_reason,
-late_acknowledged_at_ms, routine, hard_constraint_violated}`, its times as above, `note` as
+late_acknowledged_at_ms, routine, hard_constraint_violated, attachments}`, its times as above, `note` as
 Markdown text or `null`, and `sort_order` the task's manual-order key or `null`
 when nobody placed it. `scheduled_at` is the plan (`planned_at`) and `due_at`
 the hard deadline (`hard_due_at`), under the names they always had here;
@@ -114,7 +114,9 @@ task's reason (`null` unless it is cancelled with one), and
 `late_acknowledged_at_ms` when it was last kept in the triage queue,
 `routine` the id of the routine that generated the task (`null` for any other
 task), and `hard_constraint_violated` `true` for a routine occurrence planned
-where it breaks one of its routine's `hard` constraints, else `false`. A **lateness** is `{state,
+where it breaks one of its routine's `hard` constraints, else `false`, and
+`attachments` how many files it has, removed ones not counted (`null` for a task
+of a stream shared with you, whose files are the owner's). A **lateness** is `{state,
 since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 `since_ms` when it began, `null` when on track.
 
