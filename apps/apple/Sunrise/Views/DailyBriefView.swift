@@ -24,7 +24,7 @@ struct DailyBriefBody: View {
     let marks: RowMarks
     let complete: (TaskItem) async -> Void
     let snooze: (TaskItem, SnoozeSpan) async -> Void
-    let apply: (TaskEdit, TaskItem) async -> Void
+    let apply: (TaskEdit, TaskItem) async -> Bool
     let remove: (TaskItem) async -> Void
 
     @State private var editing: TaskItem?
@@ -59,7 +59,7 @@ struct DailyBriefBody: View {
             TaskEditorView(
                 task: task,
                 bridge: bridge,
-                apply: { await apply($0, task) },
+                apply: apply,
                 delete: { await remove(task) }
             )
         }

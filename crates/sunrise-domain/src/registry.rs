@@ -325,6 +325,7 @@ mod tests {
                 triaged_at: None,
                 cancel_reason: None,
                 late_acknowledged_at: None,
+                never_stale: false,
                 archived: false,
                 deleted: false,
                 unknown: Unknowns::new(),
@@ -337,6 +338,7 @@ mod tests {
                 "cancel_reason",
                 "late_acknowledged_at",
                 "hard_constraint_violated",
+                "never_stale",
             ],
         );
         assert_wire_names(

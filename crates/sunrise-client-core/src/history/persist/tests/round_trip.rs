@@ -141,7 +141,11 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             clearable("[A-Z]{1,4}"),
             clearable(instant()),
         ),
-        (clearable(time()), clearable(any::<String>())),
+        (
+            clearable(time()),
+            clearable(any::<String>()),
+            of(any::<bool>()),
+        ),
     )
         .prop_map(|(a, b, c)| TaskPatch {
             title: a.0,
@@ -164,6 +168,7 @@ fn task_patch() -> impl Strategy<Value = TaskPatch> {
             late_acknowledged_at: b.9,
             completed_at: c.0,
             cancel_reason: c.1,
+            never_stale: c.2,
         })
 }
 
@@ -327,6 +332,7 @@ fn triage_action() -> impl Strategy<Value = TriageAction> {
         time().prop_map(|completed_at| TriageAction::AlreadyDone { completed_at }),
         of(any::<String>()).prop_map(|reason| TriageAction::Drop { reason }),
         Just(TriageAction::Keep),
+        Just(TriageAction::NeverStale),
     ]
 }
 
@@ -674,6 +680,12 @@ fn command_arms() -> Vec<BoxedStrategy<Command>> {
                 occurrence_key,
             })
             .boxed(),
+        (id(), ids())
+            .prop_map(|(id, items)| Command::RestoreStream { id, items })
+            .boxed(),
+        (id(), id(), any::<bool>())
+            .prop_map(|(id, blocker, waits)| Command::SetBlocker { id, blocker, waits })
+            .boxed(),
     ]
 }
 
@@ -720,6 +732,8 @@ fn cmd_index(cmd: &Cmd) -> usize {
         Cmd::DeleteShift(_) => 34,
         Cmd::SkipOccurrence { .. } => 35,
         Cmd::UnskipOccurrence { .. } => 36,
+        Cmd::RestoreStream { .. } => 37,
+        Cmd::SetBlocker { .. } => 38,
     }
 }
 
@@ -728,7 +742,7 @@ fn cmd_index(cmd: &Cmd) -> usize {
 #[test]
 fn every_persisted_command_has_a_strategy_that_draws_it() {
     let arms = command_arms();
-    assert_eq!(arms.len(), 37, "one arm per variant `cmd_index` names");
+    assert_eq!(arms.len(), 39, "one arm per variant `cmd_index` names");
     let mut runner = TestRunner::deterministic();
     for (index, arm) in arms.iter().enumerate() {
         let command = arm.new_tree(&mut runner).expect("draws").current();

@@ -38,9 +38,9 @@ pub(in crate::engine::merge) fn insert_task_row(
           created_at_ms, updated_at_ms, lww_hlc_ms, lww_hlc_logical, lww_seq, lww_device,
           planned_at_civil, hard_due_at_civil, completed_at_civil, sort_order, triaged_at_ms,
           target_at_ms, target_at_kind, target_at_tz, target_at_civil,
-          cancel_reason, late_acknowledged_at_ms, hard_constraint_violated)
+          cancel_reason, late_acknowledged_at_ms, hard_constraint_violated, never_stale)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL,
-                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             id_blob,
             stream_blob,
@@ -88,6 +88,7 @@ pub(in crate::engine::merge) fn insert_task_row(
             t.cancel_reason,
             t.late_acknowledged_at.map(jiff::Timestamp::as_millisecond),
             i64::from(t.hard_constraint_violated),
+            i64::from(t.never_stale),
         ],
     )?;
     Ok(())
@@ -121,7 +122,7 @@ pub(in crate::engine::merge) fn update_task_row(
             completed_at_ms = ?, completed_at_kind = ?, completed_at_tz = ?,
             planned_at_civil = ?, hard_due_at_civil = ?, completed_at_civil = ?,
             target_at_ms = ?, target_at_kind = ?, target_at_tz = ?, target_at_civil = ?,
-            cancel_reason = ?, late_acknowledged_at_ms = ?,
+            cancel_reason = ?, late_acknowledged_at_ms = ?, never_stale = ?,
             deferred_count = ?, reminder_lead_s = ?, archived = ?, deleted = ?,
             body = ?, scheduling_constraints = ?, extra = ?, sort_order = ?,
             routine_id = ?, routine_occurrence = ?,
@@ -153,6 +154,7 @@ pub(in crate::engine::merge) fn update_task_row(
             target_civil,
             t.cancel_reason,
             t.late_acknowledged_at.map(jiff::Timestamp::as_millisecond),
+            i64::from(t.never_stale),
             t.deferred_count,
             t.reminder_lead_s,
             i64::from(t.archived),

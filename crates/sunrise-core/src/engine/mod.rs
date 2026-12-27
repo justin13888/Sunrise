@@ -59,6 +59,7 @@ use thiserror::Error;
 
 mod attachment;
 mod block;
+mod blockers;
 mod chain;
 mod compaction;
 mod conflicts;
@@ -504,12 +505,14 @@ impl Engine {
                 draft,
             } => self.import_task(db, &source, &external_id, draft),
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
+            Command::SetBlocker { id, blocker, waits } => self.set_blocker(db, id, blocker, waits),
             Command::CompleteTask(id) => self.complete_task(db, id),
             Command::DeferTaskTo { id, to } => self.defer_task(db, id, to),
             Command::DeleteTask(id) => self.delete_task(db, id),
             Command::BulkTasks(items) => self.bulk_tasks(db, items),
             Command::Triage { ids, action } => self.triage(db, &ids, &action),
             Command::Restore(id) => self.restore(db, id),
+            Command::RestoreStream { id, items } => self.restore_stream(db, id, &items),
             Command::ResolveConflict {
                 entity,
                 field,
@@ -708,6 +711,11 @@ impl Engine {
             Query::TodayView { now_ms, contexts } => self.query_today_view(db, now_ms, &contexts),
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
+            Query::Blocked => Self::query_blocked(db),
+            Query::Blockers(task) => Self::query_blockers(db, task),
+            Query::BlockerChoices { task, text, limit } => {
+                self.query_blocker_choices(db, task, &text, limit)
+            }
             Query::LapsedOccurrences { now_ms } => self.query_lapsed_occurrences(db, now_ms),
             Query::Unplanned { limit, contexts } => Self::query_unplanned(db, limit, &contexts),
             Query::Conflicts {

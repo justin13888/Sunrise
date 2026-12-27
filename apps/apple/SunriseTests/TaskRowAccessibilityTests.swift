@@ -20,8 +20,11 @@ struct TaskRowAccessibilityTests {
         contexts: ["ctx_01ARZ3NDEKTSV4RRFFQ69G5FAV": "errands"]
     )
 
-    private func facets(_ task: TaskItem) -> TaskFacets {
-        TaskFacets(task: task, nowMs: Fixture.now, timeZone: Fixture.zone, names: names)
+    private func facets(_ task: TaskItem, blocked: Bool = false) -> TaskFacets {
+        TaskFacets(
+            task: task, nowMs: Fixture.now, timeZone: Fixture.zone, names: names,
+            marks: RowMarks(blocked: blocked ? [task.id] : [])
+        )
     }
 
     // MARK: - Actions
@@ -30,15 +33,22 @@ struct TaskRowAccessibilityTests {
     @Test
     func anOpenTaskOffersCompleteDeferScheduleAndMove() {
         #expect(
-            TaskRowAction.offered(isDone: false, editable: true)
+            TaskRowAction.offered(isDone: false, inInbox: false, editable: true)
                 == [.complete, .deferTomorrow, .schedule, .move]
         )
+    }
+
+    /// A task in the Inbox can also be kept with no stream.
+    @Test
+    func anInboxTaskCanBeKeptWithoutAStream() {
+        let offered = TaskRowAction.offered(isDone: false, inInbox: true, editable: true)
+        #expect(offered.last == .keepWithoutStream)
     }
 
     /// A done task is reopened, not completed again, as the menu swaps them.
     @Test
     func aDoneTaskOffersReopenInPlaceOfComplete() {
-        let offered = TaskRowAction.offered(isDone: true, editable: true)
+        let offered = TaskRowAction.offered(isDone: true, inInbox: true, editable: true)
         #expect(offered == [.reopen, .deferTomorrow, .schedule, .move])
         #expect(!offered.contains(.complete))
     }
@@ -47,22 +57,25 @@ struct TaskRowAccessibilityTests {
     @Test
     func aCancelledTaskIsOfferedReopen() {
         let cancelled = facets(Fixture.task(state: .cancelled))
-        #expect(TaskRowAction.offered(isDone: cancelled.isDone, editable: true).first == .reopen)
+        let offered = TaskRowAction.offered(isDone: cancelled.isDone, inInbox: true, editable: true)
+        #expect(offered.first == .reopen)
     }
 
     /// Every action writes the task, so a gate that locks tasks leaves none:
     /// an action list cannot show one disabled.
     @Test
     func aLockedVaultOffersNoAction() {
-        #expect(TaskRowAction.offered(isDone: false, editable: false).isEmpty)
-        #expect(TaskRowAction.offered(isDone: true, editable: false).isEmpty)
+        #expect(TaskRowAction.offered(isDone: false, inInbox: false, editable: false).isEmpty)
+        #expect(TaskRowAction.offered(isDone: true, inInbox: true, editable: false).isEmpty)
     }
 
     /// Each action has a name of its own, so the rotor never lists two the
     /// same, and none of them carries the menu's ellipsis.
     @Test
     func everyActionHasItsOwnName() {
-        let all: [TaskRowAction] = [.complete, .reopen, .deferTomorrow, .schedule, .move]
+        let all: [TaskRowAction] = [
+            .complete, .reopen, .deferTomorrow, .schedule, .move, .keepWithoutStream
+        ]
         let names = all.map(\.spokenName)
         #expect(names.allSatisfy { !$0.isEmpty && !$0.hasSuffix("…") })
         #expect(Set(names).count == names.count)
@@ -88,9 +101,9 @@ struct TaskRowAccessibilityTests {
                 contexts: ["ctx_01ARZ3NDEKTSV4RRFFQ69G5FAV"],
                 priority: 1,
                 estimateS: 1800,
-                dueAt: .allDay(date: "2026-03-11"),
-                blockedBy: ["tsk_01ARZ3NDEKTSV4RRFFQ69G5FAW"]
-            )
+                dueAt: .allDay(date: "2026-03-11")
+            ),
+            blocked: true
         )
         #expect(
             TaskRowView.spokenValue(row, isTicked: true)

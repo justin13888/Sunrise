@@ -218,6 +218,20 @@ pub struct Task {
     /// (quiet), absent on the wire when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late_acknowledged_at: Option<Timestamp>,
+    /// Never ask about this task for lying untouched (#1473): it does not
+    /// turn stale and so stays out of the triage queue. Written by a
+    /// `TaskPatch` and by `Command::Triage` with `NeverStale`.
+    ///
+    /// Read only while the task has no deadline: a `target_at` or a
+    /// `hard_due_at` overrides it, so a task with either is late when that
+    /// passes, whatever this says. Two devices can write the flag and a
+    /// deadline concurrently and per-field merges keep both, so the rule is
+    /// applied where lateness is read ([`crate::lateness::lateness`]) and
+    /// never where either is written. One register (quiet), absent on the
+    /// wire when false, so an older build keeps a set one as an unknown
+    /// field, reads the task as stale, and writes it back unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_stale: bool,
     /// Archived (out of default views).
     #[serde(default)]
     pub archived: bool,
@@ -326,6 +340,10 @@ pub struct TaskPatch {
     /// the Keep replaced.
     #[serde(default)]
     pub late_acknowledged_at: Option<Option<Timestamp>>,
+    /// Exempt the task from staleness, or stop exempting it
+    /// ([`Task::never_stale`]).
+    #[serde(default)]
+    pub never_stale: Option<bool>,
     /// Put back when a task was finished, or (`Some(None)`) that it was not.
     ///
     /// Not how a task is completed: a move to `done` stamps the core's clock,
@@ -432,6 +450,7 @@ impl Task {
             triaged_at: None,
             cancel_reason: None,
             late_acknowledged_at: None,
+            never_stale: false,
             archived: false,
             deleted: false,
             unknown: Unknowns::new(),

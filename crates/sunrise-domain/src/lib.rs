@@ -72,7 +72,7 @@ pub use activity::{
     for_entity as activity_for_entity, ActivityEvent, ActivityKind, OpPayload, OpRecord,
     TRACKED_TASK_FIELDS,
 };
-pub use annotate::{parse as parse_annotate, EditError, TaskEdit};
+pub use annotate::{parse as parse_annotate, EditError, HeldSets, Names, TaskEdit};
 pub use attachment::{
     Attachment, AttachmentDraft, Thumbnail, MAX_THUMBNAIL_BYTES, THUMBNAIL_MIME_TYPES,
 };
@@ -85,7 +85,8 @@ pub use capture::{resolve_named, NameKind, NamedRef};
 pub use common::{Energy, NoteBody};
 pub use constraint::{
     validate_list as validate_constraint_list, violations_by_severity, ConstraintError,
-    ConstraintSeverity, DateRange, ScheduleConstraint, TimeOfDayRange, WeekdaySet, MAX_CONSTRAINTS,
+    ConstraintSeverity, DateRange, PlannedFor, ScheduleConstraint, TimeOfDayRange, WeekdaySet,
+    MAX_CONSTRAINTS,
 };
 pub use context::{
     Context, ContextDraft, ContextFacet, ContextPatch, ENERGY_PREFIX, MAX_CONTEXT_DESCRIPTION_LEN,
@@ -119,7 +120,9 @@ pub use inbox::{
 pub use key_domain::{
     effective_stream, Disposition, KeyDomain, StreamFate, StreamId, MAX_REHOME_CHAIN,
 };
-pub use lateness::{lateness, Lateness, LatenessState, DEFAULT_STALE_AFTER_DAYS};
+pub use lateness::{
+    deadline_day, lateness, planned_day, Lateness, LatenessState, DEFAULT_STALE_AFTER_DAYS,
+};
 pub use note::Note;
 pub use note_body::{
     decode as decode_note_body, encode as encode_note_body,
@@ -141,8 +144,8 @@ pub use notify_catalog::{
 pub use offset::{CivilOffset, MAX_OFFSET_DAYS};
 pub use person::Person;
 pub use phrase::{
-    activity_phrase, constraint_summary, energy_budget_label, energy_fit_label, fmt_duration_ms,
-    length_label, plan_reason, relative_day, short_duration,
+    activity_phrase, constraint_phrase, constraint_summary, energy_budget_label, energy_fit_label,
+    fmt_duration_ms, length_label, plan_reason, relative_day, short_duration,
 };
 pub use place::{
     evaluate_place, select_regions, Place, PlaceDraft, PlaceEval, PlaceId, PlaceIdError,
@@ -154,10 +157,7 @@ pub use planner::{
     PlanPosition, PlanRule, PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, SlotTarget,
     UnscheduleKeep, UnscheduleReason,
 };
-pub use planning::{
-    is_overdue, is_overdue_in, today_group, today_section, today_section_in, TodayGroup,
-    TodayRowDeadline, TodaySection,
-};
+pub use planning::{is_overdue, is_overdue_in, today_group, TodayGroup, TodayRowDeadline};
 pub use preferences::{
     pref_spec, preferences_ref, resolve as resolve_preference, resolve_all as resolve_preferences,
     DeviceClass, PrefDefault, PrefEntries, PrefScope, PrefSource, PrefSpec, PrefTarget, PrefType,
@@ -208,8 +208,8 @@ pub use stream::{
 pub use task::{OrderingWarning, Task, TaskDraft, TaskPatch, TaskState};
 pub use time::{first_day_of_week, shift_civil_days, CompatTime, SunriseTime, Unresolvable};
 pub use triage::{
-    cancel_reason, check_completion, in_triage, triage_order, CompletionError, DeferTarget,
-    TriageAction, MAX_CANCEL_REASON_LEN,
+    can_exempt, cancel_reason, check_completion, in_triage, triage_order, CompletionError,
+    DeferTarget, TriageAction, MAX_CANCEL_REASON_LEN,
 };
 pub use unknown::{CborValue, UnknownVariant, Unknowns};
 pub use upcoming::{

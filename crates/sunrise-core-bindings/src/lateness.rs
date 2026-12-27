@@ -5,10 +5,14 @@
 //! the vault's planner days (`sunrise_domain::lateness`), and groups Today
 //! from it. Every enum here is new, so no shipped Swift switches over one.
 
+use crate::day_schedule::DayScheduleItem;
 use crate::dto::{TaskItem, TimeValue};
+use crate::vocab::RelativeDay;
+use sunrise_client_core::vocab;
 use sunrise_core::{TaskLateness, TodayRow, TriageRow};
 use sunrise_domain::{
-    DeferTarget, Lateness, LatenessState, SunriseTime, TodayGroup, TodayRowDeadline, TriageAction,
+    deadline_day, planned_day, DaySchedule, DeferTarget, Lateness, LatenessState, SunriseTime,
+    TaskState, TodayGroup, TodayRowDeadline, TriageAction,
 };
 use sunrise_id::EntityRef;
 
@@ -139,6 +143,75 @@ impl From<&TaskLateness> for TaskLatenessItem {
     }
 }
 
+/// The days a task's row names, in planner days. See
+/// [`sunrise_domain::planned_day`] and [`sunrise_domain::deadline_day`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskDaysItem {
+    /// The plan's day, and whether it has passed.
+    pub scheduled: Option<RelativeDay>,
+    /// The target's day, and whether the core reads it as missed.
+    pub target: Option<RelativeDay>,
+    /// The deadline's day, and whether the core reads it as missed.
+    pub due: Option<RelativeDay>,
+}
+
+/// What [`task_days`] reads of a task. Not the task itself: a row asks on
+/// every redraw, and a task carries its note.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskDatesItem {
+    /// `planned_at`.
+    pub scheduled_at: Option<TimeValue>,
+    /// `target_at`.
+    pub target_at: Option<TimeValue>,
+    /// `hard_due_at`.
+    pub due_at: Option<TimeValue>,
+    /// Lifecycle state.
+    pub state: TaskState,
+    /// Archived.
+    pub archived: bool,
+    /// Tombstoned.
+    pub deleted: bool,
+}
+
+/// The days a row names for `task`, for a reader in `tz` at `now_ms` on the
+/// vault's `schedule` (`CoreQuery.daySchedule`).
+#[uniffi::export]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // UniFFI hands over owned values.
+pub fn task_days(
+    task: TaskDatesItem,
+    now_ms: u64,
+    tz: String,
+    schedule: DayScheduleItem,
+) -> TaskDaysItem {
+    let (now, tz) = (vocab::instant_at(now_ms), vocab::zone_or_utc(&tz));
+    let schedule = DaySchedule::from(&schedule);
+    // `Task::is_open`, which a client holds no `Task` to ask.
+    let open = !task.archived
+        && !task.deleted
+        && matches!(
+            task.state.effective(),
+            TaskState::Todo | TaskState::InProgress
+        );
+    let word = |(text, is_past)| RelativeDay { text, is_past };
+    let deadline = |at: TimeValue| {
+        word(deadline_day(
+            &SunriseTime::from(at),
+            open,
+            now,
+            &tz,
+            &schedule,
+        ))
+    };
+    TaskDaysItem {
+        scheduled: task
+            .scheduled_at
+            .map(|at| word(planned_day(&SunriseTime::from(at), now, &tz, &schedule))),
+        target: task.target_at.map(deadline),
+        due: task.due_at.map(deadline),
+    }
+}
+
 /// One row of `CoreQuery.triage`.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TriageRowItem {
@@ -149,6 +222,9 @@ pub struct TriageRowItem {
     /// Whether its plan breaks a `hard` scheduling constraint for the reader
     /// now, recomputed on every read in the reader's zone (#1084).
     pub hard_violation: bool,
+    /// Whether `TriageActionIn.NeverStale` can take it out of the queue: it
+    /// has no target and no deadline.
+    pub can_exempt: bool,
 }
 
 impl From<&TriageRow> for TriageRowItem {
@@ -157,6 +233,7 @@ impl From<&TriageRow> for TriageRowItem {
             task: TaskItem::from(&r.task),
             lateness: LatenessItem::from(&r.lateness),
             hard_violation: r.hard_violation,
+            can_exempt: sunrise_domain::can_exempt(&r.task),
         }
     }
 }
@@ -183,6 +260,10 @@ pub enum TriageActionIn {
     },
     /// Keep as it is until the next lateness transition.
     Keep,
+    /// Never ask about it for lying untouched again (#1473). Refused for a
+    /// task with a target or a deadline: offer it where
+    /// [`TriageRowItem::can_exempt`] says so.
+    NeverStale,
 }
 
 impl From<TriageActionIn> for TriageAction {
@@ -199,6 +280,7 @@ impl From<TriageActionIn> for TriageAction {
             },
             TriageActionIn::Drop { reason } => Self::Drop { reason },
             TriageActionIn::Keep => Self::Keep,
+            TriageActionIn::NeverStale => Self::NeverStale,
         }
     }
 }

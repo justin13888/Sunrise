@@ -237,3 +237,55 @@ fn the_limits_are_the_domains() {
     assert_eq!(MAX_PLACES_PER_CONSTRAINT, 8);
     assert_eq!(MAX_TASK_CONSTRAINTS, 16);
 }
+
+/// The whole list is written back, so a rule another device added while the
+/// editor was open is in it, and one it removed is not.
+#[test]
+fn a_change_elsewhere_is_kept_beside_the_editors_own() {
+    let (mo, tu, we) = (
+        on(Weekday::Mo, hard(&[])),
+        on(Weekday::Tu, hard(&[])),
+        on(Weekday::We, hard(&[])),
+    );
+    let mut r = PlaceRequirement::new(vec![mo.clone(), tu.clone()]);
+    r.constraints.push(we.clone());
+    r.rebase(vec![mo.clone(), hard(&[place(1)])]);
+    assert_eq!(
+        r.edited(),
+        Some(&[mo.clone(), we.clone(), hard(&[place(1)])][..])
+    );
+
+    // Untouched here, the stored list is taken as it is.
+    let mut r = PlaceRequirement::new(vec![mo.clone()]);
+    r.rebase(vec![tu.clone()]);
+    assert_eq!(
+        (r.constraints.clone(), r.edited()),
+        (vec![tu.clone()], None)
+    );
+
+    // Both changed the one rule: what the user has on screen stays.
+    let mut r = PlaceRequirement::new(vec![mo.clone()]);
+    r.constraints = vec![tu.clone()];
+    r.rebase(vec![we]);
+    assert_eq!(r.edited(), Some(&[tu.clone()][..]));
+    r.rebase(vec![tu]);
+    assert_eq!(r.edited(), None, "its own save came back");
+}
+
+/// Any one place satisfies a requirement, so two that both name some stay one.
+#[test]
+fn places_added_on_two_devices_stay_one_requirement() {
+    let mut r = PlaceRequirement::new(vec![hard(&[place(1), place(2)])]);
+    r.add(place(3));
+    r.rebase(vec![hard(&[place(1), place(4)])]);
+    assert_eq!(
+        r.constraints,
+        [hard(&[place(1), place(3), place(4)])],
+        "2 was removed there"
+    );
+
+    let mut r = PlaceRequirement::new(vec![hard(&[place(1), place(2)])]);
+    r.remove(&place(1));
+    r.rebase(vec![hard(&[place(1)])]);
+    assert!(r.constraints.is_empty(), "each removed the other's");
+}

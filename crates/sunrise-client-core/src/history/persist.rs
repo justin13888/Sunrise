@@ -122,7 +122,8 @@ struct Step {
     forward: Vec<Cmd>,
     backward: Vec<Cmd>,
     /// Absent in a step written before it was kept: the endings and
-    /// deletions of such a step are left as they are.
+    /// deletions of such a step are left as they are. One written before
+    /// homes were kept holds none, and its stream comes back alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     held: Vec<Held>,
 }
@@ -157,6 +158,11 @@ enum Cmd {
         #[serde(with = "TaskPatchDef")]
         patch: TaskPatch,
     },
+    SetBlocker {
+        id: EntityRef,
+        blocker: EntityRef,
+        waits: bool,
+    },
     CompleteTask(EntityRef),
     /// Read, never written: a build before the instant-based defer was
     /// removed kept its steps this way, as `DeferTaskTo` an instant.
@@ -170,7 +176,14 @@ enum Cmd {
     },
     DeleteTask(EntityRef),
     BulkTasks(Vec<BulkItem>),
+    /// Of a stream, only in a step an earlier build recorded, which does not
+    /// say what the deletion moved out: it is brought back alone.
     Restore(EntityRef),
+    /// A stream brought back with what its deletion moved out of it.
+    RestoreStream {
+        id: EntityRef,
+        items: Vec<EntityRef>,
+    },
     PromoteToStream {
         id: EntityRef,
         stream: EntityRef,
@@ -290,6 +303,7 @@ impl Cmd {
         Some(match cmd.clone() {
             Command::CreateTask(d) => Self::CreateTask(d),
             Command::UpdateTask { id, patch } => Self::UpdateTask { id, patch },
+            Command::SetBlocker { id, blocker, waits } => Self::SetBlocker { id, blocker, waits },
             Command::CompleteTask(id) => Self::CompleteTask(id),
             Command::DeferTaskTo { id, to } => Self::DeferTaskTo { id, to },
             Command::DeleteTask(id) => Self::DeleteTask(id),
@@ -297,6 +311,7 @@ impl Cmd {
                 Self::BulkTasks(items.into_iter().map(BulkItem::of).collect())
             }
             Command::Restore(id) => Self::Restore(id),
+            Command::RestoreStream { id, items } => Self::RestoreStream { id, items },
             Command::PromoteToStream { id, stream } => Self::PromoteToStream { id, stream },
             Command::CreateStream(d) => Self::CreateStream(d),
             Command::UpdateStream { id, patch } => Self::UpdateStream { id, patch },
@@ -355,6 +370,7 @@ impl Cmd {
         match self {
             Self::CreateTask(d) => Command::CreateTask(d),
             Self::UpdateTask { id, patch } => Command::UpdateTask { id, patch },
+            Self::SetBlocker { id, blocker, waits } => Command::SetBlocker { id, blocker, waits },
             Self::CompleteTask(id) => Command::CompleteTask(id),
             Self::DeferTask { id, to_ms } => Command::DeferTaskTo {
                 id,
@@ -366,6 +382,7 @@ impl Cmd {
                 Command::BulkTasks(items.into_iter().map(BulkItem::into_item).collect())
             }
             Self::Restore(id) => Command::Restore(id),
+            Self::RestoreStream { id, items } => Command::RestoreStream { id, items },
             Self::PromoteToStream { id, stream } => Command::PromoteToStream { id, stream },
             Self::CreateStream(d) => Command::CreateStream(d),
             Self::UpdateStream { id, patch } => Command::UpdateStream { id, patch },
@@ -541,6 +558,8 @@ struct TaskPatchDef {
     sort_order: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
     late_acknowledged_at: Option<Option<jiff::Timestamp>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    never_stale: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]
     completed_at: Option<Option<SunriseTime>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "double")]

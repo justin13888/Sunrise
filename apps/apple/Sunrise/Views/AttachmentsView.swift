@@ -44,7 +44,7 @@ struct AttachmentsView: View {
             preview
         }
         .padding(12)
-        .macSheetFrame(minWidth: 420, minHeight: 320)
+        .frame(minHeight: 320)
         .modifier(AttachmentIntake(model: model))
         .task { await model.refresh() }
         .task { await model.follow() }

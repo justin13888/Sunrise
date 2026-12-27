@@ -51,7 +51,7 @@ pub enum ValidationError {
     PayloadTooLarge,
     /// `blocked_by` contained the task's own id (self-blocking) or formed a
     /// cycle locally.
-    #[error("blocked_by introduces a cycle")]
+    #[error("a task cannot wait on itself, or on a task that is already waiting for it")]
     BlockedByCycle,
     /// Stream `parent_id` referenced a non-stream entity, an archived/deleted
     /// stream, or itself.

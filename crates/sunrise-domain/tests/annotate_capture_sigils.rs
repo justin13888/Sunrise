@@ -10,7 +10,7 @@
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sunrise_domain::capture::{self, Unresolved};
-use sunrise_domain::{parse_annotate, EditError};
+use sunrise_domain::{parse_annotate, EditError, HeldSets, Names};
 
 fn now() -> Timestamp {
     "2026-08-21T12:00:00Z".parse().unwrap()
@@ -23,7 +23,12 @@ fn captured(body: &str) -> capture::Capture {
 
 /// Annotate's reading of `~body`.
 fn annotated(body: &str) -> sunrise_domain::TaskEdit {
-    parse_annotate(&format!("~{body}"), &[], &[], now(), &TimeZone::UTC)
+    parse_annotate(
+        &format!("~{body}"),
+        &Names::default(),
+        now(),
+        &TimeZone::UTC,
+    )
 }
 
 #[test]
@@ -42,7 +47,7 @@ fn both_parsers_read_a_duration_as_the_same_seconds() {
 
         let e = annotated(body);
         assert_eq!(
-            e.patch_for(&[]).estimated_duration_s,
+            e.patch_for(&HeldSets::default()).estimated_duration_s,
             Some(Some(secs)),
             "annotate: {body}"
         );

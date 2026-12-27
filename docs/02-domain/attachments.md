@@ -149,6 +149,9 @@ the capture bar.
 reader reads as "2 attachments", and the CLI ends its row with
 `(2 attachments)`. `Query::AttachmentCounts` answers for every task in one read,
 so a list costs the same however long it is. A removed attachment is not counted.
+A cancelled task (`sunrise drop`) keeps its files and its marker. A deleted one
+(`sunrise delete`) is on no list while its files' 30 days run, and has its marker
+again when it is restored.
 
 ## Write-once metadata
 
@@ -548,7 +551,7 @@ reported as erased.
 ### What people are told
 
 The attachments of a task and Settings › Storage say it in the Apple apps, and
-the CLI says it after `sunrise attachment remove` and after `sunrise drop` of a
+the CLI says it after `sunrise attachment remove` and after `sunrise delete` of a
 task with files: the file is erased for good 30 days after deletion, later while
 a device is away, and restoring brings it back until then.
 

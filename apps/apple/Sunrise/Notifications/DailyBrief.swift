@@ -149,7 +149,8 @@ final class MorningSummaryModel {
         await write(.snooze(span: span), to: [task])
     }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async {
+    @discardableResult
+    func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
         await write(.edit(edit: edit), to: [task])
     }
 
@@ -158,12 +159,15 @@ final class MorningSummaryModel {
     }
 
     /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
-    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
+    @discardableResult
+    private func write(_ change: TaskChange, to tasks: [TaskItem]) async -> Bool {
         do {
             try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 }
@@ -282,7 +286,8 @@ final class EndOfDayPlanModel {
         await write(.snooze(span: .tomorrow), to: open)
     }
 
-    func apply(_ edit: TaskEdit, to task: TaskItem) async {
+    @discardableResult
+    func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
         await write(.edit(edit: edit), to: [task])
     }
 
@@ -291,12 +296,15 @@ final class EndOfDayPlanModel {
     }
 
     /// As ``TaskListModel`` writes a row's action: whole, and one undo step.
-    private func write(_ change: TaskChange, to tasks: [TaskItem]) async {
+    @discardableResult
+    private func write(_ change: TaskChange, to tasks: [TaskItem]) async -> Bool {
         do {
             try await bridge.change(tasks, by: change, timeZone: TimeZone.current.identifier)
             await refresh()
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 }

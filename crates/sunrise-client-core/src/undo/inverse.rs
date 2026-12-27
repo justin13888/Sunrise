@@ -37,6 +37,7 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
             id: *id,
             patch: inverse_task_patch(task(state, *id)?, patch),
         }),
+        Command::SetBlocker { id, blocker, waits } => invert_blocker(state, *id, *blocker, *waits),
         Command::PromoteToStream { id, .. } => {
             // No stream is spelled as the legacy Inbox reference.
             let prev = sunrise_domain::stream_key(task(state, *id)?.stream_id);
@@ -75,8 +76,9 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
         }
         // A delete is undone by a later write of `deleted = false`, which
         // brings the entity back as it was (ADR-0065 §3).
-        // A stream's restore brings the stream back, and what its deletion
-        // re-homed stays where it went: each was its own write (ADR-0046 §4).
+        // What a stream's deletion moves out is known only once it has been
+        // applied, so the history names those items then, and the restore is
+        // one of the stream with them (`Command::RestoreStream`).
         Command::DeleteTask(id)
         | Command::DeleteStream { id, .. }
         | Command::DeleteContext(id)
@@ -93,7 +95,9 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
         Command::UpdatePlace { id, patch } => invert_place_edit(state, *id, patch),
         Command::UpdateShift { id, patch } => invert_shift_edit(state, *id, patch),
         Command::EndShift { id, .. } => invert_shift_end(state, *id),
-        Command::Restore(id) => delete_of(*id).ok_or(NotUndoable::Unsupported),
+        Command::Restore(id) | Command::RestoreStream { id, .. } => {
+            delete_of(*id).ok_or(NotUndoable::Unsupported)
+        }
         // A bulk command is undone by one bulk command, so the undo is as
         // atomic as the write: each item's inverse, in reverse.
         Command::BulkTasks(items) => {
@@ -117,6 +121,23 @@ pub(super) fn invert_one<S: EntityLookup + ?Sized>(
         // caller reaches for once it holds the result of the write.
         _ => Err(NotUndoable::Unsupported),
     }
+}
+
+/// The one edge, so an undo leaves what another device added.
+fn invert_blocker<S: EntityLookup + ?Sized>(
+    state: &S,
+    id: EntityRef,
+    blocker: EntityRef,
+    waits: bool,
+) -> Result<Command, NotUndoable> {
+    if task(state, id)?.blocked_by.contains(&blocker) == waits {
+        return Err(NotUndoable::Unsupported);
+    }
+    Ok(Command::SetBlocker {
+        id,
+        blocker,
+        waits: !waits,
+    })
 }
 
 /// The inverse of a move: the keys it is about to replace, read off the rows
@@ -147,7 +168,7 @@ fn invert_move<S: EntityLookup + ?Sized>(
 /// as the task held it before. A Defer puts the plan back (the deferral
 /// count stays: it is a counter, and a counter only grows); an Already done
 /// or a Drop puts the state back, with the completion or reason it held; a
-/// Keep puts the acknowledgement back.
+/// Keep puts the acknowledgement back, and a Never stale the flag.
 fn invert_triage_action<S: EntityLookup + ?Sized>(
     state: &S,
     ids: &[EntityRef],
@@ -165,6 +186,10 @@ fn invert_triage_action<S: EntityLookup + ?Sized>(
             TriageAction::AlreadyDone { .. } | TriageAction::Drop { .. } => state_of(t),
             TriageAction::Keep => TaskPatch {
                 late_acknowledged_at: Some(t.late_acknowledged_at),
+                ..TaskPatch::default()
+            },
+            TriageAction::NeverStale => TaskPatch {
+                never_stale: Some(t.never_stale),
                 ..TaskPatch::default()
             },
         };
@@ -448,6 +473,7 @@ fn inverse_task_patch(t: &Task, patch: &TaskPatch) -> TaskPatch {
         estimated_duration_s: patch.estimated_duration_s.map(|_| t.estimated_duration_s),
         planned_at: patch.planned_at.as_ref().map(|_| t.planned_at.clone()),
         late_acknowledged_at: patch.late_acknowledged_at.map(|_| t.late_acknowledged_at),
+        never_stale: patch.never_stale.map(|_| t.never_stale),
         target_at: patch.target_at.as_ref().map(|_| t.target_at.clone()),
         hard_due_at: patch.hard_due_at.as_ref().map(|_| t.hard_due_at.clone()),
         scheduling_constraints: patch
