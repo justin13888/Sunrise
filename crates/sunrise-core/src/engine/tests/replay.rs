@@ -67,17 +67,40 @@ fn a_superseded_replay_writes_nothing() {
     let mut held: Vec<Marked> = e.marks(&db, &facets).unwrap();
     e.apply(&mut db, Command::CompleteTask(a)).unwrap();
     let cmd = bulk(&[a, b], &BulkTaskAction::Complete);
-    match e.replay(&mut db, &cmd, &held).unwrap() {
+    match e.replay(&mut db, &cmd, &held, &[]).unwrap() {
         Replay::Superseded(facets) => assert_eq!(facets, [(a, Facet::Ending)]),
         other => panic!("{other:?}"),
     }
     assert_eq!(read_task_t(&e, &db, b).state, TaskState::Todo);
 
     held = e.marks(&db, &facets).unwrap();
-    match e.replay(&mut db, &cmd, &held).unwrap() {
-        Replay::Applied { result, marks } => {
+    match e.replay(&mut db, &cmd, &held, &[]).unwrap() {
+        Replay::Applied { result, marks, .. } => {
             assert_eq!(result.unchanged, [a]);
             assert_eq!(marks, e.marks(&db, &facets).unwrap());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Of what it is asked to watch, a replay names what it changed, as it was.
+#[test]
+fn a_replay_names_the_watched_facets_it_changed() {
+    let mut db = db();
+    let e = engine();
+    let (a, b) = (new_task(&e, &mut db, "a"), new_task(&e, &mut db, "b"));
+    let watched = [
+        (a, Facet::Deletion),
+        (a, Facet::Ending),
+        (b, Facet::Deletion),
+    ];
+    let before = e.marks(&db, &watched).unwrap();
+    let delete = Command::DeleteTask(a);
+    match e.replay(&mut db, &delete, &[], &watched).unwrap() {
+        Replay::Applied { moved, .. } => {
+            let now = e.marks(&db, &watched[..1]).unwrap().remove(0);
+            assert_ne!(now, before[0]);
+            assert_eq!(moved, [(before[0].clone(), now.mark)]);
         }
         other => panic!("{other:?}"),
     }
@@ -90,7 +113,7 @@ fn a_refused_replay_names_the_rows() {
     let e = engine();
     let (a, b) = (new_task(&e, &mut db, "a"), new_task(&e, &mut db, "b"));
     e.apply(&mut db, Command::DeleteTask(a)).unwrap();
-    let mut refused = |cmd: Command| match e.replay(&mut db, &cmd, &[]).unwrap() {
+    let mut refused = |cmd: Command| match e.replay(&mut db, &cmd, &[], &[]).unwrap() {
         Replay::Refused { rows } => rows,
         other => panic!("{other:?}"),
     };

@@ -324,7 +324,9 @@ it" apart: plain serde collapses both to `null`, and the undo of setting a
 priority on a task that had none would then do nothing.
 
 A delete is undone by a restore (`Command::Restore`, ADR-0065 §3), and a
-restore by the delete. A revocation, a focus session, a routine skip and a
+restore by the delete. A create is undone by a delete and redone by a restore,
+so it is the same entity throughout; only an attachment, which has no restore,
+is attached again under a new id. A revocation, a focus session and a
 conflict resolution have no inverse; they are still written, and leave
 nothing to undo. A resolution settles a conflict, and no write can bring the
 concurrent writes back. An undo is a new write and

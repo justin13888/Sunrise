@@ -1220,11 +1220,9 @@ async fn undo_reopens_a_completed_task_and_redo_finishes_it_again() {
 /// minted — read off the write, because a moment earlier there was no id to
 /// name.
 ///
-/// The **second** undo is the load-bearing half. A redone create is a
-/// different entity, so a step that kept naming the first id would re-delete
-/// an already-tombstoned row and leave the redone one live for ever.
+/// The redo restores that same entity, so the steps after it still name it.
 #[tokio::test(flavor = "multi_thread")]
-async fn undoing_a_create_deletes_it_and_redo_makes_it_again() {
+async fn undoing_a_create_deletes_it_and_redo_restores_it() {
     let (_dir, core) = open_core().await;
     let out = core
         .submit_undoable(
@@ -1251,17 +1249,14 @@ async fn undoing_a_create_deletes_it_and_redo_makes_it_again() {
     core.redo().await.expect("redo");
     assert_eq!(inbox_len(&core).await, 1, "and the redo put one back");
 
-    // Honest about what a redo is: a fresh write, and therefore a fresh
-    // entity. There is no id-preserving create in the core, and the step is
-    // re-bound to what the replay actually minted rather than pretending.
     let second = only_inbox_task(&core).await;
-    assert_ne!(second, first, "a replayed create mints a new entity");
+    assert_eq!(second, first, "the redo restores the entity it made");
 
     core.undo().await.expect("undo again");
     assert_eq!(
         inbox_len(&core).await,
         0,
-        "the second undo deletes what the redo made, not the id from the first round"
+        "the second undo deletes it again"
     );
     core.shutdown().await;
 }
