@@ -314,7 +314,8 @@ impl Keychain {
     /// here since `since_ms`: `None` where not, or where no epoch counts.
     ///
     /// The answer is the other devices known to have made one of them, as they
-    /// themselves say. `core-v0.2.0` is not among them, since it names no maker.
+    /// themselves say. `core-v0.2.0` is not among them, since it names no maker,
+    /// also where another device says that it made the key.
     ///
     /// # Errors
     /// SQLite failure.
@@ -339,9 +340,10 @@ impl Keychain {
             "SELECT DISTINCT o.made_by FROM stream_keys k
              JOIN stream_key_origins o ON o.stream_id = k.stream_id
               AND o.epoch = k.epoch AND o.key_id = k.key_id
-             WHERE {at} AND o.known_from_seq = 0 AND o.made_by != ?3
+             WHERE {at} AND o.known_from_seq = 0 AND o.made_by = o.named_by
+               AND o.made_by != ?3
                AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
-                               WHERE n.device_id IN (o.named_by, o.made_by))"
+                               WHERE n.device_id = o.made_by)"
         ))?;
         let me = self.device_id;
         let makers = stmt.query_map(params![&stream_id[..], epoch, &me[..]], |r| {

@@ -598,11 +598,19 @@ So a session that has read everything mints for such a Stream before it publishe
   key can be a moment behind the key itself, as after every pairing. An epoch
   minted here is new too, so no Stream gets more than one a week from a device,
   whatever the reason.
-- *Not while a device that made the key itself, and said so, is still heard from.*
-  That one mints when it hears of the revocation. If it never does, because the
-  two read bounds do not agree, each device finds the other's next epoch sealed
-  to a device it has cut off, and they would mint in turn for ever. After a week
-  of silence there is nobody to take turns with.
+- *Not while a device with a lower id that made the key itself, and said so, is
+  still heard from.* That one mints when it hears of the revocation. If it never
+  does, because the two read bounds do not agree, each device finds the other's
+  next epoch sealed to a device it has cut off, and they would mint in turn for
+  ever. After a week of silence there is nobody to take turns with. A maker that
+  only another device names is not waited for: it runs `core-v0.2.0`, which mints
+  for nothing but a write.
+- *The one with the lower id does not wait.* It mints once after the week, and the
+  other one then waits for it. If each waited, each for a Stream whose live key
+  the other made, neither bundle would cover the other and the pinned one would
+  never get the waiting device's key. Once the relay had trimmed, an account
+  restored from the recovery code could not read that Stream. The price is one
+  epoch where the maker had only not heard yet.
 - *Not for a Stream known only from a device that is cut off*, which could
   otherwise have epochs minted by sending keys.
 
@@ -688,8 +696,9 @@ an epoch more than 64 above its highest.
   that can last. If each has cut a device the other still trusts, each finds the
   other's epoch sealed to a device it has cut, and they mint in turn, one epoch
   each time the writer changes. It is the price of not writing where a cut-off
-  device reads. Where nobody writes they do not take turns, and only the
-  bundle and the snapshots of the device that made the live key carry it.
+  device reads. Where nobody writes, the one with the lower id mints once for
+  each Stream whose live key the other made, and its bundle and snapshots then
+  carry them all.
   Revoking the two devices again from one current device ends it.
 - *A device whose certificate has not arrived.* A `held_by` that names it is not
   recorded. The envelope addressed to it is, so this lasts until that arrives.

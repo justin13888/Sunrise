@@ -37,7 +37,10 @@ impl Engine {
     /// member while it is heard from. It mints here itself once it hears of the
     /// revocation. If it never does, because the two devices' read bounds do not
     /// agree, each finds the other's next epoch sealed to a device it has cut
-    /// off, and minting above it would go on for as long as both sync. A key
+    /// off, and minting above it would go on for as long as both sync. So only
+    /// the device with the higher id waits. The other one mints, once, and its
+    /// bundle and its snapshots then carry every Stream. If both waited, each
+    /// for a key the other made, no bundle would. A key
     /// nobody named the maker of has nobody to wait for: it comes from before
     /// migration 0068 or from `core-v0.2.0`, which mints only for a write.
     ///
@@ -53,6 +56,7 @@ impl Engine {
         }
         let now_ms = self.clock.now_ms();
         let since_ms = now_ms.saturating_sub(RESTS_FOR_MS);
+        let me = self.keychain.device_id();
         let minted = db.with_tx(|tx| {
             let any_cut = "SELECT EXISTS (SELECT 1 FROM device_read_bounds)";
             if !tx.query_row(any_cut, [], |r| r.get(0))? || !self.may_publish_keys(tx)? {
@@ -63,7 +67,7 @@ impl Engine {
                 let mut rests = false;
                 if let Some(makers) = self.keychain.resting_tx(tx, &stream_id, since_ms)? {
                     rests = true;
-                    for maker in &makers {
+                    for maker in makers.iter().filter(|maker| **maker < me) {
                         rests &= last_heard(tx, maker)?.is_none_or(|heard| heard < since_ms);
                     }
                 }

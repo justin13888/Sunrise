@@ -216,7 +216,8 @@ impl Run {
             let Some((maker, cut)) = self.made.get(&key) else {
                 continue;
             };
-            for &target in cut {
+            // One sealed straight to the device it was minted against is no such key.
+            for &target in cut.iter().filter(|target| **target != who) {
                 // Where the maker revoked the device itself, its log has a hole
                 // here, and only `core-v0.2.0` does not look.
                 let can_tell = *maker == revoker(target) && !self.is_older(who);

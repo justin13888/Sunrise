@@ -216,37 +216,172 @@ fn a_stream_a_revoked_device_was_given_is_recovered_after_the_trim() {
     assert!(relay.recovered(now_ms).reads(task));
 }
 
-/// **The other device mints where the one that made the key is gone**, and not
-/// while it is heard from.
+/// `who` runs the pass and nothing else. Returns how many epochs it minted.
+fn rests(n: &mut Node) -> usize {
+    n.e.mint_for_resting_streams(&mut n.db).unwrap()
+}
+
+/// `a` and `b`, the one with the lower id first.
+fn by_id(n: &[Node], a: usize, b: usize) -> [usize; 2] {
+    if n[a].id() < n[b].id() {
+        [a, b]
+    } else {
+        [b, a]
+    }
+}
+
+/// Two members and a Stream the one with the id `made` says made, before it
+/// heard that R is cut off. The other cut it off.
+fn made_by_an_unaware(made: impl Fn([usize; 2]) -> usize) -> (Vec<Node>, [usize; 2], [u8; 16]) {
+    let mut n = account(4);
+    let pair = by_id(&n, A, B);
+    let maker = made(pair);
+    let other = if maker == A { B } else { A };
+    let cut = n[R].id();
+    n[other].revoke(cut);
+    let (stream, _) = n[maker].stream_with_a_task();
+    hear(&mut n, maker, other);
+    (n, [maker, other], stream)
+}
+
+/// `to` is sent everything `from` holds.
+fn hear(n: &mut [Node], from: usize, to: usize) {
+    let (to, from) = two(n, to, from);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+}
+
+/// **The device with the higher id mints where the one that made the key is
+/// gone**, and not while it is heard from.
 #[test]
 fn a_key_is_left_to_its_maker_until_that_is_silent() {
-    let mut n = account(3);
-    let cut = n[B].id();
-    n[A].revoke(cut);
-    let (stream, task) = n[FOUNDER].stream_with_a_task();
-    let to_a = |n: &mut Vec<Node>| {
-        let (to, from) = two(n, A, FOUNDER);
-        deliver(&from.e, &from.db, &to.e, &mut to.db, true);
-    };
-    to_a(&mut n);
-    let pass = |n: &mut Node| n.e.mint_for_resting_streams(&mut n.db).unwrap();
+    let (mut n, [maker, other], stream) = made_by_an_unaware(|[low, _]| low);
     let half = WEEK_MS / 2;
-    n[A].at(T0 + half);
-    assert_eq!(pass(&mut n[A]), 0, "the key is new");
-    n[A].at(T0 + WEEK_MS);
-    n[FOUNDER].at(T0 + WEEK_MS);
-    n[FOUNDER].says_something();
-    to_a(&mut n);
-    n[A].at(T0 + WEEK_MS + half);
-    assert_eq!(pass(&mut n[A]), 0, "the founder is there");
+    n[other].at(T0 + half);
+    assert_eq!(rests(&mut n[other]), 0, "the key is new");
+    n[other].at(T0 + WEEK_MS);
+    n[maker].at(T0 + WEEK_MS);
+    n[maker].says_something();
+    hear(&mut n, maker, other);
+    n[other].at(T0 + WEEK_MS + half);
+    assert_eq!(rests(&mut n[other]), 0, "the maker is there");
     let late = T0 + 2 * WEEK_MS + half;
-    n[A].at(late);
-    assert!(pass(&mut n[A]) > 0, "the founder is gone");
-    assert_eq!(pass(&mut n[A]), 0);
-    let mut relay = Trimmed::default();
-    let streams = [META_STREAM, PRIVATE_DOMAIN_BYTES, stream];
-    relay.session(&mut n[A], &streams);
-    assert!(relay.recovered(late).reads(task));
+    n[other].at(late);
+    assert!(rests(&mut n[other]) > 0, "the maker is gone");
+    assert_eq!(rests(&mut n[other]), 0);
+    assert!(carries(&mut n[other], stream));
+}
+
+/// **The one with the lower id waits a week and no longer**, though the maker is
+/// heard from (D8).
+#[test]
+fn the_lower_of_two_devices_does_not_wait_for_the_other() {
+    let (mut n, [maker, other], stream) = made_by_an_unaware(|[_, high]| high);
+    n[other].at(T0 + WEEK_MS / 2);
+    assert_eq!(rests(&mut n[other]), 0, "the key is new");
+    let late = T0 + WEEK_MS;
+    for i in [maker, other] {
+        n[i].at(late);
+    }
+    n[maker].says_something();
+    hear(&mut n, maker, other);
+    assert!(rests(&mut n[other]) > 0);
+    assert_eq!(rests(&mut n[other]), 0);
+    assert!(carries(&mut n[other], stream));
+}
+
+/// Whether the bundle `n` would publish has the live key of `stream`.
+fn carries(n: &mut Node, stream: [u8; 16]) -> bool {
+    let live = writes_under(n, stream).0;
+    let plan = plan_of(n);
+    plan.manifest
+        .iter()
+        .any(|entry| entry.stream_id == stream && entry.epoch == live)
+}
+
+/// **A maker another device named is not waited for** (D7). B is `core-v0.2.0`,
+/// and like the founder has not heard that R is cut off. It makes a Stream. The
+/// founder has it from B's copy for the identity that B made the key, and tells a
+/// device B did not know. That one hears of the revocation. B is heard from, and mints for nothing but a write.
+#[test]
+fn an_older_maker_that_another_device_named_is_not_waited_for() {
+    let mut n = account(4);
+    let cut = n[R].id();
+    let b_id = n[B].id();
+    n[A].revoke(cut);
+    // B's id is the lower one, so that the new device would wait for it.
+    let j = (9..).map(|seed| joiner(&mut n[FOUNDER], seed));
+    let j = { j }.find(|j| b_id < j.id()).unwrap();
+    n.push(j);
+    let new = n.len() - 1;
+    n[B].is_older_build(true);
+    let (stream, _) = n[B].stream_with_a_task();
+    hear(&mut n, B, FOUNDER);
+    hear(&mut n, new, FOUNDER);
+    hear(&mut n, FOUNDER, new);
+    hear(&mut n, A, new);
+    let named: i64 = n[new]
+        .db
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM stream_key_origins
+             WHERE stream_id = ? AND made_by = ? AND named_by != made_by AND known_from_seq = 0",
+            params![&stream[..], &b_id[..]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(named, 1, "the founder says that B made the key");
+
+    n[new].at(T0 + WEEK_MS);
+    n[B].at(T0 + WEEK_MS);
+    n[B].says_something();
+    hear(&mut n, B, new);
+    assert!(rests(&mut n[new]) > 0);
+    assert!(carries(&mut n[new], stream));
+}
+
+/// The founder and A, each having cut off a device the other still trusts, and
+/// neither ever hearing of the other's.
+fn never_agreeing() -> Vec<Node> {
+    let mut n = account(4);
+    for (who, cut) in [(FOUNDER, B), (A, R)] {
+        let cut = n[cut].id();
+        let sql = "INSERT INTO device_read_bounds (device_id, first_bound_at_ms) VALUES (?, 1)";
+        n[who].db.conn().execute(sql, [&cut[..]]).unwrap();
+        for stream in [META_STREAM, PRIVATE_DOMAIN_BYTES] {
+            writes_under(&mut n[who], stream);
+        }
+        settle_with(&mut n, false);
+    }
+    n
+}
+
+/// **Two devices that would each wait for the other's Stream do not lose it to a
+/// recovery** (D8). Each made a Stream and may not write under the other's key,
+/// so neither bundle had both, and neither device published over the other's.
+#[test]
+fn two_devices_that_never_agree_are_recovered_after_the_trim() {
+    let mut n = never_agreeing();
+    let made = [n[FOUNDER].stream_with_a_task(), n[A].stream_with_a_task()];
+    settle_with(&mut n, false);
+    n.truncate(2);
+    let mut streams = vec![META_STREAM, PRIVATE_DOMAIN_BYTES];
+    streams.extend(made.iter().map(|(stream, _)| *stream));
+    let (mut relay, mut now_ms) = (Trimmed::default(), T0);
+    let count = |n: &[Node]| minted(&n[FOUNDER]) + minted(&n[A]);
+    let mut before = count(&n);
+    for week in 1..=6 {
+        for node in &mut n {
+            node.says_something();
+        }
+        a_week_later(&mut n, &mut relay, &mut now_ms, &streams);
+        let now = count(&n);
+        assert!(now - before <= 4 && (week == 1 || now == before), "{week}");
+        before = now;
+    }
+    let recovered = relay.recovered(now_ms);
+    for (stream, task) in made {
+        assert!(recovered.reads(task), "{stream:?} is lost");
+    }
 }
 
 /// **Two devices whose read bounds never agree do not mint in turn.** Each has cut
@@ -254,17 +389,7 @@ fn a_key_is_left_to_its_maker_until_that_is_silent() {
 /// to a device it has cut off.
 #[test]
 fn read_bounds_that_never_agree_do_not_cost_an_epoch_a_week() {
-    let mut n = account(4);
-    for (who, cut) in [(FOUNDER, B), (A, R)] {
-        let cut = n[cut].id();
-        let sql = "INSERT INTO device_read_bounds (device_id, first_bound_at_ms) VALUES (?, 1)";
-        n[who].db.conn().execute(sql, [&cut[..]]).unwrap();
-        let streams = [META_STREAM, PRIVATE_DOMAIN_BYTES];
-        for stream in streams {
-            writes_under(&mut n[who], stream);
-        }
-        settle_with(&mut n, false);
-    }
+    let mut n = never_agreeing();
     n.truncate(2);
     let count = |n: &[Node]| minted(&n[FOUNDER]) + minted(&n[A]);
     let before = count(&n);
