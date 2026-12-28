@@ -6,12 +6,14 @@
 //! [`sunrise_client_core::brief`], [`sunrise_client_core::reminders`]), so the
 //! CLI says the same thing about the same morning as the apps do.
 
+use std::collections::BTreeMap;
+
 use sunrise_cli::i18n::strings;
 use sunrise_core::{Command, Core, Query, QueryResult};
 use sunrise_domain::Task;
 use sunrise_id::{EntityKind, EntityRef};
 
-use super::{CmdResult, Ctx};
+use super::{files, CmdResult, Ctx};
 
 /// `review [daily|save [note...]]`.
 pub(super) async fn review(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -37,6 +39,7 @@ async fn weekly_review(core: &Core) -> CmdResult<sunrise_domain::WeeklyReview> {
 /// `review` — this week's counts, the same fold the Review view renders.
 async fn weekly(ctx: &Ctx<'_>) -> CmdResult {
     let w = weekly_review(ctx.core).await?;
+    let counts = files::counts(ctx).await?;
     if ctx.json {
         let reader = ctx.reader();
         sunrise_cli::json::print(&serde_json::json!({
@@ -55,7 +58,7 @@ async fn weekly(ctx: &Ctx<'_>) -> CmdResult {
                 "deferred": s.deferred.len(),
                 "untouched": s.created_untouched.len(),
             })).collect::<Vec<_>>(),
-            "slipped": sunrise_cli::json::tasks(&w.slipped, &reader),
+            "slipped": sunrise_cli::json::tasks(&w.slipped, &reader, Some(&counts)),
         }));
         return Ok(());
     }
@@ -79,21 +82,31 @@ async fn weekly(ctx: &Ctx<'_>) -> CmdResult {
     if !w.slipped.is_empty() {
         println!("slipped:");
         for t in &w.slipped {
-            println!("  {}  {}", t.id.to_str(), t.title);
+            println!("  {}", section_row(t, &counts));
         }
     }
     Ok(())
 }
 
 /// One section of rows, headed, with its empty message when it has none.
-fn section(title: &str, empty: &str, tasks: &[Task]) {
+fn section(title: &str, empty: &str, tasks: &[Task], counts: &BTreeMap<EntityRef, u32>) {
     println!("{title}");
     if tasks.is_empty() {
         println!("  {empty}");
     }
     for t in tasks {
-        println!("  {}  {}", t.id.to_str(), t.title);
+        println!("  {}", section_row(t, counts));
     }
+}
+
+/// A task in a report: its id, its title and how many files it has.
+fn section_row(t: &Task, counts: &BTreeMap<EntityRef, u32>) -> String {
+    format!(
+        "{}  {}{}",
+        t.id.to_str(),
+        t.title,
+        files::mark(counts, t.id)
+    )
 }
 
 /// `review daily` — the 60-second glance, from the start of yesterday in the
@@ -109,13 +122,14 @@ async fn daily(ctx: &Ctx<'_>) -> CmdResult {
     else {
         return Err(strings::general::unexpected_result().into());
     };
+    let counts = files::counts(ctx).await?;
     if ctx.json {
         let reader = ctx.reader();
         sunrise_cli::json::print(&serde_json::json!({
             "since_ms": since_ms,
-            "inbox": sunrise_cli::json::tasks(&d.inbox, &reader),
-            "today": sunrise_cli::json::tasks(&d.today, &reader),
-            "blocked": sunrise_cli::json::tasks(&d.blocked, &reader),
+            "inbox": sunrise_cli::json::tasks(&d.inbox, &reader, Some(&counts)),
+            "today": sunrise_cli::json::tasks(&d.today, &reader, Some(&counts)),
+            "blocked": sunrise_cli::json::tasks(&d.blocked, &reader, Some(&counts)),
         }));
         return Ok(());
     }
@@ -123,16 +137,19 @@ async fn daily(ctx: &Ctx<'_>) -> CmdResult {
         &strings::review::daily_inbox(),
         &strings::review::daily_inbox_empty(),
         &d.inbox,
+        &counts,
     );
     section(
         &strings::review::daily_today(),
         &strings::review::daily_today_empty(),
         &d.today,
+        &counts,
     );
     section(
         &strings::review::daily_blocked(),
         &strings::review::daily_blocked_empty(),
         &d.blocked,
+        &counts,
     );
     Ok(())
 }
@@ -181,6 +198,7 @@ pub(super) async fn brief(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         }
         Some(other) => return Err(strings::brief::usage(other).into()),
     };
+    let counts = files::counts(ctx).await?;
     if ctx.json {
         let reader = ctx.reader();
         sunrise_cli::json::print(&serde_json::json!({
@@ -189,7 +207,7 @@ pub(super) async fn brief(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             "sections": sections.iter().map(|s| serde_json::json!({
                 "id": s.id.as_str(),
                 "title": s.title,
-                "tasks": sunrise_cli::json::tasks(&s.tasks, &reader),
+                "tasks": sunrise_cli::json::tasks(&s.tasks, &reader, Some(&counts)),
             })).collect::<Vec<_>>(),
         }));
         return Ok(());
@@ -197,7 +215,7 @@ pub(super) async fn brief(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     println!("{headline}");
     for s in sections {
         println!();
-        section(s.title, s.empty_message, &s.tasks);
+        section(s.title, s.empty_message, &s.tasks, &counts);
     }
     Ok(())
 }
