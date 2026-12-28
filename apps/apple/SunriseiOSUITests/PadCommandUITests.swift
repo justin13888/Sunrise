@@ -240,21 +240,18 @@ final class PadCommandUITests: PadKeyboardTestCase {
         showInbox()
         capture("Renew passport")
         let apply = app.buttons["calendar-tray.apply"]
-        XCTAssertTrue(
-            pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
-            "⌥⌘P opened the calendar with its tray"
-        )
+        openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
+        XCTAssertTrue(
+            pressing(until: { apply.exists }, { app.typeKey("/", modifierFlags: []) }), "/ planned the task"
+        )
         XCTAssertTrue(
             pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .shift) }),
             "? opened the sheet"
         )
         closeCheatSheet()
-        XCTAssertFalse(apply.exists, "and placed nothing")
-        XCTAssertTrue(
-            pressing(until: { apply.exists }, { app.typeKey("/", modifierFlags: []) }), "/ planned the task"
-        )
+        XCTAssertTrue(apply.exists, "and did not write the plan, as Place does then")
     }
 
     /// The same by dragging the row onto the grid.
