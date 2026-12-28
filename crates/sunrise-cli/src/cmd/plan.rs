@@ -3,8 +3,8 @@
 //!
 //! Which tasks the day takes is the core's answer (`Query::DayToPlan`), and
 //! where each goes is its planner's, so what this prints is what the apps
-//! preview. `plan` writes nothing until the preview is confirmed; what it then
-//! commits is that preview and one `sunrise undo`.
+//! preview. Neither writes anything until the preview is confirmed; what it
+//! then commits is that preview and one `sunrise undo`.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -12,8 +12,10 @@ use std::io::Write as _;
 use serde_json::{json, Value};
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when::{self, When};
-use sunrise_core::{DayToPlan, Query, QueryResult};
-use sunrise_domain::planner::{PlanDiff, PlanIntent, PlanPin, PlanPosition, UnplacedReason};
+use sunrise_core::{DayToPlan, PlanError, Query, QueryResult};
+use sunrise_domain::planner::{
+    PlanDiff, PlanIntent, PlanMove, PlanPin, PlanPosition, UnplacedReason,
+};
 use sunrise_domain::{SunriseTime, TodayGroup};
 use sunrise_id::EntityRef;
 
@@ -57,15 +59,48 @@ fn args(rest: &[String]) -> CmdResult<Args> {
 /// `plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]`.
 pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let args = args(rest)?;
-    let now_ms = ctx.core.now_ms();
-    let QueryResult::DayToPlan(day) = ctx.core.query(Query::DayToPlan { now_ms }).await? else {
-        return Err(strings::general::unexpected_result().into());
-    };
     let files = files::counts(ctx).await?;
-    let reader = ctx.reader();
+    let mut agreed = None;
+    loop {
+        let now_ms = ctx.core.now_ms();
+        let QueryResult::DayToPlan(day) = ctx.core.query(Query::DayToPlan { now_ms }).await? else {
+            return Err(strings::general::unexpected_result().into());
+        };
+        let Some(intent) = day_intent(ctx, &args, &day)? else {
+            if ctx.json {
+                let none = json!([]);
+                sunrise_cli::json::print(&day_json(ctx, &day, &files, (&none, &none), false));
+            } else {
+                println!("{}", strings::plan::nothing(&day.date.to_string()));
+                print_undated(&day, &files, args.undated);
+            }
+            return Ok(());
+        };
+        let diff = ctx.core.plan_preview(&intent)?;
+        let titles = titles(ctx, &diff).await?;
+        if !ctx.json {
+            println!("{}", strings::plan::heading(&day.date.to_string()));
+            print_diff(ctx, &diff, &titles, Some(&day));
+            print_undated(&day, &files, args.undated);
+        }
+        let label = strings::undo::plan_day(i64::try_from(diff.moves.len()).unwrap_or(i64::MAX));
+        let Some(applied) = decide(ctx, &diff, args.yes, label, &mut agreed).await? else {
+            continue;
+        };
+        if ctx.json {
+            let (placed, unplaced) = diff_json(ctx, &diff, &titles, Some(&day));
+            sunrise_cli::json::print(&day_json(ctx, &day, &files, (&placed, &unplaced), applied));
+        }
+        return Ok(());
+    }
+}
+
+/// The day's tasks and those `args` adds, less those it leaves out, placed on
+/// `day`; `None` when that is none.
+fn day_intent(ctx: &Ctx<'_>, args: &Args, day: &DayToPlan) -> CmdResult<Option<PlanIntent>> {
     let mut pinned: Vec<PlanPin> = Vec::new();
     for (task, phrase) in &args.at {
-        let Some(When::At(at)) = when::read(phrase, ctx.now(), &reader) else {
+        let Some(When::At(at)) = when::read(phrase, ctx.now(), &ctx.reader()) else {
             return Err(strings::plan::needs_time(phrase).into());
         };
         pinned.retain(|p| p.task != *task);
@@ -73,101 +108,115 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     }
     let own = day.tasks.iter().map(|t| t.task.id);
     let mut tasks: Vec<EntityRef> = Vec::new();
-    for id in own.chain(args.add).chain(pinned.iter().map(|p| p.task)) {
+    for id in own
+        .chain(args.add.iter().copied())
+        .chain(pinned.iter().map(|p| p.task))
+    {
         if !args.skip.contains(&id) && !tasks.contains(&id) {
             tasks.push(id);
         }
     }
     pinned.retain(|p| tasks.contains(&p.task));
-    if tasks.is_empty() {
-        if ctx.json {
-            sunrise_cli::json::print(&day_json(
-                ctx,
-                &day,
-                &files,
-                (&json!([]), &json!([])),
-                false,
-            ));
-        } else {
-            println!("{}", strings::plan::nothing(&day.date.to_string()));
-            print_undated(&day, &files, args.undated);
-        }
-        return Ok(());
-    }
-
-    let intent = PlanIntent::AutoPlace {
+    Ok((!tasks.is_empty()).then_some(PlanIntent::AutoPlace {
         tasks,
         day: day.date,
         not_before: None,
         pinned,
-    };
-    let diff = ctx.core.plan_preview(&intent)?;
-    let titles = titles(ctx, &diff).await?;
-    if !ctx.json {
-        println!("{}", strings::plan::heading(&day.date.to_string()));
-        print_diff(ctx, &diff, &titles, Some(&day));
-        print_undated(&day, &files, args.undated);
-    }
-    let apply = !diff.is_empty() && (args.yes || (!ctx.json && confirmed()?));
-    if apply {
-        let count = i64::try_from(diff.moves.len()).unwrap_or(i64::MAX);
-        commit(ctx, &diff, strings::undo::plan_day(count)).await?;
-    }
-    if ctx.json {
-        let (placed, unplaced) = diff_json(ctx, &diff, &titles, Some(&day));
-        sunrise_cli::json::print(&day_json(ctx, &day, &files, (&placed, &unplaced), apply));
-    } else if apply {
-        println!("{}", strings::plan::applied());
-    } else if !diff.is_empty() {
-        println!("{}", strings::plan::not_applied());
-    }
-    Ok(())
+    }))
 }
 
-/// `defer <id>... spread`: defer the tasks into the free time of the coming
-/// days, and list what did not fit.
-pub(super) async fn spread(ctx: &Ctx<'_>, tasks: Vec<EntityRef>) -> CmdResult {
-    let now = i64::try_from(ctx.core.now_ms())?;
-    let QueryResult::DaySchedule(today) = ctx
-        .core
-        .query(Query::DaySchedule {
-            at_ms: u64::try_from(now)?,
-        })
-        .await?
-    else {
-        return Err(strings::general::unexpected_result().into());
-    };
-    let intent = PlanIntent::Spread {
-        tasks,
-        from: today.date,
-    };
-    let diff = ctx.core.plan_preview(&intent)?;
-    let titles = titles(ctx, &diff).await?;
-    if !diff.is_empty() {
+/// `defer <id>... spread [--yes]`: defer the tasks into the free time of the
+/// coming days, and list what did not fit. It asks before it writes, as
+/// `plan` does.
+pub(super) async fn spread(ctx: &Ctx<'_>, mut tasks: Vec<EntityRef>, yes: bool) -> CmdResult {
+    let mut agreed: Option<Vec<PlanMove>> = None;
+    loop {
+        let at_ms = ctx.core.now_ms();
+        let QueryResult::DaySchedule(today) = ctx.core.query(Query::DaySchedule { at_ms }).await?
+        else {
+            return Err(strings::general::unexpected_result().into());
+        };
+        if agreed.is_some() {
+            // One finished or deleted while the question was open is no longer
+            // deferred.
+            let mut open = Vec::with_capacity(tasks.len());
+            for id in tasks {
+                if read_task(ctx.core, id).await.is_ok_and(|t| t.is_open()) {
+                    open.push(id);
+                }
+            }
+            tasks = open;
+            if tasks.is_empty() {
+                println!("{}", strings::plan::not_applied());
+                return Ok(());
+            }
+        }
+        let intent = PlanIntent::Spread {
+            tasks: tasks.clone(),
+            from: today.date,
+        };
+        let diff = ctx.core.plan_preview(&intent)?;
+        let titles = titles(ctx, &diff).await?;
+        if !ctx.json {
+            print_diff(ctx, &diff, &titles, None);
+        }
         let moved = diff.moves.iter().map(|m| titles[&m.item].as_str());
         let label = strings::undo::defer(&moved.collect::<Vec<_>>().join(", "));
-        commit(ctx, &diff, label).await?;
+        let Some(applied) = decide(ctx, &diff, yes, label, &mut agreed).await? else {
+            continue;
+        };
+        if ctx.json {
+            let (placed, unplaced) = diff_json(ctx, &diff, &titles, None);
+            sunrise_cli::json::print(
+                &json!({ "placed": placed, "unplaced": unplaced, "applied": applied }),
+            );
+        }
+        return Ok(());
     }
-    if ctx.json {
-        let (placed, unplaced) = diff_json(ctx, &diff, &titles, None);
-        sunrise_cli::json::print(&json!({ "placed": placed, "unplaced": unplaced }));
-    } else {
-        print_diff(ctx, &diff, &titles, None);
-    }
-    Ok(())
 }
 
-async fn commit(ctx: &Ctx<'_>, diff: &PlanDiff, label: String) -> CmdResult {
-    let (_, not_undoable) = ctx
-        .history
-        .commit_plan(ctx.core, diff, label.clone())
-        .await?;
+/// Ask whether to write the plan on screen, and write it on a yes. Says
+/// whether it was written, or `None` when something changed since it was
+/// made, which leaves a new one to show.
+///
+/// `agreed` keeps what was said yes to: the same moves again need no second
+/// answer, and any others do.
+async fn decide(
+    ctx: &Ctx<'_>,
+    diff: &PlanDiff,
+    yes: bool,
+    label: String,
+    agreed: &mut Option<Vec<PlanMove>>,
+) -> CmdResult<Option<bool>> {
+    if diff.is_empty() {
+        return Ok(Some(false));
+    }
+    let same = agreed.as_ref() == Some(&diff.moves);
+    if !(yes || same || (!ctx.json && confirmed()?)) {
+        if !ctx.json {
+            println!("{}", strings::plan::not_applied());
+        }
+        return Ok(Some(false));
+    }
+    let done = ctx.history.commit_plan(ctx.core, diff, label.clone()).await;
+    let not_undoable = match done {
+        Ok((_, not_undoable)) => not_undoable,
+        Err(PlanError::Stale) => {
+            eprintln!("{}", strings::general::note(&strings::plan::changed()));
+            *agreed = Some(diff.moves.clone());
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
+    };
     ctx.dirty.set(true);
     if not_undoable.is_some() {
         let why = strings::undo::not_undoable(&label);
         eprintln!("{}", strings::general::note(&why));
     }
-    Ok(())
+    if !ctx.json {
+        println!("{}", strings::plan::applied());
+    }
+    Ok(Some(true))
 }
 
 /// Ask on stderr, and read the answer from stdin; no answer is a no.

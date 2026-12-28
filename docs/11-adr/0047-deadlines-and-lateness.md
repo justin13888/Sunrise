@@ -212,6 +212,14 @@ enum DeferTarget {
   task has no slot in them, the command is refused and names each such task and
   why, since bulk is atomic*
   ([`../08-features/planner.md`](../08-features/planner.md) §Placing tasks).
+- **"Next free slot" writes at once; a spread is shown first.** *Added (2026-12,
+  [#1482](https://github.com/justin13888/Sunrise/issues/1482)).* One press of
+  Next free slot writes the slot without a preview, because it is one undoable
+  step and the time chosen is shown as soon as it is written. A question before
+  it would cost as much as picking the day by hand. Spreading a selection over
+  the coming days can move many tasks to many days, so every client shows the
+  plan and writes it only when told to: the Apple sheet's Apply, and the CLI's
+  question, which `--yes` skips.
 - **Already done is validated.** `completed_at` MUST NOT be after `now` and
   MUST NOT be before `created_at`. An `AllDay` value is allowed: "I did it
   yesterday" with no time is a date, and stats bucket it by that date. The

@@ -2867,9 +2867,10 @@ USAGE:
                                  give one task a new title
     sunrise defer <id>... <when> push tasks out, counting the deferral; a day
                                  keeps the plan's time and kind
-    sunrise defer <id>... spread push tasks into the free time of the next 7
-                                 days, none past its deadline, and list what
-                                 did not fit
+    sunrise defer <id>... spread [--yes]
+                                 push tasks into the free time of the next 7
+                                 days, none past its deadline; shows where each
+                                 goes and what did not fit, and asks first
     sunrise schedule <id>... <when>|-
                                  set or clear the plan, without counting a
                                  deferral
@@ -3550,8 +3551,6 @@ done = "{id}  done {when}"
 dropped = "{id}  dropped"
 kept = "{id}  kept"
 never = "{id}  never stale"
-# {when} of `deferred` above, for `triage defer <id> next`.
-next_free_slot = "the next free slot"
 
 [cli.reorder]
 usage = "usage: move <id>... before|after <id> | move <id>... first|last"
@@ -3588,7 +3587,7 @@ one_task = "retitle takes one task: a title is what tells two tasks apart, so on
 bad_title = "that title will not do: {error}"
 
 [cli.defer]
-usage = "usage: defer <id>... <when>|spread; see `sunrise help`"
+usage = "usage: defer <id>... <when>|spread [--yes]; see `sunrise help`"
 needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
 
@@ -3603,6 +3602,8 @@ nothing = "nothing to plan for {date}"
 confirm = "Apply this plan? [y/N]"
 applied = "applied; `sunrise undo` takes it back"
 not_applied = "nothing was changed"
+# stderr, when a task changed or time passed while the question was open.
+changed = "something changed since this was planned; here is the new plan"
 # stdout, above the tasks the plan found no time for, each followed by one of
 # the reasons below in brackets.
 did_not_fit = "Did not fit"

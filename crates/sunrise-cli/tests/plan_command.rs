@@ -101,25 +101,63 @@ fn plan_previews_applies_on_a_yes_and_is_undone_by_a_later_process() {
         .success());
 }
 
-/// `defer ... spread` gives each task a time of its own in the coming days,
-/// counts the deferral, and says which did not fit.
+/// `defer ... spread` shows where each task would go and which do not fit, and
+/// writes it, counting the deferral, only on a yes. A later process takes the
+/// plans back; the deferral stays counted.
 #[test]
-fn defer_spread_places_each_task_and_lists_what_did_not_fit() {
+fn defer_spread_asks_places_each_task_and_is_undone_by_a_later_process() {
     let dir = tempfile::tempdir().unwrap();
     let v = dir.path();
     let zone = zone_where_it_is_midday();
     let run = |args: &[&str]| ok(v, &[&["--tz", zone.as_str()], args].concat());
+    let shown = |id: &str| {
+        let show = run(&["show", id]);
+        let [plan, count] = ["scheduled", "deferred"].map(|name| field(&show, name).to_owned());
+        (plan, count)
+    };
     let one = first_id(&run(&["capture", "One ^today"]));
     let two = first_id(&run(&["capture", "Two ^today"]));
     let gate = first_id(&run(&["capture", "Gate"]));
     let waits = first_id(&run(&["capture", "Waits ^today"]));
     run(&["edit", &waits, &format!("blocked:{gate}")]);
+    let was = [shown(&one), shown(&two)];
+
+    // No answer is a no.
     let out = run(&["defer", &one, &two, &waits, "spread"]);
     let (placed, left) = out.split_once("Did not fit").expect("a list");
     assert!(placed.contains("One") && placed.contains("Two"), "{out}");
     assert!(left.contains("waits on \u{201c}Gate\u{201d}"), "{out}");
-    let shown = [run(&["show", &one]), run(&["show", &two])];
-    assert_eq!(field(&shown[0], "deferred"), "1");
-    assert_ne!(field(&shown[0], "scheduled"), field(&shown[1], "scheduled"));
-    assert_eq!(field(&run(&["show", &waits]), "deferred"), "0");
+    assert!(left.contains("nothing was changed"), "{out}");
+    assert_eq!([shown(&one), shown(&two)], was);
+    let json = run(&["defer", &one, "spread", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["applied"], false);
+    assert_eq!(json["placed"][0]["id"], one.as_str());
+    assert_eq!(shown(&one), was[0]);
+
+    run(&["defer", &one, &two, &waits, "spread", "--yes"]);
+    let now = [shown(&one), shown(&two)];
+    assert_eq!([&*now[0].1, &*now[1].1], ["1", "1"]);
+    assert_ne!(now[0].0, now[1].0);
+    assert_eq!(shown(&waits).1, "0");
+
+    run(&["undo"]);
+    let back = [shown(&one), shown(&two)];
+    assert_eq!([&back[0].0, &back[1].0], [&was[0].0, &was[1].0]);
+    assert_eq!([&*back[0].1, &*back[1].1], ["1", "1"]);
+}
+
+/// The next free slot is written at once, so what it was is said.
+#[test]
+fn a_deferral_to_the_next_free_slot_says_which_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path();
+    let zone = zone_where_it_is_midday();
+    let run = |args: &[&str]| ok(v, &[&["--tz", zone.as_str()], args].concat());
+    let one = first_id(&run(&["capture", "One ^today"]));
+    let out = run(&["triage", "defer", &one, "next"]);
+    let show = run(&["show", &one]);
+    let plan = field(&show, "scheduled");
+    let time = plan.split_whitespace().find(|w| w.contains(':')).unwrap();
+    assert!(out.contains(time), "{out} is not {plan}");
 }

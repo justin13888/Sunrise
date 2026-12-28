@@ -439,13 +439,18 @@ tomorrow is a floating 09:00 tomorrow wherever its owner is
 time (`tomorrow 3pm`) is the user choosing it, and is written as typed.
 `defer <id>... spread` gives each task a time in the free time of the next 7
 days, none past its deadline, and lists what did not fit
-([`../08-features/planner.md`](../08-features/planner.md) §Placing tasks). With
-`--json` it prints `{placed, unplaced}`, each as in `plan`.
+([`../08-features/planner.md`](../08-features/planner.md) §Placing tasks). It
+prints that and asks before it writes it, and `--yes` skips the question, both as
+in `plan`. With `--json` it prints `{placed, unplaced, applied}`, each as in
+`plan`. `triage defer <id>... next` writes at once and prints the time it chose
+([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
 
 `plan` prints the day's plan and asks before it writes it: `y` applies it, and
 anything else, or no answer, changes nothing. An `<id>` on the line is planned
 too, `--skip <id>` leaves one out, `--at <id> <time>` puts one at a time of your
-own, and `--yes` applies without asking. `undo` takes the whole plan back.
+own, and `--yes` applies without asking. With `--json` nothing is asked, and only
+`--yes` writes. If something changed or time passed while the question was open,
+the new plan is printed and asked about instead. `undo` takes the whole plan back.
 
 `schedule` sets the plan without counting a deferral: a day is that day, all
 day, because "schedule for tomorrow" names no time of day; `-` clears it.
