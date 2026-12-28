@@ -81,9 +81,22 @@ struct KeyRuleTests {
             #expect(refusal(chord, today) != nil, "\(chord.display)")
         }
         #expect(refusal(press("w", [.command]), today) == .system)
+        #expect(refusal(press("s", [.command, .control]), today) == .system, "Show Sidebar")
+        #expect(refusal(press("t", [.command, .option]), today) == .system, "Show Toolbar")
         #expect(refusal(press(.tab), done) == .system)
         #expect(refusal(press("\u{F704}"), done) == .unusable, "F1")
         #expect(refusal(press("å", [.option]), done) == .unusable)
+    }
+
+    /// UIKit names a key with no character of its own: a press of F1 has
+    /// `UIKeyInputF1` for its characters, which is not the letter U.
+    @Test
+    func aKeyWithANameForACharacterIsUnusable() throws {
+        for name in ["UIKeyInputF1", "UIKeyInputHome", "UIKeyInputPageUp"] {
+            let chord = try #require(KeyChord(characters: name, modifiers: []))
+            #expect(refusal(chord, done) == .unusable, "\(name)")
+        }
+        #expect(KeyChord(characters: "", modifiers: []) == nil, "a modifier on its own is no key")
     }
 
     @Test

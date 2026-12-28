@@ -114,6 +114,8 @@ enum KeyRules {
         KeyChord("h", [.command, .option]), KeyChord("m", [.command, .option]),
         KeyChord("w", [.command, .option]), KeyChord("d", [.command, .option]),
         KeyChord(.space, [.command, .option]),
+        // Show Sidebar and Show Toolbar, in the Mac's own View menu.
+        KeyChord("s", [.command, .control]), KeyChord("t", [.command, .option]),
         // The screenshot keys, as a U.S. keyboard types them.
         KeyChord("#", [.command]), KeyChord("$", [.command]), KeyChord("%", [.command]),
         KeyChord("3", [.command, .shift]), KeyChord("4", [.command, .shift]),

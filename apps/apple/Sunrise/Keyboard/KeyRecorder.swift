@@ -140,8 +140,16 @@ extension KeyChord {
 extension KeyChord {
     /// A press as the system describes it, or `nil` for one with no character:
     /// a dead key, or a modifier on its own.
+    ///
+    /// UIKit describes a function key, Home and the like by a name, such as
+    /// `UIKeyInputF1`. That is no character either, but it is a key somebody
+    /// chose, so it is one ``KeyRules`` refuses rather than none.
     init?(characters: String, modifiers: KeyModifiers) {
         guard let character = characters.first else { return nil }
+        guard characters.count == 1 else {
+            self.init("\u{F8FF}", modifiers)
+            return
+        }
         // The Delete key and Shift-Tab each have a character of their own that
         // no key equivalent uses.
         switch character {

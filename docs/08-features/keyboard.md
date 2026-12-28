@@ -241,8 +241,8 @@ Between two stored entries that clash, the first in the table keeps its key.
 
 - a key another command has where both would be live. The refusal names that
   command. Two commands on screens that never overlap may share a key;
-- a key the system needs (quit, close, hide, minimise, screenshots, Mission
-  Control, Tab, Escape), and one no layout is sure to type: a function key, or
+- a key the system needs (quit, close, hide, minimise, Show Sidebar, Show
+  Toolbar, screenshots, Mission Control, Tab, Escape), and one no layout is sure to type: a function key, or
   `Option` with a character and no `Command`;
 - a key text editing needs: the clipboard everywhere, and moving, deleting and
   Return wherever a field may have the keyboard;
