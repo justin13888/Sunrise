@@ -23,7 +23,7 @@ Built ([#325](https://github.com/justin13888/Sunrise/issues/325)):
 Still a target:
 
 * **No peer-served backfill and no bisection.** A missing op is requested from the relay, and then looked for in the stream's pinned snapshot record; peers do not serve each other's ops ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §3); a divergence names the device and a seq at or below which two replicas differ, not the first differing op.
-* **`server_first_seen_ms` feeds no ordering rule.** The annotation does exist, but only per batch and only as advice: `Ack.server_first_seen_ms` (`crates/sunrise-wire-protocol/src/payloads.rs:108#AckPayload`) is stamped at `crates/sunrise-server/src/api/sync/publish.rs:116,232` and parsed back onto the synthesized `Ack` frame at `crates/sunrise-sync/src/sse/session.rs:160#send_frame`. Nothing persists it and nothing orders by it, and nothing here wants it.
+* **`server_first_seen_ms` feeds no ordering rule.** The annotation does exist, but only per batch and only as advice: `Ack.server_first_seen_ms` (`crates/sunrise-wire-protocol/src/payloads.rs:108#AckPayload`) is stamped at `crates/sunrise-server/src/api/sync/publish.rs:129,246` and parsed back onto the synthesized `Ack` frame at `crates/sunrise-sync/src/sse/session.rs:160#send_frame`. Nothing persists it and nothing orders by it, and nothing here wants it.
 
 Tampering with any single stored op is caught by the `OpEnvelope` AEAD and signature, which cover fields 14 and 15 like every other header field.
 
