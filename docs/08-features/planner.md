@@ -28,11 +28,6 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > separate act (the block editor, or a block's grip dropped on the task row).
 > Where that client stops short of the contract below:
 >
-> - `AutoPlace` is sent for one task at a time, from the calendar's task tray.
->   "Plan My Day" opens today with that tray beside it, and there
->   is no preview of a whole planned day ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
-> - "Next free slot" is tomorrow, all day, and a bulk defer does not consider how
->   full a day is ([#1475](https://github.com/justin13888/Sunrise/issues/1475)).
 > - A drag of one event of a repeating block is planned through
 >   `MoveBlockOccurrence` and `ResizeBlockOccurrence` (§Recurring blocks):
 >   it previews as *this event*, with the ghost on the event dragged and on
@@ -49,13 +44,13 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 >   a task dropped onto its pinned Unplanned section sends `Unschedule { keep: Nothing }`,
 >   previewed while the drag hovers and committed on drop by the Apple
 >   client's `UpcomingPlanner` (`planning-views.md` §Upcoming). Triage Defer
->   and "Plan my day" send no intent yet.
+>   to a day is written without a preview; to the next free slot, the core
+>   solves a `Spread` and writes what it finds (§Placing tasks).
 >
 > What this build does differently from the contract below:
 >
 > - `plan_preview` takes only the intent: `now` is the core's clock and the
->   zone is the reader's zone every query reads in. The commit recomputes the
->   base at the preview's `now`, so it refuses only when an input row changed.
+>   zone is the reader's zone every query reads in.
 > - `PlanBase` digests the planner inputs themselves (every field the solve
 >   reads, independent of order), not each row's HLC: an edit to a field the
 >   planner does not read, such as a title, does not make a diff stale.
@@ -64,10 +59,8 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > - There are no external events to read yet ([#930](https://github.com/justin13888/Sunrise/issues/930)).
 >   A task bound to a block is not placed on its own.
 > - `Unschedule` takes tasks only.
-> - `AutoPlace` and `BulkDefer { place: true }` place each listed task in the
->   first free slot at or after `max(wake, now, not_before)`, in order, and
->   move nothing else.
-> - No Place annotation is produced (it is optional, §Places), and there is no
+> - A task's places are shown from `Query::DayToPlan` and not as an annotation of
+>   the diff (§Places), and there is no
 >   per-gesture day-line cache: each preview gathers its days afresh.
 > - `committable` is false only for a Blocking violation the diff introduces
 >   or one standing on an item it writes. A hard constraint already broken on
@@ -168,14 +161,24 @@ pub enum PlanIntent {
     ResizeBlock { block: EntityRef, occurrence: Option<PlanOccurrence>, edge: Edge, to: SunriseTime },
     /// Move many tasks to a day (Upcoming drag, triage Defer, "Move to tomorrow").
     /// `place` = false keeps them date-only on that day; true slots them into
-    /// free time as AutoPlace would.
+    /// free time as AutoPlace would, and one that does not fit goes to the
+    /// day's no-time lane.
     BulkDefer { tasks: Vec<EntityRef>, to: CivilDate, place: bool },
     /// Take items off the grid.
     Unschedule { items: Vec<EntityRef>, keep: UnscheduleKeep },
-    /// Put tasks into the first free slots of a day, in the given order
-    /// ("Plan my day", "Next free slot").
-    AutoPlace { tasks: Vec<EntityRef>, day: CivilDate, not_before: Option<SunriseTime> },
+    /// Put tasks into a day's free time ("Plan My Day"). A pinned one goes
+    /// where the user put it. One that does not fit stays as it is.
+    AutoPlace {
+        tasks: Vec<EntityRef>, day: CivilDate, not_before: Option<SunriseTime>, pinned: Vec<PlanPin>,
+    },
+    /// Defer tasks into the free time of the 7 planner days from `from`
+    /// (spreading a selection, "Next free slot"). One that does not fit stays
+    /// as it is.
+    Spread { tasks: Vec<EntityRef>, from: CivilDate },
 }
+
+/// A listed task the user gave a time of their own.
+pub struct PlanPin { task: EntityRef, at: SunriseTime }
 
 pub enum SlotTarget {
     /// A time on the grid.
@@ -240,7 +243,7 @@ which makes the block longer and not shorter.
 ```rust
 pub struct PlanDiff {
     /// BLAKE3 over the canonical encoding of (base, intent, moves, unscheduled,
-    /// violations), truncated to 16 bytes. Equal diffs have equal ids on every
+    /// unplaced, violations), truncated to 16 bytes. Equal diffs have equal ids on every
     /// device.
     pub id: PlanDiffId,
     /// Digest of every PlanInputs row the solve read (entity id + row HLC),
@@ -252,6 +255,9 @@ pub struct PlanDiff {
     pub moves: Vec<PlanMove>,
     /// Items that no longer fit in their day and are moved to its no-time lane.
     pub unscheduled: Vec<PlanUnscheduled>,
+    /// Listed tasks an AutoPlace or a Spread found no slot for: they stay as
+    /// they are.
+    pub unplaced: Vec<PlanUnplaced>,
     /// Every violation present *after* the diff on any item in the window,
     /// ordered by (severity desc, item id, rule).
     pub violations: Vec<PlanViolation>,
@@ -281,6 +287,17 @@ pub struct PlanUnscheduled {
     pub before: PlanPosition,
     pub day: CivilDate,
     pub reason: UnscheduleReason,  // NoRoomInDay | WouldViolateHard
+}
+
+pub struct PlanUnplaced { pub item: EntityRef, pub reason: UnplacedReason }
+
+pub enum UnplacedReason {
+    NoRoom,             // no free time long enough
+    PastDeadline,       // free time only after its hard deadline
+    Constraint,         // free time only where a `hard` constraint forbids it
+    WaitsOn(EntityRef), // its blocker is not done and has no time ahead
+    PlannedLater,       // Spread: planned for after the days being filled
+    NotSearched,        // the search budget ran out first
 }
 
 pub struct PlanViolation {
@@ -388,8 +405,9 @@ anywhere on its due date meets it and is not flagged.
 
 ### Places
 
-Places are shown in the preview and never affect placement. Showing them is not
-built yet ([#1482](https://github.com/justin13888/Sunrise/issues/1482)).
+Places are shown in the preview and never affect placement. The Plan My Day
+preview names, beside each task, the places it has to be done at
+(`Query::DayToPlan`).
 
 The planner cannot know where the user will be, so the solver **never places,
 moves or refuses work by Place** ([ADR-0051](../11-adr/0051-places.md) §4). A
@@ -473,8 +491,40 @@ The name match serves this annotation and nothing else.
 7. **Report** every violation in the window after the diff, marking the ones the
    diff introduced.
 
-`AutoPlace` and `BulkDefer { place: true }` run the same search with the listed
-tasks as the conflict set, in the listed order, and with no subject.
+### Placing tasks
+
+`AutoPlace`, `Spread` and `BulkDefer { place: true }` put listed tasks into free
+time and move nothing else (`crates/sunrise-domain/src/planner/place.rs`).
+
+- **Order.** A task is taken after every task it waits on that is listed too;
+  among those free to go, the nearest deadline first, a blocker counting as
+  urgent as what waits on it, less the time that takes; then the listed order.
+  Where that leaves a task with free time only after its hard deadline, a second
+  pass takes the hard deadlines before the targets, and the better of the two is
+  kept.
+- **Slot.** Each gets the earliest free slot of its estimate (or
+  `default_task_duration_s`) inside the plannable window, at or after now and
+  `not_before`, that breaks none of its own soft constraints and ends by its
+  target; failing that, the earliest that breaks no hard rule. A hard deadline
+  ahead is never passed. One missed already holds nothing back.
+- **Waiting.** A task is never placed before a task it waits on ends. One whose
+  blocker is not done and has no time ahead is not placed (`WaitsOn`). A blocker
+  bound to a block that does not repeat ends when the block does.
+- **What does not fit** is in `PlanDiff::unplaced`, each with its reason, and
+  keeps the plan it had. Where that is a time still ahead, the time is taken: no
+  other task is placed over it, and one that waits on the task that stays goes
+  after it. `BulkDefer` alone sends it to the day's no-time lane:
+  its day is already decided.
+- **Spread** fills 7 planner days from `from`, and gives no task a slot earlier
+  than its plan. It is a deferral: committing it adds one to `deferred_count`
+  of each task it moves. "Next free slot" is a `Spread` from today, or from the
+  first day the selection is planned for where that is later. It is all or
+  nothing: a task with no slot refuses the whole selection, by name and reason
+  ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
+- **Bound.** Looking at a day's worth of default-snap slots for one task costs
+  one of the 4096 evaluations; what is left when they run out is `NotSearched`,
+  and the diff is `truncated`. 500 tasks placed on or spread from a day that
+  holds 500 more stay within it, counted in slots looked at.
 
 **Incremental.** Only the planner days the intent touches are loaded and
 solved. A move within one day loads one day; a move across days loads two. The
@@ -482,17 +532,49 @@ core keeps each day's line from the previous preview of the same gesture and
 rebuilds it only when an input row's HLC changed, so a drag that moves a block
 by one snap re-solves one day's movable set and no more.
 
+## Plan My Day
+
+`Query::DayToPlan { now_ms }` says what the day takes, so that every client and
+the CLI plan the same tasks (`sunrise_domain::to_plan`):
+
+- open tasks **planned for today with no time**, **carried over** from an earlier
+  day, or with a **target or hard deadline today** and no plan for today, in that
+  order. A task planned at a time today keeps it, and so does one bound to a
+  block still to end. A task whose deadline was missed on an earlier day and that
+  has no plan is for triage to decide;
+- apart from those, the open tasks with **no date**, newest first. They are shown
+  to add from, and none is planned unless the user adds it;
+- each task with the names of its places.
+
+A client previews `AutoPlace` over the first list. The user leaves tasks out,
+adds undated ones, or gives one a time of their own (`pinned`), and each change
+is a new preview; Apply commits the one on screen, as one undo step. Nothing is
+written before that. Where that one is stale, Apply previews again and commits
+only if the moves are the same; if not, it shows the new plan and writes
+nothing. A selection being spread loses a task once it is completed or deleted.
+
+- **Apple:** the morning summary's Plan My Day button, ⌘⌥P, the palette,
+  `sunrise://plan` and the morning brief's action all open the same sheet. The
+  undated tasks are closed at first: an inspector on the Mac, a sheet of their
+  own on iPhone and iPad.
+- **CLI:** `sunrise plan` prints the plan and asks before it writes
+  ([`../07-clients/overview.md`](../07-clients/overview.md)). `sunrise undo`, in
+  any later process, takes it all back.
+
 ## Commit
 
 `plan_commit(diff_id)`:
 
 1. Looks the diff up in the cache; `PLAN_UNKNOWN` if absent.
-2. Recomputes `PlanBase` from the current rows; `PLAN_STALE` on any difference.
+2. Recomputes `PlanBase` from the current rows and the current time;
+   `PLAN_STALE` on any difference. So a plan is stale once a task in it is
+   completed or deleted, once `now` has passed into the next snap, and once the
+   day it plans is over: none is written into the past.
 3. Refuses `NotCommittable` if any violation is Blocking.
 4. In one local transaction, writes one per-field op per changed field
    ([ADR-0044](../11-adr/0044-per-field-ops.md)): `planned_at` for tasks,
-   `starts_at` and `ends_at` for blocks. A `BulkDefer` is a deferral: each task
-   it names also gets `+1` on its `deferred_count` PN-counter, the same ops
+   `starts_at` and `ends_at` for blocks. A `BulkDefer` or a `Spread` is a deferral: each task
+   it moves also gets `+1` on its `deferred_count` PN-counter, the same ops
    `Command::Triage` with `Defer` writes
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4). Rippled items get
    positions only. Nothing else is written, and `target_at` and `hard_due_at`
@@ -713,8 +795,12 @@ over a limit on each; the limits and the measured figures are in
   with no moves.
 - **No gratuitous hard violation** (property, within budget): when a placement
   with no introduced Hard violation exists, the diff introduces none.
-- **Stale**: a write to any input row between preview and commit refuses with
-  `PLAN_STALE` and writes nothing.
+- **Placing** (`planner/tests/placing.rs`, `engine/tests/plan_day.rs`): order by
+  dependency and deadline, a deadline never passed, what did not fit and why,
+  and 500 tasks within the search budget, counted in steps and not in time.
+- **Stale**: a write to any input row between preview and commit, a task of the
+  plan completed or deleted, and time passing into the next snap or past
+  midnight each refuse with `PLAN_STALE` and write nothing.
 - **Undo**: after the preview cache has evicted every diff, `plan_undo` still
   restores a commit; a field edited since the commit is skipped and reported,
   and the other fields are restored.

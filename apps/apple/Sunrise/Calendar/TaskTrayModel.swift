@@ -98,7 +98,8 @@ extension CalendarModel {
         tray.aim = nil
         guard let day = placingDay else { return }
         await planner.preview(
-            .autoPlace(tasks: [task.id], day: day.date, notBefore: nil), gesture: PlanGesture(task: task)
+            .autoPlace(tasks: [task.id], day: day.date, notBefore: nil, pinned: []),
+            gesture: PlanGesture(task: task)
         )
         guard planner.errorMessage == nil else { return }
         let move = planner.plan?.moves.first { $0.item == task.id }

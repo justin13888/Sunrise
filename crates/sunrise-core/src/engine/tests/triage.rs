@@ -237,7 +237,7 @@ fn each_action_writes_what_its_row_says() {
     assert_eq!(r.planned_at, Some(floating));
     assert_eq!((r.target_at, r.hard_due_at), (Some(target), Some(hard)));
     assert_eq!(r.deferred_count, 1);
-    // The next free slot, until the planner: the next planner day.
+    // The next free slot: the first gap after the plan it had, in its kind.
     triage(
         &e,
         &mut db,
@@ -248,11 +248,8 @@ fn each_action_writes_what_its_row_says() {
     )
     .unwrap();
     let r = read_task_t(&e, &db, t);
-    // NOW + 2 days is 2023-11-16 in the tests' UTC.
-    assert_eq!(
-        r.planned_at,
-        Some(SunriseTime::all_day(jiff::civil::date(2023, 11, 17)))
-    );
+    let half_nine = jiff::civil::date(2023, 11, 20).at(9, 30, 0, 0);
+    assert_eq!(r.planned_at, Some(SunriseTime::floating(half_nine)));
     assert_eq!(r.deferred_count, 2);
 
     // Drop with a reason; reopening clears the reason.

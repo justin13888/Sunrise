@@ -9,7 +9,7 @@ use crate::dto::TimeValue;
 use crate::{BindingError, SunriseCore};
 use sunrise_core::{PlanCommitId, PlanError, PlanField};
 use sunrise_domain::planner::{
-    Edge, MoveRole, OccurrenceScope, PlanDiff, PlanDiffId, PlanIntent, PlanOccurrence,
+    Edge, MoveRole, OccurrenceScope, PlanDiff, PlanDiffId, PlanIntent, PlanOccurrence, PlanPin,
     PlanPosition, PlanRule, PlanSeverity, SlotTarget, UnscheduleKeep, UnscheduleReason,
 };
 use sunrise_id::EntityRef;
@@ -161,7 +161,9 @@ pub enum PlanIntentItem {
         /// What they keep.
         keep: UnscheduleKeep,
     },
-    /// Put tasks into the first free slots of a day, in order.
+    /// Put tasks into a day's free time ("Plan My Day"): the nearest deadline
+    /// first, none before a task it waits on. One that does not fit stays as
+    /// it is ([`PlanDiffItem::unplaced`]).
     AutoPlace {
         /// The tasks, in order.
         tasks: Vec<EntityRef>,
@@ -169,7 +171,27 @@ pub enum PlanIntentItem {
         day: jiff::civil::Date,
         /// No slot starts before this.
         not_before: Option<TimeValue>,
+        /// Those of them the user gave a time.
+        pinned: Vec<PlanPinItem>,
     },
+    /// Defer tasks into the free time of the seven days from `from`, none
+    /// past its deadline. One that does not fit stays as it is.
+    Spread {
+        /// The tasks, in order.
+        tasks: Vec<EntityRef>,
+        /// The first day.
+        from: jiff::civil::Date,
+    },
+}
+
+/// A listed task the user gave a time of their own. See
+/// [`sunrise_domain::planner::PlanPin`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PlanPinItem {
+    /// The task, which the intent also lists.
+    pub task: EntityRef,
+    /// Its start.
+    pub at: TimeValue,
 }
 
 impl From<PlanIntentItem> for PlanIntent {
@@ -222,11 +244,20 @@ impl From<PlanIntentItem> for PlanIntent {
                 tasks,
                 day,
                 not_before,
+                pinned,
             } => Self::AutoPlace {
                 tasks,
                 day,
                 not_before: not_before.map(Into::into),
+                pinned: pinned
+                    .into_iter()
+                    .map(|p| PlanPin {
+                        task: p.task,
+                        at: p.at.into(),
+                    })
+                    .collect(),
             },
+            PlanIntentItem::Spread { tasks, from } => Self::Spread { tasks, from },
         }
     }
 }
@@ -316,6 +347,8 @@ pub struct PlanDiffItem {
     pub moves: Vec<PlanMoveItem>,
     /// Items moved to their day's no-time lane.
     pub unscheduled: Vec<PlanUnscheduledItem>,
+    /// Listed tasks an `AutoPlace` or a `Spread` found no time for.
+    pub unplaced: Vec<crate::plan_day::PlanUnplacedItem>,
     /// Every violation after the diff, most severe first.
     pub violations: Vec<PlanViolationItem>,
     /// False when any violation is Blocking: render the drop as refused.
@@ -349,6 +382,7 @@ impl From<&PlanDiff> for PlanDiffItem {
                     reason: u.reason,
                 })
                 .collect(),
+            unplaced: d.unplaced.iter().map(Into::into).collect(),
             violations: d
                 .violations
                 .iter()
