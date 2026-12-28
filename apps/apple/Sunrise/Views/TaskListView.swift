@@ -164,7 +164,7 @@ struct TaskRows: View {
             // it. Inert on macOS, which has no software keyboard to dismiss.
             .scrollDismissesKeyboard(.interactively)
             .holdsRowFocus(
-                focus, asList: !model.kind.isUpcoming, vim: preferences.vimMode,
+                focus, vim: preferences.vimMode,
                 planning: model.kind.isUpcoming,
                 perform: { action in _ = PlanKey(action).map(upcomingPlan) ?? runRowKey(action) }
             )

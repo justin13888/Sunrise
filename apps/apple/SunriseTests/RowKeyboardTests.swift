@@ -96,6 +96,58 @@ struct RowKeyboardTests {
         #expect(await until { !keyboard.isHandingOff })
     }
 
+    private static func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for child in view.subviews {
+            if let found = firstResponder(in: child) { return found }
+        }
+        return nil
+    }
+
+    @Observable @MainActor
+    final class ShownTab { var tab = 1 }
+
+    /// Two tabs with a list each, which share the shell's focus as the app's do.
+    private struct TwoTabs: View {
+        let state: ShownTab
+        let keyboard: RowKeyboard
+        @FocusState private var pane: PaneFocus?
+
+        var body: some View {
+            @Bindable var state = state
+            TabView(selection: $state.tab) {
+                ForEach([1, 2], id: \.self) { tab in
+                    Tab(value: tab) {
+                        List { Text(verbatim: "Renew passport") }
+                            .holdsRowFocus($pane, vim: false) { _ in }
+                    } label: {
+                        Text(verbatim: "Tab")
+                    }
+                }
+            }
+            .onChange(of: state.tab) { $pane.handToRows(by: keyboard) }
+            .modifier(RowKeyboardHost(keyboard: keyboard, keymap: .standard))
+        }
+    }
+
+    /// The list on screen holds the keyboard itself, and not one of another tab,
+    /// there and back again: iOS 27 often ignores a focus that is only set
+    /// (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
+    @Test
+    func theRowsOnScreenTakeTheKeyboardFromThoseOfAnotherTab() async throws {
+        let window = try window()
+        let (keyboard, state) = (RowKeyboard(window: window), ShownTab())
+        window.rootViewController = UIHostingController(rootView: TwoTabs(state: state, keyboard: keyboard))
+        try await Task.sleep(for: .milliseconds(500))
+        for tab in [2, 1, 2] {
+            state.tab = tab
+            #expect(await until { Self.firstResponder(in: window) is RowHolder }, "tab \(tab)")
+            try await Task.sleep(for: .milliseconds(500)) // the other list has gone by then
+            #expect(Self.firstResponder(in: window) is RowHolder, "tab \(tab)")
+        }
+        window.isHidden = true
+    }
+
     /// A field `PaneFocus` does not name, as the inspector's title is, ends the
     /// hand-off. One in another window does not.
     @Test

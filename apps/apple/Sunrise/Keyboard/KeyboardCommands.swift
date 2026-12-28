@@ -142,9 +142,7 @@ struct CommandPeriod: ViewModifier {
 extension View {
     /// Let the rows hold the keyboard, as ``PaneFocus/rows``.
     ///
-    /// An iOS `List` (`asList`) refuses a `FocusState` until it is made
-    /// focusable, and leaves the keyboard where it was; Upcoming's stack is
-    /// focusable already. `.edit` is focus for keys alone, so a tap does what
+    /// On iOS a view behind them holds it (``RowHolder``), so a tap does what
     /// it did, and the row under the cursor is the focus mark.
     ///
     /// The rows' symbols, `?` and vim's `:` among them, are key commands
@@ -153,20 +151,12 @@ extension View {
     @ViewBuilder
     func holdsRowFocus(
         _ focus: FocusState<PaneFocus?>.Binding,
-        asList: Bool,
         vim: Bool,
         planning: Bool = false,
         perform: @escaping (AppAction) -> Void
     ) -> some View {
         #if os(iOS)
-        Group {
-            if asList {
-                focusable(interactions: .edit).focusEffectDisabled()
-            } else {
-                self
-            }
-        }
-        .focused(focus, equals: .rows)
+        background { RowHolding().focused(focus, equals: .rows).accessibilityHidden(true) }
         .modifier(SymbolKeyCommands(
             scopes: [.list, .window] + (planning ? [.block] : []), vim: vim,
             isLive: focus.wrappedValue == .rows, perform: perform
