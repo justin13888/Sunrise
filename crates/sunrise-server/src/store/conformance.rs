@@ -10,8 +10,8 @@ use std::time::Duration;
 use super::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
     KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned,
-    StoreStats,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, Retold, RetoldRevocation,
+    SignedBy, SnapshotPinned, Standing, StoreStats,
 };
 use super::{GrantCreated, ViewerGrant};
 use crate::account_ns::account_key;
@@ -24,6 +24,7 @@ mod pins;
 mod reinstatement;
 mod removals;
 mod rename;
+mod standing;
 
 /// A backend that never answers, standing in for a shared one that lost its
 /// connection.
@@ -135,6 +136,21 @@ impl MetadataStore for Unreachable {
         _: &str,
         _: SignedBy<'_>,
     ) -> Result<Reinstatement, MetadataError> {
+        Err(down())
+    }
+    async fn device_standings(
+        &self,
+        _: &str,
+        _: &[String],
+    ) -> Result<HashMap<String, Standing>, MetadataError> {
+        Err(down())
+    }
+    async fn revoke_devices_again(
+        &self,
+        _: &str,
+        _: &RetoldRevocation<'_>,
+        _: u64,
+    ) -> Result<Retold, MetadataError> {
         Err(down())
     }
     async fn rename_device(&self, _: &str, _: &str, _: &str) -> Result<usize, MetadataError> {
@@ -343,6 +359,9 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     reinstatement::an_unrecorded_revoke_cannot_be_reinstated(store).await;
     reinstatement::a_reinstatement_signed_before_the_revoke_changes_nothing(store).await;
     reinstatement::a_revoked_device_cannot_register_again(store).await;
+    standing::a_retold_revocation_is_its_makers(store).await;
+    standing::an_older_revocation_does_not_undo_a_withdrawal(store).await;
+    standing::a_device_the_relay_forgot_cannot_register_again(store).await;
     rename::a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;

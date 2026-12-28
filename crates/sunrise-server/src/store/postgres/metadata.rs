@@ -11,8 +11,8 @@ use crate::relay_log::{Appended, DurableCaps, Replay};
 use crate::store::{
     Account, AccountSummary, CommittedBlob, DeclaredCursor, Device, IdentityChainPinned,
     KeyBundlePinned, MetadataError, MetadataStore, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned,
-    StoreStats,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, Retold, RetoldRevocation,
+    SignedBy, SnapshotPinned, Standing, StoreStats,
 };
 use crate::store::{GrantCreated, ViewerGrant};
 
@@ -129,6 +129,21 @@ impl MetadataStore for PgStore {
         caller: SignedBy<'_>,
     ) -> Result<Reinstatement, MetadataError> {
         Self::reinstate_devices_by_vault_id(self, account_id, vault_device_id, caller).await
+    }
+    async fn device_standings(
+        &self,
+        account_id: &str,
+        vault_device_ids: &[String],
+    ) -> Result<HashMap<String, Standing>, MetadataError> {
+        Self::device_standings(self, account_id, vault_device_ids).await
+    }
+    async fn revoke_devices_again(
+        &self,
+        account_id: &str,
+        told: &RetoldRevocation<'_>,
+        now_ms: u64,
+    ) -> Result<Retold, MetadataError> {
+        Self::revoke_devices_again(self, account_id, told, now_ms).await
     }
     async fn rename_device(
         &self,

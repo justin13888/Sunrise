@@ -167,7 +167,7 @@ pub struct VaultDeviceIdPath {
 /// right length and can never verify a signature, so accepting one registers a
 /// device that is permanently unable to authenticate — a 401 the user cannot
 /// act on, arriving long after the request that caused it.
-fn is_ed25519_pub(s: &str) -> bool {
+pub(crate) fn is_ed25519_pub(s: &str) -> bool {
     use base64::Engine as _;
     let Ok(raw) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.trim()) else {
         return false;

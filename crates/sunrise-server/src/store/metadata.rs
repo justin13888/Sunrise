@@ -30,8 +30,8 @@ use std::time::Duration;
 use super::{
     Account, AccountSummary, BlobRemovals, CommittedBlob, DeclaredCursor, Device, GrantCreated,
     IdentityChainPinned, KeyBundlePinned, NewDevice, PinnedIdentityChain, PinnedKeyBundle,
-    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, SignedBy, SnapshotPinned, Store,
-    StoreError, StoreStats, ViewerGrant,
+    PinnedSnapshot, Reinstatement, Replaces, RetiredRecoveryBlob, Retold, RetoldRevocation,
+    SignedBy, SnapshotPinned, Standing, Store, StoreError, StoreStats, ViewerGrant,
 };
 use crate::auth::Subject;
 use crate::relay::{FrameHead, StreamKey};
@@ -189,6 +189,19 @@ pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
         vault_device_id: &str,
         caller: SignedBy<'_>,
     ) -> Result<Reinstatement, MetadataError>;
+    /// [`Store::device_standings`].
+    async fn device_standings(
+        &self,
+        account_id: &str,
+        vault_device_ids: &[String],
+    ) -> Result<HashMap<String, Standing>, MetadataError>;
+    /// [`Store::revoke_devices_again`].
+    async fn revoke_devices_again(
+        &self,
+        account_id: &str,
+        told: &RetoldRevocation<'_>,
+        now_ms: u64,
+    ) -> Result<Retold, MetadataError>;
     /// [`Store::rename_device`].
     async fn rename_device(
         &self,
@@ -550,6 +563,21 @@ impl MetadataStore for Store {
             vault_device_id,
             caller,
         )?)
+    }
+    async fn device_standings(
+        &self,
+        account_id: &str,
+        vault_device_ids: &[String],
+    ) -> Result<HashMap<String, Standing>, MetadataError> {
+        Ok(Self::device_standings(self, account_id, vault_device_ids)?)
+    }
+    async fn revoke_devices_again(
+        &self,
+        account_id: &str,
+        told: &RetoldRevocation<'_>,
+        now_ms: u64,
+    ) -> Result<Retold, MetadataError> {
+        Ok(Self::revoke_devices_again(self, account_id, told, now_ms)?)
     }
     async fn rename_device(
         &self,

@@ -47,6 +47,7 @@ pub mod ratelimit;
 pub mod recovery_blob;
 pub mod signed;
 pub mod snapshots;
+pub mod standing;
 pub mod sync;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -134,6 +135,10 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             devices::push_tokens
         ])
         .mount(kynos::routes![
+            standing::standing,
+            standing::tell_revocation
+        ])
+        .mount(kynos::routes![
             blobs::init,
             blobs::finalize,
             blobs::put_chunk,
@@ -142,7 +147,8 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
             blobs::fetch::fetch_chunk,
             blobs::delete::delete,
             blobs::delete::restore,
-            blobs::delete::told
+            blobs::delete::told,
+            blobs::missing::missing
         ])
         .mount(kynos::routes![snapshots::pin, snapshots::latest])
         .mount(kynos::routes![key_bundle::pin, key_bundle::latest])

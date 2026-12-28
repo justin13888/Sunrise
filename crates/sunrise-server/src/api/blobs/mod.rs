@@ -52,6 +52,7 @@
 
 pub mod delete;
 pub mod fetch;
+pub mod missing;
 #[cfg(test)]
 pub(crate) mod tests;
 
