@@ -228,6 +228,56 @@ struct RowWalkTests {
         stage.close()
         await vault.bridge.shutdown()
     }
+
+    /// A drop whose plan changed waits for Move or Cancel. The keyboard's
+    /// cursor may be far from where the person dropped, even in the middle of
+    /// a keyboard move, and the grid does not go to it.
+    @Test(arguments: [false, true])
+    func aDropThatWaitsLeavesTheGridWhereItIs(_ afterAKeyboardMove: Bool) async throws {
+        let vault = try await TestVault()
+        let model = try await fill(vault)
+        await model.show(.upcoming(span: 30))
+        let (selection, sight) = (ListSelection(), RowSight())
+        let stage = Stage(width: 700, height: 420) {
+            Rows(model: model, selection: selection, sight: sight)
+                .environment(\.horizontalSizeClass, .regular)
+        }
+        #expect(await Stage.eventually { selection.ids.count > 9 })
+        let (dropped, other) = (selection.ids[0], selection.ids[1])
+        selection.moveToEdge(.last)
+        let cursor = try #require(selection.cursor)
+        #expect(await Stage.eventually { sight.canSee(cursor) })
+        if afterAKeyboardMove {
+            await model.moveUpcoming([cursor], days: 1)
+        }
+        // The scroll to the cursor goes on for a while, and is not the drop's.
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(await Stage.eventually {
+            stage.scroll(to: 0) // again while a lazy grid still settles its height
+            return sight.canSee(dropped) && !sight.canSee(cursor)
+        })
+
+        // One of the two gets to the day before they are dropped on it, so
+        // the plan, and what the summary says of it, is no longer the same.
+        let day = UpcomingLayout.adding(3, to: model.upcomingToday)
+        model.upcomingPlanner.beginDrag([dropped, other])
+        await model.upcomingPlanner.hover(.day(day))
+        await Stage.settle()
+        let said = model.upcomingPlanner.summary
+        var edit = TaskEdit()
+        edit.setScheduledAt = .allDay(date: day)
+        _ = try await vault.bridge.submit(.updateTask(id: other, edit: edit))
+        await model.reschedule([dropped, other], to: .day(day))
+        #expect(model.upcomingPlanner.awaitingDecision)
+        #expect(model.upcomingPlanner.summary != said)
+        await Stage.settle()
+        await Stage.settle()
+        #expect(!sight.canSee(cursor), "the grid did not go to the cursor")
+        #expect(selection.cursor == cursor)
+
+        stage.close()
+        await vault.bridge.shutdown()
+    }
 }
 
 /// The shell itself: a command that needs the screen does nothing while a

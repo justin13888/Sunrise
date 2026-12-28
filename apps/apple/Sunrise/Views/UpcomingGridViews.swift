@@ -76,8 +76,10 @@ extension TaskRows {
             UpcomingPlanSummary(summary: takesKeys ? nil : summary, sight: sight)
         }
         // The next planning key has to act on a row that can still be read.
+        // After a drop the grid stays where the person dropped, unless what
+        // came up covers the cursor's row.
         .onChange(of: summary) {
-            guard takesKeys else { return sight.uncover(selection.cursor) }
+            guard model.upcomingPlanner.nudge != nil else { return sight.uncover(selection.cursor) }
             Task {
                 try? await Task.sleep(for: .milliseconds(50)) // the room is laid out by then
                 _ = sight.admits(cursor: selection.cursor)

@@ -212,6 +212,7 @@ final class UpcomingPlanner {
             return
         }
         guard !dragging.isEmpty else { return }
+        nudge = nil // the drag's plan takes the keyboard move's place
         await preview(UpcomingRequest(tasks: dragging, target: target, generation: generation))
     }
 
@@ -224,6 +225,7 @@ final class UpcomingPlanner {
     /// `tasks` were dropped on `target`: commit the plan for it.
     func drop(_ tasks: [EntityRef], on target: UpcomingTarget, label: String) async {
         dropping = true
+        nudge = nil
         defer {
             dropping = false
             dragging = []
