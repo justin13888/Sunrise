@@ -267,7 +267,10 @@ fn stream_paused(stream: &Stream, reader: &LatenessReader) -> bool {
 
 /// Why a "next free slot" is refused, naming each task that has none and what
 /// is in its way; `None` when every task has one.
-fn no_slot(conn: &rusqlite::Connection, slots: &FreeSlots) -> Result<Option<String>, EngineError> {
+pub(super) fn no_slot(
+    conn: &rusqlite::Connection,
+    slots: &FreeSlots,
+) -> Result<Option<String>, EngineError> {
     let mut why = Vec::new();
     for (id, slot) in slots {
         let Err(reason) = slot else { continue };
@@ -277,9 +280,15 @@ fn no_slot(conn: &rusqlite::Connection, slots: &FreeSlots) -> Result<Option<Stri
         let task = title(id)?;
         let days = SPREAD_DAYS;
         why.push(match reason {
-            UnplacedReason::NoRoom | UnplacedReason::PlannedLater | UnplacedReason::NotSearched => {
+            UnplacedReason::NoRoom => {
                 format!("\u{201c}{task}\u{201d} has no free time in the next {days} days")
             }
+            UnplacedReason::PlannedLater => {
+                format!("\u{201c}{task}\u{201d} is already planned for later")
+            }
+            UnplacedReason::NotSearched => format!(
+                "\u{201c}{task}\u{201d} was not reached by the search for free time: defer fewer tasks at once"
+            ),
             UnplacedReason::PastDeadline => {
                 format!("\u{201c}{task}\u{201d} has no free time before its deadline")
             }

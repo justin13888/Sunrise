@@ -84,6 +84,7 @@ fn ptask(n: u8, start: Option<SunriseTime>, minutes: u64) -> PlanTask {
         blocked_by: Vec::new(),
         constraints: Vec::new(),
         in_progress: false,
+        closed: false,
         bound: false,
     }
 }

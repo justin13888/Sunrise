@@ -346,7 +346,7 @@ impl Engine {
         self.plan_update(conn, item, patch, now_ms)
     }
 
-    /// Write `diff`, previewed at `now_ms`, exactly: `planned_at` for each
+    /// Write `diff` at `now_ms` exactly: `planned_at` for each
     /// task, `starts_at` and `ends_at` for each block, and for a
     /// [`PlanIntent::BulkDefer`] or a [`PlanIntent::Spread`] one more
     /// `deferred_count` on each task it moves, as one group (ADR-0065 §6). A
@@ -366,11 +366,14 @@ impl Engine {
     /// write left. [`Self::plan_undo`] restores from it. Only the newest
     /// [`PLAN_UNDO_HISTORY`] commits are kept.
     ///
-    /// It never re-solves. The inputs are gathered again and digested; any
-    /// difference from the diff's base refuses with nothing written.
+    /// It never re-solves. The inputs are gathered again as they stand at
+    /// `now_ms` and digested; any difference from the diff's base refuses with
+    /// nothing written. The time is one of them, to the snap: a plan is for
+    /// the time it was made at.
     ///
     /// # Errors
-    /// [`PlanError::Stale`] when an input changed; [`PlanError::NotCommittable`]
+    /// [`PlanError::Stale`] when an input changed, an item it names was
+    /// deleted, or the time moved on; [`PlanError::NotCommittable`]
     /// for a diff with a Blocking violation; [`PlanError::Invalid`] for a
     /// block move that would leave a recurring block's exception applying to
     /// nothing, which [`Self::plan_preview`] flags unless the block changed
@@ -390,7 +393,13 @@ impl Engine {
         if !diff.committable {
             return Err(PlanError::NotCommittable);
         }
-        let inputs = self.plan_inputs(db, &diff.intent, now_ms)?;
+        // What the preview could read and this cannot has changed since.
+        let inputs = self
+            .plan_inputs(db, &diff.intent, now_ms)
+            .map_err(|e| match e {
+                PlanError::Invalid(_) => PlanError::Stale,
+                e => e,
+            })?;
         if plan_base(&inputs) != diff.base {
             return Err(PlanError::Stale);
         }
@@ -1035,6 +1044,7 @@ impl Engine {
             blocked_by,
             constraints: task.scheduling_constraints.clone(),
             in_progress: task.state == TaskState::InProgress,
+            closed: !task.is_open(),
             bound: !task.blocks.is_empty(),
         })
     }

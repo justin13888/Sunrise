@@ -50,8 +50,7 @@ and [#344](https://github.com/justin13888/Sunrise/issues/344) builds the client 
 > What this build does differently from the contract below:
 >
 > - `plan_preview` takes only the intent: `now` is the core's clock and the
->   zone is the reader's zone every query reads in. The commit recomputes the
->   base at the preview's `now`, so it refuses only when an input row changed.
+>   zone is the reader's zone every query reads in.
 > - `PlanBase` digests the planner inputs themselves (every field the solve
 >   reads, independent of order), not each row's HLC: an edit to a field the
 >   planner does not read, such as a title, does not make a diff stale.
@@ -512,7 +511,9 @@ time and move nothing else (`crates/sunrise-domain/src/planner/place.rs`).
   blocker is not done and has no time ahead is not placed (`WaitsOn`). A blocker
   bound to a block that does not repeat ends when the block does.
 - **What does not fit** is in `PlanDiff::unplaced`, each with its reason, and
-  keeps the plan it had. `BulkDefer` alone sends it to the day's no-time lane:
+  keeps the plan it had. Where that is a time still ahead, the time is taken: no
+  other task is placed over it, and one that waits on the task that stays goes
+  after it. `BulkDefer` alone sends it to the day's no-time lane:
   its day is already decided.
 - **Spread** fills 7 planner days from `from`, and gives no task a slot earlier
   than its plan. It is a deferral: committing it adds one to `deferred_count`
@@ -548,7 +549,9 @@ the CLI plan the same tasks (`sunrise_domain::to_plan`):
 A client previews `AutoPlace` over the first list. The user leaves tasks out,
 adds undated ones, or gives one a time of their own (`pinned`), and each change
 is a new preview; Apply commits the one on screen, as one undo step. Nothing is
-written before that.
+written before that. Where that one is stale, Apply previews again and commits
+only if the moves are the same; if not, it shows the new plan and writes
+nothing. A selection being spread loses a task once it is completed or deleted.
 
 - **Apple:** the morning summary's Plan My Day button, ⌘⌥P, the palette,
   `sunrise://plan` and the morning brief's action all open the same sheet. The
@@ -563,7 +566,10 @@ written before that.
 `plan_commit(diff_id)`:
 
 1. Looks the diff up in the cache; `PLAN_UNKNOWN` if absent.
-2. Recomputes `PlanBase` from the current rows; `PLAN_STALE` on any difference.
+2. Recomputes `PlanBase` from the current rows and the current time;
+   `PLAN_STALE` on any difference. So a plan is stale once a task in it is
+   completed or deleted, once `now` has passed into the next snap, and once the
+   day it plans is over: none is written into the past.
 3. Refuses `NotCommittable` if any violation is Blocking.
 4. In one local transaction, writes one per-field op per changed field
    ([ADR-0044](../11-adr/0044-per-field-ops.md)): `planned_at` for tasks,
@@ -790,8 +796,9 @@ over a limit on each; the limits and the measured figures are in
 - **Placing** (`planner/tests/placing.rs`, `engine/tests/plan_day.rs`): order by
   dependency and deadline, a deadline never passed, what did not fit and why,
   and 500 tasks within the search budget, counted in steps and not in time.
-- **Stale**: a write to any input row between preview and commit refuses with
-  `PLAN_STALE` and writes nothing.
+- **Stale**: a write to any input row between preview and commit, a task of the
+  plan completed or deleted, and time passing into the next snap or past
+  midnight each refuse with `PLAN_STALE` and write nothing.
 - **Undo**: after the preview cache has evicted every diff, `plan_undo` still
   restores a commit; a field edited since the commit is skipped and reported,
   and the other fields are restored.

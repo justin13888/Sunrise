@@ -59,8 +59,8 @@ every architecture.
   `diff_id`, and returns it. It writes nothing.
 - `plan_commit(diff_id) -> PlanCommitResult` applies **exactly** the remembered
   diff as ops in one local transaction, or refuses. It never re-solves. If any
-  input the diff was computed from has changed since the preview, it refuses with
-  `PLAN_STALE` and the client previews again; if the id is unknown (evicted,
+  input the diff was computed from has changed since the preview, the time
+  included, it refuses with `PLAN_STALE` and the client previews again; if the id is unknown (evicted,
   or the process restarted) it refuses with `PLAN_UNKNOWN`. Either way nothing
   is written.
 

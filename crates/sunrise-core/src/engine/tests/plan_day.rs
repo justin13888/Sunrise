@@ -2,6 +2,7 @@
 //! a vault (`docs/08-features/planner.md` §Plan My Day, §Placing tasks).
 
 use super::*;
+use crate::engine::PlanError;
 use crate::queries::DayToPlan;
 use sunrise_domain::planner::{PlanDiff, PlanIntent, PlanPosition, UnplacedReason};
 use sunrise_domain::{DeferTarget, TodayGroup, TriageAction};
@@ -294,6 +295,99 @@ fn a_deferral_with_no_slot_for_one_writes_nothing_and_says_why() {
         assert!(why.contains(part), "{why}");
     }
     assert_eq!(task_of(&e, &db, fits).planned_at, Some(day(0)));
+}
+
+/// The refusal of one already planned for after the days being filled says
+/// that, and not that they are full.
+#[test]
+fn a_deferral_of_one_planned_for_later_says_so() {
+    let (e, _, _) = morning();
+    let mut db = db();
+    let near = planned(&e, &mut db, "near", Some(day(0)));
+    let later = planned(&e, &mut db, "Renew it", Some(day(20)));
+    let Err(EngineError::Invalid(why)) = defer(&e, &mut db, &[near, later]) else {
+        panic!("accepted");
+    };
+    assert_eq!(why, "\u{201c}Renew it\u{201d} is already planned for later");
+    assert_eq!(task_of(&e, &db, near).deferred_count, 0);
+}
+
+/// Each reason is told as itself. A task the search never reached was not
+/// found to have no free time.
+#[test]
+fn a_refusal_says_what_was_found() {
+    let db = db();
+    let id = EntityRef::new(EntityKind::Task, [7; 16]);
+    let told = |reason| {
+        let slots = std::collections::BTreeMap::from([(id, Err(reason))]);
+        let all = crate::engine::triage::no_slot(db.conn(), &slots)
+            .unwrap()
+            .unwrap();
+        all.replace(&format!("\u{201c}{id}\u{201d} "), "")
+    };
+    let days = sunrise_domain::planner::SPREAD_DAYS;
+    assert_eq!(
+        told(UnplacedReason::NoRoom),
+        format!("has no free time in the next {days} days")
+    );
+    assert_eq!(
+        told(UnplacedReason::PlannedLater),
+        "is already planned for later"
+    );
+    assert_eq!(
+        told(UnplacedReason::NotSearched),
+        "was not reached by the search for free time: defer fewer tasks at once"
+    );
+}
+
+/// The middle day of a block over three has no free time, so nothing is
+/// placed under it.
+#[test]
+fn a_block_over_several_days_takes_the_whole_of_the_middle_one() {
+    let (e, _, now_ms) = morning();
+    let mut db = db();
+    let mut away = block_draft(9, 1, Some("Away"));
+    away.starts_at = at(-1, 9, 0);
+    away.ends_at = at(1, 12, 0);
+    e.apply(&mut db, Command::CreateBlock(away)).unwrap();
+    let a = planned(&e, &mut db, "a", Some(day(0)));
+    let intent = PlanIntent::AutoPlace {
+        tasks: vec![a],
+        day: TODAY,
+        not_before: None,
+        pinned: Vec::new(),
+    };
+    let diff = e.plan_preview(&db, &intent, now_ms).unwrap();
+    assert!(diff.moves.is_empty(), "{diff:#?}");
+    assert_eq!(diff.unplaced[0].reason, UnplacedReason::NoRoom);
+    defer(&e, &mut db, &[a]).unwrap();
+    let utc = jiff::tz::TimeZone::UTC;
+    let slot = task_of(&e, &db, a).planned_at.unwrap().resolve_in(&utc);
+    assert_eq!(slot, at(1, 12, 0).resolve_in(&utc));
+}
+
+/// A task completed or deleted since the preview is not placed: the plan is
+/// stale, and nothing is written or counted.
+#[test]
+fn a_task_completed_or_deleted_since_makes_the_plan_stale() {
+    for gone in [|id| Command::CompleteTask(id), |id| Command::DeleteTask(id)] {
+        let (e, _, now_ms) = morning();
+        let mut db = db();
+        let a = planned(&e, &mut db, "a", Some(at(0, 9, 0)));
+        let b = planned(&e, &mut db, "b", Some(at(0, 9, 0)));
+        let intent = PlanIntent::Spread {
+            tasks: vec![a, b],
+            from: TODAY,
+        };
+        let diff = e.plan_preview(&db, &intent, now_ms).unwrap();
+        assert_eq!(diff.moves.len(), 2);
+        e.apply(&mut db, gone(a)).unwrap();
+        let ops = op_count(&db);
+        let applied = e.plan_apply(&mut db, &diff, now_ms);
+        assert!(matches!(applied, Err(PlanError::Stale)), "{applied:?}");
+        assert_eq!(op_count(&db), ops);
+        assert_eq!(task_of(&e, &db, b).deferred_count, 0);
+    }
 }
 
 /// A day the schedule gives fewer waking hours takes less.

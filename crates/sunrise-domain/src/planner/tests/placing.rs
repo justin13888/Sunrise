@@ -332,7 +332,7 @@ fn five_hundred_tasks_are_placed_within_the_search_budget() {
         id: id(n),
         ..ptask(0, start, 15)
     };
-    let shapes: [(&str, Shape); 4] = [
+    let shapes: [(&str, Shape); 6] = [
         ("plain", |_, _| {}),
         ("due", |n, t| {
             t.hard_due = Some(ts(D, i8::try_from(8 + n % 14).unwrap(), 0));
@@ -342,6 +342,14 @@ fn five_hundred_tasks_are_placed_within_the_search_budget() {
         }),
         ("evenings only", |_, t| {
             t.constraints = vec![hours(21, 22, ConstraintSeverity::Hard)];
+        }),
+        ("at a time", |n, t| {
+            t.planned_at = Some(at(D, i8::try_from(7 + n % 16).unwrap(), 0));
+        }),
+        ("at a time, and due", |n, t| {
+            let hour = i8::try_from(7 + n % 16).unwrap();
+            t.planned_at = Some(at(D, hour, 0));
+            t.hard_due = Some(ts(D, hour, 15));
         }),
     ];
     for (name, shape) in shapes {
@@ -388,4 +396,149 @@ fn a_spent_budget_leaves_the_rest_and_says_so() {
     assert!(diff.truncated);
     assert_eq!(why(&diff, 3), UnplacedReason::NotSearched);
     assert_eq!(why(&diff, 4), UnplacedReason::NotSearched);
+}
+
+/// A block that began before the days being filled and ends after them takes
+/// the whole of each: the middle day of a three-day block has no free time.
+#[test]
+fn a_block_that_spans_the_whole_day_is_busy() {
+    let mut i = base_day();
+    i.blocks
+        .push(pblock(1, at(day(-1), 9, 0), at(day(1), 17, 0), true));
+    i.tasks.push(ptask(1, None, 60));
+    let diff = solve(&i, &auto(vec![tid(1)])).unwrap();
+    assert_eq!(why(&diff, 1), UnplacedReason::NoRoom);
+    // One over before the day, or that begins after it, takes nothing.
+    i.blocks[0] = pblock(1, at(day(-1), 9, 0), at(D, 0, 0), true);
+    i.blocks
+        .push(pblock(2, at(day(1), 0, 0), at(day(1), 9, 0), true));
+    let diff = solve(&i, &auto(vec![tid(1)])).unwrap();
+    assert_eq!(start_of(&diff, 1), ts(D, 7, 0));
+}
+
+/// A listed task that finds no slot stays at its own time, so that time is
+/// taken: another goes around it, whichever of the two is placed first.
+#[test]
+fn a_task_left_where_it_is_keeps_its_time() {
+    for others in [[1, 2], [2, 1]] {
+        let mut i = base_day();
+        // No room for two hours, but it is planned at 07:00 and stays there.
+        busy(&mut i, 1, ts(D, 10, 0), ts(D, 23, 0));
+        i.tasks.extend([
+            due(ptask(1, None, 60), ts(D, 22, 0)),
+            due(ptask(2, Some(at(D, 7, 0)), 120), ts(D, 8, 0)),
+        ]);
+        let diff = solve(&i, &auto(others.map(tid).to_vec())).unwrap();
+        assert_eq!(why(&diff, 2), UnplacedReason::PastDeadline);
+        assert_eq!(start_of(&diff, 1), ts(D, 9, 0), "{others:?}");
+    }
+}
+
+/// The same when the task that stays is found out only after others were given
+/// its time, and when those take each other's.
+#[test]
+fn a_time_given_away_too_early_is_given_back() {
+    let mut i = inputs(ts(D, 6, 0), vec![plan_day(D, 7, 12)]);
+    i.tasks.extend([
+        due(ptask(1, None, 60), ts(D, 10, 0)),
+        due(ptask(2, None, 60), ts(D, 11, 0)),
+        // The whole of the day, once nothing else is in it.
+        ptask(3, Some(at(D, 7, 0)), 300),
+        waits_on(ptask(4, None, 30), 3, None),
+    ]);
+    let diff = solve(&i, &auto((1..=4).map(tid).collect())).unwrap();
+    assert_eq!(why(&diff, 3), UnplacedReason::NoRoom, "{diff:#?}");
+    assert!(mv(&diff, tid(1)).is_none(), "{diff:#?}");
+    assert!(mv(&diff, tid(2)).is_none(), "{diff:#?}");
+    // It ends at noon, when the day does.
+    assert_eq!(why(&diff, 4), UnplacedReason::NoRoom);
+}
+
+/// A task that stays at a time ahead is one to wait for.
+#[test]
+fn a_task_waits_for_a_blocker_left_where_it_is() {
+    let mut i = base_day();
+    i.tasks.extend([
+        due(ptask(1, Some(at(D, 7, 0)), 120), ts(D, 8, 0)),
+        waits_on(ptask(2, None, 30), 1, None),
+    ]);
+    let diff = solve(&i, &auto(vec![tid(1), tid(2)])).unwrap();
+    assert_eq!(why(&diff, 1), UnplacedReason::PastDeadline);
+    assert_eq!(start_of(&diff, 2), ts(D, 9, 0));
+}
+
+/// A spread too: a task it cannot move holds its time against the rest.
+#[test]
+fn a_spread_goes_around_a_task_it_leaves() {
+    let mut i = week(9, 17);
+    i.tasks.extend([
+        ptask(1, Some(SunriseTime::all_day(D)), 60),
+        due(ptask(2, Some(at(D, 9, 0)), 60), ts(D, 10, 0)),
+    ]);
+    let diff = solve(&i, &spread(vec![tid(1), tid(2)])).unwrap();
+    assert_eq!(why(&diff, 2), UnplacedReason::PastDeadline);
+    assert_eq!(start_of(&diff, 1), ts(D, 10, 0));
+}
+
+/// Whatever is listed, in whatever order and with however little budget, no
+/// two tasks end at one time that were not there before.
+#[test]
+fn no_placed_task_lands_on_another() {
+    for seed in 0..200u64 {
+        let mut n = seed;
+        let mut next = |below: u64| {
+            n = n
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (n >> 33) % below
+        };
+        let mut i = week(9, 13);
+        i.search_budget = if seed % 4 == 0 { 9 } else { SEARCH_BUDGET };
+        for t in 1..=9u8 {
+            let start = (next(3) > 0).then(|| {
+                let hour = i8::try_from(9 + next(4)).unwrap();
+                at(day(i64::try_from(next(2)).unwrap()), hour, 0)
+            });
+            let mut task = ptask(t, start, 30 * (1 + next(5)));
+            if next(2) == 0 {
+                let hour = i8::try_from(9 + next(5)).unwrap();
+                task.hard_due = Some(ts(D, hour, 0));
+            }
+            if t > 1 && next(3) == 0 {
+                let on = u8::try_from(1 + next(u64::from(t) - 1)).unwrap();
+                task = waits_on(task, on, None);
+            }
+            i.tasks.push(task);
+        }
+        let listed: Vec<EntityRef> = (1..=9).map(tid).collect();
+        let intent = if seed % 2 == 0 {
+            spread(listed)
+        } else {
+            auto(listed)
+        };
+        let diff = solve(&i, &intent).unwrap();
+        // Where each is once the plan is applied.
+        let after = |n: u8| {
+            let task = &i.tasks[usize::from(n) - 1];
+            let moved = mv(&diff, tid(n)).map(|m| slot_of(&m.after));
+            moved.or_else(|| {
+                let start = task.planned_at.as_ref()?.resolve_in(&zone())?;
+                let long = i64::try_from(task.estimate_s?).ok()?;
+                Some((start, start + jiff::SignedDuration::from_secs(long)))
+            })
+        };
+        for m in &diff.moves {
+            let (s, e) = slot_of(&m.after);
+            for other in (1..=9).filter(|n| tid(*n) != m.item) {
+                let clear = after(other).is_none_or(|(os, oe)| oe <= s || e <= os);
+                assert!(clear, "{seed}: {other} is under {:?}: {diff:#?}", m.item);
+            }
+            let task = i.tasks.iter().find(|t| t.id == m.item).unwrap();
+            for b in &task.blocked_by {
+                let on = (1..=9).find(|n| tid(*n) == b.task).unwrap();
+                let end = after(on).map(|(_, end)| end);
+                assert!(end.is_some_and(|end| end <= s), "{seed}: {diff:#?}");
+            }
+        }
+    }
 }

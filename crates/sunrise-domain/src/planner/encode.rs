@@ -54,7 +54,7 @@ pub fn plan_base(inputs: &PlanInputs) -> PlanBase {
             f.u64(bytes.len() as u64);
             f.0.update(&bytes);
         }
-        f.u8(u8::from(t.in_progress) | (u8::from(t.bound) << 1));
+        f.u8(u8::from(t.in_progress) | (u8::from(t.bound) << 1) | (u8::from(t.closed) << 2));
     }
     let mut blocks: Vec<&PlanBlock> = inputs.blocks.iter().collect();
     blocks.sort_by(|a, b| {

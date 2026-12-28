@@ -249,6 +249,9 @@ pub struct PlanTask {
     pub constraints: Vec<ScheduleConstraint>,
     /// Started: it stays where it is.
     pub in_progress: bool,
+    /// Done, cancelled or archived. Only a task the intent names can be, and
+    /// one that was open when the plan was made makes it stale.
+    pub closed: bool,
     /// Bound to a block: it moves with the block and is not placed itself.
     pub bound: bool,
 }

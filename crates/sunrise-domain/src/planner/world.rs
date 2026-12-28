@@ -121,6 +121,11 @@ impl<'a> World<'a> {
                 .iter()
                 .position(|d| d.day.0.as_second() <= s && s < d.day.1.as_second())
         };
+        let meets = |s: i64, e: i64| {
+            window
+                .iter()
+                .any(|d| s < d.day.1.as_second() && d.day.0.as_second() < e)
+        };
         let mut items = Vec::new();
         for t in &inputs.tasks {
             let dur = i64::try_from(
@@ -197,7 +202,7 @@ impl<'a> World<'a> {
             }
             let class = if subject {
                 Class::Subject
-            } else if day.is_none() && day_of(e - 1).is_none() {
+            } else if day.is_none() && !meets(s, e) {
                 continue;
             } else if b.fixed || b.occurrence.is_some() || s < now || day.is_none() {
                 Class::Fixed
