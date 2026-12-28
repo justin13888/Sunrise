@@ -113,7 +113,7 @@ impl Engine {
             if head.identity_id != self.keychain.identity_id() || self.is_revoked(tx, &me)? {
                 return Ok(None);
             }
-            let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
+            let seal_under = self.control_key(tx, now_ms)?;
             let (epoch, key) =
                 self.keychain
                     .mint_epoch(tx, &META_STREAM, self.rng.as_ref(), now_ms)?;

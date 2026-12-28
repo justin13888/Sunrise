@@ -70,7 +70,7 @@ struct DeepLinkTests {
     @Test @MainActor
     func aTriageLinkAsksForTheQueueAndNotAScreen() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
 
         surfaces.open(.triage)
@@ -262,7 +262,7 @@ struct DeepLinkRoutingTests {
     @Test
     func anEntityLinkAsksForAScreenAndForTheEntityOnIt() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
 
         surfaces.open(.entity(block))
@@ -341,7 +341,7 @@ struct DeepLinkRoutingTests {
     @Test
     func aFocusLinkStartsTheSessionItNames() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let created = try await vault.bridge.submit(.createTask(draft: draft("Write the report")))
 
@@ -360,7 +360,7 @@ struct DeepLinkRoutingTests {
     @Test
     func aFocusLinkWillNotStartASecondSession() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let first = try await vault.bridge.submit(.createTask(draft: draft("The one in progress")))
         let second = try await vault.bridge.submit(.createTask(draft: draft("The one linked to")))
@@ -429,7 +429,7 @@ extension DeepLinkTests {
     /// screen and no other sheet.
     @Test @MainActor
     func aShareLinkAsksForTheAcceptSheet() {
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.share(token: Self.shareToken))
 
@@ -444,7 +444,7 @@ extension DeepLinkTests {
     /// nothing: two macOS windows never present the same accept sheet.
     @Test @MainActor
     func aShareLinkIsTakenByOneWindowOnly() {
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.open(.share(token: Self.shareToken))
         let pending = surfaces.shareInbox.pending
 

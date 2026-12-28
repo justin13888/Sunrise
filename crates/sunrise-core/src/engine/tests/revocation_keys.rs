@@ -3,42 +3,55 @@
 use super::identity_rotation::{apply_control_at, build_transition};
 use super::*;
 
-/// An absorbed epoch far above this vault's own is refused.
+/// `eb` applies an identity-addressed envelope from `sender`, of the key that is
+/// `key_byte` throughout.
+fn absorb_from(
+    eb: &Engine,
+    dbb: &mut Db,
+    sender: &[u8; 16],
+    stream: [u8; 16],
+    epoch: u32,
+    key_byte: u8,
+) -> Vec<([u8; 16], u32)> {
+    let key = StreamKey::from_bytes([key_byte; 32]);
+    let sealed = eb
+        .keychain
+        .seal_key_envelope(
+            &eb.keychain.identity_dh_pub(),
+            &stream,
+            epoch,
+            &key,
+            eb.rng.as_ref(),
+        )
+        .unwrap();
+    let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
+        stream_id: stream,
+        epoch,
+        recipient: Recipient::Identity(eb.keychain.identity_id()),
+        key_id: stream_key_id(&key),
+        hpke_ciphertext: sealed,
+        held_by: Vec::new(),
+    });
+    dbb.with_tx(|tx| eb.apply_control_op(tx, &inner, sender, Hlc::at(T0), T0, 1))
+        .unwrap()
+}
+
+/// An absorbed epoch far above this vault's own is read with and does not count.
 ///
-/// `MAX(epoch)` is what makes a key live, so one `key_envelope` at
-/// `u32::MAX` strands `mint_epoch` at its saturation point *and* redirects
-/// every op this device seals afterwards to a key only the sender holds.
+/// Were `MAX(epoch)` what makes a key live, one `key_envelope` at `u32::MAX`
+/// would strand `mint_epoch` at its saturation point *and* redirect every op
+/// this device seals afterwards to a key only the sender holds. Once the epochs
+/// between are known, one that was too far counts.
 #[test]
-fn a_key_envelope_far_above_the_live_epoch_is_refused() {
+fn a_key_envelope_far_above_the_live_epoch_does_not_count() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dbb = db_root(ROOT);
     let a_id = ea.keychain.device_id();
     let stream = [0x5c; 16];
 
-    let mut absorb = |epoch: u32, key_byte: u8| {
-        let key = StreamKey::from_bytes([key_byte; 32]);
-        let sealed = eb
-            .keychain
-            .seal_key_envelope(
-                &eb.keychain.identity_dh_pub(),
-                &stream,
-                epoch,
-                &key,
-                eb.rng.as_ref(),
-            )
-            .unwrap();
-        let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
-            stream_id: stream,
-            epoch,
-            recipient: Recipient::Identity(eb.keychain.identity_id()),
-            key_id: stream_key_id(&key),
-            hpke_ciphertext: sealed,
-            held_by: Vec::new(),
-        });
-        dbb.with_tx(|tx| eb.apply_control_op(tx, &inner, &a_id, Hlc::at(T0), T0, 1))
-            .unwrap()
-    };
+    let mut absorb =
+        |epoch: u32, key_byte: u8| absorb_from(&eb, &mut dbb, &a_id, stream, epoch, key_byte);
 
     assert_eq!(
         absorb(1, 0xa1),
@@ -50,20 +63,25 @@ fn a_key_envelope_far_above_the_live_epoch_is_refused() {
         vec![(stream, 1 + MAX_EPOCH_LEAP)],
         "the far edge of the window is still inside it"
     );
-    assert!(
-        absorb(u32::MAX, 0xa3).is_empty(),
-        "and an absurd epoch is refused"
-    );
-    assert!(
-        eb.keychain.stream_keys_at(&stream, u32::MAX).is_empty(),
-        "the refused key is not written, so it cannot become the live epoch"
-    );
+    let far = 1 + 3 * MAX_EPOCH_LEAP;
+    for (epoch, byte) in [(u32::MAX, 0xa3), (far, 0xa4)] {
+        assert_eq!(absorb(epoch, byte), vec![(stream, epoch)], "it is kept");
+    }
+    let live = |db: &mut Db| {
+        db.with_tx(|tx| eb.keychain.current_epoch_tx(tx, &stream))
+            .unwrap()
+    };
+    assert_eq!(live(&mut dbb), Some(1 + MAX_EPOCH_LEAP));
+    let mut absorb =
+        |epoch: u32, key_byte: u8| absorb_from(&eb, &mut dbb, &a_id, stream, epoch, key_byte);
+    absorb(1 + 2 * MAX_EPOCH_LEAP, 0xa5);
+    assert_eq!(live(&mut dbb), Some(far));
 }
 
-/// **A revoked device's third-party recipient claim is not recorded at all.**
+/// **A revoked device's third-party recipient claim is not believed.**
 ///
 /// The other half of the bound below, and the second thing ADR-0041 takes away
-/// from a revoked device. `key_envelope_recipients` is what
+/// from a revoked device. `stream_key_holders` is what
 /// `backfill_key_envelopes` reads to decide a device has already been served,
 /// so a claim filed on nobody's behalf is a way to withhold a key — and the
 /// comment in `apply_control_op` names the exact sender class it could not
@@ -71,12 +89,11 @@ fn a_key_envelope_far_above_the_live_epoch_is_refused() {
 /// this) its writes by nothing, so it could file these rows and could not read
 /// what they withhold.
 ///
-/// This gate is free of the convergence question the register's fold is about,
-/// because the table is a hint rather than state: a replica that declines the
-/// row finds no row and emits the backfill, so the gate can only ever cause
-/// *more* key distribution, never less.
+/// This gate is free of the convergence question the register's fold is about:
+/// a replica that does not believe the claim emits the backfill, so the gate
+/// can only ever cause *more* key distribution, never less.
 #[test]
-fn a_revoked_devices_third_party_envelope_claim_is_not_recorded() {
+fn a_revoked_devices_third_party_envelope_claim_is_not_believed() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let er = engine_random_keys(ROOT, [4u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
@@ -100,19 +117,20 @@ fn a_revoked_devices_third_party_envelope_claim_is_not_recorded() {
     let filed = |db: &Db| -> i64 {
         db.conn()
             .query_row(
-                "SELECT count(*) FROM key_envelope_recipients
-                 WHERE stream_id = ? AND recipient = ?",
+                "SELECT count(*) FROM stream_key_holders
+                 WHERE stream_id = ? AND holder_device_id = ?
+                   AND named_by NOT IN (SELECT device_id FROM device_read_bounds)",
                 params![&stream[..], &victim[..]],
                 |r| r.get(0),
             )
             .unwrap()
     };
 
-    // While A is a member the claim is recorded, unchecked, as it always was.
+    // While A is a member the claim is believed, unchecked, as it always was.
     claim(&mut db);
     assert_eq!(filed(&db), 1);
 
-    // Revoked, and a claim about a *different* epoch is refused outright.
+    // Revoked, and neither that claim nor one it makes now is.
     revoke(&er, &mut db, &eb, a_id, T0);
     let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
         stream_id: stream,
@@ -126,7 +144,7 @@ fn a_revoked_devices_third_party_envelope_claim_is_not_recorded() {
         .unwrap();
     assert_eq!(
         filed(&db),
-        1,
+        0,
         "a revoked device must not be able to say a key has already been delivered"
     );
 }
@@ -144,11 +162,11 @@ fn a_revoked_devices_third_party_envelope_claim_is_not_recorded() {
 /// and under `is_revoked` it passed.
 ///
 /// Widening the gate cannot withhold a key, for the reason
-/// `a_revoked_devices_third_party_envelope_claim_is_not_recorded` gives: a
+/// `a_revoked_devices_third_party_envelope_claim_is_not_believed` gives: a
 /// replica that declines the row finds no row, so `backfill_key_envelopes`
 /// emits the envelope. More senders refused means more backfill, never less.
 #[test]
-fn an_unwound_devices_third_party_envelope_claim_is_not_recorded() {
+fn an_unwound_devices_third_party_envelope_claim_is_not_believed() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_seeded(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let ec = engine_seeded(ROOT, [3u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
@@ -173,8 +191,9 @@ fn an_unwound_devices_third_party_envelope_claim_is_not_recorded() {
     let filed = |db: &Db, epoch: u32| -> i64 {
         db.conn()
             .query_row(
-                "SELECT count(*) FROM key_envelope_recipients
-                 WHERE stream_id = ? AND epoch = ? AND recipient = ?",
+                "SELECT count(*) FROM stream_key_holders
+                 WHERE stream_id = ? AND epoch = ? AND holder_device_id = ?
+                   AND named_by NOT IN (SELECT device_id FROM device_read_bounds)",
                 params![&stream[..], epoch, &victim[..]],
                 |r| r.get(0),
             )
@@ -204,31 +223,29 @@ fn an_unwound_devices_third_party_envelope_claim_is_not_recorded() {
     );
 }
 
-/// A third party's recipient claim is bounded in epoch before it is
-/// recorded.
+/// **A third party's recipient claim says nothing of a key not minted yet.**
 ///
-/// The `Recipient::Device(other)` arm files a `key_envelope_recipients`
-/// row on another device's word alone — it holds no key for that
-/// ciphertext, so nothing about the claim is checkable — and that row is
-/// what `backfill_key_envelopes` reads to decide a device already has the
-/// key. Unbounded, it is a way to make a *future* epoch undeliverable:
+/// The `Recipient::Device(other)` arm files a `stream_key_holders` row on
+/// another device's word alone — it holds no key for that ciphertext, so
+/// nothing about the claim is checkable — and that row is what
+/// `backfill_key_envelopes` reads to decide a device already has the key. A
+/// claim about an *epoch* would be a way to make a future one undeliverable:
 /// file rows for e+1..e+k, wait for the rotation that reaches one, and the
-/// backfill finds a row, emits nothing, and leaves a device with no key
-/// while its ops park in `deferred_ops` until the TTL drops them with
-/// nothing surfacing.
+/// backfill finds a row, emits nothing, and leaves a device with no key. The
+/// row names the key by its id, which nobody knows before the mint. Nor does a
+/// claim for a far epoch move the Stream there.
 #[test]
-fn a_third_party_envelope_claim_is_bounded_in_epoch() {
+fn a_third_party_envelope_claim_says_nothing_of_a_key_not_minted_yet() {
     let ea = engine_seeded(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dbb = db_root(ROOT);
     let a_id = ea.keychain.device_id();
-    let victim = [0x77u8; 16];
+    let ec = engine_seeded(ROOT, [3u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+    let victim = ec.keychain.device_id();
     let stream = [0x5d; 16];
 
-    // The bytes are garbage on purpose. This path never opens them, which
-    // is precisely why the claim needs a bound that does not depend on
-    // opening them.
-    let claim = |db: &mut Db, epoch: u32| {
+    // The bytes are garbage on purpose. This path never opens them.
+    for epoch in [1, 2, MAX_EPOCH_LEAP, MAX_EPOCH_LEAP + 1, u32::MAX] {
         let inner = InnerOp::KeyEnvelope(KeyEnvelopePayload {
             stream_id: stream,
             epoch,
@@ -237,40 +254,26 @@ fn a_third_party_envelope_claim_is_bounded_in_epoch() {
             hpke_ciphertext: vec![0u8; 48],
             held_by: Vec::new(),
         });
-        db.with_tx(|tx| eb.apply_control_op(tx, &inner, &a_id, Hlc::at(T0), T0, 1))
+        dbb.with_tx(|tx| eb.apply_control_op(tx, &inner, &a_id, Hlc::at(T0), T0, 1))
             .unwrap();
-    };
-    let filed = |db: &Db, epoch: u32| -> i64 {
-        db.conn()
-            .query_row(
-                "SELECT count(*) FROM key_envelope_recipients
-                     WHERE stream_id = ? AND epoch = ? AND recipient = ?",
-                params![&stream[..], epoch, &victim[..]],
-                |r| r.get(0),
-            )
-            .unwrap()
-    };
+    }
 
-    // This vault holds no key for the stream, so its live epoch is 0.
-    claim(&mut dbb, MAX_EPOCH_LEAP);
-    assert_eq!(
-        filed(&dbb, MAX_EPOCH_LEAP),
-        1,
-        "the far edge of the window is still inside it"
-    );
-
-    claim(&mut dbb, MAX_EPOCH_LEAP + 1);
-    assert_eq!(
-        filed(&dbb, MAX_EPOCH_LEAP + 1),
-        0,
-        "a claim one epoch past the window must not be recorded"
-    );
-    claim(&mut dbb, u32::MAX);
-    assert_eq!(
-        filed(&dbb, u32::MAX),
-        0,
-        "and an absurd epoch must not poison every rotation this account will ever do"
-    );
+    dbb.with_tx(|tx| {
+        for epoch in [1, 2] {
+            let (at, _) = eb.keychain.mint_epoch(tx, &stream, eb.rng.as_ref(), T0)?;
+            assert_eq!(at, epoch);
+        }
+        Ok(())
+    })
+    .unwrap();
+    trust(&eb, &mut dbb, &ec);
+    let mut sent: Vec<u32> = envelopes_to(&eb, &dbb, &victim)
+        .into_iter()
+        .filter(|(at, _)| *at == stream)
+        .map(|(_, epoch)| epoch)
+        .collect();
+    sent.sort_unstable();
+    assert_eq!(sent, [1, 2]);
 }
 
 /// A revocation that cannot rotate every stream succeeds **and says which it
@@ -1082,7 +1085,7 @@ fn a_revoked_device_gets_no_key_for_an_epoch_minted_after_its_cut() {
 /// so the revoked device was sealed a `key_envelope` for every stream its
 /// own revocation rotated -- to its own `D_D_pub`, in ops sealed under the
 /// *pre*-rotation meta epoch it still holds, with a
-/// `key_envelope_recipients` row filed to say it had been served.
+/// `stream_key_holders` row filed to say it had been served.
 ///
 /// A frozen clock cannot detect this. `Engine::from_clock` derives the HLC
 /// from the same `Clock`, so `hlc.physical_ms == now_ms` by construction
@@ -1161,7 +1164,8 @@ fn a_revoked_device_is_excluded_when_the_hlc_leads_the_wall_clock() {
     let served: i64 = dba
         .conn()
         .query_row(
-            "SELECT count(*) FROM key_envelope_recipients WHERE recipient = ?",
+            "SELECT count(*) FROM stream_key_holders WHERE holder_device_id = ?
+                   AND named_by NOT IN (SELECT device_id FROM device_read_bounds)",
             params![&b_id[..]],
             |r| r.get(0),
         )

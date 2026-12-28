@@ -768,12 +768,9 @@ impl Engine {
     ) -> rusqlite::Result<([u8; 16], u64)> {
         let me = self.keychain.device_id();
         let inner = encode_inner_op(op).map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
-        let at_epoch = self
-            .keychain
-            .current_epoch_tx(tx, &META_STREAM)?
-            .unwrap_or(0);
+        let at_epoch = self.keychain.control_key_tx(tx)?.map_or(0, |(e, _)| e);
         self.apply_control_op(tx, op, &me, hlc, now_ms, at_epoch)?;
-        let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
+        let seal_under = self.control_key(tx, now_ms)?;
         let seq = self.next_seq_tx(tx, &META_STREAM)?;
         let op_id = self.fresh_op_id(now_ms);
         self.ops_insert_at(

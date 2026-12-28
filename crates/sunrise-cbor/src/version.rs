@@ -784,7 +784,13 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 ///
 /// `67` is migration `0067_task_never_stale.sql` (#1473): `tasks.never_stale`,
 /// 0 for every existing row. The rebuild `FOLD_V` 13 forces fills it.
-pub const STORAGE_V: u16 = 67;
+///
+/// `68` is migration `0068_stream_key_holders.sql` (#1558, ADR-0041
+/// §Decision 4): `stream_key_holders`, one row per statement that a device
+/// holds a Stream key, with who made it. It is filled from
+/// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
+/// longer read. No projection moves.
+pub const STORAGE_V: u16 = 68;
 
 #[cfg(test)]
 mod tests;

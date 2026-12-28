@@ -36,6 +36,29 @@ impl Core {
         Ok(outcome)
     }
 
+    /// Mint for the Streams nobody has written to for a while and this device
+    /// could not write to, so that the bundle and the snapshots published next
+    /// carry them ([`crate::engine::Engine::mint_for_resting_streams`]).
+    ///
+    /// Best effort: a vault that may not write, or that failed to, does it at the
+    /// next chance.
+    pub(crate) fn mint_for_resting_streams(&self) {
+        if self.ensure_open().is_err() || self.ensure_writable().is_err() {
+            return;
+        }
+        let minted = self.engine.mint_for_resting_streams(&mut self.db.lock());
+        match minted {
+            Ok(0) => {}
+            Ok(_) => self.sync_shared.poke_submit(),
+            Err(e) => tracing::warn!(
+                ev = "core.key.resting_streams_failed",
+                cause = %e,
+                "streams nobody writes to got no epoch, so the account's key bundle may \
+                 lack their keys; the next session tries again"
+            ),
+        }
+    }
+
     /// The bundle this replica would publish, unless this process already saw
     /// the relay hold one with the same manifest.
     pub(crate) fn key_bundle_plan(&self) -> Result<Option<KeyBundlePlan>, CoreError> {

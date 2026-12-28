@@ -17,7 +17,11 @@ use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
 mod holders;
+mod limits;
 mod older_build;
+mod passed_on;
+mod resting;
+mod unheard;
 
 const FOUNDER: usize = 0;
 const A: usize = 1;
@@ -34,11 +38,24 @@ fn plant(r: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32, key: &Stream
 fn plant_naming(
     r: &mut Node,
     to: &mut Node,
-    (stream, epoch): ([u8; 16], u32),
+    at: ([u8; 16], u32),
     key: &StreamKey,
     held_by: Vec<KeyHolder>,
 ) {
     let genesis = r.e.keychain.stream_keys_at(&META_STREAM, 1)[0].clone();
+    plant_under(r, to, at, key, held_by, &(1, genesis));
+}
+
+/// [`plant_naming`], in an op sealed under the vault-meta key `under`: one only
+/// `to` holds keeps the others from reading that there is such an epoch.
+fn plant_under(
+    r: &mut Node,
+    to: &mut Node,
+    (stream, epoch): ([u8; 16], u32),
+    key: &StreamKey,
+    held_by: Vec<KeyHolder>,
+    under: &(u32, StreamKey),
+) {
     let op = InnerOp::KeyEnvelope(KeyEnvelopePayload {
         stream_id: stream,
         epoch,
@@ -61,7 +78,7 @@ fn plant_naming(
     r.db.with_tx(|tx| {
         e.keychain
             .absorb_stream_key(tx, &stream, epoch, key, KeySource::Local, rng, T0)?;
-        e.emit_control_op(tx, &op, T0, Some(&(1, genesis.clone())))
+        e.emit_control_op(tx, &op, T0, Some(under))
     })
     .unwrap();
     let env = last_meta_op(r);
@@ -133,7 +150,7 @@ fn an_envelope_below_the_genesis_epoch_is_refused() {
     let hints: i64 =
         a.db.conn()
             .query_row(
-                "SELECT count(*) FROM key_envelope_recipients WHERE epoch = 0",
+                "SELECT count(*) FROM stream_key_holders WHERE epoch = 0",
                 [],
                 |row| row.get(0),
             )
@@ -179,7 +196,7 @@ fn a_key_an_older_build_absorbed_below_the_genesis_is_only_read_with() {
 
 /// **A key R planted above the live epoch is neither sent nor written under.**
 /// B is handed the epochs below it, and nobody mints one for it. The others
-/// read what B writes, and R does not. A's own next write is above R's key.
+/// read what B writes, and R does not. A goes on under its own epoch.
 #[test]
 fn a_backfill_does_not_make_a_planted_highest_epoch_writable() {
     let mut n = b_and_r_revoked();
@@ -202,7 +219,7 @@ fn a_backfill_does_not_make_a_planted_highest_epoch_writable() {
     let planted = [(PRIVATE_DOMAIN_BYTES, live + 3), (META_STREAM, meta.0 + 3)];
     want.retain(|at| !planted.contains(at));
     assert_eq!(n[B].held(), want);
-    assert_eq!(writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES).0, live + 4);
+    assert_eq!(writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES).0, live);
 }
 
 /// **A device that passed a key on before it heard its sender was cut off
@@ -245,10 +262,10 @@ fn a_key_passed_on_before_the_revocation_was_heard_is_not_written_under() {
 // ---------------------------------------------------------------------------
 
 /// **A pairing grant leaves the joiner nothing of R's to write under**, since
-/// it is not told who delivered a key. The Stream whose highest epoch is R's
-/// gets a new one above it, and a second grant mints nothing more. R's key below
-/// it still travels, to read with. On the vault-meta stream, whose live epoch
-/// can fall back to a lower one, it does not.
+/// it is not told who delivered a key. One above the live epoch is left out and
+/// costs no epoch. Once that is above it, it travels, to read with. On the
+/// vault-meta stream, where an older build's live epoch can fall back to a lower
+/// one, it does not.
 #[test]
 fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     let mut n = b_and_r_revoked();
@@ -268,6 +285,12 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
         plant(r, a, *stream, *epoch, key);
     }
     absorb(a, &lone, 0, &StreamKey::from_bytes([5; 32]));
+
+    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    assert_eq!(keys[&lone].last_key_value().map(|(e, _)| *e), Some(below));
+    let stream = EntityRef::new(EntityKind::Stream, lone);
+    a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
+        .unwrap();
 
     let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
     for (stream, epoch, key) in &planted {
@@ -355,7 +378,22 @@ fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
 
     let plan = plan_of(&mut n[B]);
     assert!(plan.keys.iter().any(|k| k.key == honest));
-    assert!(plan.keys.iter().all(|k| k.key != planted));
+    let top = |keys: &mut dyn Iterator<Item = (u32, StreamKey)>| keys.max_by_key(|(e, _)| *e);
+    let private = plan
+        .keys
+        .iter()
+        .filter(|k| k.stream_id == PRIVATE_DOMAIN_BYTES);
+    let highest = top(&mut private.clone().map(|k| (k.epoch, k.key.clone()))).unwrap();
+    assert_eq!(highest, writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES));
+    assert!(private
+        .clone()
+        .all(|k| k.key != planted || k.epoch < highest.0));
+
+    let plan = plan_of(&mut n[A]);
+    assert!(
+        plan.keys.iter().all(|k| k.key != planted),
+        "A knows who sent it"
+    );
 }
 
 /// **A bundle an older build published with a key below the genesis still

@@ -15,9 +15,9 @@
 //! The scope itself is device-local and never synced; it is stored in the
 //! client settings file ([`crate::preferences::ClientSettings::focus_filter`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use sunrise_domain::{ReminderIntent, Task};
+use sunrise_domain::Task;
 use sunrise_id::EntityRef;
 
 /// The scope a picked set of streams means: `None` for no pick or an empty
@@ -67,19 +67,6 @@ pub fn scoping_by<T>(
         .collect()
 }
 
-/// The reminders the scope leaves audible, in the order they came.
-///
-/// `streams` maps a reminder's entity to the stream it is filed in; an entity
-/// missing from it is let through, by [`allows`].
-#[must_use]
-pub fn muting(
-    intents: Vec<ReminderIntent>,
-    scope: Option<&BTreeSet<EntityRef>>,
-    streams: &BTreeMap<EntityRef, EntityRef>,
-) -> Vec<ReminderIntent> {
-    scoping_by(intents, scope, |i| streams.get(&i.entity).copied())
-}
-
 /// The line a Focus filter is described by: `All streams` with none picked,
 /// up to three names joined, or the first two and how many more.
 #[must_use]
@@ -94,24 +81,10 @@ pub fn summary(names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sunrise_domain::ReminderKind;
     use sunrise_id::EntityKind;
 
     fn stream(n: u8) -> EntityRef {
         EntityRef::new(EntityKind::Stream, [n; 16])
-    }
-    fn task_ref(n: u8) -> EntityRef {
-        EntityRef::new(EntityKind::Task, [n; 16])
-    }
-
-    fn intent(entity: EntityRef, title: &str) -> ReminderIntent {
-        ReminderIntent {
-            entity,
-            kind: ReminderKind::Task,
-            fire_at: jiff::Timestamp::UNIX_EPOCH,
-            title: title.to_owned(),
-            deferred_from: None,
-        }
     }
 
     /// No pick, or an empty one, is no filter.
@@ -150,23 +123,6 @@ mod tests {
         let titles: Vec<_> = kept.iter().map(|row| row.0).collect();
         assert_eq!(titles, ["Work", "Unread", "More work"]);
         assert_eq!(scoping_by(rows.clone(), None, |row| row.1), rows);
-    }
-
-    #[test]
-    fn reminders_outside_the_scope_are_muted() {
-        let reminders = vec![
-            intent(task_ref(1), "Work"),
-            intent(task_ref(2), "Home"),
-            intent(task_ref(3), "Unread"),
-        ];
-        let streams = BTreeMap::from([(task_ref(1), stream(1)), (task_ref(2), stream(2))]);
-        let work = scope([stream(1)]);
-        let kept: Vec<_> = muting(reminders.clone(), work.as_ref(), &streams)
-            .into_iter()
-            .map(|i| i.title)
-            .collect();
-        assert_eq!(kept, ["Work", "Unread"]);
-        assert_eq!(muting(reminders.clone(), None, &BTreeMap::new()), reminders);
     }
 
     #[test]

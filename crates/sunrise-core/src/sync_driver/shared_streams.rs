@@ -22,7 +22,9 @@ use super::frames::{record_granted, SubscribeSet};
 use super::{SessionEnd, SyncShared};
 use crate::bytes::hex_short;
 use crate::core::{Core, SharedRead};
+use crate::events::DomainEvent;
 use sunrise_error::ErrorCode;
+use sunrise_id::{EntityKind, EntityRef};
 use sunrise_sync::{Transport, TransportError};
 use sunrise_wire_protocol::{ClosePayload, OpBatchPayload};
 
@@ -139,6 +141,19 @@ fn withdrawn(core: &Core, granter: [u8; 16], stream: [u8; 16]) {
 /// skipped, and is not loss evidence: it is the owner's channel, and nothing
 /// this device's own resync asks for would replace it.
 pub(super) fn apply_batch(core: &Core, granter: [u8; 16], batch: &OpBatchPayload) -> bool {
+    let applied = apply_ops(core, granter, batch);
+    if applied {
+        // The owner's Stream, which no query of this vault answers for: what
+        // hears it reads the share again (#1484).
+        core.publish_change(DomainEvent::Updated(EntityRef::new(
+            EntityKind::Stream,
+            batch.stream_id,
+        )));
+    }
+    applied
+}
+
+fn apply_ops(core: &Core, granter: [u8; 16], batch: &OpBatchPayload) -> bool {
     let mut applied = false;
     for env in &batch.ops {
         match core.apply_shared_envelope(granter, batch.stream_id, env) {

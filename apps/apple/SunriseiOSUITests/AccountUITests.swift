@@ -181,14 +181,18 @@ extension SunriseUITestCase {
     ///
     /// The form is a lazily built list: a row below the fold does not exist in
     /// the tree until it is scrolled to, so waiting for it would wait forever.
+    /// A row over the home indicator counts as hittable and loses the tap to
+    /// the system, so the form scrolls until the row is above it.
     func reveal(
         _ element: XCUIElement,
         named name: String,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        let homeIndicator: CGFloat = 34
         for _ in 0..<8 {
-            if element.exists, element.isHittable { return }
+            if element.exists, element.isHittable,
+               element.frame.maxY <= app.frame.maxY - homeIndicator { return }
             app.swipeUp()
         }
         XCTAssertTrue(

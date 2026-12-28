@@ -12,7 +12,7 @@ struct ReminderTriggerTests {
     /// **An armed trigger names an instant, not a wall-clock time.**
     ///
     /// A `zoned` or `instant` reminder keeps its `fireAtMs` across a zone
-    /// change, so it keeps its identifier and is never re-armed. Its trigger
+    /// change, so it keeps its revision and is never re-armed. Its trigger
     /// has to resolve to the same instant in the new zone, or a 09:00 Toronto
     /// reminder fires at 09:00 London time after a flight.
     ///
@@ -26,10 +26,9 @@ struct ReminderTriggerTests {
         let seconds = (Date().timeIntervalSince1970 + 3 * 24 * 60 * 60).rounded(.down)
         let fireAtMs = Int64(seconds) * 1000
         let planned = PlannedNotification(
-            identifier: "\(ReminderPlan.identifierPrefix)task.zoned.\(fireAtMs)",
+            identifier: "sunrise.notify.task_reminder.zoned",
             title: "Board call",
-            body: "",
-            category: .task,
+            category: ReminderCategory(.taskReminder),
             fireAtMs: fireAtMs,
             entity: "zoned",
             link: .task("zoned", .open)
@@ -55,5 +54,18 @@ struct ReminderTriggerTests {
             calendar.date(from: trigger.dateComponents) == fire,
             "the trigger moved with the zone to \(elsewhere.identifier)"
         )
+    }
+
+    /// The hour a clock change repeats has two of every wall-clock time, and
+    /// only one of them is when the reminder is due.
+    @Test(arguments: ["2027-11-07T05:30:00Z", "2027-11-07T06:30:00Z"])
+    func aTriggerInARepeatedHourNamesOneInstant(instant: String) throws {
+        let fire = try Date(instant, strategy: .iso8601)
+        let components = SystemNotificationCenter.components(of: fire)
+        #expect(components.timeZone?.secondsFromGMT(for: fire) == 0)
+        // Read back by a calendar in the zone that repeats 01:30.
+        var toronto = Calendar(identifier: .gregorian)
+        toronto.timeZone = try #require(TimeZone(identifier: "America/Toronto"))
+        #expect(toronto.date(from: components) == fire)
     }
 }

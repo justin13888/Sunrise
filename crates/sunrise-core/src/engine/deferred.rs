@@ -224,7 +224,7 @@ pub(super) const DEFERRED_PER_EPOCH_CAP: i64 = 256;
 /// legitimately at the same moment; the total is sized for that rather than for
 /// one stream. 4096 is sixteen full buckets.
 ///
-/// Both caps exist because `epoch` is attacker-chosen (see [`MAX_EPOCH_LEAP`](super::sync::MAX_EPOCH_LEAP))
+/// Both caps exist because `epoch` is attacker-chosen (see [`MAX_EPOCH_LEAP`](crate::keychain::MAX_EPOCH_LEAP))
 /// and `defer_op` is reached *before* anything about the payload is checked: a
 /// member could otherwise park bytes of its choosing on every peer in the
 /// account, at any `(stream, epoch)` it liked, with no ceiling.

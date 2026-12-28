@@ -144,8 +144,8 @@ fn the_key_table_is_the_documented_one() {
         .iter()
         .map(|s| {
             let key = match s.entries {
+                Some(PrefEntries::Notification) | None => s.key,
                 Some(_) => s.key.split('.').next().unwrap_or(s.key),
-                None => s.key,
             };
             (key.to_owned(), s.scope)
         })

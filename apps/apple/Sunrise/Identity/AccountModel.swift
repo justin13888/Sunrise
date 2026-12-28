@@ -94,6 +94,11 @@ final class AccountModel {
     /// sign-out has landed since they began: see ``sessionGeneration``.
     private(set) var signOutResidue: SignOutResidue = .none
 
+    /// Told `false` when the user signs out and `true` when they sign in, and
+    /// not when a session ends by itself or is read back at launch. The
+    /// reminders follow it (``AppSurfaces/signInChanged(to:)``).
+    @ObservationIgnored var onSignInChange: ((Bool) -> Void)?
+
     private let store: any CredentialStore
     private let makeDriver: @Sendable (String, String) -> any LoginDriver
     private let openURL: @Sendable (URL) -> Void
@@ -130,7 +135,7 @@ final class AccountModel {
     /// transient state included, because a discarded login that has already
     /// written `.awaitingBrowser` leaves a screen with no control on it.
     ///
-    /// Bumped in ``signOut()`` rather than at the button, so every caller is
+    /// Bumped in ``endSession()`` rather than at the button, so every caller is
     /// covered — the four on the Account screen, the two inside
     /// ``refreshIfNeeded(issuer:clientID:nowMs:)``, and any added later
     /// without this being noticed.
@@ -330,6 +335,7 @@ final class AccountModel {
             signOutResidue = .none
             credentials = fresh
             publish()
+            onSignInChange?(true)
         } catch {
             // The discard path once more. `credentials` and `accessToken` are
             // already nil — ``signOut()`` cleared them — so what this guards is
@@ -356,7 +362,7 @@ final class AccountModel {
         guard let refreshToken = current.refreshToken else {
             // No refresh token: nothing to do until the access token actually
             // expires, at which point the user has to sign in again.
-            if current.hasExpired(nowMs: nowMs) { signOut() }
+            if current.hasExpired(nowMs: nowMs) { endSession() }
             return
         }
         let generation = sessionGeneration
@@ -391,7 +397,7 @@ final class AccountModel {
             // already in the browser is replacing it and keeps its spinner.
             if case .LoginRefused? = error as? BindingError {
                 guard state != .awaitingBrowser else { return }
-                signOut()
+                endSession()
                 state = .failed(AccountError.refusedByIssuer.localizedDescription)
                 return
             }
@@ -424,7 +430,17 @@ final class AccountModel {
     /// back on the next launch, and the user was signed in again on a session
     /// they had deliberately ended — silently, and repeatably for as long as
     /// the refusal held.
+    ///
+    /// The user's own sign-out, which ``onSignInChange`` hears of. A session
+    /// that ended by itself goes through ``endSession()``.
     func signOut() {
+        endSession()
+        onSignInChange?(false)
+    }
+
+    /// Forget the token without anyone having asked: it expired, or the
+    /// issuer refused it.
+    private func endSession() {
         do {
             try store.clear()
             signOutResidue = .none

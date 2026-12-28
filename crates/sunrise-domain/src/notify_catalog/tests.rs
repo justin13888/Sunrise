@@ -119,8 +119,13 @@ fn security_events_reach_every_device_and_nothing_holds_them() {
     );
     assert_eq!(
         NotificationKind::Deadline.audience(),
-        NotificationAudience::Primary
+        NotificationAudience::EveryDevice
     );
+    let unsent: Vec<_> = NotificationKind::ALL
+        .into_iter()
+        .filter(|k| !k.is_sent())
+        .collect();
+    assert_eq!(unsent, [NotificationKind::CalendarReconnect]);
     assert!(NotificationKind::FocusEnd.passes_focus());
     assert!(!NotificationKind::WindDown.held_by_quiet_hours());
     assert!(!NotificationKind::MorningBrief.passes_focus());
@@ -229,12 +234,16 @@ fn a_focus_session_holds_everything_but_its_end_and_security() {
         Some(ts("2026-03-02T15:00:30Z")),
         "exactly the cap still queues"
     );
-    // An open-ended session has no end to wait for.
+    // An open-ended session holds what falls in its first four hours, and no
+    // later than their end.
     let open = [session("2026-03-02T14:00Z", None)];
-    assert_eq!(
-        focus_hold(during, K::TaskReminder, &open, QuietHoursPolicy::Queue),
-        None
-    );
+    let held = |t: &str| focus_hold(ts(t), K::TaskReminder, &open, QuietHoursPolicy::Queue);
+    let cap = Some(ts("2026-03-02T18:00Z"));
+    assert_eq!(held("2026-03-02T14:00Z"), cap, "the first instant is held");
+    assert_eq!(held("2026-03-02T17:59:59Z"), cap);
+    for later in ["2026-03-02T18:00Z", "2026-03-03T14:30Z"] {
+        assert_eq!(held(later), Some(ts(later)));
+    }
     assert_eq!(
         focus_hold(during, K::RecoveryCode, &open, QuietHoursPolicy::Queue),
         Some(during)

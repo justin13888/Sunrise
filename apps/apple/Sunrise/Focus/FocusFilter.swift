@@ -4,8 +4,8 @@ import Foundation
 ///
 /// `docs/07-clients/mobile-ios.md` §Focus Filters: while a Focus that carries
 /// Sunrise's filter is on, Today shows only the configured streams and reminders
-/// from the other streams are muted. Every rule about *which* rows that means
-/// lives here, pure, so the list and the scheduler cannot disagree about it.
+/// from the other streams are muted. The list's half is here; the reminders'
+/// is the core's, given the same scope (``ReminderScheduler/reconcile()``).
 ///
 /// A scope of `nil` is "no filter". It is never the empty set: a Focus whose
 /// filter names no stream is read as one that filters nothing, because the
@@ -18,13 +18,8 @@ enum FocusFilter {
         return Set(picked)
     }
 
-    /// Whether a row filed in `stream` is shown, or its reminder fires.
-    ///
-    /// An unknown stream is let through. That is a reminder whose task could
-    /// not be read, or a time block, which belongs to no stream; muting either
-    /// would drop an alert because of a read that failed or a field that does
-    /// not exist, and a reminder that silently never fires is the worse
-    /// mistake.
+    /// Whether a row filed in `stream` is shown. An unknown stream is let
+    /// through, as the core lets a reminder of one through.
     static func allows(stream: EntityRef?, in scope: Set<EntityRef>?) -> Bool {
         guard let scope, let stream else { return true }
         return scope.contains(stream)
@@ -34,19 +29,6 @@ enum FocusFilter {
     static func scoping(_ tasks: [TaskItem], to scope: Set<EntityRef>?) -> [TaskItem] {
         guard scope != nil else { return tasks }
         return tasks.filter { allows(stream: $0.streamId, in: scope) }
-    }
-
-    /// The reminders the scope leaves audible, in the order they came.
-    ///
-    /// `streams` maps a reminder's entity to the stream it is filed in; an
-    /// entity missing from it is let through, by ``allows(stream:in:)``.
-    static func muting(
-        _ reminders: [Reminder],
-        to scope: Set<EntityRef>?,
-        streams: [EntityRef: EntityRef]
-    ) -> [Reminder] {
-        guard scope != nil else { return reminders }
-        return reminders.filter { allows(stream: streams[$0.entity], in: scope) }
     }
 }
 

@@ -539,3 +539,154 @@ async fn a_pinned_record_the_engine_refuses_leaves_the_gap_degraded() {
     }
     assert_never_live(&mut status_rx);
 }
+
+/// Make the live key of the account's own domain one that arrived long ago from
+/// another device, in a vault that has cut a third one off: what a vault from
+/// before migration 0068 holds. Returns its epoch.
+fn rests(core: &Core) -> i64 {
+    let db = core.db();
+    let conn = db.conn();
+    let domain = &sunrise_domain::PRIVATE_DOMAIN_BYTES[..];
+    let live = "epoch = (SELECT MAX(epoch) FROM stream_keys WHERE stream_id = ?1)";
+    let sql = format!(
+        "UPDATE stream_keys SET source = 'envelope', created_at_ms = 0
+         WHERE stream_id = ?1 AND {live}"
+    );
+    assert_eq!(conn.execute(&sql, [domain]).unwrap(), 1);
+    let sql = format!(
+        "INSERT INTO stream_key_holders (stream_id, epoch, key_id, holder_device_id, named_by)
+         SELECT stream_id, epoch, key_id, zeroblob(15) || x'01', zeroblob(15) || x'01'
+         FROM stream_keys WHERE stream_id = ?1 AND {live}"
+    );
+    conn.execute(&sql, [domain]).unwrap();
+    let sql = "INSERT OR IGNORE INTO device_read_bounds (device_id, first_bound_at_ms)
+               VALUES (zeroblob(15) || x'02', 1)";
+    conn.execute(sql, []).unwrap();
+    highest(conn)
+}
+
+fn highest(conn: &rusqlite::Connection) -> i64 {
+    let sql = "SELECT MAX(epoch) FROM stream_keys WHERE stream_id = ?";
+    let domain = &sunrise_domain::PRIVATE_DOMAIN_BYTES[..];
+    conn.query_row(sql, [domain], |r| r.get(0)).unwrap()
+}
+
+/// **A Stream nobody writes to gets an epoch before the session is `Live`, and on
+/// a later tick**, once each, so that the bundle and the records it publishes
+/// carry the Stream (ADR-0041 §Decision 4). The relay has it by then.
+#[tokio::test(start_paused = true)]
+async fn a_session_mints_for_a_stream_that_rests_before_it_is_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_arc_with_resync(dir.path(), Duration::from_millis(100)).await;
+    let was = rests(&core);
+    let mut status = core.sync_status();
+    let (factory, _server, _batches) = harness(vec![]);
+    core.start_sync(factory).unwrap();
+    let states = collect_until_live(&mut status).await;
+    assert_eq!(states.last(), Some(&SyncState::Live));
+    assert_eq!(highest(core.db().conn()), was + 1);
+    assert_eq!(core.sync_pending().unwrap(), 0, "the relay has it");
+
+    assert_eq!(rests(&core), was + 1);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(highest(core.db().conn()), was + 2, "once in many ticks");
+    core.shutdown().await;
+}
+
+/// A relay that answers each chunk of a key bundle `429` while it is `busy`.
+struct BusyWithBundles {
+    busy: bool,
+    chunk: Vec<u8>,
+    pinned: Option<[u8; 32]>,
+}
+
+#[async_trait]
+impl Transport for BusyWithBundles {
+    async fn send_frame(&mut self, _: Vec<u8>) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn key_bundle_latest(
+        &mut self,
+    ) -> Result<Option<sunrise_sync::KeyBundlePin>, TransportError> {
+        Ok(None)
+    }
+
+    async fn blob_init(&mut self, _: &[u8; 16], _: u32, _: u64) -> Result<String, TransportError> {
+        Ok("upload".into())
+    }
+
+    async fn blob_put_chunk(
+        &mut self,
+        _: &str,
+        _: u32,
+        bytes: &[u8],
+    ) -> Result<(), TransportError> {
+        if self.busy {
+            return Err(TransportError::Server {
+                code: ErrorCode::RateLimited.as_str(),
+                message: "slow down".into(),
+                retry_after: Some(Duration::from_secs(7)),
+            });
+        }
+        self.chunk = bytes.to_vec();
+        Ok(())
+    }
+
+    async fn blob_finalize(
+        &mut self,
+        _: &str,
+        _: &[u8; 32],
+        _: &[[u8; 32]],
+    ) -> Result<sunrise_sync::BlobCommit, TransportError> {
+        Ok(sunrise_sync::BlobCommit {
+            blob_id: crate::snapshot_sync::blob_id_of(&self.chunk),
+            size_bytes: self.chunk.len() as u64,
+            chunk_count: 1,
+        })
+    }
+
+    async fn key_bundle_pin(
+        &mut self,
+        _: &[u8; 16],
+        manifest: &[u8; 32],
+        _: Option<&[u8; 16]>,
+    ) -> Result<sunrise_sync::KeyBundlePinned, TransportError> {
+        self.pinned = Some(*manifest);
+        Ok(sunrise_sync::KeyBundlePinned::Pinned)
+    }
+}
+
+/// **A relay that is out of budget for the bundle holds up neither the pass nor
+/// the epoch.** The pass ends within the minute it may wait. The next one mints
+/// nothing more, and pins what the first could not.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_bundle_is_pinned_later_and_costs_no_second_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open_arc(dir.path()).await;
+    let was = rests(&core);
+    let mut relay = BusyWithBundles {
+        busy: true,
+        chunk: Vec::new(),
+        pinned: None,
+    };
+    for busy in [true, true, false] {
+        relay.busy = busy;
+        core.mint_for_resting_streams();
+        assert_eq!(highest(core.db().conn()), was + 1);
+        let plan = core.key_bundle_plan().unwrap().unwrap();
+        let began = tokio::time::Instant::now();
+        let mut patience = crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL;
+        crate::key_bundle_sync::publish(&core, &mut relay, &mut patience).await;
+        assert!(began.elapsed() <= crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL);
+        assert_eq!(relay.pinned, (!busy).then_some(plan.digest));
+    }
+}
