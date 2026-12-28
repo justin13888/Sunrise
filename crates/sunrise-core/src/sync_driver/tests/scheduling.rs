@@ -18,7 +18,8 @@ use crate::sync_driver::schedule::{
     backoff_sleep, next_backoff_delay, next_deadline, reconnect_delay, retransmit_due, Deadlines,
     Due, InflightBatch, LossEvidence, MonotonicClock, MAX_RETRY_AFTER,
 };
-use crate::sync_driver::{op_budget_wait, send_pending, turn_of, SyncShared, MIN_RESYNC_GAP};
+use crate::sync_driver::send_queue::{op_budget_wait, send_pending, turn_of};
+use crate::sync_driver::{SyncShared, MIN_RESYNC_GAP};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;

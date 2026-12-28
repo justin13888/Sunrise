@@ -75,7 +75,7 @@ in `sync_driver/tests/scheduling.rs` pins the raise, the no-lower and the cap, a
 
 A refusal does not have to end the session. An op batch the relay refuses for its
 op budget, with a `Retry-After`, is held for that long, capped the same way, and
-every batch behind it with it (`crates/sunrise-core/src/sync_driver.rs#op_budget_wait`).
+every batch behind it with it (`crates/sunrise-core/src/sync_driver/send_queue.rs#op_budget_wait`).
 The session goes on receiving, and sends what is not a batch. The driver sends one
 batch in a turn and reads what has arrived before the next, so what the relay has
 accepted counts at once, whatever becomes of the batches after it. A queue of

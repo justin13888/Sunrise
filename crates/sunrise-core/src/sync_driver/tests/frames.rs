@@ -94,10 +94,10 @@ async fn a_stream_learned_from_a_delivery_is_subscribed_with_the_rest() {
 /// an op longer than a batch goes alone.
 #[test]
 fn a_long_queue_is_cut_into_batches() {
-    let mib = super::super::BATCH_BYTES;
+    let mib = super::super::send_queue::BATCH_BYTES;
     let op = |n: u8, len: usize| ([n; 16], vec![n; len]);
     let cut = |ops| {
-        let batches = super::super::in_batches(ops);
+        let batches = super::super::send_queue::in_batches(ops);
         let ids = |b: &Vec<crate::core::OutboxOp>| b.iter().map(|(id, _)| id[0]).collect();
         batches.iter().map(ids).collect::<Vec<Vec<u8>>>()
     };
