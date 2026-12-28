@@ -43,7 +43,7 @@ struct ShiftEditorView: View {
             keep
             whereTo
             Section {
-                Text(L10n.TimeAway.routinesCaption).font(.caption).foregroundStyle(.muted)
+                Text(L10n.TimeAway.routinesCaption).font(.caption).foregroundStyle(.formMuted)
             }
         }
         .formStyle(.grouped)
@@ -88,7 +88,7 @@ struct ShiftEditorView: View {
             .disabled(saving.isBusy)
             .disabledUnlessEditable(.shift)
             .accessibilityIdentifier("time-away.end")
-            Text(L10n.TimeAway.endCaption).font(.caption).foregroundStyle(.muted)
+            Text(L10n.TimeAway.endCaption).font(.caption).foregroundStyle(.formMuted)
         }
     }
 
@@ -102,7 +102,7 @@ struct ShiftEditorView: View {
             }
             Text(form.keepsSome ? L10n.TimeAway.keepCaption(heading: heading) : L10n.TimeAway.keepCaptionNone)
                 .font(.caption)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 
@@ -136,7 +136,7 @@ struct ShiftEditorView: View {
                 ForEach(zones, id: \.self) { Text($0).tag($0 as String?) }
             }
             .accessibilityIdentifier("time-away.zone")
-            Text(L10n.TimeAway.zoneCaption).font(.caption).foregroundStyle(.muted)
+            Text(L10n.TimeAway.zoneCaption).font(.caption).foregroundStyle(.formMuted)
             if !places.isEmpty || form.place != nil {
                 Picker(L10n.TimeAway.place, selection: $form.place) {
                     Text(L10n.TimeAway.placeNone).tag(nil as EntityRef?)
@@ -146,7 +146,7 @@ struct ShiftEditorView: View {
                     }
                 }
                 .accessibilityIdentifier("time-away.place")
-                Text(L10n.TimeAway.placeCaption).font(.caption).foregroundStyle(.muted)
+                Text(L10n.TimeAway.placeCaption).font(.caption).foregroundStyle(.formMuted)
             }
         }
     }

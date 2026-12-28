@@ -149,6 +149,18 @@ extension ShapeStyle where Self == ThemedColor {
         )
     }
 
+    /// Secondary text on a form's rows in the task and routine editors. A Mac
+    /// draws the inspector's on a grey fill, #ececec in light, where ``muted``
+    /// reads 4.29:1; this is muted a quarter of the way to the text colour,
+    /// and holds AA there (#1547).
+    static var formMuted: ThemedColor {
+        let light = SunrisePalette.resolved(for: .light)
+        return ThemedColor(
+            light: light.muted.mix(with: light.fg, by: 0.25),
+            dark: SunrisePalette.resolved(for: .dark).muted
+        )
+    }
+
     /// The accent, as a tint: links, bordered buttons and the fill behind
     /// ``accentText``.
     static var accent: ThemedColor {
