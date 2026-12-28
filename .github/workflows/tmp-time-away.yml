@@ -47,7 +47,7 @@ jobs:
           path: |
             out/SunriseCore.xcframework
             out/swift
-          key: tmp-1603-mac-framework
+          key: tmp-1603-mac-framework-2
       - name: Build the Mac framework
         if: steps.framework.outputs.cache-hit != 'true'
         env:
@@ -71,7 +71,7 @@ jobs:
           path: |
             out/SunriseCore.xcframework
             out/swift
-          key: tmp-1603-mac-framework
+          key: tmp-1603-mac-framework-2
       - name: Generate the project
         working-directory: apps/apple
         run: xcodegen generate --quiet
