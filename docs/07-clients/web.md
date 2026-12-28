@@ -6,9 +6,10 @@ status: accepted
 
 A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capable; installable; runs without a browser session-by-session.
 
-> **Status — the WASM core runs, locally and with no protection
-> at rest
-> ([ADR-0055](../11-adr/0055-web-wasm-core.md)); deployable to Cloudflare
+> **Status — the WASM core runs, locally
+> ([ADR-0055](../11-adr/0055-web-wasm-core.md)), and a vault is protected at rest
+> only where the user sets a passphrase
+> ([ADR-0087](../11-adr/0087-web-vault-passphrase.md)); deployable to Cloudflare
 > Pages, and not yet deployed
 > ([#11](https://github.com/justin13888/Sunrise/issues/11)).**
 > `crates/sunrise-core-wasm` compiles `sunrise-core` to `wasm32-unknown-unknown`
@@ -17,9 +18,10 @@ A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capab
 > `crates/sunrise-core-wasm/src/calls.rs`), so the page spells no command or
 > query JSON itself. `apps/web/src/core.worker.ts` runs it in a
 > dedicated worker over the OPFS `SyncAccessHandle` pool VFS, and
-> `apps/web/src/wasm.ts`'s `loadCore()` uses it where the browser has workers,
+> `apps/web/src/wasm.ts`'s `loadVault()` uses it where the browser has workers,
 > OPFS and `navigator.locks`, falling back to the `localStorage` stub elsewhere
-> or when no bundle was built (`mise run web-wasm`). The stub keeps captured tasks
+> or when no bundle was built (`mise run web-wasm`), but never where a vault has,
+> or may have, a passphrase (§Authentication unlock). The stub keeps captured tasks
 > in an Inbox and has no Today: which tasks are on Today is the core's decision,
 > and a stub that guessed it would disagree with the core the moment it loads. The `web-pages` job in
 > `.github/workflows/release.yml` deploys it on an `app-v*` tag once the Pages project
@@ -28,14 +30,6 @@ A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capab
 >
 > What the architecture below describes and the build does not yet do:
 >
-> - **Protection at rest.** The database is encrypted with SQLCipher, but **its
->   key, the vault root, is stored unprotected beside it** in the same OPFS.
->   Anyone who can read this origin's storage can open the vault, so treat a
->   web vault as readable by whoever can use the browser profile.
->   [ADR-0055's amendment](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it)
->   states the gap and what the product tells a user about it. Protection
->   waits on the passphrase unlock below
->   ([#1549](https://github.com/justin13888/Sunrise/issues/1549)).
 > - **Sync.** The worker opens a local vault only; the SSE transport is
 >   native-only. The server to sync with is already chosen
 >   (§Self-host vs managed cloud); nothing reads it yet.
@@ -43,8 +37,9 @@ A React (TS) PWA running the Sunrise core compiled to WebAssembly. Offline-capab
 >   adding one fails with an error.
 > - **Read-only tabs.** One tab holds the vault; another waits for it rather
 >   than showing a read-only view.
-> - **Unlock.** No passphrase, pairing or recovery flow: every web vault is its
->   own account, and clearing the origin's storage loses it.
+> - **Pairing and recovery.** Neither flow exists: every web vault is its own
+>   account, and clearing the origin's storage, or forgetting its passphrase,
+>   loses it.
 
 ## Targets
 
@@ -91,18 +86,18 @@ React UI ──▶ Web Worker (sunrise-core WASM)
 
 We use Web Crypto for **TLS-relevant operations and basic primitives** but **not** for our crypto core — that's in the WASM bundle (RustCrypto + ChaCha + BLAKE3) for consistency with native clients.
 
-Argon2id runs in WASM. Tradeoff: slower than native, but consistent and side-channel-aware.
+Argon2id runs in WASM, once for each unlock of a vault with a passphrase. Tradeoff: slower than native, but consistent and side-channel-aware.
 
 #### Argon2id WASM perf budget
 
 - Target: ≤ 2 s on a 2022-class laptop, ≤ 5 s on a 2020-class phone browser.
-- Calibration on first unlock; if > 5 s, surface "Recovery is slow on this browser" notice.
+- *Not built:* calibration on first unlock; if > 5 s, surface "Recovery is slow on this browser" notice.
 
 ### Multi-tab handling
 
 Two open tabs sharing a vault would otherwise corrupt SQLite. Solution:
 
-- **Web Lock API** (`navigator.locks`) acquires an exclusive lock for the writer tab. *Built:* the core worker takes `sunrise-vault` before it opens the vault and holds it for its lifetime.
+- **Web Lock API** (`navigator.locks`) acquires an exclusive lock for the writer tab. *Built:* the core worker takes `sunrise-vault` before it reads the vault's key or opens the vault, and holds it for its lifetime, locked or open. It is also what keeps two tabs from setting or changing the passphrase at once.
 - Other tabs become read-only views, listening via `BroadcastChannel` for change notifications. *Not built:* another tab's worker waits on the lock instead.
 - The writer tab can transfer the lock if it closes. *Built:* a waiting tab opens the vault the moment the holder closes.
 
@@ -136,12 +131,37 @@ Deep links arriving before the Service Worker is ready are queued in `localStora
 
 ### Authentication unlock
 
-*Not built.* Today the worker stores the vault root in OPFS with nothing wrapping it, and opens the vault without asking for anything. What follows is the design.
+A browser gives a page no OS keystore, so the vault root, the key to the
+database, is kept in OPFS beside it. The user can set a passphrase that wraps it
+([ADR-0087](../11-adr/0087-web-vault-passphrase.md) has the reasons and the
+rules).
 
-- No OS keystore equivalent. The web client stores the unlock material as:
-  - **OPFS-stored, passphrase-wrapped** (Argon2id) by default.
-  - A user-set "remember on this device" toggle stores a session token in the Service Worker memory + `IndexedDB` with a derived key; locked after `n` minutes idle (configurable).
-- Public computers: ephemeral mode — passphrase required on every visit, no persistence.
+*Built* (`apps/web/src/vault-root.ts`, `UnlockScreen.tsx`,
+`PassphraseSettings.tsx`):
+
+| | Without a passphrase, the default | With one |
+|---|---|---|
+| Stored | the root as it is | the root under an Argon2id key; neither the passphrase nor the root |
+| Opening the page | opens the vault, with a notice that nothing protects it | asks for the passphrase |
+| Someone with a copy of the browser profile | reads the vault | has to guess the passphrase, offline |
+
+- **What it does not protect:** a vault that is open in a tab, from whoever uses
+  the tab or from script on the origin; the key's old, unprotected bytes, which
+  may be recoverable from the disk and still open the vault, because setting a
+  passphrase does not change the key; an older copy of the profile, from whoever
+  knows the passphrase it had, because changing the passphrase does not change
+  the key either; and a passphrase the browser saved, which is
+  in the profile.
+- **A forgotten passphrase loses the vault.** There is no reset.
+- It is set, changed and removed in the settings view; changing and removing ask
+  for the current one. The page wants 12 characters or more.
+- **Nothing remembers it.** There is no "remember on this device" and no idle
+  lock: closing the tab locks the vault, and opening it asks again.
+- **Locked, a wrong passphrase and a vault that will not open are states of their
+  own.** The `localStorage` stub never stands in for a vault that has, or may
+  have, a passphrase, whatever failed, nor for a database whose key is gone. That
+  one says that the key is missing, and no new key is made. A browser that gives
+  the page no storage, as some private windows do, is told what helps there.
 
 ### Performance budgets
 

@@ -236,6 +236,98 @@ fn told_times_name_a_zone_that_is_not_the_readers() {
     assert_eq!(series_times(&event, key, &form, false, &tz), None);
 }
 
+/// An end picked in the second pass of a repeated hour that no clock time says,
+/// on an event that already ends when the hour does, would change nothing. It is
+/// told to a series and refused, never saved in silence (#1601). The first four
+/// zones repeat the hour beside midnight, London and New York a later one.
+#[test]
+fn an_end_that_cannot_be_kept_is_not_dropped_in_silence() {
+    // The event as stored, and the end picked in the second pass.
+    let cases = [
+        (
+            "America/Havana",
+            "2026-11-01T00:15",
+            "2026-11-01T01:00",
+            "2026-11-01T05:15Z",
+        ),
+        (
+            "Atlantic/Azores",
+            "2026-10-25T00:15",
+            "2026-10-25T01:00",
+            "2026-10-25T01:15Z",
+        ),
+        (
+            "America/Santiago",
+            "2026-04-04T23:15",
+            "2026-04-05T00:00",
+            "2026-04-05T03:15Z",
+        ),
+        (
+            "Africa/Cairo",
+            "2026-10-29T23:15",
+            "2026-10-30T00:00",
+            "2026-10-29T21:15Z",
+        ),
+        (
+            "Europe/London",
+            "2026-10-25T01:40",
+            "2026-10-25T02:00",
+            "2026-10-25T01:40Z",
+        ),
+        (
+            NY,
+            "2026-11-01T01:15",
+            "2026-11-01T02:00",
+            "2026-11-01T06:15Z",
+        ),
+        // Cut by less than the hour that repeats, to an end before the start.
+        (
+            NY,
+            "2026-11-01T01:45",
+            "2026-11-01T02:00",
+            "2026-11-01T06:15Z",
+        ),
+    ];
+    for (zone, from, to, picked) in cases {
+        let tz = reader_zone(zone).unwrap();
+        for zoned in [false, true] {
+            let time = |s: &str| {
+                let civil = s.parse().unwrap();
+                if zoned {
+                    SunriseTime::zoned(civil, zone)
+                } else {
+                    SunriseTime::floating(civil)
+                }
+            };
+            let event = series(time(from), time(to));
+            let (starts, ends) = event_of(&event, -7);
+            let anchor = series(time(&starts.to_string()), time(&ends.to_string()));
+            let mut form = block_form(&event, &tz);
+            form.ends_at_ms = ms(picked);
+            let told = series_times(&event, from, &form, false, &tz).unwrap();
+            assert_eq!(told.starts_at, from.parse().unwrap(), "{zone}");
+            assert_eq!(told.ends_at, to.parse().unwrap(), "{zone}");
+            let refused = Some(EditorError::CannotKeepTimes);
+            // True of a new name typed with it as well.
+            let said = EditorError::CannotKeepTimes.to_string();
+            assert!(said.ends_with("so nothing was saved"), "{said}");
+            for first in [&event, &anchor] {
+                let patch = series_patch(&event, first, &form, &tz);
+                assert_eq!(patch.err(), refused, "{zone}");
+            }
+            assert_eq!(block_patch(&event, &form, &tz).err(), refused, "{zone}");
+
+            // A new name is saved with the times a series was told. One event is
+            // told nothing, so its times are still refused.
+            form.title = "Renamed".into();
+            let patch = series_patch(&event, &event, &form, &tz).unwrap();
+            assert_eq!(patch.title, Some(Some("Renamed".into())));
+            assert!(patch.starts_at.is_none() && patch.ends_at.is_none());
+            assert_eq!(block_patch(&event, &form, &tz).err(), refused, "{zone}");
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4096))]
 
@@ -275,6 +367,16 @@ proptest! {
                 let patch = series_patch(&event, &anchor, &picked, &clock.0);
                 if to <= from && (from, to) != (form.starts_at_ms, form.ends_at_ms) {
                     prop_assert_eq!(patch.unwrap_err(), EditorError::EndNotAfterStart);
+                    return Ok(());
+                }
+                // Refused only where every event would stay as it is, and that
+                // is told first.
+                if let Err(e) = patch {
+                    prop_assert_eq!(e, EditorError::CannotKeepTimes);
+                    let told = series_times(&event, "", &picked, false, &clock.0).unwrap();
+                    prop_assert_eq!((told.starts_at, told.ends_at), (start, end));
+                    prop_assert!((clock.read(from), clock.read(to)) != (start, end));
+                    prop_assert!(clock.repeats(to), "only an end no clock time says");
                     return Ok(());
                 }
                 (from, Some(to), patch.unwrap())

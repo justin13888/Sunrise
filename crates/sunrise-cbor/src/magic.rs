@@ -44,6 +44,9 @@ pub enum MagicKind {
     /// An account's identity chain, pinned beside its recovery blob
     /// (versioned by identity chain format version, currently 1; ADR-0070).
     IdentityChain = 9,
+    /// A vault root wrapped under a passphrase (versioned by its format
+    /// version, currently 1; ADR-0087).
+    WrappedVaultRoot = 10,
 }
 
 impl MagicKind {
@@ -66,6 +69,7 @@ impl MagicKind {
             7 => Some(Self::PairingPayload),
             8 => Some(Self::KeyBundle),
             9 => Some(Self::IdentityChain),
+            10 => Some(Self::WrappedVaultRoot),
             _ => None,
         }
     }
@@ -144,6 +148,7 @@ mod tests {
             MagicKind::PairingPayload,
             MagicKind::KeyBundle,
             MagicKind::IdentityChain,
+            MagicKind::WrappedVaultRoot,
         ];
         for k in kinds {
             for v in [0u16, 1, 0xff, 0x1234, 0xffff] {
@@ -198,5 +203,12 @@ mod tests {
         let mut buf = [0u8; MAGIC_LEN];
         write_prefix(&mut buf, MagicKind::OpEnvelope, ENVELOPE_FORMAT_FLOOR);
         assert_eq!(buf, *b"SR\x02\x00\x03");
+    }
+
+    #[test]
+    fn wrapped_vault_root_canonical_bytes() {
+        let mut buf = [0u8; MAGIC_LEN];
+        write_prefix(&mut buf, MagicKind::WrappedVaultRoot, 1);
+        assert_eq!(buf, *b"SR\x0a\x00\x01");
     }
 }

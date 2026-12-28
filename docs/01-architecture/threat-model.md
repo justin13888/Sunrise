@@ -121,8 +121,9 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 **Mitigations.**
 - Device key wrapped at rest by an OS-secret-store-protected wrapping key.
 - On platforms with secure enclave (iOS, modern Android, macOS), wrapping key is non-extractable.
-- If the user has set a Sunrise passphrase, plaintext requires both OS unlock *and* passphrase entry.
-- **None of these hold for the web client.** Its database is encrypted, but the key is stored unprotected in the same browser storage, so only the device's own disk encryption stands in the way ([ADR-0055](../11-adr/0055-web-wasm-core.md)).
+- **The web client has none of these, and one of its own.** A browser has no keystore, so the key to its encrypted database is in the same browser storage.
+  - *With a passphrase*, which is optional, only a wrapped form of the key is stored, under Argon2id ([ADR-0087](../11-adr/0087-web-vault-passphrase.md)). Whoever has the device or a copy of the browser profile, with the vault closed, has to guess the passphrase, and can do so offline. Four things are left: the key as it was stored before the passphrase was set may be recoverable from the disk and still opens the vault; changing the passphrase does not change that key, so an older copy of the profile and the passphrase it had still open the vault; a passphrase the browser saved is in that same profile; and a vault open in a tab is not protected at all, from whoever uses the tab or from script on the origin.
+  - *Without one* the key is stored as it is, and only the device's own disk encryption stands in the way ([ADR-0055](../11-adr/0055-web-wasm-core.md)).
 
 ## Out of scope
 
