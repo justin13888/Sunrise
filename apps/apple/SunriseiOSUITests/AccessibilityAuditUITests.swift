@@ -107,10 +107,9 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     func testCalendarPassesTheAudit() throws {
         createVault()
         open("Calendar")
-        XCTAssertTrue(
-            app.segmentedControls["calendar-toolbar"].appears(within: 10),
-            "the calendar drew its toolbar"
-        )
+        XCTAssertTrue(app.segmentedControls["calendar-toolbar"].appears(within: 10), "it drew its toolbar")
+        let tray = app.descendants(matching: .any)["calendar-tray"]
+        XCTAssertFalse(tray.appears(within: 2), "nobody opened the task tray")
         try audit("Calendar")
     }
 
