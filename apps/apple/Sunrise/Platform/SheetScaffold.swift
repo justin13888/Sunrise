@@ -54,6 +54,31 @@ struct SheetGap: View {
     }
 }
 
+/// A name, and what belongs to it at the trailing edge: beside it, or under it
+/// at the accessibility text sizes, where the two no longer fit on one line.
+struct TrailingRow<Leading: View, Trailing: View>: View {
+    var alignment: VerticalAlignment = .center
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                leading()
+                trailing()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: alignment) {
+                leading()
+                Spacer(minLength: 12)
+                trailing()
+            }
+        }
+    }
+}
+
 #if !os(macOS)
 /// ``SheetScaffold`` on iOS, one step of it.
 private struct ScrollingSheet<Content: View, Actions: View>: View {

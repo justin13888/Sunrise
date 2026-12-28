@@ -94,8 +94,8 @@ struct KeyboardTipsTests {
     /// which is what makes it a first-run coachmark rather than a hint.
     @Test
     func theTipNamesTheTwoShortcutsThatWorkWithAnEmptyVault() {
-        #expect(KeyboardTips.hint.contains("?"))
-        #expect(KeyboardTips.hint.contains("⇧⌘P"))
+        #expect(KeyboardTips.hint(.standard).contains("?"))
+        #expect(KeyboardTips.hint(.standard).contains("⇧⌘P"))
         #expect(KeyboardTips.legacyKey == "keyboard.tips")
     }
 
@@ -104,9 +104,9 @@ struct KeyboardTipsTests {
     /// hand-typed ⌘⇧ that disagrees with every menu and the cheat sheet.
     @Test
     func theTipsPrintTheKeymapsOwnChords() {
-        #expect(KeyboardTips.hint.contains(Keymap.shortcutLabel(for: .commandPalette)))
-        #expect(KeyboardTipsCoachmark.text.contains(Keymap.shortcutLabel(for: .quickCaptureGlobal)))
-        #expect(!KeyboardTips.hint.contains("⌘⇧"))
+        #expect(KeyboardTips.hint(.standard).contains(Keymap.standard.shortcutLabel(for: .commandPalette)))
+        #expect(KeyboardTipsCoachmark.text.contains(Keymap.standard.shortcutLabel(for: .quickCaptureGlobal)))
+        #expect(!KeyboardTips.hint(.standard).contains("⌘⇧"))
         #expect(!KeyboardTipsCoachmark.text.contains("⌘⇧"))
     }
 
@@ -132,7 +132,7 @@ struct KeyboardTipsTests {
             keyboard: preferences,
             session: nil
         )
-        let sheet = CheatSheetView(preferences: preferences, hasList: true, dismiss: {})
+        let sheet = CheatSheetView(preferences: preferences, screen: .list(capture: true), dismiss: {})
 
         #expect(settings.keyboard === sheet.preferences)
 

@@ -212,7 +212,7 @@ struct OpenEditorTests {
         let vault = try await TestVault()
         let list = TaskListModel(bridge: vault.bridge, kind: .inbox)
         let hall = try await add("Book the hall", list)
-        await list.keepWithoutStream(hall)
+        await list.keepWithoutStream([hall])
         #expect(list.tasks.isEmpty)
         let kept = try await stored(hall.id, vault.bridge)
         #expect(kept.state == hall.state && !kept.deleted)

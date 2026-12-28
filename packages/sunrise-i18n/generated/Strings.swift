@@ -246,14 +246,18 @@ enum L10n {
             static var title: String { L10n.tr("apple.account.keyboard.title") }
             /// Vim-style motions
             static var vimMode: String { L10n.tr("apple.account.keyboard.vim_mode") }
-            /// h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this {device} only, never synced.
+            /// h j k l, gg, G, u, ⌃R, / and : in any list. They add to your other shortcuts, which all keep working. Stored on this {device} only, never synced.
             static func vimModeCaption(device: String) -> String {
                 L10n.tr("apple.account.keyboard.vim_mode_caption", device)
             }
-            /// Shortcut reference
-            static var shortcutReference: String { L10n.tr("apple.account.keyboard.shortcut_reference") }
-            /// Press ? in any view
-            static var shortcutReferenceValue: String { L10n.tr("apple.account.keyboard.shortcut_reference_value") }
+            /// Shortcuts
+            static var shortcuts: String { L10n.tr("apple.account.keyboard.shortcuts") }
+            /// Customize…
+            static var customize: String { L10n.tr("apple.account.keyboard.customize") }
+            /// Change, remove or reset any shortcut on this {device}. {keys} lists the ones that work on the screen you are on.
+            static func shortcutsCaption(device: String, keys: String) -> String {
+                L10n.tr("apple.account.keyboard.shortcuts_caption", device, keys)
+            }
         }
 
         enum Notifications {
@@ -1509,6 +1513,31 @@ enum L10n {
         static var actionCancel: String { L10n.tr("apple.calendar.action_cancel") }
         /// A repeating block cannot be merged. Adjust its times instead.
         static var noteMergeRepeating: String { L10n.tr("apple.calendar.note_merge_repeating") }
+
+        enum Tray {
+            /// Tasks to Place
+            static var title: String { L10n.tr("apple.calendar.tray.title") }
+            /// Drag one onto the calendar, or place it in the next free slot.
+            static var caption: String { L10n.tr("apple.calendar.tray.caption") }
+            /// Close the Tray
+            static var close: String { L10n.tr("apple.calendar.tray.close") }
+            /// No time yet
+            static var dated: String { L10n.tr("apple.calendar.tray.dated") }
+            /// Unplanned
+            static var undated: String { L10n.tr("apple.calendar.tray.undated") }
+            /// Nothing to place
+            static var emptyTitle: String { L10n.tr("apple.calendar.tray.empty_title") }
+            /// Every task here has a time.
+            static var emptyMessage: String { L10n.tr("apple.calendar.tray.empty_message") }
+            /// Place “{title}” on the calendar
+            static func placeNamed(title: String) -> String {
+                L10n.tr("apple.calendar.tray.place_named", title)
+            }
+            /// No free slot left that day for “{title}”. Drag it, or go to another day.
+            static func noRoom(title: String) -> String {
+                L10n.tr("apple.calendar.tray.no_room", title)
+            }
+        }
     }
 
     enum BlockEditor {
@@ -2931,6 +2960,16 @@ enum L10n {
             static var list: String { L10n.tr("apple.keyboard.heading.list") }
             /// Acting on what is selected
             static var task: String { L10n.tr("apple.keyboard.heading.task") }
+            /// The calendar
+            static var calendar: String { L10n.tr("apple.keyboard.heading.calendar") }
+            /// Moving a plan
+            static var planning: String { L10n.tr("apple.keyboard.heading.planning") }
+            /// Triage
+            static var triage: String { L10n.tr("apple.keyboard.heading.triage") }
+            /// Searching
+            static var search: String { L10n.tr("apple.keyboard.heading.search") }
+            /// Writing a note
+            static var note: String { L10n.tr("apple.keyboard.heading.note") }
             /// Undo
             static var edit: String { L10n.tr("apple.keyboard.heading.edit") }
             /// Files and printing
@@ -2950,6 +2989,24 @@ enum L10n {
             static var upcoming: String { L10n.tr("apple.keyboard.command.upcoming") }
             /// Go to Inbox
             static var inbox: String { L10n.tr("apple.keyboard.command.inbox") }
+            /// Triage
+            static var triage: String { L10n.tr("apple.keyboard.command.triage") }
+            /// Go to Calendar
+            static var calendar: String { L10n.tr("apple.keyboard.command.calendar") }
+            /// Go to Unplanned
+            static var unplanned: String { L10n.tr("apple.keyboard.command.unplanned") }
+            /// Plan My Day
+            static var planMyDay: String { L10n.tr("apple.keyboard.command.plan_my_day") }
+            /// Go to Focus
+            static var focusScreen: String { L10n.tr("apple.keyboard.command.focus_screen") }
+            /// Go to Routines
+            static var routines: String { L10n.tr("apple.keyboard.command.routines") }
+            /// Go to Review
+            static var review: String { L10n.tr("apple.keyboard.command.review") }
+            /// Here Now
+            static var places: String { L10n.tr("apple.keyboard.command.places") }
+            /// Settings…
+            static var settings: String { L10n.tr("apple.keyboard.command.settings") }
             /// Find in This List
             static var searchInView: String { L10n.tr("apple.keyboard.command.search_in_view") }
             /// Search Everything
@@ -2966,6 +3023,8 @@ enum L10n {
             static var schedule: String { L10n.tr("apple.keyboard.command.schedule") }
             /// Move to Stream…
             static var moveToStream: String { L10n.tr("apple.keyboard.command.move_to_stream") }
+            /// Keep Without a Stream
+            static var keepWithoutStream: String { L10n.tr("apple.keyboard.command.keep_without_stream") }
             /// Start Focus Session
             static var focusMode: String { L10n.tr("apple.keyboard.command.focus_mode") }
             /// Move Up
@@ -3004,15 +3063,102 @@ enum L10n {
             static var endOfDay: String { L10n.tr("apple.keyboard.command.end_of_day") }
             /// Import Calendar…
             static var importCalendar: String { L10n.tr("apple.keyboard.command.import_calendar") }
+            /// Add the Task
+            static var submitCapture: String { L10n.tr("apple.keyboard.command.submit_capture") }
+            /// Back to the List
+            static var leaveField: String { L10n.tr("apple.keyboard.command.leave_field") }
+            /// Calendar: Today
+            static var calendarToday: String { L10n.tr("apple.keyboard.command.calendar_today") }
+            /// Calendar: Previous
+            static var calendarPrevious: String { L10n.tr("apple.keyboard.command.calendar_previous") }
+            /// Calendar: Next
+            static var calendarNext: String { L10n.tr("apple.keyboard.command.calendar_next") }
+            /// Calendar: Day
+            static var calendarDay: String { L10n.tr("apple.keyboard.command.calendar_day") }
+            /// Calendar: Week
+            static var calendarWeek: String { L10n.tr("apple.keyboard.command.calendar_week") }
+            /// Next Block
+            static var calendarNextBlock: String { L10n.tr("apple.keyboard.command.calendar_next_block") }
+            /// Previous Block
+            static var calendarPreviousBlock: String { L10n.tr("apple.keyboard.command.calendar_previous_block") }
+            /// Show or Hide Task Tray
+            static var taskTray: String { L10n.tr("apple.keyboard.command.task_tray") }
+            /// Place on Calendar
+            static var placeTask: String { L10n.tr("apple.keyboard.command.place_task") }
+            /// Mark Done Now
+            static var triageDone: String { L10n.tr("apple.keyboard.command.triage_done") }
+            /// Accept the Suggestion
+            static var acceptSuggestion: String { L10n.tr("apple.keyboard.command.accept_suggestion") }
+            /// Search Everywhere
+            static var removeScope: String { L10n.tr("apple.keyboard.command.remove_scope") }
+            /// Go to the Results
+            static var searchResults: String { L10n.tr("apple.keyboard.command.search_results") }
+        }
+
+        enum Editor {
+            /// Keyboard Shortcuts
+            static var title: String { L10n.tr("apple.keyboard.editor.title") }
+            /// Press a key…
+            static var press: String { L10n.tr("apple.keyboard.editor.press") }
+            /// None
+            static var none: String { L10n.tr("apple.keyboard.editor.none") }
+            /// Change
+            static var change: String { L10n.tr("apple.keyboard.editor.change") }
+            /// Change the shortcut for {command}
+            static func changeNamed(command: String) -> String {
+                L10n.tr("apple.keyboard.editor.change_named", command)
+            }
+            /// More for {command}
+            static func more(command: String) -> String {
+                L10n.tr("apple.keyboard.editor.more", command)
+            }
+            /// Add Another…
+            static var add: String { L10n.tr("apple.keyboard.editor.add") }
+            /// Remove
+            static var clear: String { L10n.tr("apple.keyboard.editor.clear") }
+            /// Reset to {keys}
+            static func reset(keys: String) -> String {
+                L10n.tr("apple.keyboard.editor.reset", keys)
+            }
+            /// Reset All
+            static var resetAll: String { L10n.tr("apple.keyboard.editor.reset_all") }
+            /// On any screen, while you are not typing
+            static var windowNote: String { L10n.tr("apple.keyboard.editor.window_note") }
+            /// In the calendar’s task tray
+            static var trayNote: String { L10n.tr("apple.keyboard.editor.tray_note") }
+            /// In the triage queue
+            static var triageNote: String { L10n.tr("apple.keyboard.editor.triage_note") }
+            /// Return, esc, ⌘., tab and ⌫ in a field, ⌘Q and the vim-style motions cannot be changed.
+            static var fixedNote: String { L10n.tr("apple.keyboard.editor.fixed_note") }
+            /// Already used by “{command}”. Change that one first, or press another key.
+            static func refusedTaken(command: String) -> String {
+                L10n.tr("apple.keyboard.editor.refused_taken", command)
+            }
+            /// The system uses that key. Press another.
+            static var refusedSystem: String { L10n.tr("apple.keyboard.editor.refused_system") }
+            /// Editing text needs that key. Press another.
+            static var refusedEditing: String { L10n.tr("apple.keyboard.editor.refused_editing") }
+            /// This one works while you type, so its key needs ⌘.
+            static var refusedNeedsCommand: String { L10n.tr("apple.keyboard.editor.refused_needs_command") }
+            /// That key is not the same on every keyboard. Press another.
+            static var refusedUnusable: String { L10n.tr("apple.keyboard.editor.refused_unusable") }
         }
     }
 
     enum Palette {
         /// Command
         static var field: String { L10n.tr("apple.palette.field") }
-        /// Run a command
+        /// Run a command, or go to a list or task
         static var prompt: String { L10n.tr("apple.palette.prompt") }
-        /// No command matches
+        /// Stream
+        static var kindStream: String { L10n.tr("apple.palette.kind_stream") }
+        /// Context
+        static var kindContext: String { L10n.tr("apple.palette.kind_context") }
+        /// Saved view
+        static var kindView: String { L10n.tr("apple.palette.kind_view") }
+        /// Task
+        static var kindTask: String { L10n.tr("apple.palette.kind_task") }
+        /// Nothing matches
         static var emptyTitle: String { L10n.tr("apple.palette.empty_title") }
         /// Try a shorter word.
         static var emptyMessage: String { L10n.tr("apple.palette.empty_message") }
@@ -3248,6 +3394,10 @@ enum L10n {
         static func keepWithoutStream(title: String) -> String {
             L10n.tr("apple.undo.keep_without_stream", title)
         }
+        /// {count, plural, one {keep # task without a stream} other {keep # tasks without a stream}}
+        static func keepManyWithoutStream(count: Int) -> String {
+            L10n.tr("apple.undo.keep_many_without_stream", count)
+        }
         /// wait on “{title}”
         static func addBlocker(title: String) -> String {
             L10n.tr("apple.undo.add_blocker", title)
@@ -3345,14 +3495,20 @@ enum L10n {
         static var exportEverythingReveal: String { L10n.tr("apple.mac.export_everything_reveal") }
         /// Done
         static var exportEverythingDone: String { L10n.tr("apple.mac.export_everything_done") }
-        /// ⌘⇧N opens quick capture from anywhere.
-        static var hotkeyActive: String { L10n.tr("apple.mac.hotkey_active") }
-        /// Another app already uses ⌘⇧N. Quick capture is still on the menu bar.
-        static var hotkeyTaken: String { L10n.tr("apple.mac.hotkey_taken") }
+        /// {shortcut} opens quick capture from anywhere.
+        static func hotkeyActive(shortcut: String) -> String {
+            L10n.tr("apple.mac.hotkey_active", shortcut)
+        }
+        /// Another app already uses {shortcut}. Quick capture is still on the menu bar.
+        static func hotkeyTaken(shortcut: String) -> String {
+            L10n.tr("apple.mac.hotkey_taken", shortcut)
+        }
         /// The system refused the shortcut (error {code}). Quick capture is still on the menu bar.
         static func hotkeyUnavailable(code: String) -> String {
             L10n.tr("apple.mac.hotkey_unavailable", code)
         }
+        /// No shortcut. Quick capture is still on the menu bar.
+        static var hotkeyOff: String { L10n.tr("apple.mac.hotkey_off") }
         /// Not registered.
         static var hotkeyIdle: String { L10n.tr("apple.mac.hotkey_idle") }
     }
