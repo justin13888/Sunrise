@@ -85,8 +85,14 @@ async fn read_all_meta(from: &Core, to: &Core) {
 }
 
 impl Storm {
-    async fn new() -> Self {
+    /// An account whose founder has the id at `place` among its first four, the
+    /// least first, or any. The other ids follow from their seeds, so an order
+    /// that needs a certain compactor names the founder's place alone.
+    async fn new(place: Option<usize>) -> Self {
         let mut account = Account::of(4).await;
+        while place.is_some_and(|place| place != account.founder) {
+            account = Account::of(4).await;
+        }
         // The founder is never the one revoked, since it alone can pair.
         let mut roles: Vec<usize> = (1..4).collect();
         roles.sort_by_key(|d| *d == account.founder);
@@ -299,10 +305,34 @@ impl Storm {
         }
     }
 
+    /// A day of `d`'s session, which catches up from what is pinned at its end.
+    /// Returns how many records it uploaded.
+    async fn session(&mut self, d: usize) -> usize {
+        self.read(d, usize::MAX).await;
+        self.compact(d);
+        let uploads = self.tick(d).await + self.tick(d).await;
+        assert!(uploads <= 3, "device {d} on day {}: {uploads}", self.days);
+        let mut transport = EvictingTransport(Arc::clone(&self.relay));
+        let mut tried = TriedPins::new();
+        crate::snapshot_sync::recover(self.core(d), &mut transport, INBOX, &mut tried).await;
+        uploads
+    }
+
+    /// `d` holds every edit in `all`.
+    async fn has(&self, d: usize, all: &BTreeSet<String>) {
+        let held: BTreeSet<String> = titles(self.core(d)).await.into_iter().collect();
+        let missing: Vec<_> = all.difference(&held).collect();
+        let (revoked, copied, whole) = (self.revoked, self.copied, self.whole);
+        assert!(
+            missing.is_empty(),
+            "device {d} never got {missing:?}; revoked {revoked}, copied {copied}, whole {whole}"
+        );
+    }
+
     /// Every member's session goes on for three weeks with a relay that works,
     /// and each catches up from what is pinned. All of them then hold what any
-    /// held, and only a compactor still uploads.
-    async fn settle(mut self) {
+    /// held, which is returned, and only a compactor still uploads.
+    async fn settle(mut self) -> (Self, BTreeSet<String>) {
         for d in [self.copied, self.whole] {
             self.read(d, usize::MAX).await;
         }
@@ -313,47 +343,118 @@ impl Storm {
         for day in 0..22 {
             self.day();
             for d in self.members() {
-                self.read(d, usize::MAX).await;
-                self.compact(d);
-                let compacts = self.core(d).compacts(INBOX);
-                let uploads = self.tick(d).await + self.tick(d).await;
-                assert!(uploads <= 3, "device {d} on day {day}: {uploads}");
-                if !compacts && uploads > 0 {
+                let uploads = self.session(d).await;
+                if !self.core(d).compacts(INBOX) && uploads > 0 {
                     repairs[d].push(day);
                 }
-                let mut transport = EvictingTransport(Arc::clone(&self.relay));
-                let mut tried = TriedPins::new();
-                crate::snapshot_sync::recover(self.core(d), &mut transport, INBOX, &mut tried)
-                    .await;
             }
             self.nothing_lost("a day of ticks").await;
         }
         assert!(self.days < 30, "a silent device is forgotten after that");
-        // A device may learn of the fork late, and adds its side then.
+        for d in self.members() {
+            self.has(d, &all).await;
+        }
+        // Last, so that a failure here says that no edit was lost. A device may
+        // learn of the fork late, and adds its side then.
         for days in &repairs {
             let settled = days.len() <= 4 && days.last().is_none_or(|day| *day < 17);
             assert!(settled, "each repaired on {repairs:?}");
         }
-        for d in self.members() {
-            let held: BTreeSet<String> = titles(self.core(d)).await.into_iter().collect();
-            let missing: Vec<_> = all.difference(&held).collect();
-            let (revoked, copied, whole) = (self.revoked, self.copied, self.whole);
-            assert!(
-                missing.is_empty(),
-                "device {d} never got {missing:?}; revoked {revoked}, copied {copied}, whole {whole}"
-            );
+        (self, all)
+    }
+
+    /// A device that joins now and gets nothing but the pin has every edit in
+    /// `all`, so none depends on what the relay still keeps.
+    async fn pin_brings(&mut self, all: &BTreeSet<String>) {
+        let pinned = self.relay.lock().pinned.clone();
+        self.pair().await;
+        let new = self.account.devices.len() - 1;
+        if let Some(pinned) = pinned {
+            self.core(new).apply_stream_snapshot(&pinned).unwrap();
         }
+        self.has(new, all).await;
+    }
+
+    /// Take `steps`, in none of which a member loses an edit it held.
+    async fn weather(mut self, steps: &[Step]) -> Self {
+        for step in steps {
+            self.step(*step).await;
+            self.nothing_lost(&format!("{step:?}")).await;
+        }
+        self
     }
 }
 
-/// Run `steps`, and then let the account settle.
-async fn weathers(steps: &[Step]) {
-    let mut storm = Storm::new().await;
-    for step in steps {
-        storm.step(*step).await;
-        storm.nothing_lost(&format!("{step:?}")).await;
+/// Run `steps` in an account with the founder's id at `place`, and then let it
+/// settle. The pin alone then brings a device that joins every edit.
+async fn weathers(place: Option<usize>, steps: &[Step]) {
+    let storm = Storm::new(place).await.weather(steps).await;
+    let (mut storm, all) = storm.settle().await;
+    storm.pin_brings(&all).await;
+}
+
+/// #1607: the compactor lacks two digests the relay evicted, and every edit is
+/// in place. It can write no record above that gap, and has acknowledged each
+/// edit. Another member writes the record.
+#[tokio::test]
+async fn a_compactor_that_lacks_only_digests_leaves_the_pin_whole() {
+    weathers(None, &[Step::Write(0), Step::Evict(0), Step::Outage(0)]).await;
+}
+
+/// #1604: the device that joins has none of the copied device's ops and hears of
+/// its fork from no op and no digest, but from a record it catches up from, which
+/// one with the other side pinned. The pin it repairs after that is of its own
+/// side again and shows no fork.
+const LEARNS_OF_THE_FORK_FROM_A_RECORD: [Step; 14] = [
+    Step::WriteOther,
+    Step::Read(1, 5),
+    Step::Pair,
+    Step::Write(3),
+    Step::Write(0),
+    Step::Tick(1, 10),
+    Step::Write(1),
+    Step::Read(4, 1),
+    Step::PinUnread(3),
+    Step::Write(5),
+    Step::Write(5),
+    Step::Tick(3, 7),
+    Step::Tick(2, u32::MAX),
+    Step::Read(1, 5),
+];
+
+/// The founder's place among the ids with which [`LEARNS_OF_THE_FORK_FROM_A_RECORD`]
+/// is that: the compactor has one side of the fork, and the founder the other.
+const FOUNDER_WITH_THE_OTHER_SIDE: Option<usize> = Some(2);
+
+/// #1604: a compactor of `core-v0.2.0` reads no pin, and takes the other side out
+/// again with its own record of each day. The device that learned of the fork
+/// from a record puts it back eight times, and not each day for good.
+#[tokio::test]
+async fn a_device_that_joined_stops_answering_an_older_compactor() {
+    let storm = Storm::new(FOUNDER_WITH_THE_OTHER_SIDE).await;
+    let mut storm = storm.weather(&LEARNS_OF_THE_FORK_FROM_A_RECORD).await;
+    let (older, joined) = (0, 4);
+    let all: BTreeSet<String> = storm.held.iter().flatten().cloned().collect();
+    let mut days = Vec::new();
+    for day in 0..22 {
+        storm.day();
+        storm.read(older, usize::MAX).await;
+        storm.compact(older);
+        assert!(storm.core(older).compacts(INBOX));
+        storm.relay.lock().pinned = Some(record_of(storm.core(older), INBOX));
+        // The founder adds its side on the seventh day. The others are away then.
+        if day < 7 {
+            for d in [storm.whole, storm.copied] {
+                storm.session(d).await;
+            }
+        }
+        if storm.session(joined).await > 0 {
+            days.push(day);
+        }
+        storm.nothing_lost("a day of the older compactor").await;
     }
-    storm.settle().await;
+    storm.has(joined, &all).await;
+    assert_eq!(days, (7..15).collect::<Vec<_>>());
 }
 
 /// Orders a change to this code could break first, whatever the generator finds.
@@ -400,8 +501,13 @@ async fn known_storms_settle() {
             Tick(3, GO),
         ],
     ] {
-        weathers(steps).await;
+        weathers(None, steps).await;
     }
+    weathers(
+        FOUNDER_WITH_THE_OTHER_SIDE,
+        &LEARNS_OF_THE_FORK_FROM_A_RECORD,
+    )
+    .await;
 }
 
 mod orders {
@@ -466,7 +572,7 @@ mod orders {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(weathers(&steps));
+                .block_on(weathers(None, &steps));
         }
     }
 }
