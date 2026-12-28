@@ -341,6 +341,30 @@ extension TriageModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// A question goes with the queue it was about: one on screen, and one the
+    /// key asked for a moment before the queue closed.
+    @Test(arguments: [Character("d"), "x"])
+    func closingTheQueueLeavesNoQuestion(key: Character) async throws {
+        let vault = try await TestVault()
+        let (model, _) = try await queue(vault)
+        model.isPresented = true
+        #expect(press(key, [.shift], on: model))
+        let asking = try #require(model.asking)
+        await asking.value
+        #expect(model.prompt != nil)
+        model.close()
+        #expect(model.prompt == nil)
+        #expect(!model.isPresented)
+
+        #expect(press(key, [.shift], on: model))
+        let late = try #require(model.asking)
+        model.close()
+        model.isPresented = true // opened again before the clock was read
+        await late.value
+        #expect(model.prompt == nil)
+        await vault.bridge.shutdown()
+    }
+
     /// With nothing ticked, or tasks locked, an action's key does nothing;
     /// Never Ask Again, given a key, is not taken on a task with a deadline.
     @Test

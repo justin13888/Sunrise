@@ -108,6 +108,50 @@ struct TaskTrayTests {
         await finish(model, vault)
     }
 
+    /// Place while another preview is on its way, as after a nudge: it waits for
+    /// its own answer, which has room, rather than reading one that is not its.
+    /// A second Place meanwhile is ignored.
+    @Test
+    func placeWaitsForItsOwnAnswer() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        for title in ["First", "Second"] {
+            _ = try await vault.bridge.submit(.createTask(draft: draft(title)))
+        }
+        await model.refresh()
+        let (first, second) = (model.tray.undated[0], model.tray.undated[1])
+        let day = try #require(model.placingDay)
+
+        // In order, on the main actor: each runs until it waits for the core.
+        let nudge = Task {
+            await model.planner.preview(
+                .moveTaskTo(task: second.id, at: .instant(at: day.startMs + 36_000_000)),
+                gesture: PlanGesture(task: second)
+            )
+        }
+        let place = Task {
+            #expect(model.planner.isPreviewing)
+            await model.place(first)
+        }
+        let again = Task { await model.place(second) }
+        for task in [nudge, place, again] { await task.value }
+        #expect(model.tray.note == nil)
+        #expect(model.aim(of: first.id) != nil, "the plan on screen is the first Place's")
+        #expect(model.aim(of: second.id) == nil)
+        #expect(!model.tray.isPlacing)
+
+        // Closing the tray before the answer leaves no plan behind.
+        model.stopPlacing()
+        let late = Task { await model.place(first) }
+        let close = Task {
+            #expect(model.tray.isPlacing)
+            model.stopPlacing()
+        }
+        for task in [late, close] { await task.value }
+        #expect(model.planner.plan == nil && model.tray.aim == nil && model.tray.note == nil)
+        await finish(model, vault)
+    }
+
     /// Plan My Day is today, one day wide, with the tray open.
     @Test
     func planMyDayShowsTodayWithTheTray() async throws {

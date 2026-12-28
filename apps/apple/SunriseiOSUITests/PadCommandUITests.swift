@@ -228,6 +228,38 @@ final class PadCommandUITests: PadKeyboardTestCase {
         )
     }
 
+    /// With `/` for the tray's Place, Shift with it is still `?` on a row of
+    /// the tray, and opens the sheet rather than place the task (#1618).
+    func testPlaceSetToSlashLeavesTheQuestionMark() throws {
+        openVault()
+        change("tray.placeTask")
+        app.typeKey("/", modifierFlags: [])
+        let label = app.staticTexts["keys.tray.placeTask.label"]
+        XCTAssertTrue(waitUntil(timeout: 5) { label.exists && label.label != "↩" }, "it has another key now")
+        // A simulator takes the Mac's region, and Canada's keyboard has É there.
+        try XCTSkipIf(label.label != "/", "this keyboard types \(label.label) where a US one has /")
+        closeSettings()
+
+        showInbox()
+        capture("Renew passport")
+        let apply = app.buttons["calendar-tray.apply"]
+        XCTAssertTrue(
+            pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
+            "⌥⌘P opened the calendar with its tray"
+        )
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
+        XCTAssertTrue(
+            pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .shift) }),
+            "? opened the sheet"
+        )
+        closeCheatSheet()
+        XCTAssertFalse(apply.exists, "and placed nothing")
+        XCTAssertTrue(
+            pressing(until: { apply.exists }, { app.typeKey("/", modifierFlags: []) }), "/ planned the task"
+        )
+    }
+
     /// The same by dragging the row onto the grid.
     func testATaskIsDraggedFromTheTray() throws {
         openVault()
@@ -262,7 +294,8 @@ final class PadCommandUITests: PadKeyboardTestCase {
         reveal(customize, named: "Customize Shortcuts")
         activate(customize, named: "Customize Shortcuts")
         let change = app.buttons["keys.\(slot).change"]
-        for _ in 0..<20 where !(change.exists && change.isHittable) { app.swipeUp() }
+        // Slowly: a flick can carry the row past the top.
+        for _ in 0..<40 where !(change.exists && change.isHittable) { app.swipeUp(velocity: .slow) }
         activate(change, named: "Change of \(slot)")
     }
 

@@ -317,9 +317,6 @@ struct TriageSheet: View {
             CheatSheetView(preferences: preferences, screen: .triage) { model.showsKeys = false }
         }
         .onAppear { model.isPresented = true }
-        .onDisappear {
-            model.isPresented = false
-            model.showsKeys = false
-        }
+        .onDisappear { model.close() }
     }
 }

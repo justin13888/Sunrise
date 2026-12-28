@@ -35,6 +35,8 @@ final class TriageModel {
 
     /// The question on screen, and what its sheet has been told so far.
     var prompt: TriageView.Prompt?
+    /// A question that is still reading the clock.
+    @ObservationIgnored var asking: Task<Void, Never>?
     var doneAt = Date()
     var deferDate = Date()
     var deferHasTime = false
@@ -44,6 +46,15 @@ final class TriageModel {
 
     init(bridge: CoreBridge) {
         self.bridge = bridge
+    }
+
+    /// The queue left the screen. A question about it goes too, also one still
+    /// on its way, or it would open over the next queue.
+    func close() {
+        asking?.cancel()
+        prompt = nil
+        isPresented = false
+        showsKeys = false
     }
 
     /// The selected tasks, in queue order, which is the order the command

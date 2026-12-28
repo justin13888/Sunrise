@@ -337,8 +337,8 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// The sheet covers part of the page and part of its own list. The auditor
     /// reads both all the same: on iPadOS 26.0 it failed the contrast of rows
     /// below the sheet's edge, black titles on white among them, and it
-    /// reported the text of the page behind, which is hidden from VoiceOver
-    /// while the sheet is up. Neither names an element that says which it was.
+    /// reported the text of the page behind, which VoiceOver does not see then.
+    /// Neither says which it was. `SheetContrastTests` measures the contrast.
     private static let sheetTypes = XCUIAccessibilityAuditType.all
         .subtracting([.contrast, .elementDetection])
 
