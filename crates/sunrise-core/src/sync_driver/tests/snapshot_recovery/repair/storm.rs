@@ -500,6 +500,9 @@ async fn known_storms_settle() {
             Tick(3, 4),
             Tick(3, GO),
         ],
+        // #1607: a device joins while the compactor lacks evicted digests, and
+        // has only the pin to get the last edit from.
+        &[Outage(0), Read(0, 2), Evict(3), Write(1), Pair],
     ] {
         weathers(None, steps).await;
     }
