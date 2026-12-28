@@ -251,8 +251,8 @@ struct AccountView: View {
     }
 
     /// `Settings → Notifications`, as `docs/08-features/notifications.md`
-    /// specifies it: categories on or off, the global lead time, quiet hours,
-    /// and which device is primary.
+    /// specifies it: this device on or off, each kind on or off, the global
+    /// lead time, and quiet hours.
     ///
     /// Per-Stream lead times are the one item on that list which is not here.
     /// They are a field on the Stream entity — they describe the work, not the
@@ -281,10 +281,10 @@ struct AccountView: View {
 
             Toggle(
                 L10n.Account.Notifications.remindOnDevice(device: Platform.deviceName),
-                isOn: $notifications.isEnabled
+                isOn: $notifications.isOn
             )
-            Toggle(L10n.Account.Notifications.primaryDevice, isOn: $notifications.isPrimaryDevice)
-            SettingsCaption(hint: L10n.Account.Notifications.primaryCaption, refusal: notifications.refusal)
+            let hint = L10n.Account.Notifications.everyDeviceCaption
+            SettingsCaption(hint: hint, refusal: notifications.refusal)
 
             Picker(L10n.Account.Notifications.remindMe, selection: $notifications.leadMinutes) {
                 ForEach(NotificationPreferences.leadChoices, id: \.self) { minutes in
@@ -295,11 +295,10 @@ struct AccountView: View {
                 .font(.caption)
                 .foregroundStyle(.muted)
 
-            LabeledContent(L10n.Account.Notifications.scheduledNow, value: "\(scheduledCount)")
-                .foregroundStyle(.muted)
+            ScheduledReminderRows(count: scheduledCount, reminders: reminders)
         }
 
-        if let reminders, let policy = reminders.catalogPolicy {
+        if let reminders, let policy = reminders.policy {
             NotificationKindsSection(policy: policy) { kind, on in
                 Task { await reminders.setKind(kind, enabled: on) }
             }

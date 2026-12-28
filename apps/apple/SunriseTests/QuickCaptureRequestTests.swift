@@ -51,7 +51,7 @@ struct QuickCaptureRequestTests {
     func surfacesWithNoVaultKeepTheRequest() {
         let saved = QuickCaptureRequest.presenter
         defer { QuickCaptureRequest.presenter = saved }
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         QuickCaptureRequest.post()
 
@@ -67,7 +67,7 @@ struct QuickCaptureRequestTests {
         let vault = try await TestVault()
         let saved = QuickCaptureRequest.presenter
         defer { QuickCaptureRequest.presenter = saved }
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         // No suspension point between these two lines, so no other test's
         // surfaces can take the request first.
         QuickCaptureRequest.post()

@@ -69,8 +69,8 @@ extension VaultTabs {
         }
     }
 
-    /// The long-lived work an open vault starts: sync, the reminder schedule, the
-    /// undo feed and the saved-view list. The same set the macOS window starts,
+    /// The long-lived work an open vault starts: sync, the undo feed and the
+    /// saved-view list. The same set the macOS window starts,
     /// and for the same reasons.
     struct Lifecycle: ViewModifier {
         let bridge: CoreBridge
@@ -118,7 +118,6 @@ extension VaultTabs {
                 .environment(\.editGate, models.editGate)
                 .environment(\.attachReports, models.attachReports)
                 .following(models.time)
-                .task { await surfaces.reminders?.follow() }
                 .task { await models.undo.follow() }
                 .task { await models.savedViews.load() }
                 // "Not actionable here" follows presence, as on the Mac (#1349).

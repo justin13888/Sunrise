@@ -650,6 +650,28 @@
         }
       }
     },
+    "apple.account.notifications.device_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ was removed from your account, so no reminders are scheduled here."
+          }
+        }
+      }
+    },
+    "apple.account.notifications.every_device_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show."
+          }
+        }
+      }
+    },
     "apple.account.notifications.lead_at_time": {
       "extractionState": "manual",
       "localizations": {
@@ -705,6 +727,17 @@
         }
       }
     },
+    "apple.account.notifications.not_saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last change made from a notification or here was not saved: %1$@"
+          }
+        }
+      }
+    },
     "apple.account.notifications.not_stored": {
       "extractionState": "manual",
       "localizations": {
@@ -712,28 +745,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "These settings could not be read or saved, so the ones shown may not be in effect: %1$@"
-          }
-        }
-      }
-    },
-    "apple.account.notifications.primary_caption": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once."
-          }
-        }
-      }
-    },
-    "apple.account.notifications.primary_device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is my primary device"
           }
         }
       }
@@ -789,6 +800,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notifications"
+          }
+        }
+      }
+    },
+    "apple.account.notifications.unplaced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not be scheduled"
+          }
+        }
+      }
+    },
+    "apple.account.notifications.unplaced_reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@: %2$@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg reminder"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg reminders"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.account.notifications.zone_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The time zone of this %1$@ is not known, so reminders may ring at the wrong time. Check it in system settings."
           }
         }
       }
@@ -4946,7 +5012,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
+            "value": "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
           }
         }
       }
@@ -8279,6 +8345,17 @@
         }
       }
     },
+    "apple.notifications.action_end_session": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Session"
+          }
+        }
+      }
+    },
     "apple.notifications.action_keep": {
       "extractionState": "manual",
       "localizations": {
@@ -8532,28 +8609,6 @@
         }
       }
     },
-    "apple.notifications.block_starting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time block starting"
-          }
-        }
-      }
-    },
-    "apple.notifications.due_at": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "due %1$@"
-          }
-        }
-      }
-    },
     "apple.notifications.explain_allowed": {
       "extractionState": "manual",
       "localizations": {
@@ -8616,17 +8671,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mark Done"
-          }
-        }
-      }
-    },
-    "apple.notifications.quiet_hours_note": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Held for quiet hours"
           }
         }
       }

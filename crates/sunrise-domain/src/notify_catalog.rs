@@ -92,12 +92,10 @@ pub enum Delivery {
     OnEvent,
 }
 
-/// Which devices show a kind (§Multi-device dedup).
+/// Which devices show a kind (§Every device reminds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationAudience {
-    /// The primary device only: once per account.
-    Primary,
     /// Every device of the account, each once.
     EveryDevice,
     /// The device the event concerns, and no other.
@@ -137,8 +135,10 @@ pub enum NotificationAction {
     SeeTomorrow,
     /// Add five minutes to the session.
     AddFiveMinutes,
-    /// Start the break, or end the session.
+    /// End the session and start a break.
     StartBreak,
+    /// End the session: a break's, in place of [`Self::StartBreak`].
+    EndSession,
     /// Open Upcoming.
     ReviewTimes,
     /// Dismiss: keep the times as they are.
@@ -298,13 +298,22 @@ impl NotificationKind {
         }
     }
 
+    /// Whether the clients send it. A Settings screen lists no switch for one
+    /// that is not: calendar accounts do not exist yet, so nothing asks to
+    /// reconnect one (#930).
+    #[must_use]
+    pub const fn is_sent(self) -> bool {
+        !matches!(self, Self::CalendarReconnect)
+    }
+
     /// Which devices show it.
     #[must_use]
     pub const fn audience(self) -> NotificationAudience {
         match self {
-            _ if self.is_security() => NotificationAudience::EveryDevice,
-            Self::SyncStalled | Self::PlaceArrival => NotificationAudience::ThisDevice,
-            _ => NotificationAudience::Primary,
+            Self::SyncStalled | Self::PlaceArrival | Self::TimezoneChanged => {
+                NotificationAudience::ThisDevice
+            }
+            _ => NotificationAudience::EveryDevice,
         }
     }
 
@@ -322,8 +331,8 @@ impl NotificationKind {
         !(self.is_security() || matches!(self, Self::WindDown | Self::FocusEnd))
     }
 
-    /// Its buttons, in order. The triage nudge folded into a morning brief
-    /// adds [`NotificationAction::OpenTriage`] to the brief's.
+    /// Its buttons, in order; [`Self::other_actions`] are the ones it has in
+    /// its other shape.
     #[must_use]
     pub const fn actions(self) -> &'static [NotificationAction] {
         match self {
@@ -344,6 +353,19 @@ impl NotificationKind {
             Self::CalendarReconnect => &[A::Reconnect],
             Self::SharedChange => &[A::Open],
             Self::PlaceArrival => &[A::OpenHereNow, A::MarkDone],
+        }
+    }
+
+    /// The buttons of a kind's other shape, in order: a morning brief the
+    /// triage nudge is folded into, and the end of a break rather than of a
+    /// session. Empty for a kind with one shape. An OS that wants every set
+    /// of buttons registered ahead (Apple's categories) registers both.
+    #[must_use]
+    pub const fn other_actions(self) -> &'static [NotificationAction] {
+        match self {
+            Self::MorningBrief => &[A::PlanMyDay, A::OpenTriage],
+            Self::FocusEnd => &[A::AddFiveMinutes, A::EndSession],
+            _ => &[],
         }
     }
 }
@@ -385,15 +407,29 @@ pub struct FocusWindow {
     pub end: Option<Timestamp>,
 }
 
+impl FocusWindow {
+    /// When it lets go of what it holds: [`FOCUS_RELEASE_S`] after its planned
+    /// end. One that names no end lets go [`QUIET_HOURS_QUEUE_CAP_S`] after it
+    /// began, the longest any notification waits, so one left running for days
+    /// holds nothing after that.
+    #[must_use]
+    pub fn release(&self) -> Timestamp {
+        let (from, after) = match self.end {
+            Some(end) => (end, FOCUS_RELEASE_S),
+            None => (self.start, QUIET_HOURS_QUEUE_CAP_S),
+        };
+        from.saturating_add(SignedDuration::from_secs(after))
+            .unwrap_or(Timestamp::MAX)
+    }
+}
+
 /// What `sessions` do to a notification of `kind` due at `at`, under the
-/// quiet-hours `policy`: `Some(at)` untouched, `Some(later)` held until 30 s
-/// after the session it falls in ends, `None` dropped.
+/// quiet-hours `policy`: `Some(at)` untouched, `Some(later)` held until the
+/// session it falls in lets go ([`FocusWindow::release`]), `None` dropped.
 ///
 /// A held notification follows the quiet-hours rule (§Focus suppression):
 /// dropped under `drop`, and dropped when the wait from `at` would pass
-/// [`QUIET_HOURS_QUEUE_CAP_S`]. An open-ended session has no end to wait
-/// for, so what falls in it is dropped, as a queued notification still
-/// inside quiet hours at its cap is.
+/// [`QUIET_HOURS_QUEUE_CAP_S`].
 #[must_use]
 pub fn focus_hold(
     at: Timestamp,
@@ -404,14 +440,10 @@ pub fn focus_hold(
     if kind.passes_focus() {
         return Some(at);
     }
-    let release = |end: Timestamp| end + SignedDuration::from_secs(FOCUS_RELEASE_S);
-    let Some(session) = sessions
-        .iter()
-        .find(|s| at >= s.start && s.end.is_none_or(|end| at < release(end)))
-    else {
+    let Some(session) = sessions.iter().find(|s| at >= s.start && at < s.release()) else {
         return Some(at);
     };
-    let until = release(session.end?);
+    let until = session.release();
     let wait = until.as_second() - at.as_second();
     (policy == QuietHoursPolicy::Queue && wait <= QUIET_HOURS_QUEUE_CAP_S).then_some(until)
 }

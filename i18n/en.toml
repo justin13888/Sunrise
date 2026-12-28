@@ -127,8 +127,10 @@ remove_confirm_title_unnamed = "Remove this device?"
 # identity-signed, ADR-0058, or rotates the identity, ADR-0056 §4), that the relay
 # is told on the next sync and a withdrawal then asks it to let the device back
 # in, and that re-pairing is the only way back when the relay refuses
-# (ADR-0056 §1, §4, §5).
-remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
+# (ADR-0056 §1, §4, §5). Must also keep that a device not connected at that
+# moment goes on showing reminders with task titles, that opening it does not
+# end that, and the two things done on it that do (ADR-0085, Consequences).
+remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
 # The four removal reasons, as confirmation dialog buttons.
 reason_lost = "I lost it"
 reason_stolen = "It was stolen"
@@ -312,10 +314,9 @@ system_permission = "System permission"
 allow = "Allow…"
 # Toggle. {device} is the platform's word for this device.
 remind_on_device = "Remind me on this {device}"
-# Toggle: this device is the one that delivers reminders for the account.
-primary_device = "This is my primary device"
-# Caption under the primary-device toggle.
-primary_caption = "Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once."
+# Caption under that toggle. Must keep that completing or snoozing on one
+# device removes the reminder from the others only after they sync.
+every_device_caption = "Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show."
 # Picker label: how long before a task's time a reminder fires.
 remind_me = "Remind me"
 # Picker choices for that lead time.
@@ -325,7 +326,24 @@ lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}
 lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
-# Under the primary-device caption when the settings could not be read from or
+# Label beside the number of reminders that could not be scheduled, over the
+# captions that say why.
+unplaced = "Could not be scheduled"
+# One caption per reason, under that label. {count} is how many reminders it is
+# true of; {reason} is a sentence fragment from the core.
+unplaced_reason = "{count, plural, one {# reminder} other {# reminders}}: {reason}"
+# In place of nothing being said, when the device's time zone could not be read.
+# Must keep that reminders may ring at the wrong time.
+zone_unknown = "The time zone of this {device} is not known, so reminders may ring at the wrong time. Check it in system settings."
+# When this device was removed from the account. Must keep that no reminders are
+# scheduled here.
+device_removed = "This {device} was removed from your account, so no reminders are scheduled here."
+# Under that caption, until a later one works, when what a notification's
+# button, a task link or a switch in this section asked for was not written to
+# the vault. The notification is already gone by then. Must keep that nothing
+# was saved. {reason} is the error.
+not_saved = "The last change made from a notification or here was not saved: {reason}"
+# Under that caption when the settings could not be read from or
 # written to the vault. {reason} is the error. Must keep that the values shown
 # may not be the ones in effect.
 not_stored = "These settings could not be read or saved, so the ones shown may not be in effect: {reason}"
@@ -2740,11 +2758,6 @@ explain_allowed = "Reminders for scheduled tasks and time blocks are delivered b
 explain_provisional = "Reminders arrive quietly, in Notification Centre only, until you allow them properly."
 # {reason} is the system's error, untranslated.
 explain_unavailable = "The system refused the request ({reason}). Reminders are off; the rest of Sunrise is unaffected."
-# A reminder's body line for a calendar time block that is about to begin.
-block_starting = "Time block starting"
-# A reminder's body when quiet hours delayed it. {time} is when it was due.
-quiet_hours_note = "Held for quiet hours"
-due_at = "due {time}"
 # Buttons on a reminder notification, and on the evening view's snooze menu.
 mark_done = "Mark Done"
 snooze_hour = "Defer 1 Hour"
@@ -2765,6 +2778,7 @@ action_open = "Open"
 action_see_tomorrow = "See Tomorrow"
 action_add_five_minutes = "+5 Minutes"
 action_start_break = "Start Break"
+action_end_session = "End Session"
 action_review_times = "Review Times"
 action_keep = "Keep"
 action_start_review = "Start Review"
@@ -3769,10 +3783,9 @@ unknown_kind = "unknown notification kind `{kind}`; `sunrise reminders kinds` li
 # {kind} is a security notification's name.
 always_on = "`{kind}` is a security notification and cannot be turned off"
 disabled = "reminders are switched off on this device (notifications.enabled), so nothing is planned"
+removed = "this device was removed from the account, so nothing is planned"
 # A reminder the planner could not place. {entity} is its id; {reason} why.
 unscheduled = "{entity} has a reminder that cannot be placed: {reason}"
-# The wind-down line of `reminders plan`. {sleep} is the sleep time, HH:MM.
-wind_down = "wind down before sleeping at {sleep}"
 
 [cli.views]
 save_usage = "usage: views save <name> <view> [--query <text>] [--contexts a,b] [--stream <s>] [--sort <order>]"
@@ -3816,6 +3829,8 @@ expect_cadence = "a weekday and a time, e.g. MO 09:00"
 expect_window = "a start and an end, e.g. 22:00-07:00"
 expect_day_window = "a wake and a sleep time, e.g. 07:00-23:00 (a sleep at or before the wake is the next morning)"
 expect_day_override = "a wake and a sleep time, e.g. 07:00-23:00, or none"
+# A snoozed notification's entry: which firing was moved, then when it fires.
+expect_snooze = "an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z"
 
 [cli.undo]
 usage = "usage: undo"

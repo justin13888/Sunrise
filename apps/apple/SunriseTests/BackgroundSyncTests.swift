@@ -243,7 +243,7 @@ struct SessionBackgroundSyncTests {
         let count = OpenCount()
         let session = makeSession(root: root, count: count)
 
-        async let background = session.backgroundSync()
+        async let background = session.backgroundSync { _ in }
         async let window: Void = session.start()
         _ = await (background, window)
 
@@ -258,7 +258,7 @@ struct SessionBackgroundSyncTests {
         let session = makeSession(root: root, count: count)
         await session.lock()
 
-        #expect(await session.backgroundSync() == .noData)
+        #expect(await session.backgroundSync { _ in } == .noData)
         #expect(await count.opens == 0)
         #expect(session.phase == .locked(.lockedByUser))
     }
@@ -272,8 +272,40 @@ struct SessionBackgroundSyncTests {
         await session.start()
         #expect(await count.opens == 1)
 
-        #expect(await session.backgroundSync() == .noData)
+        #expect(await session.backgroundSync { _ in } == .noData)
         #expect(await count.opens == 1)
+    }
+
+    /// With no relay, or one that does not answer, the schedule is still
+    /// topped up: a phone that never syncs has reminders too.
+    @Test(arguments: ["", "http://127.0.0.1:9"])
+    func aRunRePlansWhateverBecameOfItsSync(relay: String) async throws {
+        let directory = SystemSurfaceFixture.scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (defaults, name) = SystemSurfaceFixture.scratchDefaults()
+        defer { SystemSurfaceFixture.discard(name) }
+        let session = SessionModel(
+            location: VaultLocation(directory: directory.appending(path: "vault")),
+            rootStore: StubRootStore(),
+            appVersion: "test",
+            settingsDefaults: defaults,
+            settingsDirectory: directory.appending(path: "settings"),
+            account: AccountModel(store: StubCredentialStore())
+        )
+        await session.start()
+        await session.createVault()
+        session.currentSettings().relayURL = relay
+
+        var planned: [ObjectIdentifier] = []
+        let result = await session.backgroundSync(budgetMs: 1500) { planned.append(ObjectIdentifier($0)) }
+
+        let bridge = try #require(session.bridge)
+        #expect(result == (relay.isEmpty ? .noData : .failed))
+        #expect(
+            planned == [ObjectIdentifier(bridge), ObjectIdentifier(bridge)],
+            "before the sync, which may never end, and after it, for what landed"
+        )
+        await session.lock()
     }
 
     /// No vault yet: nothing to sync, and nothing created.
@@ -282,7 +314,7 @@ struct SessionBackgroundSyncTests {
         let count = OpenCount()
         let session = makeSession(root: nil, count: count)
 
-        #expect(await session.backgroundSync() == .noData)
+        #expect(await session.backgroundSync { _ in } == .noData)
         #expect(session.phase == .firstRun)
         #expect(await count.opens == 0)
     }
