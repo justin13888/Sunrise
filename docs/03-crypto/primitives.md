@@ -14,7 +14,7 @@ The complete and frozen set of algorithms in Sunrise's crypto suite v1. Any chan
 | Identity / device DH | X25519 | RFC 7748 | `x25519-dalek` 3.x |
 | Op-envelope AEAD | XChaCha20-Poly1305 | 32-byte key, 24-byte nonce, 16-byte tag | `chacha20poly1305` (RustCrypto) |
 | Blob-chunk AEAD | XChaCha20-Poly1305 | Same as above; nonce derived (see [`data-encryption-format.md`](./data-encryption-format.md)) | Same |
-| At-rest wrap (Stream key, recovery blob, keystore-fallback file) | XChaCha20-Poly1305 | Same | Same |
+| At-rest wrap (Stream key, recovery blob, the web's passphrase-wrapped vault root, keystore-fallback file) | XChaCha20-Poly1305 | Same | Same |
 | Public-key encryption to a recipient (key envelopes, share grants, recovery upload) | HPKE Base mode | Suite ID `0x0020 0x0001 0x0003` (DHKEM(X25519, HKDF-SHA-256), HKDF-SHA-256, ChaCha20-Poly1305) | `hpke` 0.15.x (RustCrypto) |
 | Pairing handshake | Noise XX | Pattern `Noise_XX_25519_ChaChaPoly_SHA256` | `snow` 0.10.x |
 | Hash | BLAKE3 | 256-bit output unless noted | `blake3` 1.x |
@@ -31,7 +31,7 @@ HKDF-SHA-256 is used **only** as the HPKE-internal KDF; it is not exposed at the
 Every algorithm above is frozen in crypto suite v1, and most are live. Two rows describe capability that no code exercises, and one is narrower in practice than the row implies:
 
 * **HPKE has one consumer of four roles.** `sunrise-crypto` depends on `hpke` and `hpke_seal.rs` implements the single-shot Base construction; **key envelopes** use it. Share grants, recovery upload and pairing transport still do not — sharing is unbuilt, the recovery blob uses its own AEAD-under-Argon2id seal, and pairing's transport is Noise XX, not HPKE.
-* **Argon2id runs on one path, not two.** It is used only to stretch the recovery code in `crates/sunrise-crypto/src/recovery.rs`. There is no passphrase unlock: the vault root is 32 random bytes from a keystore, or on the web from [an unprotected file beside the database](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it), and never derived (see [`identity-and-device-keys.md`](./identity-and-device-keys.md)).
+* **Argon2id runs on two paths, and derives neither the vault root nor a database key.** It stretches the recovery code in `crates/sunrise-crypto/src/recovery.rs`, and on the web it stretches the optional passphrase that wraps the vault root (`crates/sunrise-crypto/src/passphrase.rs`, [ADR-0087](../11-adr/0087-web-vault-passphrase.md)). The vault root itself is always 32 random bytes: from a keystore, or on the web from a file beside the database, which [nothing protects](../11-adr/0055-web-wasm-core.md#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it) until a passphrase wraps it (see [`identity-and-device-keys.md`](./identity-and-device-keys.md)).
 * **Noise XX is implemented** in `crates/sunrise-pairing`, with the exact pattern string in `handshake.rs::NOISE_PARAMS`, and so is its relay transport: three typed `POST`s to the relay's pairing rendezvous, exercised end to end by `crates/sunrise-e2e/tests/pairing_over_the_relay.rs`; see [`pairing-and-onboarding.md`](./pairing-and-onboarding.md).
 
 ## Usage rules
@@ -113,7 +113,7 @@ The goal stands: two builds from the same commit with the same toolchain should 
   - Per-Stream Merkle root init/step. **Implemented** — and these tests are the only callers of `merkle.rs`; see [`audit-and-tamper-evidence.md`](./audit-and-tamper-evidence.md).
   - A canonical identity → device → Stream key derivation tree. **Not applicable.** [ADR-0024](../11-adr/0024-key-hierarchy.md) removed the derivation it would have frozen: Stream keys are random per `(stream_id, epoch)` and reach a device through a `key_envelope`, so there is no tree to derive. What is frozen instead is `stream_key_id` — `derive_key("sunrise.stream_key_id.v1", stream_key, 8)` — as a KDF vector.
   - A canonical HPKE single-shot ciphertext for each role. **Implemented for `key_envelope`** — `crypto-test-vectors`'s `key_envelope` module pins the recipient keypair, the Stream key, the info string and the sealed bytes, produced under a seeded RNG because HPKE encapsulation is randomised; the unconditional half opens it and checks `enc.len() == 32`. The other three roles have no implementation to freeze.
-  - A canonical Argon2id derivation from a fixed recovery code. **Not implemented**; `recovery.rs` has round-trip tests but no frozen vector.
+  - A canonical Argon2id derivation. **Implemented** twice, each inside a whole frozen file: the recovery blob, and the passphrase-wrapped vault root (`crates/sunrise-crypto/tests/frozen_wrapped_root.rs`), whose vector OpenSSL's Argon2id computed.
 - Tampering tests: every byte of a known envelope is flipped and the result must fail decode/verify.
 
 Any change that perturbs a frozen vector blocks merge and requires a wire-format version bump.

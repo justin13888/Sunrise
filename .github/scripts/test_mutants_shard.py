@@ -31,12 +31,17 @@ MISE = os.path.join(ROOT, "mise.toml")
 # `mutants.out` under `--output` with a file per outcome, all empty until a
 # mutant is tested, and moves an older one aside. With none it makes nothing.
 CARGO = """#!/usr/bin/env bash
-while [ $# -gt 0 ]; do [ "$1" = --output ] && out="$2/mutants.out"; shift; done
+while [ $# -gt 0 ]; do
+  [ "$1" = --output ] && out="$2/mutants.out"
+  [ "$1" = --shard ] && shard="$2"
+  shift
+done
 if [ -n "${FAKE_MUTANTS:-}" ]; then
   [ -d "$out" ] && mv "$out" "$out.old"
   mkdir -p "$out"
   for f in caught missed timeout unviable; do : > "$out/$f.txt"; done
   echo "${PROPTEST_CASES:-full}" > "$out/cases"
+  echo "${shard:-none}" > "$out/shard"
   [ -z "${FAKE_OUTCOME:-}" ] || echo "src/lib.rs:1:1: a mutant" > "$out/$FAKE_OUTCOME.txt"
 fi
 exit "${FAKE_RC:-0}"
@@ -47,6 +52,19 @@ LIMIT = """#!/usr/bin/env bash
 shift
 "$@"
 exit 124
+"""
+# Runs its command as the script does, on a directory of its own choosing, and
+# leaves what that tested as the script's `outcomes.json`.
+SAMPLE = """#!/usr/bin/env bash
+echo "$1 $2 $3" > sampled
+out="$3"
+shift 3
+"$@" --output "$out"
+rc=$?
+if [ -d "$out/mutants.out" ]; then
+  echo '{"outcomes": [{"scenario": "Baseline"}'"${FAKE_OUTCOME:+, {\\"scenario\\": {\\"Mutant\\": {\\}\\}\\}}"']}' > "$out/mutants.out/outcomes.json"
+fi
+exit "$rc"
 """
 # Only reads /proc/meminfo here, which macOS has not got.
 AWK = "#!/usr/bin/env bash\necho 1024\n"
@@ -79,6 +97,7 @@ class Wrapper(unittest.TestCase):
             "bin/git": GIT,
             ".github/scripts/mutants-gate.py": STAMP,
             ".github/scripts/mutants-limit.py": LIMIT,
+            ".github/scripts/mutants-sample.py": SAMPLE,
         }.items():
             self.write(path, text)
             os.chmod(os.path.join(self.dir, path), 0o755)
@@ -109,7 +128,7 @@ class TheAction(Wrapper):
     OUT = "out/mutants/mutants.out"
 
     def shard(self, limit: str = "", **env: str) -> subprocess.CompletedProcess:
-        inputs = {"CRATE": "sunrise-core", "SHARD": "0/6", "BASE": "abc", "TIME_LIMIT": limit}
+        inputs = {"CRATE": "sunrise-core", "SHARD": "0/6", "BASE": "abc", "TIME_LIMIT": limit, "GITHUB_RUN_ID": "77"}
         return self.bash(action_script(), **{**inputs, **env})
 
     def test_only_a_changed_lines_run_shortens_the_property_tests(self):
@@ -135,6 +154,15 @@ class TheAction(Wrapper):
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
                 self.assertIn("::warning::", ran.stdout)
                 self.assertEqual(self.read(f"{self.OUT}/revision.json"), "this-run\n")
+
+    def test_only_a_limited_run_is_shuffled(self):
+        """With one seed for every shard. A whole crate gets its shard itself."""
+        self.shard(FAKE_MUTANTS="1")
+        self.assertFalse(self.exists("sampled"))
+        self.assertEqual(self.read(f"{self.OUT}/shard"), "0/6\n")
+        self.shard(limit="100m", FAKE_MUTANTS="1", FAKE_OUTCOME="caught")
+        self.assertEqual(self.read("sampled"), "77 0/6 out/mutants\n")
+        self.assertEqual(self.read(f"{self.OUT}/shard"), "none\n")
 
     def test_a_killed_run_is_not_a_limit(self):
         ran = self.shard(FAKE_MUTANTS="1", FAKE_OUTCOME="caught", FAKE_RC="137")
