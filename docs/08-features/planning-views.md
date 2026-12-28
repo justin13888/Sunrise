@@ -228,9 +228,12 @@ core's `Query::Triage` and `Command::Triage`, and `sunrise triage
 - **Four actions**, each on a single row or a multi-selection, each with its key
   hint:
   - **Defer** (`D`): pick a day, or "next free slot" from the planner
-    ([`planner.md`](./planner.md) §Placing tasks). It writes `planned_at` and `+1` on `deferred_count`, whether
-    issued as `Command::Triage` or committed from the preview with
-    `plan_commit` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
+    ([`planner.md`](./planner.md) §Placing tasks). Next free slot writes at once,
+    with no preview: it is one press and one undo step, and the queue then says
+    what time was chosen. Spreading a selection over the coming days shows the
+    plan first and commits it with `plan_commit`. Each writes `planned_at` and
+    `+1` on `deferred_count` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)
+    §4).
   - **Already done** (`X`, with `Shift+X` to choose when): completes with a backdated
     `completed_at`.
   - **Drop** (`Backspace`): cancels, with an optional reason.

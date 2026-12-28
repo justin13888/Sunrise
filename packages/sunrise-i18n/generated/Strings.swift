@@ -2424,6 +2424,10 @@ enum L10n {
         static var deferAction: String { L10n.tr("apple.triage.defer_action") }
         /// Move to the next free time in the coming days, before its deadline.
         static var deferHelp: String { L10n.tr("apple.triage.defer_help") }
+        /// {count, plural, one {Moved to {time}.} other {Moved # tasks, the first to {time}.}}
+        static func movedTo(count: Int, time: String) -> String {
+            L10n.tr("apple.triage.moved_to", count, time)
+        }
         /// Already done…
         static var alreadyDone: String { L10n.tr("apple.triage.already_done") }
         /// Mark done at the time it was really done.

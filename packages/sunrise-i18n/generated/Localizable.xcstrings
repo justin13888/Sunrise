@@ -16246,6 +16246,39 @@
         }
       }
     },
+    "apple.triage.moved_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moved to %2$@."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moved %arg tasks, the first to %2$@."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.triage.never": {
       "extractionState": "manual",
       "localizations": {

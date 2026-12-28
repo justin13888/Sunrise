@@ -26,6 +26,8 @@ final class TriageModel {
     /// name, since the core refuses a completion in the future.
     private(set) var nowMs: UInt64 = 0
     private(set) var errorMessage: String?
+    /// When Next Free Slot moved the tasks to.
+    private(set) var note: String?
 
     private let bridge: CoreBridge
 
@@ -79,9 +81,21 @@ final class TriageModel {
     }
 
     /// Defer: the core moves each plan to the next free slot and counts the
-    /// deferral.
+    /// deferral. ``note`` then says when that is, which the user did not
+    /// choose (ADR-0047 §4).
     func deferToNextFreeSlot(_ ids: [EntityRef]) async {
-        await run(.deferToNextFreeSlot, on: ids, label: L10n.Triage.deferConfirm)
+        guard await run(.deferToNextFreeSlot, on: ids, label: L10n.Triage.deferConfirm) else { return }
+        var starts: [Int64] = []
+        for id in ids {
+            guard case let .task(task)? = try? await bridge.query(.entityById(id: id)),
+                  let plan = task.scheduledAt
+            else { continue }
+            starts.append(timeValueMs(value: plan, tz: TimeZone.current.identifier))
+        }
+        guard let first = starts.min() else { return }
+        let time = Date(timeIntervalSince1970: Double(first) / 1000)
+            .formatted(date: .abbreviated, time: .shortened)
+        note = L10n.Triage.movedTo(count: starts.count, time: time)
     }
 
     /// Defer to a day of the user's own, or to a time on it. Its kind is the
@@ -132,14 +146,20 @@ final class TriageModel {
 
     func dismissError() { errorMessage = nil }
 
-    private func run(_ action: TriageActionIn, on ids: [EntityRef], label: String) async {
-        guard !ids.isEmpty else { return }
+    func dismissNote() { note = nil }
+
+    @discardableResult
+    private func run(_ action: TriageActionIn, on ids: [EntityRef], label: String) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        note = nil
         do {
             _ = try await bridge.submitUndoable(.triage(ids: ids, action: action), label: label)
             selection.subtract(ids)
             await refresh()
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 }

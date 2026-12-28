@@ -41,9 +41,7 @@ struct KeyboardSurfaces: ViewModifier {
                     await list.move(batch.tasks, toStream: stream)
                 }
             }
-            .sheet(item: $sheets.spreading) { batch in
-                PlanDaySheet(model: PlanDayModel(bridge: list.bridge), spreading: batch.tasks)
-            }
+            .sheet(item: $sheets.spreading) { Self.spreadSheet($0) }
             .sheet(isPresented: paletteBinding) {
                 CommandPaletteView(model: palette) { action in
                     palette.dismiss()
@@ -58,6 +56,12 @@ struct KeyboardSurfaces: ViewModifier {
             .sheet(isPresented: $creatingStream) {
                 StreamEditorView(stream: nil, commit: createStream)
             }
+    }
+
+    /// The spread sheet. Evaluated again on every change to the window, so it
+    /// makes nothing of its own: the plan is the request's.
+    static func spreadSheet(_ request: SpreadRequest) -> PlanDaySheet {
+        PlanDaySheet(model: request.model, spreading: request.tasks)
     }
 
     /// The palette owns whether it is up, because it also owns clearing the

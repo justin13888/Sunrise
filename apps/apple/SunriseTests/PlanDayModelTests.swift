@@ -125,4 +125,117 @@ struct PlanDayModelTests {
         #expect(try await plan(of: waits, vault) == nil)
         await vault.bridge.shutdown()
     }
+
+    private func item(_ id: EntityRef, _ vault: borrowing TestVault) async throws -> TaskItem {
+        guard case let .task(item) = try await vault.bridge.query(.entityById(id: id)) else {
+            throw CancellationError()
+        }
+        return item
+    }
+
+    /// The window evaluates a sheet's content again on every change around it,
+    /// which on the Mac is every change of the sync status. The plan on screen
+    /// is the same one after that, and not an empty one nobody opened.
+    @Test
+    func theSpreadSheetKeepsItsPlanWhenItsContentIsEvaluatedAgain() async throws {
+        let vault = try await TestVault()
+        let first = try await create(vault, "First")
+        let request = try #require(try await SpreadRequest([item(first, vault)], bridge: vault.bridge))
+
+        let shown = KeyboardSurfaces.spreadSheet(request)
+        await shown.model.open(spreading: shown.spreading)
+        let again = KeyboardSurfaces.spreadSheet(request)
+
+        #expect(again.model === shown.model)
+        #expect(again.model.rows.map(\.id) == [first])
+        #expect(again.model.canApply)
+        #expect(SpreadRequest([], bridge: vault.bridge) == nil)
+        await vault.bridge.shutdown()
+    }
+
+    /// Something the planner reads changed and the plan did not: Apply writes
+    /// it, since it is what the user agreed to.
+    @Test
+    func applyWritesTheSamePlanAfterAnUnrelatedChange() async throws {
+        let vault = try await TestVault()
+        let day = try await today(vault)
+        let mine = try await create(vault, "Write the report", at: .allDay(date: day))
+        let model = PlanDayModel(bridge: vault.bridge)
+        await model.open()
+        await model.pin(mine, at: Date())
+        let shown = try #require(model.diff)
+        let start = try #require(model.rows.first?.startMs)
+
+        var elsewhere = TaskEdit()
+        elsewhere.setDueAt = .instant(at: start + 30 * 24 * 60 * 60 * 1000)
+        _ = try await vault.bridge.submit(.updateTask(id: mine, edit: elsewhere))
+        await #expect(throws: BindingError.self, "the plan on screen is stale") {
+            try await vault.bridge.planCommit(shown.id, label: "")
+        }
+
+        #expect(await model.apply())
+        #expect(model.note == nil)
+        let written = try #require(try await plan(of: mine, vault))
+        #expect(timeValueMs(value: written, tz: TimeZone.current.identifier) == start)
+        await vault.bridge.shutdown()
+    }
+
+    /// A task of the plan was finished under it: Apply shows the plan without
+    /// it and writes nothing, and only the next Apply writes.
+    @Test
+    func applyShowsAnotherPlanAndWritesNothing() async throws {
+        let vault = try await TestVault()
+        let day = try await today(vault)
+        let mine = try await create(vault, "Write the report", at: .allDay(date: day))
+        let other = try await create(vault, "Call the bank", at: .allDay(date: day))
+        let model = PlanDayModel(bridge: vault.bridge)
+        await model.open()
+        await model.pin(mine, at: Date())
+        await model.pin(other, at: Date())
+        #expect(Set(model.rows.map(\.id)) == [mine, other])
+        _ = try await vault.bridge.submit(.completeTask(id: other))
+
+        #expect(await model.apply() == false)
+        #expect(model.note == L10n.PlanDay.changed)
+        #expect(model.rows.map(\.id) == [mine])
+        #expect(try await plan(of: mine, vault) == .allDay(date: day))
+        #expect(try await plan(of: other, vault) == .allDay(date: day))
+
+        #expect(await model.apply())
+        #expect(model.note == nil)
+        #expect(try await plan(of: mine, vault) != .allDay(date: day))
+        await vault.bridge.shutdown()
+    }
+
+    /// A task deleted or finished elsewhere leaves the selection being spread,
+    /// and the rest is still planned.
+    @Test
+    func aSpreadLosesATaskDeletedOrFinishedElsewhere() async throws {
+        let vault = try await TestVault()
+        var ids: [EntityRef] = []
+        for title in ["First", "Second", "Third"] { try await ids.append(create(vault, title)) }
+        var tasks: [TaskItem] = []
+        for id in ids { try await tasks.append(item(id, vault)) }
+        let model = PlanDayModel(bridge: vault.bridge)
+        await model.open(spreading: tasks)
+        #expect(Set(model.rows.map(\.id)) == Set(ids))
+
+        _ = try await vault.bridge.submit(.deleteTask(id: ids[0]))
+        #expect(await model.apply() == false)
+        #expect(model.note == L10n.PlanDay.changed)
+        #expect(model.errorMessage == nil)
+        #expect(Set(model.rows.map(\.id)) == [ids[1], ids[2]])
+
+        _ = try await vault.bridge.submit(.completeTask(id: ids[1]))
+        #expect(await model.apply() == false)
+        #expect(model.rows.map(\.id) == [ids[2]])
+        #expect(try await item(ids[1], vault).deferredCount == 0)
+
+        _ = try await vault.bridge.submit(.completeTask(id: ids[2]))
+        await model.refresh()
+        #expect(model.rows.isEmpty && !model.canApply)
+        #expect(model.isSpread, "an emptied spread is not the day's plan")
+        #expect(model.errorMessage == nil)
+        await vault.bridge.shutdown()
+    }
 }

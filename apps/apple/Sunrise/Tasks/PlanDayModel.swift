@@ -25,6 +25,24 @@ struct PlannedRow: Equatable, Identifiable {
     }
 }
 
+/// A selection to spread over the coming days, and the plan of it.
+///
+/// The plan is made with the request and not by the sheet's content: a view's
+/// content is evaluated again on every change around it, and a plan made there
+/// would be replaced by an empty one while it is on screen.
+@MainActor
+struct SpreadRequest: Identifiable {
+    let id = UUID()
+    let tasks: [TaskItem]
+    let model: PlanDayModel
+
+    init?(_ tasks: [TaskItem], bridge: CoreBridge) {
+        guard !tasks.isEmpty else { return nil }
+        self.tasks = tasks
+        model = PlanDayModel(bridge: bridge)
+    }
+}
+
 /// "Plan My Day", and spreading a selection over the coming days
 /// (`docs/08-features/planner.md` §Plan My Day, §Placing tasks).
 ///
@@ -49,7 +67,9 @@ final class PlanDayModel {
     private(set) var added: [EntityRef] = []
     private var removed: Set<EntityRef> = []
     private var pinned: [EntityRef: TimeValue] = [:]
-    /// The selection being spread over the coming days; empty for a day.
+    /// Whether this spreads a selection rather than planning a day.
+    private(set) var isSpread = false
+    /// The selection being spread, less what was finished or deleted since.
     private var spreading: [TaskItem] = []
     private var generation = 0
 
@@ -58,8 +78,6 @@ final class PlanDayModel {
     init(bridge: CoreBridge) {
         self.bridge = bridge
     }
-
-    var isSpread: Bool { !spreading.isEmpty }
 
     /// The undated tasks not in the plan yet.
     var undated: [TaskToPlanItem] {
@@ -72,6 +90,7 @@ final class PlanDayModel {
 
     /// Start afresh: the day's plan, or a spread of `tasks`.
     func open(spreading tasks: [TaskItem] = []) async {
+        isSpread = !tasks.isEmpty
         spreading = tasks
         added = []
         removed = []
@@ -86,12 +105,25 @@ final class PlanDayModel {
         do {
             guard case let .dayToPlan(day) = try await bridge.query(.dayToPlan(nowMs: now)) else { return }
             self.day = day
+            spreading = try await stillOpen(spreading)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
             return
         }
         await preview()
+    }
+
+    /// `tasks` as they are now, without those finished or deleted since they
+    /// were selected: deferring one would put it back on a day it is done
+    /// with, and naming a deleted one fails the whole plan.
+    private func stillOpen(_ tasks: [TaskItem]) async throws -> [TaskItem] {
+        var open: [TaskItem] = []
+        for task in tasks {
+            guard case let .task(now) = try await bridge.query(.entityById(id: task.id)) else { continue }
+            if !now.deleted, !now.archived, now.state != .done, now.state != .cancelled { open.append(now) }
+        }
+        return open
     }
 
     /// Plan again on every change, so a task finished elsewhere leaves the

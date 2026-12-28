@@ -1826,6 +1826,9 @@ defer_to_date = "Defer to…"
 defer_to_date_help = "Move to a day you choose."
 defer_action = "Next Free Slot"
 defer_help = "Move to the next free time in the coming days, before its deadline."
+# Above the queue, after Next Free Slot moved tasks there: {time} is a day and a
+# time, the earliest when there are several.
+moved_to = "{count, plural, one {Moved to {time}.} other {Moved # tasks, the first to {time}.}}"
 already_done = "Already done…"
 already_done_help = "Mark done at the time it was really done."
 drop = "Drop…"

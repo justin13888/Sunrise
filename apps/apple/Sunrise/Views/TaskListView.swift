@@ -439,7 +439,9 @@ struct TaskRows: View {
         Group {
             Button(labelled(L10n.Tasks.deferTomorrow, .deferTask)) { perform(.deferTomorrow, on: task) }
             Button(L10n.Tasks.deferWeek) { Task { await model.defer_(task, byDays: 7) } }
-            Button(L10n.Tasks.spreadEllipsis) { sheets.spreading = TaskBatch(selected(with: task)) }
+            Button(L10n.Tasks.spreadEllipsis) {
+                sheets.spreading = SpreadRequest(selected(with: task), bridge: model.bridge)
+            }
             Button(labelled(L10n.Tasks.scheduleEllipsis, .schedule)) { perform(.schedule, on: task) }
             Button(labelled(L10n.Tasks.moveToStreamEllipsis, .moveToStream)) { perform(.move, on: task) }
             if model.kind == .inbox, task.state != .done, task.state != .cancelled {

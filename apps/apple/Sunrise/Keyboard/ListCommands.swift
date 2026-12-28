@@ -38,7 +38,7 @@ final class RowSheets {
     var scheduling: TaskBatch?
     var moving: TaskBatch?
     /// The rows being spread over the coming days.
-    var spreading: TaskBatch?
+    var spreading: SpreadRequest?
 
     /// Whether the inspector is open beside the list (macOS, and an iPad at
     /// regular width). Kept across launches: someone who closed it wants the
