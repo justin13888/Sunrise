@@ -14,7 +14,13 @@ struct ConstraintSections: View {
     let catalogue: [PlaceItem]
 
     /// Which rules show their controls.
-    @State private var opened: Set<UInt32> = []
+    @State private var opened: Set<UInt32>
+
+    init(model: Binding<ConstraintsModel>, catalogue: [PlaceItem], opened: Set<UInt32> = []) {
+        _model = model
+        self.catalogue = catalogue
+        _opened = State(initialValue: opened)
+    }
 
     var body: some View {
         rulesSection
