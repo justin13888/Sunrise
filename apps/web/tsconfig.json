@@ -4,7 +4,13 @@
         "rootDir": "src",
         "jsx": "react-jsx",
         "noEmit": true,
-        "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"]
+        "lib": [
+            "ES2022",
+            "DOM",
+            "DOM.Iterable",
+            "DOM.AsyncIterable",
+            "WebWorker"
+        ]
     },
     "include": ["src/**/*"]
 }

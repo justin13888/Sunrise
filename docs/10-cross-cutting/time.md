@@ -274,7 +274,12 @@ The two nights a clock changes differ from the others in what they can show:
 
 Where every event gets other clock times than the form or the drag shows, *which
 events?* says what they are before anything is saved
-(`crates/sunrise-client-core/src/editor.rs#series_times`).
+(`crates/sunrise-client-core/src/editor.rs#series_times`), also where they are
+the ones the series already had. An end picked in the second pass of a repeated
+hour can come out as the end already stored: 00:15–01:00 in Havana on
+2026-11-01, ended at the second 00:15, stays 00:15–01:00. An edit that would
+change nothing for that reason is refused, for a series and for a single block
+([#1601](https://github.com/justin13888/Sunrise/issues/1601)).
 
 **Keys never depend on the rule.** An occurrence key, a skip key, a streak key
 and a day-schedule lookup are all **civil**, the intended wall-clock value, and

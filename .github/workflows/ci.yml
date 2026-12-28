@@ -2503,6 +2503,24 @@ jobs:
         # gate everywhere else.
         run: .github/scripts/proptest-persistence-gate.py
 
+  migration-order:
+    name: Migration order gate
+    runs-on: ubuntu-latest
+    # Two standard-library Python scripts and the history they compare with.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The merge base with `origin/master`.
+          fetch-depth: 0
+      - name: Exit-code contract
+        run: python3 .github/scripts/test_migration_order_gate.py
+      - name: Reject a migration a vault could already be past
+        env:
+          # Read only on a push to `master`, which can carry several commits.
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: .github/scripts/migration-order-gate.py
+
   observability-catalog:
     name: Observability catalogue gate
     runs-on: ubuntu-latest

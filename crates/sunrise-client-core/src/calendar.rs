@@ -190,8 +190,10 @@ pub fn new_block_draft(
 /// series ([`series_patch`]).
 ///
 /// # Errors
-/// [`EditorError::EndNotAfterStart`] for an empty or backward range, and
-/// [`EditorError::Time`] when a bound cannot be written.
+/// [`EditorError::EndNotAfterStart`] for an empty or backward range,
+/// [`EditorError::CannotKeepTimes`] when the end picked is in the second pass of
+/// a repeated hour and the block would stay as it is, and [`EditorError::Time`]
+/// when a bound cannot be written.
 pub fn moved_block_patch(
     block: &Block,
     start_ms: i64,

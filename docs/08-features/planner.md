@@ -677,7 +677,9 @@ where a touch gesture replaces a pointer.
   3)"), and calls `plan_undo` with the commit's id (§Undo).
 - **Keyboard parity.** Every drag has a keyboard path that previews the same
   diff: ⌥↑/⌥↓ nudge by one snap, ⇧⌥↑/⇧⌥↓ resize, ⌥←/⌥→ move a day, Return
-  commits and Esc cancels. The bindings come from the keymap and show their
+  commits and Esc cancels. Return commits the last nudge pressed, also while
+  only an earlier one is drawn, and does nothing on a block other than the one
+  nudged. The bindings come from the keymap and show their
   hints wherever the action appears ([`keyboard.md`](./keyboard.md)).
 
 Surfaces that send intents: calendar block move and resize, task onto the grid,

@@ -139,6 +139,7 @@ final class CalendarPlanner {
     func previewDrag(_ row: BlockGridRow, mode: BlockDragMode, toMs: Int64, timeZone: String) async {
         guard let intent = made({ try Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone) })
         else { return }
+        nudge = nil // The drag takes over from a nudge nobody answered.
         await preview(intent, gesture: PlanGesture(row: row, mode: mode))
     }
 
@@ -204,20 +205,27 @@ final class CalendarPlanner {
         await commit(diff, intent: intent, gesture: gesture, retry: true)
     }
 
-    /// Commit whatever plan is on screen: Return, after a keyboard nudge or
-    /// after a drop whose plan changed underneath it, or the banner's Move
-    /// button after the latter.
+    /// Commit whatever plan is on screen: the banner's Move button, after a
+    /// drop whose plan changed underneath it.
     func commitPlan() async {
         guard let plan, let planIntent, let planGesture else { return }
         settleDecision()
         await commit(plan, intent: planIntent, gesture: planGesture, retry: true)
     }
 
-    /// What the plan on screen does to one event. Return asks which events
-    /// about this, and drops this, whatever a later preview has drawn.
-    var occurrencePlan: (intent: PlanIntentItem, gesture: PlanGesture)? {
-        guard plan != nil, let planIntent, let planGesture, planIntent.occurrenceKey != nil
-        else { return nil }
+    /// What Return on `row` commits, or `nil` for nothing: where the last nudge
+    /// pressed takes the block, also while its preview is on its way and an
+    /// earlier step is drawn (#1597), and with no nudge the plan on screen. So
+    /// too for a changed plan waiting on a decision. A nudge is committed on its
+    /// own block only (#1598).
+    func returnPlan(on row: BlockGridRow) -> (intent: PlanIntentItem, gesture: PlanGesture)? {
+        if let nudge {
+            guard nudge.block == row.gridKey else { return nil }
+            if !awaitingDecision, let intent = nudge.intent {
+                return (intent, PlanGesture(row: row, mode: nudge.mode))
+            }
+        }
+        guard plan != nil, let planIntent, let planGesture else { return nil }
         return (planIntent, planGesture)
     }
 
@@ -328,30 +336,47 @@ final class CalendarPlanner {
     ///
     /// Returns whether the key did anything. One event of a repeating block
     /// is nudged as *this event*, as its drag previews; its Return drops
-    /// ``occurrencePlan`` once the calendar has asked how far it reaches.
+    /// ``returnPlan(on:)`` once the calendar has asked how far it reaches.
     /// Nudges add up until Return or Esc; switching between
     /// moving and resizing starts again from where the block is.
     @discardableResult
     func press(_ key: PlanKey, on row: BlockGridRow, snapMinutes: Int, timeZone: String) async -> Bool {
         switch key {
         case .commit:
-            guard plan != nil else { return false }
-            await commitPlan()
+            guard let asked = returnPlan(on: row) else { return false }
+            await drop(asked.intent, gesture: asked.gesture)
             return true
         case .cancel:
             guard plan != nil || nudge != nil else { return false }
             cancel()
             return true
         default:
-            var next = nudge.flatMap { $0.block == row.gridKey ? $0 : nil } ?? PlanNudge(block: row.gridKey)
-            next.press(key)
-            guard let intent = made({
-                try Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone)
-            }) else { return true }
-            nudge = next
-            await preview(intent, gesture: PlanGesture(row: row, mode: next.mode))
+            await nudge(key, on: row, snapMinutes: snapMinutes, timeZone: timeZone).value
             return true
         }
+    }
+
+    /// Add one nudging key to `row`'s nudge now, so that a Return handled before
+    /// the main thread gets to anything else takes it too (#1597), and preview it
+    /// in the task returned.
+    @discardableResult
+    func nudge(
+        _ key: PlanKey, on row: BlockGridRow, snapMinutes: Int, timeZone: String
+    ) -> Task<Void, Never> {
+        var next = nudge.flatMap { $0.block == row.gridKey ? $0 : nil } ?? PlanNudge(block: row.gridKey)
+        next.press(key)
+        guard let intent = made({
+            try Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone)
+        }) else { return Task {} }
+        next.intent = intent
+        nudge = next
+        return Task { await previewNudge(of: row) }
+    }
+
+    /// Preview where the nudge of `row` is now, unless it has ended since.
+    private func previewNudge(of row: BlockGridRow) async {
+        guard let nudge, nudge.block == row.gridKey, let intent = nudge.intent else { return }
+        await preview(intent, gesture: PlanGesture(row: row, mode: nudge.mode))
     }
 
     // MARK: - A task onto the grid
@@ -380,6 +405,7 @@ final class CalendarPlanner {
         guard let task = await heldTask(id),
               let intent = made({ try Self.intent(moving: task, toMs: toMs, timeZone: timeZone) })
         else { return }
+        nudge = nil
         await preview(intent, gesture: PlanGesture(task: task))
     }
 
@@ -482,37 +508,4 @@ struct PlanRequest {
     let generation: Int
     let intent: PlanIntentItem
     let gesture: PlanGesture
-}
-
-/// A keyboard nudge in progress: how far the planning keys have taken one
-/// block since the last Return or Esc.
-struct PlanNudge: Equatable, Sendable {
-    /// The grid key of the block's row.
-    let block: String
-    private(set) var mode: BlockDragMode = .move
-    /// Snaps: of the start for a move, of the end for a resize.
-    private(set) var steps = 0
-    /// Whole days, for a move.
-    private(set) var days = 0
-
-    init(block: String) {
-        self.block = block
-    }
-
-    /// Add one key's worth. A key of the other kind starts the count again.
-    mutating func press(_ key: PlanKey) {
-        let wanted: BlockDragMode = key == .shorter || key == .longer ? .resizeEnd : .move
-        if wanted != mode {
-            mode = wanted
-            steps = 0
-            days = 0
-        }
-        switch key {
-        case .earlier, .shorter: steps -= 1
-        case .later, .longer: steps += 1
-        case .previousDay: days -= 1
-        case .nextDay: days += 1
-        case .commit, .cancel: break
-        }
-    }
 }

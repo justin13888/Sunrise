@@ -200,7 +200,8 @@ impl Engine {
         }
         for (device_id, basis) in due {
             let op = InnerOp::DeviceReadBound(DeviceReadBoundPayload { device_id, basis });
-            self.emit_control_op(tx, &op, now_ms, None)?;
+            let seal_under = self.revocation_key(tx, now_ms)?;
+            self.emit_control_op(tx, &op, now_ms, Some(&seal_under))?;
             // The ledger holds this replica's own claims too, as a peer's
             // holds them, so every replica's ledger is the same function of
             // the op set. The stamp is the one the emit just took.
