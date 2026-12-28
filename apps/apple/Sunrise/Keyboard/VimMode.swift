@@ -34,17 +34,12 @@ enum VimKeymap {
     /// The single-press motions. Shift-sensitive on purpose: `G` is `⇧g` and
     /// means the opposite end of the list from `gg`, so this table is the one
     /// place Shift on a letter is *not* folded away.
-    static let motions: [KeyChord: AppAction] = [
-        KeyChord("h"): .closeDetail,
-        KeyChord("j"): .moveDown,
-        KeyChord("k"): .moveUp,
-        KeyChord("l"): .openDetail,
-        KeyChord("g", [.shift]): .listBottom,
-        KeyChord("u"): .undo,
-        KeyChord("r", [.control]): .redo,
-        KeyChord("/"): .searchInView,
-        KeyChord(":"): .commandPalette
-    ]
+    ///
+    /// They are the `vim` scope of ``CommandTable``, and nobody can move them:
+    /// they are vim's.
+    static let motions: [KeyChord: AppAction] = Dictionary(
+        uniqueKeysWithValues: Keymap.standard.bindings(in: .vim).map { ($0.chord, $0.action) }
+    )
 
     /// The two-key motions. One entry, and the machinery is still worth it:
     /// `gg` is the motion vim users type without thinking, and a `g` that fell
@@ -113,6 +108,34 @@ final class KeyboardPreferences {
     /// The `UserDefaults` key an earlier build kept it under.
     static let legacyVimModeKey = "editor.vim_mode"
 
+    /// The keys in force: ``CommandTable`` with this device's own bindings
+    /// over it. Everything that answers a press or prints a key reads this.
+    private(set) var keymap = Keymap.standard {
+        didSet {
+            saveBindings()
+            keysChanged?()
+        }
+    }
+
+    /// Whether Settings is waiting for the user to press a new key. The menus
+    /// and the Mac's system-wide shortcut answer nothing until it has one.
+    var isRecording = false {
+        didSet { keysChanged?() }
+    }
+
+    /// Told of every change to ``menuKeymap``: the Mac's system-wide shortcut
+    /// is registered with the window server, which observes nothing.
+    @ObservationIgnored var keysChanged: (() -> Void)?
+
+    /// The keys the menus carry now.
+    var menuKeymap: Keymap { isRecording ? .silent : keymap }
+
+    /// The core's key for the bindings (``StoredBindings``).
+    static let bindingsKey = "keyboard.bindings"
+
+    /// Bindings a newer build stored, which this one keeps and cannot use.
+    @ObservationIgnored private var stored = StoredBindings()
+
     /// Why the last read or write through the core failed, or `nil`.
     private(set) var errorMessage: String?
 
@@ -155,9 +178,15 @@ final class KeyboardPreferences {
             if case let .bool(value)? = items.first(where: { $0.key == Self.vimModeKey })?.value {
                 on = value
             }
+            var text = ""
+            if case let .text(value)? = items.first(where: { $0.key == Self.bindingsKey })?.value {
+                text = value
+            }
             loading = true
             defer { loading = false }
             vimMode = on
+            stored = StoredBindings(text: text)
+            keymap = Keymap(overrides: stored.overrides)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -175,12 +204,11 @@ final class KeyboardPreferences {
 
     /// Write the switch to this device's overlay, after the writes before it.
     private func save() {
+        submit(.setPreference(key: Self.vimModeKey, value: .bool(value: vimMode), target: .device))
+    }
+
+    private func submit(_ command: CoreCommand) {
         guard !loading, let bridge else { return }
-        let command = CoreCommand.setPreference(
-            key: Self.vimModeKey,
-            value: .bool(value: vimMode),
-            target: .device
-        )
         let previous = writing
         writing = _Concurrency.Task { @MainActor [weak self] in
             await previous?.value
@@ -201,6 +229,42 @@ final class KeyboardPreferences {
         let report = try await bridge.migrateLegacyDefaults([value], directory: directory)
         if !report.unmapped.contains(Self.legacyVimModeKey) {
             defaults.removeObject(forKey: Self.legacyVimModeKey)
+        }
+    }
+}
+
+// Changing a binding: Settings › Keyboard.
+extension KeyboardPreferences {
+    /// Give `slot` these keys, and no others. Refused, and nothing changes,
+    /// when one of them cannot be its.
+    @discardableResult
+    func bind(_ slot: KeySlot, to chords: [KeyChord]) -> KeyRefusal? {
+        for chord in chords {
+            if let refusal = KeyRules.refusal(of: chord, for: slot, in: keymap) { return refusal }
+        }
+        var overrides = keymap.overrides
+        overrides[slot] = chords == slot.defaults ? nil : chords
+        keymap = Keymap(overrides: overrides)
+        return nil
+    }
+
+    /// Take every key away from `slot`.
+    func clear(_ slot: KeySlot) { bind(slot, to: []) }
+
+    /// Give `slot` its own keys back. Refused while another command the user
+    /// chose has one of them: that one is named, and Reset All still works.
+    @discardableResult
+    func reset(_ slot: KeySlot) -> KeyRefusal? { bind(slot, to: slot.defaults) }
+
+    /// Every binding as it ships.
+    func resetAll() { keymap = .standard }
+
+    private func saveBindings() {
+        stored.overrides = keymap.overrides
+        if let text = stored.text {
+            submit(.setPreference(key: Self.bindingsKey, value: .text(value: text), target: .device))
+        } else {
+            submit(.clearPreference(key: Self.bindingsKey, target: .device))
         }
     }
 }

@@ -19,8 +19,12 @@ struct CalendarToolbarTests {
         await model.refresh()
         let stage = Stage(width: width, height: 700) { CalendarView(model: model) }
         await Stage.settle()
-        // The grid is the first scroll view, and starts where the toolbar ends.
-        let top = { stage.all(UIScrollView.self).first.map { $0.convert($0.bounds, to: nil).minY } }
+        // The grid starts where the toolbar ends. Its day is the tallest thing
+        // there is to scroll; the task tray's list is another scroll view.
+        let top = {
+            stage.all(UIScrollView.self).max { $0.contentSize.height < $1.contentSize.height }
+                .map { $0.convert($0.bounds, to: nil).minY }
+        }
         let resize = { (size: UIContentSizeCategory) in
             stage.window.traitOverrides.preferredContentSizeCategory = size
             stage.window.updateTraitsIfNeeded()

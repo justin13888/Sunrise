@@ -110,6 +110,13 @@ struct KeyChord: Hashable, Sendable {
         return KeyChord(key, modifiers.subtracting(.shift))
     }
 
+    /// Whether the key is a symbol or a digit: the kind whose place, and
+    /// whose Shift, depend on the layout.
+    var isSymbol: Bool { !key.isLetter && !KeyChord.positional.contains(key) }
+
+    /// One on its own: `?`, `:`, `/`.
+    var isBareSymbol: Bool { isSymbol && modifiers.isEmpty }
+
     var keyEquivalent: KeyEquivalent { KeyEquivalent(key) }
 
     /// How a menu, a cheat sheet or the command palette prints it.

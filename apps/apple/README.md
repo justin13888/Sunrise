@@ -49,12 +49,13 @@ on. The iPad's result bundle is `out/test-results/ipad.xcresult`, beside the iPh
 
 The list is `ipad_tests` in the `ios-app` task:
 
-- the accessibility audits of Calendar, Browse and Upcoming's three grids. An iPad lays the first two
-  out differently, and only an iPad draws the grids;
-- two of `PadKeyboardUITests`, the hardware keyboard's keys, which an iPhone skips: a view key right
-  after a capture, and ⌘K on Search.
+- the accessibility audits of Calendar, Browse, Upcoming's three grids, and the palette and the `?` sheet
+  at the largest text size. An iPad lays the first two out differently, and only an iPad has the others;
+- six of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
+  a task placed from the tray, the palette's Return, `?` on the calendar, and ⌘. out of the capture field;
+- two of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, and ⌘K on Search.
 
-CI's job has 90 minutes. All but the iPad's pass takes 36 to 52 of them. The iPad's pass adds about ten: near
+CI's job has 90 minutes. All but the iPad's pass takes 36 to 52 of them. The iPad's pass adds about fourteen: near
 five for the boot and the start of the first test, the rest for the tests. The task prints what it took. To leave
 the job room these are left out:
 
@@ -62,11 +63,17 @@ the job room these are left out:
   and the iPhone's pass runs it.
 - The audits of Onboarding, Today and Focus, which pass on an iPad and which the iPhone's pass runs.
 - The span chips of Upcoming's grids. The grids' audit presses the same chips.
+- The audits of the palette and the `?` sheet at the default text size, of the shortcuts, and of the task
+  tray at the largest, for their time. The tray's at the default size fails (#1625).
+- The other six of `PadCommandUITests`, for their time. Vim's keys, a drag from the tray and a symbol as a
+  planning key are among them.
 - The other seven of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time.
   On iPadOS 27 the rows often do not take the keyboard (#1599), so the tests that press `?` or a row's key
   fail there too. Two of them, `testQuestionMarkInAListOpensTheCheatSheet` and
-  `testRowKeysWorkAfterSwitchingToAnotherList`, are off for that alone: put them back once it is fixed. No other pass runs any of these, so run them on an iPad after a change to its keys or to
-  who has the keyboard (`docs/08-features/keyboard.md`).
+  `testRowKeysWorkAfterSwitchingToAnotherList`, are off for that alone: put them back once it is fixed.
+
+No other pass runs the tests an iPhone skips, so run them on an iPad after a change to its keys or to who has
+the keyboard (`docs/08-features/keyboard.md`).
 
 The rest of the UI suite drives the phone's tab bar, so it does not run on an iPad at all.
 

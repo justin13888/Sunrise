@@ -480,3 +480,41 @@ struct PlanNudgeTests {
         #expect(nudge.days == 0)
     }
 }
+
+/// The planning keys on a block, through the function the grid hands them to.
+extension PlannedDragTests {
+    private func press(
+        _ chord: KeyChord, on title: String, in model: CalendarModel, asked: () -> Void = {}
+    ) throws -> Bool {
+        guard let key = Keymap.standard.planKey(for: chord) else { return false }
+        return model.press(key, on: try row(model, title)) { _, _ in asked() }
+    }
+
+    private func until(_ condition: () throws -> Bool) async throws {
+        for _ in 0..<250 where try !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(try condition())
+    }
+
+    @Test
+    func theKeysOnABlockPlanItAndReturnWritesIt() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault)
+        await twoBlocks(model)
+        let snap = Int64(model.snapMinutes) * 60_000
+        let (enter, esc) = (KeyChord(.returnKey), KeyChord(.escape))
+        #expect(try !press(enter, on: "Standup", in: model), "no plan, so Return is not taken")
+        #expect(try !press(esc, on: "Standup", in: model))
+
+        #expect(try press(KeyChord(.downArrow, [.option]), on: "Standup", in: model))
+        try await until { model.planner.plan != nil }
+        #expect(try start(model, "Standup") == hour(model, 9), "nothing is written yet")
+        #expect(try press(esc, on: "Standup", in: model))
+        #expect(model.planner.plan == nil)
+
+        #expect(try press(KeyChord(.downArrow, [.option, .shift]), on: "Standup", in: model))
+        try await until { model.planner.plan != nil }
+        #expect(try press(enter, on: "Standup", in: model) { Issue.record("one block asks nothing") })
+        try await until { try end(model, "Standup") == hour(model, 10) + snap }
+        await vault.bridge.shutdown()
+    }
+}

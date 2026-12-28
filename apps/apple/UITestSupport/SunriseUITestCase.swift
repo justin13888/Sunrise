@@ -37,7 +37,10 @@ class SunriseUITestCase: XCTestCase {
             // the simulator keeps the app's defaults from one test to the
             // next, so a test that folded it would hide its rows from the
             // next; the argument domain is read before the app's own.
-            "-views.unplanned.folded", "NO"
+            "-views.unplanned.folded", "NO",
+            // The calendar's task tray closed, for the same reason: one left
+            // open was in the picture of the next audit of the calendar.
+            "-calendar.tray.open", "NO"
         ] + Self.extraLaunchArguments
         launchInFront()
     }

@@ -7,7 +7,7 @@ import XCTest
 /// hardware-keyboard events: the same path a Magic Keyboard takes, and the one
 /// a `UIKeyCommand` answers. On an iPhone simulator these suites skip, because
 /// a phone leaves the palette and the cheat sheet inert by design. The
-/// `ios-app` task runs two of `PadKeyboardUITests` in its iPad pass.
+/// `ios-app` task runs some of them in its iPad pass (`ipad_tests`).
 @MainActor
 class PadKeyboardTestCase: SunriseUITestCase {
     override func setUp() async throws {
@@ -44,6 +44,10 @@ class PadKeyboardTestCase: SunriseUITestCase {
         XCTAssertTrue(shown, "⌘K showed Search", file: file, line: line)
         return field
     }
+
+    /// Return on the hardware keyboard. `typeKey(.return)` types a carriage
+    /// return, which iOS answers as no key at all; a line feed is the key.
+    func pressReturn() { app.typeKey("\n", modifierFlags: []) }
 
     func cheatSheetIsOpen() -> Bool {
         app.descendants(matching: .any)["cheatsheet"].exists

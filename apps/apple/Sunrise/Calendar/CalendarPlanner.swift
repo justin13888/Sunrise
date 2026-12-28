@@ -139,7 +139,6 @@ final class CalendarPlanner {
     func previewDrag(_ row: BlockGridRow, mode: BlockDragMode, toMs: Int64, timeZone: String) async {
         guard let intent = made({ try Self.intent(for: row, mode: mode, toMs: toMs, timeZone: timeZone) })
         else { return }
-        nudge = nil // The drag takes over from a nudge nobody answered.
         await preview(intent, gesture: PlanGesture(row: row, mode: mode))
     }
 
@@ -159,8 +158,14 @@ final class CalendarPlanner {
         await drop(intent, gesture: PlanGesture(row: row, mode: mode))
     }
 
-    /// Preview `intent` under the one-in-flight rule (``PlanPreviewPump``).
+    /// Preview `intent`, which takes over from a nudge nobody answered.
     func preview(_ intent: PlanIntentItem, gesture: PlanGesture) async {
+        nudge = nil
+        await show(intent, gesture: gesture)
+    }
+
+    /// Preview under the one-in-flight rule (``PlanPreviewPump``).
+    private func show(_ intent: PlanIntentItem, gesture: PlanGesture) async {
         settleDecision()
         let request = PlanRequest(generation: generation, intent: intent, gesture: gesture)
         var next = pump.request(request)
@@ -370,13 +375,14 @@ final class CalendarPlanner {
         }) else { return Task {} }
         next.intent = intent
         nudge = next
+        settleDecision() // The key is the answer to a changed plan that waited.
         return Task { await previewNudge(of: row) }
     }
 
     /// Preview where the nudge of `row` is now, unless it has ended since.
     private func previewNudge(of row: BlockGridRow) async {
         guard let nudge, nudge.block == row.gridKey, let intent = nudge.intent else { return }
-        await preview(intent, gesture: PlanGesture(row: row, mode: nudge.mode))
+        await show(intent, gesture: PlanGesture(row: row, mode: nudge.mode))
     }
 
     // MARK: - A task onto the grid
@@ -405,7 +411,6 @@ final class CalendarPlanner {
         guard let task = await heldTask(id),
               let intent = made({ try Self.intent(moving: task, toMs: toMs, timeZone: timeZone) })
         else { return }
-        nudge = nil
         await preview(intent, gesture: PlanGesture(task: task))
     }
 
