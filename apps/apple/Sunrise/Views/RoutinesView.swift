@@ -4,9 +4,26 @@ import SwiftUI
 struct RoutinesView: View {
     @Bindable var model: RoutineModel
 
-    @State private var editing: RoutineItem?
+    @State private var editing: Editing?
     @State private var creating = false
     @State private var confirmingDelete: RoutineItem?
+    /// A routine whose next occurrence can be changed on its own, while the
+    /// question which of the two to edit is up.
+    @State private var asking: (routine: RoutineItem, next: TaskItem)?
+    /// The one occurrence being edited.
+    @State private var occurrence: TaskItem?
+    #if os(macOS)
+    @State private var selected: EntityRef?
+    #endif
+
+    /// The routine in the editor.
+    private struct Editing: Identifiable {
+        let routine: RoutineItem
+        /// Whether it opened without the question, having no coming task to
+        /// edit alone.
+        var alone = false
+        var id: EntityRef { routine.id }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,23 +36,14 @@ struct RoutinesView: View {
                     .foregroundStyle(.orange)
                     .padding(12)
             }
-            if model.visible.isEmpty {
+            if model.visible.isEmpty, model.lapsed.isEmpty {
                 ContentUnavailableView(
                     L10n.Routines.emptyTitle,
                     systemImage: "repeat",
                     description: Text(L10n.Routines.emptyDescription)
                 )
             } else {
-                List(model.visible, id: \.id) { routine in
-                    RoutineRowView(
-                        routine: routine,
-                        cadence: model.cadence(of: routine),
-                        next: model.nextLabel(for: routine),
-                        streamName: model.names.stream(routine.template.streamId)
-                    )
-                    .contextMenu { menu(for: routine) }
-                }
-                .listStyle(.inset)
+                list.listStyle(.inset)
             }
         }
         .navigationTitle(L10n.Routines.title)
@@ -57,13 +65,41 @@ struct RoutinesView: View {
         .onChange(of: model.showsArchived) { Task { await model.refresh() } }
         .sheet(isPresented: $creating) {
             RoutineEditorView(routine: nil, streams: model.names, bridge: model.bridge) { draft, _ in
-                if let draft { await model.create(draft) }
+                guard let draft, await !model.create(draft) else { return nil }
+                return model.takeError()
             }
         }
-        .sheet(item: $editing) { routine in
-            RoutineEditorView(routine: routine, streams: model.names, bridge: model.bridge) { _, edit in
-                if let edit { await model.update(routine, edit) }
+        .sheet(item: $editing) { editing in
+            RoutineEditorView(
+                routine: editing.routine, streams: model.names, bridge: model.bridge,
+                onlyRoutine: editing.alone
+            ) { _, edit in
+                guard let edit, await !model.update(editing.routine, edit) else { return nil }
+                return model.takeError()
             }
+        }
+        .sheet(item: $occurrence) { task in
+            TaskEditorView(
+                task: task,
+                bridge: model.bridge,
+                apply: { await model.apply($0, to: $1) },
+                delete: { await model.delete(task) }
+            )
+        }
+        .confirmationDialog(
+            L10n.Routines.editWhich(title: asking?.routine.template.title ?? ""),
+            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            titleVisibility: .visible,
+            presenting: asking
+        ) { asked in
+            if let at = asked.routine.next?.at {
+                Button(L10n.Routines.editOccurrence(
+                    occurrence: RoutineModel.moment(at, of: asked.routine)
+                )) { occurrence = asked.next }
+            }
+            Button(L10n.Routines.editRoutine) { editing = Editing(routine: asked.routine) }
+        } message: { _ in
+            Text(L10n.Routines.editWhichMessage)
         }
         .confirmationDialog(
             L10n.Routines.deleteConfirmTitle(title: confirmingDelete?.template.title ?? ""),
@@ -83,9 +119,69 @@ struct RoutinesView: View {
         }
     }
 
+    private var routines: some View {
+        ForEach(model.visible, id: \.id) { routine in
+            row(routine)
+                .contextMenu { menu(for: routine) }
+        }
+    }
+
+    #if os(macOS)
+    /// A double-click, or Return on the selected row, edits it. No menu here:
+    /// each row carries its own.
+    private var list: some View {
+        List(selection: $selected) {
+            routines
+            LapsedSection(model: model)
+        }
+        .contextMenu(forSelectionType: EntityRef.self) { _ in
+            EmptyView()
+        } primaryAction: { ids in
+            guard let routine = model.visible.first(where: { ids.contains($0.id) }) else { return }
+            edit(routine)
+        }
+    }
+
+    private func row(_ routine: RoutineItem) -> some View { label(routine) }
+    #else
+    private var list: some View {
+        List {
+            routines
+            LapsedSection(model: model)
+        }
+    }
+
+    /// A tap on the row edits it.
+    private func row(_ routine: RoutineItem) -> some View {
+        Button { edit(routine) } label: { label(routine).contentShape(.rect) }
+            .buttonStyle(.plain)
+    }
+    #endif
+
+    private func label(_ routine: RoutineItem) -> some View {
+        RoutineRowView(
+            routine: routine,
+            cadence: model.cadence(of: routine),
+            next: model.nextLabel(for: routine),
+            streamName: model.names.stream(routine.template.streamId)
+        )
+    }
+
+    /// Ask which to edit when the next occurrence is there to be edited alone;
+    /// otherwise there is only the routine.
+    private func edit(_ routine: RoutineItem) {
+        Task {
+            if let next = await model.nextTask(of: routine) {
+                asking = (routine, next)
+            } else {
+                editing = Editing(routine: routine, alone: true)
+            }
+        }
+    }
+
     @ViewBuilder
     private func menu(for routine: RoutineItem) -> some View {
-        Button(L10n.Routines.editEllipsis) { editing = routine }
+        Button(L10n.Routines.editEllipsis) { edit(routine) }
         // Skipping can tombstone the occurrence's task, and pausing or
         // archiving is an update, which re-materializes: each writes tasks.
         Group {
@@ -95,7 +191,7 @@ struct RoutinesView: View {
             if !skipped.isEmpty {
                 Menu(L10n.Routines.unskip) {
                     ForEach(skipped, id: \.key) { occurrence in
-                        Button(RoutineModel.moment(occurrence.at)) {
+                        Button(RoutineModel.moment(occurrence.at, of: routine)) {
                             Task { await model.unskip(occurrence, of: routine) }
                         }
                     }

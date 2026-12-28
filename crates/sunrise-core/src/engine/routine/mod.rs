@@ -51,7 +51,8 @@ use super::write::{Appended, PatchBuilder};
 use super::{Engine, EngineError, META_STREAM};
 use crate::commands::CommandResult;
 use crate::feature::{
-    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_DEADLINES_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
+    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_ALL_DAY_FEATURE, ROUTINE_DEADLINES_FEATURE,
+    ROUTINE_SHIFT_POLICY_FEATURE,
 };
 use crate::inner_op::InnerOp;
 use rusqlite::Transaction;
@@ -104,6 +105,7 @@ impl Engine {
                 routine.rrule.unit.is_some(),
                 ROUTINE_AFTER_COMPLETION_FEATURE,
             ),
+            (routine.is_all_day(), ROUTINE_ALL_DAY_FEATURE),
         ]
         .into_iter()
         .filter_map(|(used, id)| used.then_some(id))
@@ -139,7 +141,7 @@ impl Engine {
             catchup_policy: d.catchup_policy,
             grace_window_s: None,
             forgiveness_enabled: true,
-            shift_policy: sunrise_domain::ShiftPolicy::Pause,
+            shift_policy: d.shift_policy,
             streak_keys: Vec::new(),
             paused: false,
             paused_until: None,
@@ -375,7 +377,7 @@ impl Engine {
                 let mut edited = routine.clone();
                 edited.template.target_offset = t.target_offset;
                 edited.template.hard_due_offset = t.hard_due_offset;
-                edited.template.validate_deadlines(routine.anchor_civil())?;
+                edited.validate_deadlines()?;
                 let occurrence = read_task(db.conn(), task_id.bytes())?;
                 if let Some((civil, planned)) = occurrence
                     .as_ref()

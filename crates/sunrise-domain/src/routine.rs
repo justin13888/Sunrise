@@ -252,7 +252,8 @@ pub struct RoutineDraft {
     /// anchor is pinned to.
     pub timezone: String,
     /// The anchor: `floating` unless the user pinned a zone, in which case
-    /// `zoned` in [`Self::timezone`]. An instant means `zoned` in
+    /// `zoned` in [`Self::timezone`], or `all_day` for a routine with no time
+    /// of day. An instant means `zoned` in
     /// [`Self::timezone`] at its wall clock there ([`read_legacy_instant`]);
     /// any other kind is refused.
     pub starts_at: SunriseTime,
@@ -263,6 +264,9 @@ pub struct RoutineDraft {
     pub scheduling_constraints: Vec<ScheduleConstraint>,
     /// Catchup policy.
     pub catchup_policy: RoutineCatchupPolicy,
+    /// What it does while a context shift is in force.
+    #[serde(default, skip_serializing_if = "ShiftPolicy::is_default_pause")]
+    pub shift_policy: ShiftPolicy,
 }
 
 impl RoutineDraft {
@@ -298,20 +302,26 @@ fn validate_rule(rule: &RRule) -> Result<(), ValidationError> {
     })
 }
 
-/// An anchor is `floating`, or `zoned` in the routine's own zone. An instant
+/// The wall-clock time an all-day occurrence is due at, and so the minute its
+/// key names: the last of its day, which the day's occurrence is ahead until.
+pub const ALL_DAY_DUE: civil::Time = civil::time(23, 59, 0, 0);
+
+/// An anchor is `floating`, `all_day`, or `zoned` in the routine's own zone. An instant
 /// is accepted and means what a legacy one does ([`read_legacy_instant`]):
 /// `zoned` in the routine's zone at that instant's wall clock.
 fn validate_anchor(anchor: &SunriseTime, timezone: &str) -> Result<(), ValidationError> {
     match anchor {
-        SunriseTime::Floating { .. } | SunriseTime::Instant { .. } => Ok(()),
+        SunriseTime::Floating { .. } | SunriseTime::Instant { .. } | SunriseTime::AllDay { .. } => {
+            Ok(())
+        }
         SunriseTime::Zoned { tz, .. } if tz == timezone => Ok(()),
         SunriseTime::Zoned { .. } => Err(ValidationError::Field {
             field: "routine.starts_at",
             constraint: "zone_is_timezone",
         }),
-        _ => Err(ValidationError::Field {
+        SunriseTime::Unknown { .. } => Err(ValidationError::Field {
             field: "routine.starts_at",
-            constraint: "floating_or_zoned",
+            constraint: "floating_zoned_or_all_day",
         }),
     }
 }
@@ -375,6 +385,18 @@ pub fn read_legacy_instant(t: SunriseTime, timezone: &str) -> SunriseTime {
     }
 }
 
+/// `end`, the end or the `UNTIL` of a routine anchored at `starts_at`, as that
+/// routine reads it. One that is all day has no time of day to stop at, so an
+/// end at a time is that whole day, on the wall clock the end names, and the
+/// last day stays. Any other is unchanged.
+#[must_use]
+pub fn end_of_series(starts_at: &SunriseTime, end: SunriseTime, timezone: &str) -> SunriseTime {
+    match civil_of(&end, timezone) {
+        Some(civil) if starts_at.is_all_day() => SunriseTime::all_day(civil.date()),
+        _ => end,
+    }
+}
+
 /// Patch applied via `Command::UpdateRoutine`. `Some(None)` clears an optional
 /// field; `None` leaves it unchanged (mirrors [`crate::task::TaskPatch`]).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -385,7 +407,8 @@ pub struct RoutinePatch {
     pub rrule: Option<RRule>,
     /// Replace the IANA timezone string.
     pub timezone: Option<String>,
-    /// Replace the anchor (`floating`, or `zoned` in the routine's zone).
+    /// Replace the anchor (`floating`, `all_day`, or `zoned` in the routine's
+    /// zone).
     /// A `floating` anchor unpins the routine; a `zoned` one pins it.
     pub starts_at: Option<SunriseTime>,
     /// Set/clear the inclusive end.
@@ -431,10 +454,10 @@ impl RoutinePatch {
         if let Some(rule) = &self.rrule {
             validate_rule(rule)?;
         }
-        if let Some(SunriseTime::AllDay { .. } | SunriseTime::Unknown { .. }) = &self.starts_at {
+        if let Some(SunriseTime::Unknown { .. }) = &self.starts_at {
             return Err(ValidationError::Field {
                 field: "routine.starts_at",
-                constraint: "floating_or_zoned",
+                constraint: "floating_zoned_or_all_day",
             });
         }
         if self
@@ -487,11 +510,28 @@ impl Routine {
         matches!(self.starts_at, SunriseTime::Floating { .. })
     }
 
+    /// Whether each occurrence is a whole day, with no time of its own.
+    #[must_use]
+    pub const fn is_all_day(&self) -> bool {
+        matches!(self.starts_at, SunriseTime::AllDay { .. })
+    }
+
+    /// Whether the occurrences are where the reader is, in whatever zone: the
+    /// anchor is `floating` or `all_day`.
+    #[must_use]
+    pub const fn follows_reader(&self) -> bool {
+        self.is_floating() || self.is_all_day()
+    }
+
     /// The anchor's wall-clock time, read as [`Routine::normalize_legacy_times`]
-    /// reads it; `None` for a kind this build does not know.
+    /// reads it, [`ALL_DAY_DUE`] of an all-day one's date; `None` for a kind
+    /// this build does not know.
     #[must_use]
     pub fn anchor_civil(&self) -> Option<civil::DateTime> {
-        civil_of(&self.starts_at, &self.timezone)
+        match &self.starts_at {
+            SunriseTime::AllDay { date } => Some(date.to_datetime(ALL_DAY_DUE)),
+            at => civil_of(at, &self.timezone),
+        }
     }
 
     /// The zone this routine's occurrences resolve in for a reader in
@@ -515,13 +555,14 @@ impl Routine {
 
     /// The planned time of the occurrence keyed at wall-clock `civil`: of the
     /// anchor's kind (`docs/11-adr/0066-times-survive-travel.md` §1), so a
-    /// floating routine's occurrence follows the reader and a zoned one's
-    /// stays in its zone. Never an instant.
+    /// floating routine's occurrence follows the reader, a zoned one's stays in
+    /// its zone and an all-day one's is the day itself. Never an instant.
     #[must_use]
     pub fn occurrence_time(&self, civil: civil::DateTime) -> SunriseTime {
         match &self.starts_at {
             SunriseTime::Zoned { tz, .. } => SunriseTime::zoned(civil, tz.clone()),
             SunriseTime::Instant { .. } => SunriseTime::zoned(civil, self.timezone.clone()),
+            SunriseTime::AllDay { .. } => SunriseTime::all_day(civil.date()),
             _ => SunriseTime::floating(civil),
         }
     }
@@ -569,8 +610,19 @@ impl Routine {
     /// # Errors
     /// [`ValidationError::Field`] naming the offset that fails.
     pub fn validate_deadlines(&self) -> Result<(), ValidationError> {
-        let anchor = self.clone().normalized().anchor_civil();
-        self.template.validate_deadlines(anchor)
+        self.validate_deadlines_in(&self.template)
+    }
+
+    /// [`Routine::validate_deadlines`] of the deadlines `template` would give
+    /// this routine's occurrences.
+    ///
+    /// # Errors
+    /// [`ValidationError::Field`] naming the offset that fails.
+    pub fn validate_deadlines_in(&self, template: &TaskTemplate) -> Result<(), ValidationError> {
+        // An all-day occurrence starts with its day, so any time that day is
+        // after it.
+        let r = self.clone().normalized();
+        template.validate_deadlines(civil_of(&r.starts_at, &r.timezone))
     }
 }
 

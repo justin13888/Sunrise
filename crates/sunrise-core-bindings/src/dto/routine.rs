@@ -137,8 +137,12 @@ impl From<Template> for TaskTemplate {
 pub struct RoutineOccurrence {
     /// Its key, opaque: hand it back to a command that names the occurrence.
     pub key: String,
-    /// When it is due, for this reader.
+    /// When it is due, for this reader; the end of the day for one that is all
+    /// day.
     pub at: jiff::Timestamp,
+    /// Its task's id, which a change to this occurrence alone is an edit of.
+    /// One further ahead than the routine makes tasks has none yet.
+    pub task: EntityRef,
 }
 
 /// An occurrence ahead that is skipped. See
@@ -206,7 +210,7 @@ pub struct RoutineItem {
     /// Tombstoned.
     pub deleted: bool,
     /// The anchor with its kind: `floating` (follows the reader, the
-    /// default) or `zoned` (pinned). Always set by the core; when a client
+    /// default), `zoned` (pinned) or `all_day` (no time of day). Always set by the core; when a client
     /// sets it on a routine it hands back, it wins over `starts_at`.
     #[uniffi(default = None)]
     pub starts_at_time: Option<TimeValue>,
@@ -244,6 +248,7 @@ impl From<&RoutineView> for RoutineItem {
             next: next.as_ref().map(|n| RoutineOccurrence {
                 key: n.key.as_str().to_owned(),
                 at: n.at,
+                task: routine.occurrence_task_id(&n.key),
             }),
             skipped: skipped
                 .iter()
@@ -358,14 +363,17 @@ pub struct RoutineDraftIn {
     pub scheduling_constraints: Vec<Constraint>,
     /// What to do with occurrences missed while offline.
     pub catchup_policy: RoutineCatchupPolicy,
-    /// The anchor with its kind: `floating`, or `zoned` in `timezone` to pin
-    /// it. Wins over `starts_at`.
+    /// The anchor with its kind: `floating`, `zoned` in `timezone` to pin it,
+    /// or `all_day` for no time of day. Wins over `starts_at`.
     #[uniffi(default = None)]
     pub anchor: Option<TimeValue>,
     /// The series end with its kind (`floating` or `all_day`). Wins over
     /// `ends_at`.
     #[uniffi(default = None)]
     pub ends_at_time: Option<TimeValue>,
+    /// What it does while a context shift is in force; unset pauses it.
+    #[uniffi(default = None)]
+    pub shift_policy: Option<ShiftPolicy>,
 }
 
 /// An instant's wall-clock time in `tz`, as a floating value: what a client
@@ -395,6 +403,7 @@ impl From<RoutineDraftIn> for sunrise_domain::RoutineDraft {
                 .map(ScheduleConstraint::from)
                 .collect(),
             catchup_policy: d.catchup_policy,
+            shift_policy: d.shift_policy.unwrap_or_default(),
         }
     }
 }
@@ -449,7 +458,7 @@ pub struct RoutineEdit {
     #[uniffi(default = None)]
     pub archived: Option<bool>,
     /// New anchor with its kind: `floating` unpins the routine, `zoned` in
-    /// its zone pins it. Wins over `starts_at`.
+    /// its zone pins it, `all_day` gives up its time of day. Wins over `starts_at`.
     #[uniffi(default = None)]
     pub set_starts_at_time: Option<TimeValue>,
     /// New series end with its kind. Wins over `set_ends_at`.

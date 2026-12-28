@@ -219,9 +219,10 @@ it is still running):
   shift through the policy (§4,
   `crates/sunrise-core/src/engine/routine/view.rs`), and undo puts a routine's
   policy back.
-- **Not yet built**: the macOS surfaces, and focus applied in
-  the views (§5). They are tracked in
-  [#1308](https://github.com/justin13888/Sunrise/issues/1308).
+- **Built** (#1480): the apps' routine editor sets a routine's policy.
+- **Not yet built**: starting, showing and ending a shift in the apps, and focus
+  applied in the views (§5). They are tracked in
+  [#1603](https://github.com/justin13888/Sunrise/issues/1603).
 
 ## What would force revisiting this
 

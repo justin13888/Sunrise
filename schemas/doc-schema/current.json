@@ -852,6 +852,7 @@
         {
             "features": [
                 "routine.after_completion",
+                "routine.all_day",
                 "routine.civil_times",
                 "routine.deadlines",
                 "routine.series",
@@ -1838,6 +1839,17 @@
                 "entity": "routine"
             },
             "since": 37
+        },
+        {
+            "field_op_kinds": [],
+            "fields": ["starts_at.date"],
+            "id": "routine.all_day",
+            "op_kinds": [],
+            "retyped": [],
+            "scope": {
+                "entity": "routine"
+            },
+            "since": 40
         },
         {
             "field_op_kinds": [],

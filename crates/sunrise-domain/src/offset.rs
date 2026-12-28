@@ -75,6 +75,25 @@ impl CivilOffset {
         })
     }
 
+    /// Whether the deadline is over before an occurrence of a routine anchored
+    /// at the wall clock `anchor` starts.
+    fn is_before(&self, anchor: DateTime) -> bool {
+        self.days == 0 && self.time.is_some_and(|due| due < anchor.time())
+    }
+
+    /// Whether a routine anchored at `starts_at` would be refused this
+    /// deadline as one before its occurrence: at an earlier time of the same
+    /// day. Never for one that is all day, which starts with its day.
+    #[must_use]
+    pub fn is_early_for(&self, starts_at: &SunriseTime) -> bool {
+        match starts_at {
+            SunriseTime::Floating { civil } | SunriseTime::Zoned { civil, .. } => {
+                self.is_before(*civil)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the offset is one a routine anchored at `anchor` may have: at
     /// most [`MAX_OFFSET_DAYS`], and not before the occurrence itself.
     fn check(&self, field: &'static str, anchor: Option<DateTime>) -> Result<(), ValidationError> {
@@ -84,12 +103,7 @@ impl CivilOffset {
                 constraint: "at_most_366_days",
             });
         }
-        let early = self.days == 0
-            && self
-                .time
-                .zip(anchor)
-                .is_some_and(|(due, start)| due < start.time());
-        if early {
+        if anchor.is_some_and(|start| self.is_before(start)) {
             return Err(ValidationError::Field {
                 field,
                 constraint: "not_before_the_occurrence",

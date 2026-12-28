@@ -363,7 +363,12 @@ impl Engine {
             .rev()
             .find(|(_, t)| resolved_at(t, &reader).is_none())
             .and_then(|(place, t)| {
-                let at = t.planned_at.as_ref()?.resolve_in(&reader)?;
+                let plan = t.planned_at.as_ref()?;
+                let at = if plan.is_all_day() {
+                    routine.occurrence_instant(planned_civil(t)?, &reader)
+                } else {
+                    plan.resolve_in(&reader)
+                }?;
                 (!held(at)).then_some(DueOccurrence {
                     key: OccurrenceKey::of_place(*place),
                     at,

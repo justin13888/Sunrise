@@ -137,6 +137,40 @@ fn two_engines_produce_identical_task_ids() {
     assert_eq!(a, b, "task-id sets converge across devices");
 }
 
+/// A clock that moves on at every read, as a real one does between the writes
+/// of one command.
+#[derive(Debug)]
+struct Ticking(std::sync::atomic::AtomicU64);
+
+impl Clock for Ticking {
+    fn now_ms(&self) -> u64 {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The backlog a routine was made with is not one another device made late:
+/// the next run of generation leaves it.
+#[test]
+fn a_queued_backlog_outlives_the_next_generation() {
+    let clock = Arc::new(Ticking((NOW as u64).into()));
+    let keychain = Arc::new(Keychain::for_test(VaultRootKey::from_bytes([0xab; 32])));
+    let e = Engine::from_clock(clock, seeded_rng(), keychain);
+    let mut db = db();
+    let d = routine_draft(
+        stream_ref(5),
+        "FREQ=DAILY",
+        NOW - (2 * DAY_MS + 3_600_000),
+        RoutineCatchupPolicy::Queue,
+        Vec::new(),
+    );
+    let rid = e.apply(&mut db, Command::CreateRoutine(d)).unwrap().entity;
+    assert_eq!(past_task_count(&db, rid), 3);
+    let now_ms = e.clock.now_ms();
+    e.apply(&mut db, Command::MaterializeRoutines { now_ms })
+        .unwrap();
+    assert_eq!(past_task_count(&db, rid), 3);
+}
+
 #[test]
 fn catchup_policies_skip_queue_merge() {
     let start = NOW - (5 * DAY_MS + 3_600_000); // 6 missed daily occurrences
