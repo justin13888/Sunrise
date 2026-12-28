@@ -37,8 +37,8 @@ final class TaskListModel {
     /// typed here that says another day or another stream is saved there, and
     /// would otherwise just vanish. Gone at the next action or list.
     private(set) var captureNote: String?
-    /// The blocked and "not actionable here" rows, read with every refresh. A
-    /// status, never a filter: the rows stay.
+    /// What the rows show that is not in their tasks, read with every refresh.
+    /// A status, never a filter: the rows stay.
     private(set) var marks = RowMarks()
 
     /// The device's zone, resolved once per refresh so two rows in one list

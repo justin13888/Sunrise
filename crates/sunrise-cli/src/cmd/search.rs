@@ -14,7 +14,7 @@ use sunrise_domain::search::{NoticeKind, SearchKind};
 use sunrise_domain::Task;
 use sunrise_id::EntityRef;
 
-use super::{CmdResult, Ctx};
+use super::{files, CmdResult, Ctx};
 
 /// How `search` was asked.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -150,9 +150,11 @@ pub(super) async fn search(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     for n in &r.notices {
         eprintln!("{}", strings::general::note(&notice(&text, n)));
     }
+    let counts = files::counts(ctx).await?;
     if ctx.json {
         let tasks = hit_tasks(ctx, &r).await?;
-        sunrise_cli::json::print(&sunrise_cli::json::search(&r, &tasks, &ctx.reader()));
+        let doc = sunrise_cli::json::search(&r, &tasks, &ctx.reader(), Some(&counts));
+        sunrise_cli::json::print(&doc);
         return Ok(());
     }
     if r.groups.is_empty() {
@@ -162,7 +164,8 @@ pub(super) async fn search(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     for g in &r.groups {
         println!("{}", heading(g.kind, g.total));
         for h in &g.hits {
-            println!("  {}  {}", h.entity.to_str(), h.title.text);
+            let files = files::mark(&counts, h.entity);
+            println!("  {}  {}{files}", h.entity.to_str(), h.title.text);
             if let Some(s) = &h.snippet {
                 println!("      {}", s.text);
             }
