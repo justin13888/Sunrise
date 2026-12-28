@@ -149,8 +149,9 @@ anything.
 - **The withdrawing device asks for its reinstatement again** where the relay
   refuses a device it let back in.
 
-**The order holds without a clock.** The call names the last op of the revoking
-device that the caller has read. A withdrawal is an op of the same device
+**The order holds without a clock.** The call says how far the caller has read the
+ops of the revoking device: up to the first one that is missing, that waits for a key
+or that this build cannot apply. A withdrawal is an op of the same device
 (ADR-0056 §3), so if the relay has a later one, it changes nothing and says so, and
 the caller asks again after it has read that op. It checks this in the transaction
 that revokes. For it to hold, a device now sends the op of a withdrawal before it
@@ -164,9 +165,42 @@ the one that sent it ([ADR-0058](./0058-the-account-identity-is-the-membership-a
 §6). The relay's check does not see that op. What keeps the two in order there is
 that a device asks only after the relay has replayed everything it has.
 
+**An op counts only if the revoking device signed it.** The name in the open part of
+an op is a claim, and the device being revoked gains by a false one: a single op in
+the revoking device's name with a huge number would make every caller look behind,
+and leave the revoked device served. Three things rule that out:
+
+- **The relay takes from a device only that device's ops.** A device's id is derived
+  from its signing key, so the key a request is signed with settles it, whatever id
+  the device registered under. An op in another's name refuses the batch with `403
+  AUTH_DEVICE_NOT_OWNER`. No client sends one: each queues only what it wrote itself,
+  after a restore too, and a record (§3) is a file and not an op.
+- **The relay checks the signature of each op it holds against the caller**, under the
+  key the call names. So what was put there before this rule, or came back with a
+  backup, does not count.
+- **The revoking device is never behind.** It knows what it wrote, so what it tells is
+  taken as it is.
+
+Of an op that retention deleted only the number is left, and it cannot be checked. It
+is believed, because the op may have been the withdrawal. One that a relay without
+this rule took and has since deleted can still make the others look behind. A device
+that has not read past a gap that nobody can fill is behind for good as well. In
+both cases the revoking device puts it right when it connects. If it never does, the
+device has to be revoked again from another one. Until then it is served, and both
+sides say so in their logs (`srv.device.revocation_behind`,
+`sync.device.revoke_behind`).
+
+A false number did harm elsewhere too, and the same rule ends it. §1 compares these
+numbers with what a device has seen, so one could hide that the relay lost something,
+and make peers look for ops that never were. It could not forge a fork: what §2
+compares is signed. A relay that does not require signed requests cannot apply the
+rule, and does not enforce a revocation either.
+
 One order is left. If the relay lost the op of a withdrawal too, a device that never
 read it may connect first and have the device refused. The device that withdrew puts
-that right when it connects. Refusing meanwhile is the safe side.
+that right when it connects. **If that device is lost, or is itself revoked, nobody
+else may do it**, and the device that was let back in stays refused until it is paired
+again. Refusing it is still the safe side.
 
 **Nobody gains a power.** A relay that lies about what it does with a device could
 serve a revoked one anyway: the revocation bounds what an honest relay takes and
@@ -226,8 +260,12 @@ that has it syncs.
   that stream (ADR-0059). It says that the relay is behind and that it cannot put
   it right, and another device has to.
 - A relay restored from a backup serves a device revoked since until the first
-  device that has read the revocation connects, and not longer. If no such device
-  is left, somebody has to revoke it again.
+  device that has read the revocation connects, and not longer unless that one is
+  behind (§6). If no such device is left, somebody has to revoke it again.
+- In that time the revoked device can do what it could before: read what the relay
+  sends, which is ciphertext it has no new keys for, write ops, and revoke the other
+  devices with a `DELETE`. Each of those then records it as the only one that can undo
+  the revocation.
 - A file that no device holds any more, because each evicted it from its cache, is
   gone with the relay's copy.
 - A relay without these calls answers `404`, and §6 and §7 do nothing with it. No

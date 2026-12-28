@@ -111,7 +111,7 @@ async fn a_revoked_devices_signed_upload_is_refused() {
     let batch = serde_json::json!({
         "stream_id": stream_hex(),
         "batch_id": 1,
-        "ops": [envelope([0xaa; 16], 1)],
+        "ops": [envelope(id_in_log(&phone_key), 1)],
     });
     send_signed_with(
         &client,
@@ -139,7 +139,7 @@ async fn a_revoked_devices_signed_upload_is_refused() {
     let batch = serde_json::json!({
         "stream_id": stream_hex(),
         "batch_id": 2,
-        "ops": [envelope([0xaa; 16], 2)],
+        "ops": [envelope(id_in_log(&phone_key), 2)],
     });
     send_signed_with(
         &client,
@@ -152,6 +152,58 @@ async fn a_revoked_devices_signed_upload_is_refused() {
     )
     .await
     .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// A device publishes its own ops and no others, whatever id it registered
+/// under, and a batch with one that is not is refused whole.
+#[tokio::test]
+async fn an_op_in_another_devices_name_is_refused() {
+    let client = Client::new(ServerConfig::default());
+    let (_, laptop_key) = register_device(&client, 46, "laptop", None).await;
+    let laptop = id_in_log(&laptop_key);
+    // The phone registers under the laptop's id, which nothing stops it from.
+    let claimed = sunrise_id::encode_bytes(&laptop);
+    let (phone, phone_key) = register_device(&client, 47, "phone", Some(&claimed)).await;
+    let own = id_in_log(&phone_key);
+
+    let opened = send_signed(
+        &client,
+        "POST",
+        "/api/v1/sync/session",
+        &phone,
+        &phone_key,
+        Some(&hello()),
+    )
+    .await;
+    let session = opened.json()["session_id"].as_str().unwrap().to_owned();
+    let publish = |batch_id: u64, ops: Vec<String>| {
+        let batch = serde_json::json!({
+            "stream_id": stream_hex(),
+            "batch_id": batch_id,
+            "ops": ops,
+        });
+        let (client, phone, phone_key, session) = (&client, &phone, &phone_key, &session);
+        async move {
+            let on_session = [("x-sunrise-session", session.as_str())];
+            let path = "/api/v1/sync/ops";
+            send_signed_with(
+                client,
+                "POST",
+                path,
+                phone,
+                phone_key,
+                Some(&batch),
+                &on_session,
+            )
+            .await
+        }
+    };
+    let refused = publish(1, vec![envelope(own, 1), envelope(laptop, 1 << 40)]).await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    assert_eq!(refused.json()["code"], "AUTH_DEVICE_NOT_OWNER");
+    publish(2, vec![envelope(own, 1)])
+        .await
+        .assert_status(StatusCode::OK);
 }
 
 /// Revoking a device ends the stream it is already holding.

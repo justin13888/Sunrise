@@ -4887,7 +4887,7 @@
     "/api/v1/devices/by-vault-id/{vault_device_id}/revocation": {
       "post": {
         "summary": "Tell the relay again that a device is revoked, for the device that did it.",
-        "description": "Any device of the account may, once it has read the revocation. That gives it\nnothing `DELETE` does not, and it need sign no more than for that: it could\nrevoke the device itself. The key recorded as the revoker's is the one named and not the\ncaller's, so it is still the device that made the revocation, and no other,\nthat can have it undone (ADR-0056 §5).\n\nIt is safe to repeat, in any order and by any number of devices. Rows that\nare revoked already stay as they are. An older revocation does not undo a\nwithdrawal: the device that withdraws one sends the op that says so before it\nasks for the reinstatement, and `seen_seq` shows whether the caller has read\nthat far. Where it has not, nothing changes and `revoked` is `false`.\n\nA device this relay has no row of is recorded as revoked, where its key is\ngiven, so it cannot register again.",
+        "description": "Any device of the account may, once it has read the revocation. That gives it\nnothing `DELETE` does not, and it need sign no more than for that: it could\nrevoke the device itself. The key recorded as the revoker's is the one named and not the\ncaller's, so it is still the device that made the revocation, and no other,\nthat can have it undone (ADR-0056 §5).\n\nIt is safe to repeat, in any order and by any number of devices. Rows that\nare revoked already stay as they are. An older revocation does not undo a\nwithdrawal: the device that withdraws one sends the op that says so before it\nasks for the reinstatement, and `seen_seq` shows whether the caller has read\nthat far. Where it has not, nothing changes and `revoked` is `false`. Only an\nop the revoking device signed is held against the caller, and nothing is held\nagainst that device itself.\n\nA device this relay has no row of is recorded as revoked, where its key is\ngiven, so it cannot register again.",
         "operationId": "tellRevocation",
         "parameters": [
           {
@@ -11973,7 +11973,7 @@
     "/api/v1/sync/ops": {
       "post": {
         "summary": "Publish one batch of ops.",
-        "description": "Durable first, and only then the ack. Acking an op the server has not\ncommitted would promise a durability that does not exist — and the client\ndrops an acked op from its outbox, so the op would be gone from both sides\nat once. A storage failure is reported as a 503 with nothing acked, which\nleaves the batch in the outbox to retry.\n\n**Re-submitting a batch is safe and is not a second append.** A batch whose\nops the channel already holds is acked without being stored or fanned out\nagain, and the ack carries `server_first_seen_ms` from the **first** copy —\nso a client that re-sends must not read that field as \"now\". The client\ncannot avoid re-sending: a session that dies between the append and the ack\nleaves the batch in the outbox, and every reconnect re-drains it.\n\nThe key is the batch's **content**, not its `batch_id`, and it is the\n*whole* batch. A re-send that adds an op — one the user made between a lost\nack and the reconnect — is different content and therefore a fresh append,\nso the ops it repeats are stored twice. Re-applying them is harmless,\nbecause ops are idempotent; what it costs is the relay's disk and fan-out.\nA client that wants to avoid that persists its batch partition rather than\nre-grouping its outbox.",
+        "description": "A device publishes its own ops and no others: a batch with an op that names\nanother device is refused with `403 AUTH_DEVICE_NOT_OWNER`, and none of it is\nstored.\n\nDurable first, and only then the ack. Acking an op the server has not\ncommitted would promise a durability that does not exist — and the client\ndrops an acked op from its outbox, so the op would be gone from both sides\nat once. A storage failure is reported as a 503 with nothing acked, which\nleaves the batch in the outbox to retry.\n\n**Re-submitting a batch is safe and is not a second append.** A batch whose\nops the channel already holds is acked without being stored or fanned out\nagain, and the ack carries `server_first_seen_ms` from the **first** copy —\nso a client that re-sends must not read that field as \"now\". The client\ncannot avoid re-sending: a session that dies between the append and the ack\nleaves the batch in the outbox, and every reconnect re-drains it.\n\nThe key is the batch's **content**, not its `batch_id`, and it is the\n*whole* batch. A re-send that adds an op — one the user made between a lost\nack and the reconnect — is different content and therefore a fresh append,\nso the ops it repeats are stored twice. Re-applying them is harmless,\nbecause ops are idempotent; what it costs is the relay's disk and fan-out.\nA client that wants to avoid that persists its batch partition rather than\nre-grouping its outbox.",
         "operationId": "publishOps",
         "parameters": [
           {
@@ -16661,13 +16661,13 @@
           "device_id": {
             "type": "string",
             "pattern": "^[0-9a-f]{32}$",
-            "description": "The device that made it, as ops name it: 32 lowercase hex characters."
+            "description": "The device that made it, as ops name it: 32 lowercase hex characters. It\nis the id derived from `revoked_by`."
           },
           "seen_seq": {
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The highest `seq` of that device in that stream the caller has applied."
+            "description": "How far the caller has applied that device's ops in that stream: the\nhighest `seq` below which it lacks none."
           }
         },
         "additionalProperties": false,
@@ -16685,7 +16685,7 @@
         "properties": {
           "revoked": {
             "type": "boolean",
-            "description": "Whether this relay refuses the device now. `false` says that its log has\nan op of the revoking device above `seen_seq`, which may be the one that\nwithdraws the revocation: nothing changed, and the caller asks again once\nit has applied that op."
+            "description": "Whether this relay refuses the device now. `false` says that its log has\nan op the revoking device wrote above `seen_seq`, which may be the one that\nwithdraws the revocation: nothing changed, and the caller asks again once\nit has applied that op."
           }
         },
         "type": "object",

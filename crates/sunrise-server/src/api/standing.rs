@@ -12,6 +12,7 @@ use crate::api::devices::{is_ed25519_pub, VaultDeviceIdPath};
 use crate::api::error::{codes, ApiError};
 use crate::api::ids::parse_hex16;
 use crate::api::signed::Signed;
+use crate::op_sig::{device_id_of, key_bytes};
 use crate::state::ServerState;
 use crate::store::{MetadataError, Retold, RetoldRevocation, SignedBy, Standing};
 use kynos::di::inject::Inject;
@@ -76,10 +77,12 @@ pub struct RevocationRequest {
     /// The op stream the revocation is in, 32 lowercase hex characters.
     #[schema(pattern = "^[0-9a-f]{32}$")]
     pub stream_id: String,
-    /// The device that made it, as ops name it: 32 lowercase hex characters.
+    /// The device that made it, as ops name it: 32 lowercase hex characters. It
+    /// is the id derived from `revoked_by`.
     #[schema(pattern = "^[0-9a-f]{32}$")]
     pub device_id: String,
-    /// The highest `seq` of that device in that stream the caller has applied.
+    /// How far the caller has applied that device's ops in that stream: the
+    /// highest `seq` below which it lacks none.
     pub seen_seq: u64,
 }
 
@@ -87,7 +90,7 @@ pub struct RevocationRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, kynos::Schema)]
 pub struct RevocationResponse {
     /// Whether this relay refuses the device now. `false` says that its log has
-    /// an op of the revoking device above `seen_seq`, which may be the one that
+    /// an op the revoking device wrote above `seen_seq`, which may be the one that
     /// withdraws the revocation: nothing changed, and the caller asks again once
     /// it has applied that op.
     pub revoked: bool,
@@ -149,7 +152,9 @@ pub async fn standing(
 /// are revoked already stay as they are. An older revocation does not undo a
 /// withdrawal: the device that withdraws one sends the op that says so before it
 /// asks for the reinstatement, and `seen_seq` shows whether the caller has read
-/// that far. Where it has not, nothing changes and `revoked` is `false`.
+/// that far. Where it has not, nothing changes and `revoked` is `false`. Only an
+/// op the revoking device signed is held against the caller, and nothing is held
+/// against that device itself.
 ///
 /// A device this relay has no row of is recorded as revoked, where its key is
 /// given, so it cannot register again.
@@ -173,7 +178,11 @@ pub async fn tell_revocation(
             ));
         }
     }
-    let maker = parse_hex16(&body.device_id, "device_id")?;
+    let maker_key = key_bytes(&body.revoked_by)
+        .filter(|key| {
+            parse_hex16(&body.device_id, "device_id").is_ok_and(|id| id == device_id_of(key))
+        })
+        .ok_or_else(|| ApiError::validation("device_id is not the id of the key in revoked_by"))?;
     let stream_id = parse_hex16(&body.stream_id, "stream_id")?;
     // The rule of `revoke_by_vault_id`, for each name the caller has.
     if caller.device.as_ref().is_some_and(|device| {
@@ -201,7 +210,11 @@ pub async fn tell_revocation(
             at_ms,
         },
         log: (account_key(&caller.principal.account.account_id), stream_id),
-        maker,
+        maker_key,
+        by_maker: caller
+            .device
+            .as_ref()
+            .is_some_and(|device| key_bytes(&device.device_pub_s) == Some(maker_key)),
         seen_seq: body.seen_seq,
     };
     let retold = state
@@ -215,8 +228,16 @@ pub async fn tell_revocation(
             ),
             other => other.into(),
         })?;
-    if matches!(retold, Retold::Revoked(1..)) {
-        state.metrics.incr("sunrise_devices_revoke_total");
+    match retold {
+        Retold::Revoked(0) => {}
+        Retold::Revoked(_) => state.metrics.incr("sunrise_devices_revoke_total"),
+        Retold::Behind => tracing::warn!(
+            ev = "srv.device.revocation_behind",
+            account_h = %crate::logging::account_h(&caller.principal.account.account_id),
+            device_h = %crate::logging::id_h(&device_id_of(&maker_key)),
+            "a device told of a revocation without having read all that its maker wrote; the \
+             device it names is served until that is read, or its maker tells it"
+        ),
     }
     Ok(Json(RevocationResponse {
         revoked: matches!(retold, Retold::Revoked(_)),

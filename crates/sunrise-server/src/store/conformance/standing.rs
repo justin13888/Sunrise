@@ -1,12 +1,17 @@
 //! A revocation told again by a device that did not make it (ADR-0086 §6), and
 //! the question that comes before it.
 
-use super::{head, new_device, subject, unbounded, DEV, NOW};
+use super::{new_device, subject, unbounded, DEV, NOW};
 use crate::account_ns::account_key;
+use crate::op_sig::device_id_of;
+use crate::op_sig::tests::{frame, op};
+use crate::relay::FrameHead;
+use crate::relay_log::DurableCaps;
 use crate::store::{
     MetadataError, MetadataStore, NewDevice, Reinstatement, Retold, RetoldRevocation, SignedBy,
     Standing,
 };
+use ed25519_dalek::SigningKey;
 
 const PHONE: &str = "01J8ZQ7X9K3M5N7P9R1T3V5W7Y";
 const META: [u8; 16] = [0; 16];
@@ -17,6 +22,10 @@ fn phone() -> NewDevice {
         vault_device_id: Some(PHONE.to_owned()),
         ..new_device("phone")
     }
+}
+
+fn laptop() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
 }
 
 /// "The laptop revoked the phone", by a device that has read `seen_seq` of the
@@ -30,9 +39,30 @@ fn told(account: &str, seen_seq: u64) -> RetoldRevocation<'static> {
             at_ms: MADE,
         },
         log: (account_key(account), META),
-        maker: DEV,
+        maker_key: laptop().verifying_key().to_bytes(),
+        by_maker: false,
         seen_seq,
     }
+}
+
+/// Append an op in `maker`'s name that `by` signed.
+async fn in_log(
+    store: &dyn MetadataStore,
+    account: &str,
+    maker: [u8; 16],
+    max_seq: u64,
+    by: &SigningKey,
+) {
+    let head = [FrameHead {
+        device_id: maker,
+        max_seq,
+    }];
+    let frame = frame(META, vec![op(META, maker, max_seq, by)]);
+    let log = (account_key(account), META);
+    store
+        .relay_append(log, &frame, &head, 1, None, 0, NOW, unbounded())
+        .await
+        .unwrap();
 }
 
 async fn standing(store: &dyn MetadataStore, account: &str) -> Standing {
@@ -96,11 +126,12 @@ pub(super) async fn a_retold_revocation_is_its_makers(store: &dyn MetadataStore)
 pub(super) async fn an_older_revocation_does_not_undo_a_withdrawal(store: &dyn MetadataStore) {
     let account = &account(store, "retold-withdrawn").await;
     store.register_device(account, &phone(), NOW).await.unwrap();
-    let log = (account_key(account), META);
-    store
-        .relay_append(log, b"op", &head(5), 1, None, 0, NOW, unbounded())
-        .await
-        .unwrap();
+    let maker = device_id_of(&laptop().verifying_key().to_bytes());
+    let phone = SigningKey::from_bytes(&[8; 32]);
+    // The phone has put one in the laptop's name between the laptop's own.
+    for (seq, by) in [(5, laptop()), (1 << 40, phone)] {
+        in_log(store, account, maker, seq, &by).await;
+    }
     for (seen_seq, want, after) in [
         (4, Retold::Behind, Standing::Active),
         (5, Retold::Revoked(1), Standing::Revoked),
@@ -112,13 +143,47 @@ pub(super) async fn an_older_revocation_does_not_undo_a_withdrawal(store: &dyn M
         assert_eq!(again.unwrap(), want);
         assert_eq!(standing(store, account).await, after);
     }
-    // Another device's ops say nothing about this one's.
+    // What another device wrote says nothing about it, nor does the log to the
+    // laptop itself.
     let other = RetoldRevocation {
-        maker: [9; 16],
+        maker_key: [9; 32],
         ..told(account, 0)
     };
-    let again = store.revoke_devices_again(account, &other, NOW + 1).await;
-    assert_eq!(again.unwrap(), Retold::Revoked(0));
+    let own = RetoldRevocation {
+        by_maker: true,
+        ..told(account, 0)
+    };
+    for told in [other, own] {
+        let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+        assert_eq!(again.unwrap(), Retold::Revoked(0));
+    }
+}
+
+/// Retention deleted the withdrawal, and what is left of it is a number.
+pub(super) async fn a_withdrawal_that_was_deleted_still_counts(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-deleted").await;
+    store.register_device(account, &phone(), NOW).await.unwrap();
+    let maker = device_id_of(&laptop().verifying_key().to_bytes());
+    in_log(store, account, maker, 5, &laptop()).await;
+    let log = (account_key(account), META);
+    let head = [FrameHead {
+        device_id: DEV,
+        max_seq: 1,
+    }];
+    let caps = DurableCaps {
+        max_bytes: 1,
+        max_age_ms: u64::MAX,
+    };
+    store
+        .relay_append(log, b"op", &head, 1, None, 0, NOW, caps)
+        .await
+        .unwrap();
+    assert_eq!(store.relay_len(log).await.unwrap(), 1);
+    for (seen_seq, want) in [(4, Retold::Behind), (5, Retold::Revoked(1))] {
+        let told = told(account, seen_seq);
+        let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+        assert_eq!(again.unwrap(), want);
+    }
 }
 
 /// The backup is older than the device's registration: it is kept out by its id

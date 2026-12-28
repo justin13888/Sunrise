@@ -65,6 +65,7 @@ thiserror = { workspace = true }
 # dependency to the tree — see docs/01-architecture/dependencies.md.
 toml = { workspace = true }
 tracing = { workspace = true }
+ciborium = { workspace = true }
 sunrise-cbor = { workspace = true }
 sunrise-error = { workspace = true }
 sunrise-http-sig = { workspace = true }
@@ -113,7 +114,6 @@ zeroize = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-ciborium = { workspace = true }
 # The GCRA property tests in `src/api/ratelimit/bucket.rs`, seeded and sized
 # through `sunrise-test-seed` like every other property test here.
 proptest = { workspace = true }

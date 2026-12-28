@@ -4,6 +4,8 @@
 use crate::account_ns::account_key;
 use crate::api::error::codes;
 use crate::api::testing::{code_of, register_device, send_signed, Client, Res};
+use crate::op_sig::device_id_of;
+use crate::op_sig::tests::{frame, op as signed_op};
 use crate::relay::FrameHead;
 use crate::state::{Clock, ServerState};
 use crate::ServerConfig;
@@ -16,7 +18,6 @@ use std::sync::Arc;
 const PHONE: &str = "01J8ZQ7X9K3M5N7P9R1T3V5W7Y";
 const LAPTOP: &str = "01J8ZQ7X9K3M5N7P9R1T3V5W80";
 const DESKTOP: &str = "01J8ZQ7X9K3M5N7P9R1T3V5W82";
-const LAPTOP_IN_LOG: [u8; 16] = [7; 16];
 
 fn b64(key: &SigningKey) -> String {
     use base64::Engine as _;
@@ -76,13 +77,43 @@ impl Restored {
         .await
     }
 
+    /// Put `op` in the log of the vault-meta stream, as a relay did that looked
+    /// at no more of it than its header.
+    async fn in_log(&self, op: Vec<u8>) {
+        let (id, key) = &self.phone;
+        let me = send_signed(&self.client, "GET", "/api/v1/accounts/me", id, key, None).await;
+        let account = me.json()["identity_id"].as_str().unwrap().to_owned();
+        let header = sunrise_cbor::decode_envelope_header(&op).unwrap();
+        let head = [FrameHead {
+            device_id: header.device_id,
+            max_seq: header.seq,
+        }];
+        let frame = frame(header.stream_id, vec![op]);
+        let caps = crate::relay_log::DurableCaps::default();
+        let key = (account_key(&account), header.stream_id);
+        self.state
+            .store
+            .relay_append(
+                key,
+                &frame,
+                &head,
+                1,
+                None,
+                0,
+                self.client.clock_now_ms(),
+                caps,
+            )
+            .await
+            .unwrap();
+    }
+
     fn revocation(&self, seen_seq: u64) -> serde_json::Value {
         json!({
             "device_pub_s": b64(&self.phone.1),
             "revoked_by": b64(&self.laptop.1),
             "revoked_at_ms": self.client.clock_now_ms() - 60_000,
             "stream_id": hex::encode([0; 16]),
-            "device_id": hex::encode(LAPTOP_IN_LOG),
+            "device_id": hex::encode(id_in_log(&self.laptop.1)),
             "seen_seq": seen_seq,
         })
     }
@@ -112,6 +143,15 @@ impl Restored {
         let res = send_signed(&self.client, "GET", "/api/v1/accounts/me", id, key, None).await;
         res.status == StatusCode::OK
     }
+}
+
+/// The id `key`'s device writes ops under.
+fn id_in_log(key: &SigningKey) -> [u8; 16] {
+    device_id_of(key.verifying_key().as_bytes())
+}
+
+fn op(device: [u8; 16], seq: u64, key: &SigningKey) -> Vec<u8> {
+    signed_op([0; 16], device, seq, key)
 }
 
 fn revocation_path(vault_id: &str) -> String {
@@ -149,28 +189,8 @@ async fn a_revocation_is_told_again_by_a_device_that_did_not_make_it() {
 #[tokio::test]
 async fn a_device_that_is_behind_is_told_so_and_changes_nothing() {
     let it = Restored::new().await;
-    let (id, key) = &it.phone;
-    let me = send_signed(&it.client, "GET", "/api/v1/accounts/me", id, key, None).await;
-    let account = me.json()["identity_id"].as_str().unwrap().to_owned();
-    let head = [FrameHead {
-        device_id: LAPTOP_IN_LOG,
-        max_seq: 3,
-    }];
-    let now_ms = it.client.clock_now_ms();
-    it.state
-        .store
-        .relay_append(
-            (account_key(&account), [0; 16]),
-            b"op",
-            &head,
-            1,
-            None,
-            0,
-            now_ms,
-            crate::relay_log::DurableCaps::default(),
-        )
-        .await
-        .unwrap();
+    let laptop = &it.laptop.1;
+    it.in_log(op(id_in_log(laptop), 3, laptop)).await;
     for (seen, revoked) in [(2, false), (3, true)] {
         let body = it.revocation(seen);
         let res = it.send(&it.desktop, revocation_path(PHONE), body).await;
@@ -178,6 +198,33 @@ async fn a_device_that_is_behind_is_told_so_and_changes_nothing() {
         assert_eq!(res.json()["revoked"], revoked);
         assert_eq!(it.phone_is_served().await, !revoked);
     }
+}
+
+/// The phone wrote an op in the laptop's name with a number no device reaches,
+/// into the log of a relay that took it then. It is not the laptop's, whoever
+/// signed it, and hides nothing.
+#[tokio::test]
+async fn an_op_another_device_forged_does_not_hold_the_revocation_up() {
+    let it = Restored::new().await;
+    let laptop = id_in_log(&it.laptop.1);
+    it.in_log(op(laptop, u64::MAX, &it.phone.1)).await;
+    it.in_log(op(laptop, 1 << 40, &it.desktop.1)).await;
+    let body = it.revocation(0);
+    let res = it.send(&it.desktop, revocation_path(PHONE), body).await;
+    assert_eq!(res.json()["revoked"], true);
+    assert!(!it.phone_is_served().await);
+}
+
+/// It knows what it wrote itself, whatever the log says.
+#[tokio::test]
+async fn the_device_that_revoked_is_never_behind() {
+    let it = Restored::new().await;
+    let laptop = &it.laptop.1;
+    it.in_log(op(id_in_log(laptop), 3, laptop)).await;
+    let body = it.revocation(0);
+    let res = it.send(&it.laptop, revocation_path(PHONE), body).await;
+    assert_eq!(res.json()["revoked"], true);
+    assert!(!it.phone_is_served().await);
 }
 
 /// Not of itself, by either name; not in more devices than one
@@ -195,6 +242,8 @@ async fn what_is_refused_changes_nothing() {
     for (field, value) in [
         ("revoked_by", "AAAA"),
         ("device_id", "zz"),
+        // An id that is not that key's.
+        ("device_id", "07070707070707070707070707070707"),
         ("stream_id", ""),
     ] {
         let mut body = body.clone();

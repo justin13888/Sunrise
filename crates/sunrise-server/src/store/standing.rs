@@ -10,7 +10,8 @@ use std::collections::HashMap;
 
 use rusqlite::{params, OptionalExtension};
 
-use super::{mint_id, unsigned, SignedBy, Store, StoreError};
+use super::{mint_id, SignedBy, Store, StoreError};
+use crate::op_sig::{device_id_of, frame_has_op_above};
 
 /// What a relay does with a device named by its vault id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,9 +38,14 @@ pub struct RetoldRevocation<'a> {
     /// The log of the account the revocation is in: the account's key and the
     /// stream ([`crate::account_ns::account_key`]).
     pub log: ([u8; 16], [u8; 16]),
-    /// The device that made it, as the log names it.
-    pub maker: [u8; 16],
-    /// The highest `seq` of `maker` in that log the caller has applied.
+    /// The signing key of the device that made it, which its id in the log is
+    /// derived from.
+    pub maker_key: [u8; 32],
+    /// Whether that device is the one telling it. It knows what it wrote, so
+    /// the log is not asked.
+    pub by_maker: bool,
+    /// How far the caller has applied that device's ops in that log, without a
+    /// gap.
     pub seen_seq: u64,
 }
 
@@ -48,8 +54,8 @@ pub struct RetoldRevocation<'a> {
 pub enum Retold {
     /// No row of the device is active: this many were until now.
     Revoked(usize),
-    /// The log has an op of the maker the caller has not applied, which may be
-    /// the withdrawal of this revocation. Nothing changed.
+    /// The log has, or had, an op of the maker the caller has not applied, which
+    /// may be the withdrawal of this revocation. Nothing changed.
     Behind,
 }
 
@@ -82,10 +88,16 @@ impl Store {
     /// and a row that is revoked already keeps the revoker recorded on it.
     ///
     /// Nothing changes where the log has an op of the maker above
-    /// `told.seen_seq` ([`Retold::Behind`]). That is read in the transaction
-    /// that revokes. A device sends the op that withdraws a revocation before
-    /// it asks for the reinstatement, so whichever of the two calls comes
-    /// first, a withdrawal the relay has been told of stands.
+    /// `told.seen_seq` ([`Retold::Behind`]), unless the maker is the one telling.
+    /// That is read in the transaction that revokes. A device sends the op that
+    /// withdraws a revocation before it asks for the reinstatement, so
+    /// whichever of the two calls comes first, a withdrawal the relay has been
+    /// told of stands.
+    ///
+    /// Only an op the maker signed counts. A log may hold ops in its name that
+    /// another device made up, from before the relay refused those, and the
+    /// device being revoked has a reason to have put them there. Of what
+    /// retention deleted only a number is left, and that one is believed.
     ///
     /// A device no row is of gets a revoked one, where its key is known: the
     /// backup may be older than its registration, and what keeps it from
@@ -102,18 +114,7 @@ impl Store {
         let mut conn = self.tx("store.revoke_devices_again");
         let tx = conn.transaction()?;
         let (account_h, stream_id) = told.log;
-        let head: Option<i64> = tx.query_row(
-            "SELECT MAX(seq) FROM (
-                 SELECT h.max_seq AS seq FROM relay_frame_heads h
-                 JOIN relay_frames f ON f.id = h.frame_id
-                 WHERE f.account_h = ?1 AND f.stream_id = ?2 AND h.device_id = ?3
-                 UNION ALL
-                 SELECT evicted_through FROM relay_evicted
-                 WHERE account_h = ?1 AND stream_id = ?2 AND device_id = ?3)",
-            params![&account_h[..], &stream_id[..], &told.maker[..]],
-            |r| r.get(0),
-        )?;
-        if head.is_some_and(|head| unsigned(head) > told.seen_seq) {
+        if !told.by_maker && has_more(&tx, account_h, stream_id, told)? {
             return Ok(Retold::Behind);
         }
         let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
@@ -170,6 +171,41 @@ impl Store {
         tx.commit()?;
         Ok(Retold::Revoked(ids.len()))
     }
+}
+
+/// Whether the log has, or had, an op of the maker above `told.seen_seq`.
+fn has_more(
+    tx: &rusqlite::Transaction<'_>,
+    account_h: [u8; 16],
+    stream_id: [u8; 16],
+    told: &RetoldRevocation<'_>,
+) -> Result<bool, StoreError> {
+    let maker = device_id_of(&told.maker_key);
+    let seen = i64::try_from(told.seen_seq).unwrap_or(i64::MAX);
+    let named = params![&account_h[..], &stream_id[..], &maker[..], seen];
+    let deleted: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM relay_evicted
+         WHERE account_h = ?1 AND stream_id = ?2 AND device_id = ?3 AND evicted_through > ?4)",
+        named,
+        |r| r.get(0),
+    )?;
+    if deleted {
+        return Ok(true);
+    }
+    // The lowest claim first: what is made up to get in the way is high.
+    let mut stmt = tx.prepare(
+        "SELECT f.bytes FROM relay_frame_heads h JOIN relay_frames f ON f.id = h.frame_id
+         WHERE f.account_h = ?1 AND f.stream_id = ?2 AND h.device_id = ?3 AND h.max_seq > ?4
+         ORDER BY h.max_seq",
+    )?;
+    let mut frames = stmt.query(named)?;
+    while let Some(row) = frames.next()? {
+        let frame = row.get_ref(0)?.as_bytes().unwrap_or_default();
+        if frame_has_op_above(frame, &stream_id, &told.maker_key, told.seen_seq) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The standing of a device from the least `revoked` among its rows.

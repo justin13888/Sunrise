@@ -54,6 +54,14 @@ pub fn id_h(id: &[u8; 16]) -> String {
     hex_lower(&digest.as_bytes()[..4])
 }
 
+/// The correlation handle for a device id: [`id_h`] over its
+/// 16 bytes.
+#[must_use]
+pub(crate) fn device_h(device_id: &str) -> String {
+    sunrise_id::crockford::decode_str(device_id)
+        .map_or_else(|_| account_h(device_id), |raw| id_h(&raw))
+}
+
 /// `hex::encode` is already lowercase and already in the lock file; the point
 /// of the wrapper is the name, so the two call sites read as "the §6.1
 /// construction" rather than as an encoding detail.

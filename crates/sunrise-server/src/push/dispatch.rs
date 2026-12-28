@@ -545,15 +545,6 @@ pub(super) struct Delivery {
     tuning: Tuning,
 }
 
-/// The correlation handle for a device id: [`crate::logging::id_h`] over its
-/// 16 bytes.
-fn device_h(device_id: &str) -> String {
-    sunrise_id::crockford::decode_str(device_id).map_or_else(
-        |_| crate::logging::account_h(device_id),
-        |raw| crate::logging::id_h(&raw),
-    )
-}
-
 impl Delivery {
     pub(super) const fn new(
         provider: Arc<dyn PushProvider>,
@@ -644,7 +635,7 @@ impl Delivery {
             tracing::info!(
                 ev = "srv.push.token_unregistered",
                 provider,
-                device_h = %device_h(&registration.device_id),
+                device_h = %crate::logging::device_h(&registration.device_id),
                 reason = %reason,
                 result = if matches!(deleted, Ok(true)) { "deleted" } else { "kept" },
                 "the provider will not deliver to this token again"
@@ -654,7 +645,7 @@ impl Delivery {
         tracing::warn!(
             ev = "srv.push.delivery_failed",
             provider,
-            device_h = %device_h(&registration.device_id),
+            device_h = %crate::logging::device_h(&registration.device_id),
             result = error.result(),
             retryable = error.retryable(),
             attempt = u64::from(attempt),

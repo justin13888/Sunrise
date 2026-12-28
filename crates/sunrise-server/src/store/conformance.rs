@@ -362,6 +362,7 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     standing::a_retold_revocation_is_its_makers(store).await;
     standing::an_older_revocation_does_not_undo_a_withdrawal(store).await;
     standing::a_device_the_relay_forgot_cannot_register_again(store).await;
+    standing::a_withdrawal_that_was_deleted_still_counts(store).await;
     rename::a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;

@@ -143,6 +143,11 @@ async fn subscribe(client: &Client, id: &str, cursor: Option<(String, u64)>) {
     );
 }
 
+/// The id the device signing with `key` writes ops under.
+fn id_in_log(key: &ed25519_dalek::SigningKey) -> [u8; 16] {
+    crate::op_sig::device_id_of(key.verifying_key().as_bytes())
+}
+
 /// One op envelope from `device` at `seq`.
 ///
 /// Header-shaped rather than a real sealed envelope: that is exactly the

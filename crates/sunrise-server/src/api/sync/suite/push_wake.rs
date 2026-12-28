@@ -91,7 +91,7 @@ async fn phone_publishes(
     let batch = serde_json::json!({
         "stream_id": hex::encode(stream),
         "batch_id": seq,
-        "ops": [envelope([0xaa; 16], seq)],
+        "ops": [envelope(id_in_log(key), seq)],
     });
     send_signed_with(
         client,

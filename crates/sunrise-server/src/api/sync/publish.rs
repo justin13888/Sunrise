@@ -6,10 +6,11 @@
 //! [`batch_ops_hash`] is the dedup key, and [`overlaps_stored`] with
 //! [`frame_floors`] is the measurement ADR-0033's revisit trigger asks for.
 
-use crate::api::error::ApiError;
+use crate::api::error::{codes, ApiError};
 use crate::api::ratelimit::policy::Budget;
 use crate::api::ratelimit::Throttled;
-use crate::api::signed::Signed;
+use crate::api::signed::{Caller, Signed};
+use crate::op_sig::{device_id_of, key_bytes};
 use crate::relay::{FanoutClock, FrameHead, RelayFrame};
 use crate::relay_log::Appended;
 use crate::state::ServerState;
@@ -58,6 +59,10 @@ pub struct OpsResponse {
 }
 
 /// Publish one batch of ops.
+///
+/// A device publishes its own ops and no others: a batch with an op that names
+/// another device is refused with `403 AUTH_DEVICE_NOT_OWNER`, and none of it is
+/// stored.
 ///
 /// Durable first, and only then the ack. Acking an op the server has not
 /// committed would promise a durability that does not exist — and the client
@@ -138,6 +143,7 @@ pub async fn ops(
         .await?;
 
     let ops = decode_ops(&body.ops)?;
+    refuse_anothers(&caller, &ops)?;
 
     // Rebuild the frame the socket used to receive, so everything downstream —
     // durable append, head extraction, fan-out, replay — is the code that
@@ -239,6 +245,41 @@ pub async fn ops(
         stream_id: body.stream_id,
         server_first_seen_ms: first_seen_ms,
     }))
+}
+
+/// Refuse a batch with an op in another device's name.
+///
+/// The relay files an op by the device its header names, and how far each device
+/// got is then what a restored relay is compared with, what a subscriber's gaps
+/// are found by and what says that a revocation was withdrawn. A device that could
+/// write there in another's name could hide what the other lost. No device has a
+/// reason to: every client queues only what it wrote.
+///
+/// The name is held against the key the request is signed with, which the id is
+/// derived from, and not against the id the device registered under, which it
+/// chose. An op that cannot be parsed names nobody. A caller that did not sign has
+/// no key to go by.
+fn refuse_anothers(caller: &Caller, ops: &[Vec<u8>]) -> Result<(), ApiError> {
+    let Some(device) = &caller.device else {
+        return Ok(());
+    };
+    let own = key_bytes(&device.device_pub_s).map(|key| device_id_of(&key));
+    let is_anothers = |op: &Vec<u8>| {
+        sunrise_cbor::decode_envelope_header(op).is_ok_and(|head| Some(head.device_id) != own)
+    };
+    if !ops.iter().any(is_anothers) {
+        return Ok(());
+    }
+    tracing::warn!(
+        ev = "srv.relay.anothers_op",
+        account_h = %crate::logging::account_h(&caller.principal.account.account_id),
+        device_h = %crate::logging::device_h(&device.device_id),
+        "a device published an op in another device's name; the batch was refused"
+    );
+    Err(ApiError::forbidden(
+        codes::AUTH_DEVICE_NOT_OWNER,
+        "an op in the batch names another device than the one that signed the request",
+    ))
 }
 
 /// The channel's publish order, held by the caller until its fan-out has

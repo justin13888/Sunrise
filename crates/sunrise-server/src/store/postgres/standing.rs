@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 
 use super::lifecycle::lock_account;
-use super::{signed, unavailable, unsigned, PgStore};
+use super::{signed, unavailable, PgStore};
+use crate::op_sig::{device_id_of, frame_has_op_above};
 use crate::store::standing::{standing, UNREGISTERED};
 use crate::store::tx::op;
 use crate::store::{mint_id, MetadataError, Retold, RetoldRevocation, Standing};
@@ -69,23 +70,7 @@ impl PgStore {
             .collect();
         // Read last, under the lock: an op that commits after this is followed
         // by a reinstatement that waits for the lock, and finds the rows revoked.
-        let (account_h, stream_id) = told.log;
-        let head: Option<i64> = tx
-            .query_one(
-                "SELECT MAX(seq) FROM (
-                     SELECT h.max_seq AS seq FROM relay_frame_heads h
-                     JOIN relay_frames f ON f.id = h.frame_id
-                     WHERE f.account_h = $1 AND f.stream_id = $2 AND h.device_id = $3
-                     UNION ALL
-                     SELECT evicted_through FROM relay_evicted
-                     WHERE account_h = $1 AND stream_id = $2 AND device_id = $3
-                 ) s",
-                &[&&account_h[..], &&stream_id[..], &&told.maker[..]],
-            )
-            .await
-            .map_err(unavailable)?
-            .get(0);
-        if head.is_some_and(|head| unsigned(head) > told.seen_seq) {
+        if !told.by_maker && has_more(&tx, told).await? {
             // Dropped uncommitted, which undoes the update.
             return Ok(Retold::Behind);
         }
@@ -127,4 +112,53 @@ impl PgStore {
         tx.commit().await.map_err(unavailable)?;
         Ok(Retold::Revoked(ids.len()))
     }
+}
+
+/// Whether the log has, or had, an op of the maker above `told.seen_seq`, as
+/// [`Store::revoke_devices_again`](crate::store::Store::revoke_devices_again)
+/// counts them.
+async fn has_more(
+    tx: &tokio_postgres::Transaction<'_>,
+    told: &RetoldRevocation<'_>,
+) -> Result<bool, MetadataError> {
+    let (account_h, stream_id) = told.log;
+    let (maker, seen) = (device_id_of(&told.maker_key), signed(told.seen_seq));
+    let deleted = tx
+        .query_opt(
+            "SELECT 1 FROM relay_evicted WHERE account_h = $1 AND stream_id = $2
+             AND device_id = $3 AND evicted_through > $4",
+            &[&&account_h[..], &&stream_id[..], &&maker[..], &seen],
+        )
+        .await
+        .map_err(unavailable)?;
+    if deleted.is_some() {
+        return Ok(true);
+    }
+    // The lowest claim first: what is made up to get in the way is high. One at
+    // a time, because together they may be the whole log.
+    let frames = tx
+        .query(
+            "SELECT f.id FROM relay_frame_heads h JOIN relay_frames f ON f.id = h.frame_id
+             WHERE f.account_h = $1 AND f.stream_id = $2 AND h.device_id = $3 AND h.max_seq > $4
+             ORDER BY h.max_seq",
+            &[&&account_h[..], &&stream_id[..], &&maker[..], &seen],
+        )
+        .await
+        .map_err(unavailable)?;
+    for frame in frames {
+        let row = tx
+            .query_opt(
+                "SELECT bytes FROM relay_frames WHERE id = $1",
+                &[&frame.get::<_, i64>(0)],
+            )
+            .await
+            .map_err(unavailable)?;
+        let has = |row: &tokio_postgres::Row| {
+            frame_has_op_above(row.get(0), &stream_id, &told.maker_key, told.seen_seq)
+        };
+        if row.as_ref().is_some_and(has) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

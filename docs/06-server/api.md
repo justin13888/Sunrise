@@ -427,9 +427,13 @@ have not, and the first one that connects tells it
   `DELETE` signed by it would have recorded them. Any device of the account may
   call it, and must sign it where it must sign a `DELETE`, but not about itself (`403 AUTH_DEVICE_NOT_OWNER`).
 - **It gives way to a withdrawal.** `device_id` and `stream_id` name the revoking
-  device as the op log does, and `seen_seq` is its last op there that the caller has
-  applied. Where the relay's log has a later one, nothing changes and the answer is
-  `{ "revoked": false }`: the caller reads on and asks again.
+  device as the op log does, and `seen_seq` is how far the caller has applied its ops
+  there with none missing. Where the relay's log has a later one, nothing changes and
+  the answer is `{ "revoked": false }`: the caller reads on and asks again. Only an op
+  signed by `revoked_by` counts, or the number of one that retention deleted, and
+  nothing is held against a caller that is that device itself. `device_id` has to be
+  the id derived from `revoked_by` (`400` otherwise). The relay logs each such answer
+  as `srv.device.revocation_behind`.
 - **It is idempotent.** Rows that are revoked already keep the revoker recorded on
   them.
 - **A device with no row gets a revoked one**, if `device_pub_s` is given, so that it
@@ -486,7 +490,7 @@ DeviceMeta = {
 |---|---|---|---|
 | 400 | `VALIDATION_*` | Bad CBOR, wrong field type, invalid `device_pub_*`. | No. |
 | 401 | `AUTH_TOKEN_INVALID` / `AUTH_TOKEN_EXPIRED` | See Account errors. | See Account errors. |
-| 403 | `AUTH_DEVICE_NOT_OWNER` | Caller is not a paired device of the account; the `DELETE` target is the caller itself; a rename is unsigned; or a push registration names a device the account does not actively own. | No. |
+| 403 | `AUTH_DEVICE_NOT_OWNER` | Caller is not a paired device of the account; the `DELETE` target is the caller itself; a rename is unsigned; an op in a published batch names another device than the one that signed the request; or a push registration names a device the account does not actively own. | No. |
 | 401 | `AUTH_DEVICE_SIG_INVALID` | The caller **is** an active device of this account and its `header_sig_v2` binding still did not check out: an unverifiable `X-Sunrise-Device-Sig`, no `Date` header alongside it, or a `Date` outside ±300 s. Also returned, before any device lookup, when `require_device_sig` is set and the caller did not present a **complete** binding — `X-Sunrise-Device` and `X-Sunrise-Device-Sig` are read together, so either one missing takes this path, not only both — which `GET /meta`'s `device_binding_required` already advertises. | No — re-sign with a correct clock. Never refresh the bearer; it was not the problem. |
 | 401 | `AUTH_TOKEN_INVALID` | `X-Sunrise-Device` names a device that is **not** an active row on this account, or the token's own `device_id` claim disagrees with it. Deliberately the same answer a bad bearer gets: a finer code here would tell an unauthenticated caller which devices an account has. | No. |
 | 404 | `DEVICE_NOT_FOUND` | `<dev_id>` does not match any **active** device on this account — including a device already revoked. For `by-vault-id`, also a device that registered before it sent a `vault_device_id`, which is **still accepted by this relay**: the `404` is not a statement that the device is refused. For `reinstate`, no row on this account carries the vault id, revoked or not. For `revocation`, the same, and the device's key was not given. For a rename, the signing device was revoked between its signature verifying and the write. | No. |

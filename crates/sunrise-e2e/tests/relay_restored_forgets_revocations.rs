@@ -13,7 +13,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sunrise_cbor::version::{CRYPTO_SUITE_V, DOC_SCHEMA_FLOOR, DOC_SCHEMA_V, WIRE_PROTO_V};
+use sunrise_cbor::version::{
+    CRYPTO_SUITE_V, DOC_SCHEMA_FLOOR, DOC_SCHEMA_V, ENVELOPE_FORMAT_V, WIRE_PROTO_V,
+};
+use sunrise_cbor::{write_prefix, MagicKind, MAGIC_LEN};
 use sunrise_core::feature::{REVOKE_WITHDRAW_AUTHORITY_FEATURE, REVOKE_WITHDRAW_FEATURE};
 use sunrise_core::{Clock, Command, Core, Query, QueryResult, RevokeReason, SystemClock};
 use sunrise_e2e::{
@@ -21,11 +24,14 @@ use sunrise_e2e::{
     wait_pending_zero,
 };
 use sunrise_id::{EntityKind, EntityRef};
+use sunrise_server::relay::FrameHead;
+use sunrise_server::relay_log::{account_key, DurableCaps};
 use sunrise_server::store::NewDevice;
 use sunrise_server::{MetadataStore, ServerConfig, StaticVerifier, Store, Subject};
 use sunrise_sync::{ReinstateOutcome, SseTransport, Transport};
 use sunrise_wire_protocol::{
-    encode_frame, FrameFlags, Hello, MsgKind, REQUIRED_CLIENT_BITS, REQUIRED_SERVER_BITS,
+    encode_frame, FrameFlags, Hello, MsgKind, OpBatchPayload, REQUIRED_CLIENT_BITS,
+    REQUIRED_SERVER_BITS,
 };
 use tokio::task::JoinHandle;
 
@@ -136,6 +142,11 @@ impl Relay {
 
     /// Whether a session of `core`'s, begun now, is served.
     async fn serves(&self, core: &Arc<Core>) -> bool {
+        self.session_of(core).await.is_some()
+    }
+
+    /// A session of `core`'s, if one is served.
+    async fn session_of(&self, core: &Arc<Core>) -> Option<SseTransport> {
         let hello = Hello {
             client_app_v: "1.0.0+test".into(),
             client_platform: "test".into(),
@@ -150,8 +161,9 @@ impl Relay {
         ciborium::ser::into_writer(&hello, &mut payload).unwrap();
         let hello = encode_frame(MsgKind::Hello, FrameFlags::EMPTY, &payload).unwrap();
         let mut transport = self.transport_of(core);
-        transport.send_frame(hello).await.is_ok()
-            && transport.recv_frame().await.is_ok_and(|f| f.is_some())
+        transport.send_frame(hello).await.ok()?;
+        transport.recv_frame().await.ok()??;
+        Some(transport)
     }
 }
 
@@ -334,6 +346,85 @@ async fn a_device_revoked_since_the_backup_is_refused_again() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!relay.refuses(&b));
     for core in [a, b, c] {
+        close(core).await;
+    }
+    relay.stop().await;
+}
+
+/// An op of the vault-meta stream in `device`'s name that `device` did not write,
+/// further on than any device gets.
+fn forged(device: [u8; 16], seq: u64) -> Vec<u8> {
+    use ciborium::value::Value;
+    let int = |n: u64| Value::Integer(n.into());
+    let fields = vec![
+        (int(1), int(ENVELOPE_FORMAT_V.into())),
+        (int(2), Value::Bytes(vec![0; 16])),
+        (int(3), Value::Bytes(device.to_vec())),
+        (int(4), int(seq)),
+        (int(10), Value::Bytes(vec![1; 32])),
+        (int(11), Value::Bytes(vec![2; 64])),
+    ];
+    let mut out = vec![0; MAGIC_LEN];
+    write_prefix(&mut out, MagicKind::OpEnvelope, ENVELOPE_FORMAT_V);
+    ciborium::ser::into_writer(&Value::Map(fields), &mut out).unwrap();
+    out
+}
+
+fn batch_of(op: Vec<u8>) -> Vec<u8> {
+    let batch = OpBatchPayload {
+        ops: vec![op],
+        batch_id: 1,
+        stream_id: [0; 16],
+    };
+    encode_frame(
+        MsgKind::OpBatch,
+        FrameFlags::EMPTY,
+        &batch.encode().unwrap(),
+    )
+    .unwrap()
+}
+
+/// B does what it can to stay: ops in A's name with numbers no device reaches,
+/// one in the relay's log since before the backup and one it sends once the
+/// restored relay serves it again. C still has it refused, and the relay takes
+/// no such op.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_device_cannot_hold_its_revocation_up() {
+    let (world, relay, [a, b, c]) = World::new().await;
+    for core in [&a, &b, &c] {
+        wait_pending_zero(core, TIMEOUT).await;
+    }
+    // As a relay from before this took it.
+    let head = [FrameHead {
+        device_id: a.device_id(),
+        max_seq: 1 << 40,
+    }];
+    let key = (account_key(&relay.account), [0; 16]);
+    let frame = batch_of(forged(a.device_id(), 1 << 40));
+    let caps = DurableCaps::default();
+    let now_ms = SystemClock.now_ms();
+    relay
+        .sqlite()
+        .relay_append(key, &frame, &head, 1, None, 0, now_ms, caps)
+        .unwrap();
+    world.back_up();
+    revoke(&a, &b).await;
+    wait_until("the relay is told", || relay.refuses(&b)).await;
+    wait_revoked_in(&c, b.device_id(), true).await;
+    wait_pending_zero(&a, TIMEOUT).await;
+
+    let by = a.device_id();
+    let relay = world.restore(relay, [a, b, c]).await;
+    let b = world.reopen(&relay, 1).await;
+    let mut session = relay.session_of(&b).await.expect("B is served again");
+    let sent = session.send_frame(batch_of(forged(by, u64::MAX))).await;
+    assert!(sent.is_err(), "an op of another device's is not taken");
+
+    let c = world.reopen(&relay, 2).await;
+    relay.connect(&c);
+    wait_until("the restored relay is told", || relay.refuses(&b)).await;
+    assert!(!relay.serves(&b).await);
+    for core in [b, c] {
         close(core).await;
     }
     relay.stop().await;
