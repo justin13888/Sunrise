@@ -73,6 +73,15 @@ in `sync_driver/tests/scheduling.rs` pins the raise, the no-lower and the cap, a
 `a_refusal_s_retry_after_floors_the_next_reconnect` in
 `sync_driver/tests/session_end.rs` drives the driver through refusals that ask for 5 s.
 
+A refusal does not have to end the session. An op batch the relay refuses for its
+op budget, with a `Retry-After`, is held for that long, capped the same way, and
+every batch behind it with it (`crates/sunrise-core/src/sync_driver.rs#op_budget_wait`).
+The session goes on receiving, and sends what is not a batch. The driver sends one
+batch in a turn and reads what has arrived before the next, so what the relay has
+accepted counts at once, whatever becomes of the batches after it. A queue of
+10,000 edits goes out in a little over three minutes at the default budget
+(`crates/sunrise-e2e/tests/outbox_past_the_op_budget.rs`).
+
 The counter is otherwise reset only when the relay **answers the handshake**
 (`crates/sunrise-core/src/sync_driver.rs#run`), not when a transport is constructed: no transport
 factory dials at construction, so a reset there would zero the counter on every

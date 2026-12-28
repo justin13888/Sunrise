@@ -946,20 +946,42 @@ async fn session(
     //
     // Sends happen sequentially at the top of the loop (no recv future alive),
     // so the transport is never mutably borrowed by two branches at once.
+    //
+    // A turn sends one op batch at most, and what has arrived is read before
+    // the next: on the SSE transport the ack of a batch is there when its send
+    // returns, and one that is unread when a later send ends the session counts
+    // for nothing. A queue past the relay's op budget then never got shorter.
+    let mut held_until: Option<tokio::time::Instant> = None;
     loop {
-        match send_pending(
-            transport.as_mut(),
-            &mut pending_sends,
-            &mut inflight,
-            &deadlines,
-        )
-        .await
-        {
+        held_until = held_until.filter(|until| *until > deadlines.now());
+        let mut turn = turn_of(&mut pending_sends, held_until.is_some());
+        let sent = send_pending(transport.as_mut(), &mut turn, &mut inflight, &deadlines).await;
+        // What a failed send left comes first.
+        turn.append(&mut pending_sends);
+        pending_sends = turn;
+        match sent {
             Ok(()) => {}
+            // The relay takes the batch later, and says when. The session goes
+            // on: what it receives and what is not a batch does not wait.
+            Err(SendFailed {
+                error,
+                of_batch: true,
+            }) => {
+                let Some(wait) = op_budget_wait(&error) else {
+                    return SessionEnd::from_transport_error(error);
+                };
+                tracing::debug!(
+                    ev = "sync.op.held",
+                    delay_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    n_batches = inflight.len() as u64,
+                    "the relay's op budget is spent; the batches wait for it"
+                );
+                held_until = Some(deadlines.now() + wait);
+            }
             // A queued `Subscribe` named a share whose grant the relay no
             // longer honours. The frames queued behind it are kept, and go
             // out on the next turn.
-            Err(e) if shared_streams::is_grant_refusal(&e) => {
+            Err(e) if shared_streams::is_grant_refusal(&e.error) => {
                 if let Err(end) =
                     shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await
                 {
@@ -967,10 +989,12 @@ async fn session(
                 }
                 continue;
             }
-            Err(_) => return SessionEnd::Disconnected,
+            Err(e) => return SessionEnd::from_transport_error(e.error),
         }
 
         let wake_at = next_deadline(&inflight, &deadlines);
+        let wake_at = held_until.map_or(wake_at, |until| until.min(wake_at));
+        let more_to_send = held_until.is_none() && !pending_sends.is_empty();
         // A frame that has already arrived is read before anything else but
         // shutdown (#475). A send can hold the pump for a round trip, and on
         // the SSE transport the ack is already queued by the time it returns.
@@ -988,6 +1012,7 @@ async fn session(
             () = shared.submit_notified() => SessionEvent::Submit,
             _ = renewals.changed() => SessionEvent::CredentialRenewed,
             () = tokio::time::sleep_until(wake_at) => SessionEvent::Timer,
+            () = std::future::ready(()), if more_to_send => continue,
             // Last, so that bytes move only while no frame waits. It never
             // resolves: a transfer has nothing to say to the session.
             () = transfers.run() => continue,
@@ -1246,6 +1271,44 @@ fn encode_refresh_token(credential: &TokenSource) -> Option<Vec<u8>> {
     Some(frame)
 }
 
+/// A frame [`send_pending`] could not hand over.
+#[derive(Debug)]
+struct SendFailed {
+    error: TransportError,
+    /// Whether it was an op batch, which is queued again.
+    of_batch: bool,
+}
+
+/// Take what the next turn sends out of `queue`: everything up to and with the
+/// first op batch, or, while the batches are `held`, everything but them.
+fn turn_of(queue: &mut Vec<Outgoing>, held: bool) -> Vec<Outgoing> {
+    let is_batch = |out: &Outgoing| matches!(out, Outgoing::Batch(_));
+    if held {
+        let (batches, turn) = std::mem::take(queue).into_iter().partition(is_batch);
+        *queue = batches;
+        return turn;
+    }
+    let end = queue.iter().position(is_batch);
+    let rest = queue.split_off(end.map_or(queue.len(), |batch| batch + 1));
+    std::mem::replace(queue, rest)
+}
+
+/// How long to hold the op batches after the relay refused one with `e`: the
+/// `Retry-After` of its rate limit. `None` for any other refusal, and for one
+/// that names no time, which is what the reconnect schedule is for.
+fn op_budget_wait(e: &TransportError) -> Option<Duration> {
+    match e {
+        TransportError::Server {
+            code,
+            retry_after: Some(wait),
+            ..
+        } if *code == ErrorCode::RateLimited.as_str() => {
+            Some((*wait).clamp(Duration::from_secs(1), schedule::MAX_RETRY_AFTER))
+        }
+        _ => None,
+    }
+}
+
 /// Hand every queued frame to the transport, in order.
 ///
 /// A batch's retransmit deadline is armed here, from the clock reading after
@@ -1261,9 +1324,10 @@ async fn send_pending(
     pending_sends: &mut Vec<Outgoing>,
     inflight: &mut HashMap<u64, InflightBatch>,
     deadlines: &Deadlines,
-) -> Result<(), TransportError> {
+) -> Result<(), SendFailed> {
     let mut queue = std::mem::take(pending_sends).into_iter();
     while let Some(out) = queue.next() {
+        let of_batch = matches!(out, Outgoing::Batch(_));
         let sent = match out {
             Outgoing::Frame(frame) => transport.send_frame(frame).await,
             Outgoing::Batch(batch_id) => {
@@ -1286,9 +1350,9 @@ async fn send_pending(
                 sent
             }
         };
-        if let Err(e) = sent {
+        if let Err(error) = sent {
             pending_sends.extend(queue);
-            return Err(e);
+            return Err(SendFailed { error, of_batch });
         }
     }
     Ok(())
