@@ -102,6 +102,8 @@ final class CalendarModel {
 
     /// The grid's drags, planned by the core: see ``CalendarPlanner``.
     @ObservationIgnored let planner: CalendarPlanner
+    /// The tasks with no time, beside the grid.
+    @ObservationIgnored let tray: TaskTrayModel
     /// Week start, home zone and the length of a task with no estimate: the
     /// settings every other screen reads too.
     let time: TimePreferences
@@ -120,6 +122,7 @@ final class CalendarModel {
         self.readClock = readClock ?? { (await bridge.nowMs(), TimeZone.current.identifier) }
         self.time = time ?? TimePreferences(bridge: bridge)
         planner = CalendarPlanner(bridge: bridge)
+        tray = TaskTrayModel(bridge: bridge)
         planner.afterWrite = { [weak self] in await self?.refresh() }
     }
 
@@ -146,6 +149,7 @@ final class CalendarModel {
             // the zone the grid draws in.
             conflicts = blockConflicts(rows: rows, tz: timeZone)
             tasks = try await timedTasks()
+            await tray.read(for: days, timeZone: timeZone)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -318,30 +322,14 @@ final class CalendarModel {
         )
     }
 
-    /// The row for an id, for a Resolve menu that has a conflict and needs its
-    /// two blocks.
-    func row(_ id: EntityRef) -> BlockGridRow? {
-        rows.first { $0.block.id == id }
-    }
-
-    /// The row for an id that `conflict` names: for a repeating block, the
-    /// event the overlap is in rather than the first of its events on the
-    /// grid, which a conflict's two block ids alone cannot tell apart.
-    func row(_ id: EntityRef, in conflict: BlockConflict) -> BlockGridRow? {
-        rows.first { row in
-            guard row.block.id == id else { return false }
-            let start = timeValueMs(value: row.block.startsAt, tz: timeZone)
-            let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
-            return start < conflict.toMs && end > conflict.fromMs
-        }
-    }
-
     // MARK: - Writing
 
     /// Create a block from a drag on the grid.
     ///
     /// `stream` is where it is filed; the Inbox when the caller has no better
-    /// answer, which is the same default a capture takes.
+    /// answer, which is the same default a capture takes. Returns why it was
+    /// refused, or `nil` once it is made, as a move and an edit do.
+    @discardableResult
     func createBlock(
         fromMs: Int64,
         toMs: Int64,
@@ -349,18 +337,16 @@ final class CalendarModel {
         kind: BlockTimeKind,
         stream: EntityRef? = nil,
         tasks: [EntityRef] = []
-    ) async {
-        let draft: BlockDraftIn
+    ) async -> String? {
         do {
-            draft = try gridBlockDraft(
+            let draft = try gridBlockDraft(
                 fromMs: fromMs, toMs: toMs, kind: kind.timeKind,
                 streamId: stream ?? inboxStreamId(), title: title, tasks: tasks, tz: timeZone
             )
+            return await run(.createBlock(draft: draft), label: L10n.Calendar.undoCreateBlock)
         } catch {
-            errorMessage = error.localizedDescription
-            return
+            return refused(error)
         }
-        await run(.createBlock(draft: draft), label: L10n.Calendar.undoCreateBlock)
     }
 
     /// Set a block's times outright: from the Adjust times sheet, where the
@@ -371,19 +357,18 @@ final class CalendarModel {
     /// not quietly pin it to a zone. `reach` is the answer to "which
     /// events?" for one event of a repeating block, and is ignored for a
     /// block that does not recur.
+    @discardableResult
     func moveBlock(
-        _ row: BlockGridRow,
-        toStartMs: Int64,
-        toEndMs: Int64,
-        reach: BlockEditReach? = nil
-    ) async {
+        _ row: BlockGridRow, toStartMs: Int64, toEndMs: Int64, reach: BlockEditReach? = nil
+    ) async -> String? {
         do {
             var form = try blockEditorForm(block: row.block, tz: timeZone)
             form.startsAtMs = toStartMs
             form.endsAtMs = toEndMs
-            await update(row, with: form, reach: reach, in: timeZone, label: L10n.Calendar.undoMoveBlock)
+            let label = L10n.Calendar.undoMoveBlock
+            return await update(row, with: form, reach: reach, zone: timeZone, label: label)
         } catch {
-            errorMessage = error.localizedDescription
+            return refused(error)
         }
     }
 
@@ -420,35 +405,31 @@ final class CalendarModel {
 
     /// Apply the block editor's `form`, as far as `reach` says for one event
     /// of a repeating block. `timeZone` is the zone the form was opened in.
+    @discardableResult
     func apply(
         _ form: BlockEditorForm, to row: BlockGridRow, reach: BlockEditReach? = nil, timeZone: String
-    ) async {
-        await update(row, with: form, reach: reach, in: timeZone, label: L10n.Calendar.undoEditBlock)
+    ) async -> String? {
+        await update(row, with: form, reach: reach, zone: timeZone, label: L10n.Calendar.undoEditBlock)
     }
 
     /// Send what `form` changes on `row`. An edit of every event moves the
     /// series' anchor, which is not on the row, so it is read first.
     private func update(
-        _ row: BlockGridRow,
-        with form: BlockEditorForm,
-        reach: BlockEditReach?,
-        in timeZone: String,
-        label: String
-    ) async {
+        _ row: BlockGridRow, with form: BlockEditorForm, reach: BlockEditReach?, zone: String, label: String
+    ) async -> String? {
         do {
             var anchor: BlockItem?
             if row.recurs, reach == .allEvents {
                 guard case let .blocks(stored) = try await bridge.query(.entityById(id: row.block.id)),
-                      let first = stored.first
-                else { return }
+                      let first = stored.first else { throw BindingError.Core(message: "no such block") }
                 anchor = first.block
             }
             guard let command = try Self.updateCommand(
-                row: row, form: form, reach: reach, anchor: anchor, timeZone: timeZone
-            ) else { return }
-            await run(command, label: label)
+                row: row, form: form, reach: reach, anchor: anchor, timeZone: zone
+            ) else { return nil }
+            return await run(command, label: label)
         } catch {
-            errorMessage = error.localizedDescription
+            return refused(error)
         }
     }
 
@@ -503,15 +484,23 @@ final class CalendarModel {
 
     // MARK: - Submitting
 
-    private func run(_ command: CoreCommand, label: String) async {
+    /// Show why a write was refused, and tell whoever asked for it.
+    private func refused(_ error: Error) -> String {
+        errorMessage = error.localizedDescription
+        return error.localizedDescription
+    }
+
+    @discardableResult
+    private func run(_ command: CoreCommand, label: String) async -> String? {
         do {
             let outcome = try await bridge.submitUndoable(command, label: label)
             if let refusal = outcome.notUndoable {
                 note = undoRefusalExplanation(refusal: refusal)
             }
             await refresh()
+            return nil
         } catch {
-            errorMessage = error.localizedDescription
+            return refused(error)
         }
     }
 }

@@ -212,6 +212,55 @@ struct CalendarClockTests {
         await vault.bridge.shutdown()
     }
 
+    /// A new name typed with an end that cannot be kept (#1601): the editor stays
+    /// open and says why, nothing is written, and with an end that can be kept
+    /// the name is saved and the editor closes. Adjusting the times says the same.
+    @Test
+    func aRefusedSaveKeepsTheEditorOpenWithWhatWasTyped() async throws {
+        let vault = try await TestVault()
+        let model = await model(vault, Clock("2026-11-01T17:00:00Z", Self.toronto))
+        // 1:15 to 2:00, and its end picked at the second 1:15.
+        let from = Int64(Clock("2026-11-01T05:15:00Z", Self.toronto).ms)
+        let second = from + Self.hour
+        await model.createBlock(
+            fromMs: from, toMs: from + 7 * Self.hour / 4, title: "Watch", kind: .floating
+        )
+        let row = try #require(model.placed(dayOffset: 0).first).row
+        var form = try blockEditorForm(block: row.block, tz: Self.toronto)
+        form.title = "Night watch"
+        form.endsAtMs = second
+
+        let saving = SheetSave()
+        var closed = false
+        await saving.run({
+            await model.apply(form, to: row, timeZone: Self.toronto)
+        }, close: { closed = true })
+        #expect(!closed)
+        let reason = try #require(saving.refusal)
+        #expect(reason.contains("nothing was saved"))
+        #expect(try #require(model.placed(dayOffset: 0).first).row == row, "and nothing was")
+
+        // The editor as drawn makes room under its form for the reason.
+        let stage = Stage { BlockEditorView(model: model, row: row, saving: saving) }
+        #expect(await Stage.eventually { stage.roomUnderList > 20 })
+        saving.dismissRefusal()
+        #expect(await Stage.eventually { stage.roomUnderList < 20 })
+        stage.close()
+
+        let adjusting = SheetSave()
+        await adjusting.run({ await model.moveBlock(row, toStartMs: from, toEndMs: second) }, close: nil)
+        #expect(adjusting.refusal == reason)
+
+        form.endsAtMs = from + 3 * Self.hour
+        await saving.run({
+            await model.apply(form, to: row, timeZone: Self.toronto)
+        }, close: { closed = true })
+        #expect(closed)
+        #expect(saving.refusal == nil && model.errorMessage == nil)
+        #expect(try #require(model.placed(dayOffset: 0).first).row.title == "Night watch")
+        await vault.bridge.shutdown()
+    }
+
     @Test
     func aHeightOnTheColumnIsATimeOnTheClock() {
         let metrics = CalendarMetrics(hourHeight: 50)

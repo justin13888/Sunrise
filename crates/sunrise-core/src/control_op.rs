@@ -117,8 +117,14 @@ pub struct KeyEnvelopePayload {
     /// `enc(32) || ciphertext(32) || tag(16)`, RFC 9180 Base.
     #[serde(with = "serde_bytes")]
     pub hpke_ciphertext: Vec<u8>,
-    /// The devices the sender knows to hold this key, beside itself and the
-    /// recipient: the ones that delivered it, or were named by one that did.
+    /// The devices the sender knows to hold this key, beside the recipient: the
+    /// ones that delivered it, or were named by one that did.
+    ///
+    /// The sender is on it only where whoever made the key told it so, and the
+    /// maker is then first. Without that the list may be short, and a recipient
+    /// that has cut any device off does not write under the key
+    /// (`Keychain::record_envelope`). A build before `DOC_SCHEMA_V` 38 never says
+    /// it, and none says it to the maker.
     ///
     /// A key a revoked device planted would otherwise arrive as the sender's
     /// own, and the recipient would write under it (#1550, ADR-0041

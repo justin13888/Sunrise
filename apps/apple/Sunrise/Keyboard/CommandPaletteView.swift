@@ -7,10 +7,16 @@ import SwiftUI
 /// makes the keymap discoverable without a manual.
 struct CommandPaletteView: View {
     @Bindable var model: CommandPaletteModel
-    let run: (AppAction) -> Void
+    /// The open tasks a query finds, best first.
+    let search: (String) async -> [TaskItem]
+    let run: (PaletteTarget) -> Void
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.keymap) private var keymap
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Grows with the symbols, so that none reaches into its title.
+    @ScaledMetric private var symbolWidth = 18
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +25,15 @@ struct CommandPaletteView: View {
             rows
         }
         .macSheetFrame(width: 460, height: 380)
+        .plainSheetBackground()
         .task { focused = true }
+        // One search per pause in the typing. A query typed over cancels this
+        // one's wait, and a slow answer to it is refused by the model.
+        .task(id: model.query.trimmed) {
+            let query = model.query.trimmed
+            guard !query.isEmpty, (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
+            model.found(await search(query), for: query)
+        }
     }
 
     private var field: some View {
@@ -59,6 +73,7 @@ struct CommandPaletteView: View {
             )
         } else {
             ScrollViewReader { proxy in
+                let start = model.highlighted
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { index, entry in
@@ -68,34 +83,46 @@ struct CommandPaletteView: View {
                     }
                     .padding(6)
                 }
-                .onChange(of: model.highlighted) { _, index in
-                    guard results.indices.contains(index) else { return }
-                    // `fast`: the user moved the highlight and is watching it.
-                    // `nil` under Reduce Motion, so the list jumps instead.
-                    withAnimation(Motion.fast(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(results[index].id, anchor: .center)
+                .task(id: reduceMotion) {
+                    await model.followHighlight(from: start) { row in
+                        // `fast`: the user moved the highlight and is watching it.
+                        // `nil` under Reduce Motion, so the list jumps instead.
+                        withAnimation(Motion.fast(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(row, anchor: .center)
+                        }
                     }
                 }
             }
         }
     }
 
+    /// What sits at a row's trailing edge: a command's key, or what the row is.
+    private func note(on entry: PaletteEntry) -> String {
+        entry.action.map(keymap.shortcutLabel(for:)) ?? entry.kind ?? ""
+    }
+
     private func row(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
-        Button {
+        let note = note(on: entry)
+        return Button {
             guard entry.isEnabled else { return }
-            run(entry.action)
+            run(entry.target)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: entry.symbol)
-                    .frame(width: 18)
+                    .frame(width: symbolWidth)
                     .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
-                Text(entry.title)
-                    .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
-                Spacer(minLength: 12)
-                if !entry.shortcut.isEmpty {
-                    Text(entry.shortcut)
-                        .font(.callout.monospaced())
-                        .foregroundStyle(.muted)
+                TrailingRow {
+                    Text(entry.title)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
+                } trailing: {
+                    if !note.isEmpty {
+                        Text(note)
+                            .font(entry.action == nil ? .callout : .callout.monospaced())
+                            // Muted text has too little contrast on the
+                            // highlight's tint.
+                            .foregroundStyle(isHighlighted ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                    }
                 }
             }
             .padding(.horizontal, 8)
@@ -111,79 +138,14 @@ struct CommandPaletteView: View {
         // VoiceOver reads the binding as part of the row rather than as a
         // second, unlabelled string beside it.
         .accessibilityLabel(
-            entry.shortcut.isEmpty ? entry.title : "\(entry.title), \(entry.shortcut)"
+            note.isEmpty ? entry.title : "\(entry.title), \(note)"
         )
         .accessibilityAddTraits(isHighlighted ? [.isSelected] : [])
         .accessibilityHint(entry.isEnabled ? "" : L10n.Palette.needsSelection)
     }
 
     private func commit() {
-        guard let action = model.chosen else { return }
-        run(action)
-    }
-}
-
-/// `?`: what the keyboard can do from here.
-///
-/// It carries the vim-mode switch as well as the list. The spec makes vim mode
-/// a Settings toggle and Settings has one, bound to this same
-/// `KeyboardPreferences` — one setting, two doors. This is the second door
-/// because the sheet that answers "what are the keys" is where somebody asking
-/// that question already is, and
-/// `docs/10-cross-cutting/accessibility.md` requires the setting to be
-/// reachable rather than merely to exist.
-struct CheatSheetView: View {
-    @Bindable var preferences: KeyboardPreferences
-    let hasList: Bool
-    let dismiss: () -> Void
-
-    private var context: KeyboardContext {
-        KeyboardContext(hasList: hasList, vimMode: preferences.vimMode)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(L10n.Keyboard.cheatSheetTitle).font(.title3.weight(.semibold))
-                Spacer()
-                Button(L10n.Action.done, action: dismiss)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(16)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(CheatSheet.sections(for: context)) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(section.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.muted)
-                            ForEach(section.rows) { row in
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(row.title)
-                                    Spacer(minLength: 20)
-                                    Text(row.keys)
-                                        .font(.callout.monospaced())
-                                        .foregroundStyle(.muted)
-                                }
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(L10n.Keyboard.vimToggle, isOn: $preferences.vimMode)
-                Text(L10n.Keyboard.vimNote(device: Platform.deviceName))
-                    .font(.caption)
-                    .foregroundStyle(.muted)
-            }
-            .padding(16)
-        }
-        .macSheetFrame(width: 460, height: 560)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("cheatsheet")
+        guard let target = model.chosen else { return }
+        run(target)
     }
 }

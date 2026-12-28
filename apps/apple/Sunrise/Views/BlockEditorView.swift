@@ -1,5 +1,50 @@
 import SwiftUI
 
+/// A save from a sheet. The sheet closes once it is made; refused, it stays
+/// open with what was typed and says why (`refusal(of:)`).
+@MainActor
+@Observable
+final class SheetSave {
+    /// Why the last save was refused.
+    private(set) var refusal: String?
+    /// Whether a save is being written, or was and the sheet is on its way out.
+    /// Its button is off meanwhile, and a press that came first does nothing.
+    private(set) var isBusy = false
+
+    /// `write` returns why it was refused, or `nil` once it is made. With no
+    /// `close` the sheet stays open either way and can save again.
+    func run(_ write: () async -> String?, close: (() -> Void)?) async {
+        guard !isBusy else { return }
+        isBusy = true
+        refusal = nil
+        refusal = await write()
+        guard refusal == nil, let close else {
+            isBusy = false
+            return
+        }
+        close()
+    }
+
+    func dismissRefusal() { refusal = nil }
+}
+
+extension View {
+    /// Why `save` was refused, under this and above what it scrolls, so it is on
+    /// screen wherever the form is scrolled to; and said to VoiceOver.
+    func refusal(of save: SheetSave) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if let refusal = save.refusal {
+                NoteBanner(text: refusal) { save.dismissRefusal() }
+                    .background(.background)
+                    .accessibilityIdentifier("block.refusal")
+            }
+        }
+        .onChange(of: save.refusal) { _, refusal in
+            if let refusal { AccessibilityNotification.Announcement(refusal).post() }
+        }
+    }
+}
+
 /// Confirm a block drawn on the grid.
 ///
 /// The times come from the drag and are shown, not re-derived: a sheet that
@@ -13,6 +58,7 @@ struct BlockDraftSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var kind: BlockTimeKind = .zoned
+    @State private var saving = SheetSave()
     @State private var startsAt: Date
     @State private var endsAt: Date
 
@@ -32,6 +78,7 @@ struct BlockDraftSheetView: View {
             TimeKindPicker(kind: $kind)
         }
         .formStyle(.grouped)
+        .refusal(of: saving)
         .macSheetFrame(width: 420)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -41,16 +88,14 @@ struct BlockDraftSheetView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L10n.BlockEditor.addBlock) {
                     Task {
-                        await model.createBlock(
-                            fromMs: ms(startsAt),
-                            toMs: ms(endsAt),
-                            title: title,
-                            kind: kind
-                        )
-                        dismiss()
+                        await saving.run({
+                            await model.createBlock(
+                                fromMs: ms(startsAt), toMs: ms(endsAt), title: title, kind: kind
+                            )
+                        }, close: { dismiss() })
                     }
                 }
-                .disabled(endsAt <= startsAt)
+                .disabled(endsAt <= startsAt || saving.isBusy)
                 .disabledUnlessEditable(.block)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("block.add")
@@ -85,14 +130,17 @@ struct BlockEditorView: View {
     @State private var endsAt: Date
     @State private var trackTask: Bool
     @State private var kind: BlockTimeKind
+    @State private var saving: SheetSave
     @State private var pendingReach: PendingBlockReach?
 
     /// The zone the times were read in, which the core compares them in too.
     private let timeZone = TimeZone.current.identifier
 
-    init(model: CalendarModel, row: BlockGridRow) {
+    /// `saving` is a test's own, to see what the editor says of a refusal.
+    init(model: CalendarModel, row: BlockGridRow, saving: SheetSave? = nil) {
         self.model = model
         self.row = row
+        _saving = State(initialValue: saving ?? SheetSave())
         // The **stored** title, not the resolved one. `BlockGridRow.title` is
         // what the grid renders and may be a bound task's live title; writing
         // that back would turn a tracking block into one with a hard-coded
@@ -141,6 +189,7 @@ struct BlockEditorView: View {
             }
         }
         .formStyle(.grouped)
+        .refusal(of: saving)
         .macSheetFrame(width: 460)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -166,12 +215,13 @@ struct BlockEditorView: View {
                     let saved = form
                     reaching(.edit) { reach in
                         Task {
-                            await model.apply(saved, to: row, reach: reach, timeZone: timeZone)
-                            dismiss()
+                            await saving.run({
+                                await model.apply(saved, to: row, reach: reach, timeZone: timeZone)
+                            }, close: { dismiss() })
                         }
                     }
                 }
-                .disabled(endsAt <= startsAt)
+                .disabled(endsAt <= startsAt || saving.isBusy)
                 .disabledUnlessEditable(.block)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("block.save")
@@ -311,6 +361,7 @@ private struct AdjustableBlock: View {
     @State private var startsAt: Date
     @State private var endsAt: Date
     @State private var pendingReach: PendingBlockReach?
+    @State private var saving = SheetSave()
 
     init(model: CalendarModel, row: BlockGridRow) {
         self.model = model
@@ -338,19 +389,29 @@ private struct AdjustableBlock: View {
                 let from = Int64((startsAt.timeIntervalSince1970 * 1000).rounded())
                 let to = Int64((endsAt.timeIntervalSince1970 * 1000).rounded())
                 guard row.recurs else {
-                    Task { await model.moveBlock(row, toStartMs: from, toEndMs: to) }
+                    move(from, to)
                     return
                 }
                 pendingReach = PendingBlockReach(
                     action: .move, times: model.seriesTimes(moving: row, toStartMs: from, toEndMs: to)
                 ) { reach in
-                    Task { await model.moveBlock(row, toStartMs: from, toEndMs: to, reach: reach) }
+                    move(from, to, reach)
                 }
             }
-            .disabled(endsAt <= startsAt)
+            .disabled(endsAt <= startsAt || saving.isBusy)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .refusal(of: saving)
         .askingBlockReach($pendingReach)
+    }
+
+    /// The sheet holds the other block too, so it stays open either way.
+    private func move(_ from: Int64, _ to: Int64, _ reach: BlockEditReach? = nil) {
+        Task {
+            await saving.run({
+                await model.moveBlock(row, toStartMs: from, toEndMs: to, reach: reach)
+            }, close: nil)
+        }
     }
 }
 

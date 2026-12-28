@@ -11,7 +11,7 @@ import SwiftUI
 // to work with every window closed, which is exactly when someone reaches for
 // ⌘⌥M or ⌘⇧I.
 
-/// What the app menu adds: capture, the two daily briefs, and the day's plan.
+/// What the app menu adds: capture, and the two daily briefs.
 ///
 /// A `View` rather than the buttons written inline, so that it has an
 /// environment to read `openWindow` from — the menu has to work with every
@@ -22,24 +22,23 @@ struct AppMenuItems: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        ForEach(CommandMenus.app, id: \.self) { action in
+        ForEach(KeyMenu.app.actions, id: \.self) { action in
             // The briefs follow capture after a rule: they are the same two
             // destinations a reminder opens into, and a view reachable only
             // from a notification would be a view nobody who declined
             // notifications ever sees.
             if action == .morningSummary { Divider() }
             Button(action.title) { run(action) }
-                .keyboardShortcut(for: action)
+                .keyboardShortcut(for: action, in: surfaces.keyboard.menuKeymap)
         }
     }
 
-    /// Capture needs no window; the others are deep links, which open one.
+    /// Capture needs no window; the two briefs are deep links, which open one.
     /// Asked for as commands, so with no vault open they are dropped, not held.
     private func run(_ action: AppAction) {
         switch action {
         case .morningSummary: show(.morningSummary)
         case .endOfDay: show(.endOfDayPlan)
-        case .planMyDay: show(.planMyDay)
         default: surfaces.openQuickCapture()
         }
     }
@@ -83,7 +82,7 @@ struct CommandMenuItem: View {
             openWindow.showMainWindow(among: surfaces.windows)
             surfaces.request(action)
         }
-        .keyboardShortcut(for: action)
+        .keyboardShortcut(for: action, in: surfaces.keyboard.menuKeymap)
         .disabled(unavailable != nil)
         .help(unavailable ?? "")
         .accessibilityHint(unavailable ?? "")
@@ -95,7 +94,7 @@ struct NewMenuItems: View {
     let surfaces: AppSurfaces
 
     var body: some View {
-        ForEach(CommandMenus.newItem, id: \.self) { action in
+        ForEach(KeyMenu.newItem.actions, id: \.self) { action in
             CommandMenuItem(surfaces: surfaces, action: action)
         }
     }
@@ -112,12 +111,12 @@ struct IcalMenuItems: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        ForEach(CommandMenus.importExport, id: \.self) { action in
+        ForEach(KeyMenu.importExport.actions, id: \.self) { action in
             Button(action.title) {
                 openWindow.showMainWindow(among: surfaces.windows)
                 Task { await surfaces.importIcal() }
             }
-            .keyboardShortcut(for: action)
+            .keyboardShortcut(for: action, in: surfaces.keyboard.menuKeymap)
             .disabled(surfaces.ical == nil)
         }
 
@@ -175,20 +174,20 @@ struct PrintMenuItems: View {
     let surfaces: AppSurfaces
 
     var body: some View {
-        ForEach(CommandMenus.printing, id: \.self) { action in
+        ForEach(KeyMenu.printing.actions, id: \.self) { action in
             CommandMenuItem(surfaces: surfaces, action: action, unavailable: surfaces.printRefusal)
         }
     }
 }
 
-/// The View menu's additions: the fixed lists, both searches, the palette, and
-/// the task inspector.
+/// The View menu's additions: the screens, both searches, the palette, and the
+/// task inspector.
 struct GoMenuItems: View {
     let surfaces: AppSurfaces
 
     var body: some View {
-        ForEach(CommandMenus.go, id: \.self) { action in
-            // A rule before each group: the lists, the searches, the palette,
+        ForEach(KeyMenu.go.actions, id: \.self) { action in
+            // A rule before each group: the screens, the searches, the palette,
             // the inspector.
             if [.today, .searchInView, .commandPalette, .toggleInspector].contains(action) {
                 Divider()
@@ -204,7 +203,7 @@ struct HelpMenuItems: View {
 
     var body: some View {
         Divider()
-        ForEach(CommandMenus.help, id: \.self) { action in
+        ForEach(KeyMenu.help.actions, id: \.self) { action in
             CommandMenuItem(surfaces: surfaces, action: action)
         }
         Divider()

@@ -147,7 +147,7 @@ pub(super) fn insert_device_row(
 }
 
 /// Wrap and store one Stream key, and for a [`KeySource::Envelope`] key record
-/// the device that sealed it in `stream_key_senders`. Returns `true` if the key
+/// the device that sealed it in `stream_key_holders`. Returns `true` if the key
 /// row was new; the sender row does not count.
 pub(super) fn insert_stream_key_row(
     tx: &rusqlite::Transaction<'_>,
@@ -193,14 +193,9 @@ pub(super) fn insert_stream_key_row(
     let new_key = tx.changes() > 0;
     // Recorded whether or not the key was new. A second device sealing a key
     // this device already holds proves that device holds it too, and
-    // `Keychain::current_epoch_tx` asks whether *any* read-bounded device does.
+    // `WRITABLE_KEY` asks whether *any* read-bounded device does.
     if let KeySource::Envelope { sender } | KeySource::Bundle { publisher: sender } = source {
-        tx.execute(
-            "INSERT OR IGNORE INTO stream_key_senders
-             (stream_id, epoch, key_id, sender_device_id)
-             VALUES (?, ?, ?, ?)",
-            params![&stream_id[..], epoch, &key_id[..], &sender[..]],
-        )?;
+        insert_holder_row(tx, stream_id, epoch, &key_id, &sender, &sender)?;
     }
     Ok(new_key)
 }
@@ -225,14 +220,57 @@ pub(super) fn insert_replaced_key(
             key.created_at_ms
         ],
     )?;
-    for sender in &key.senders {
-        tx.execute(
-            "INSERT OR IGNORE INTO stream_key_senders
-             (stream_id, epoch, key_id, sender_device_id)
-             VALUES (?, ?, ?, ?)",
-            params![&key.stream_id[..], key.epoch, key.key_id, sender],
+    for (holder, named_by) in &key.holders {
+        insert_holder_row(tx, &key.stream_id, key.epoch, &key.key_id, holder, named_by)?;
+    }
+    for (made_by, named_by, known_from) in &key.origins {
+        insert_origin_row(
+            tx,
+            (&key.stream_id, key.epoch, &key.key_id),
+            made_by,
+            named_by,
+            *known_from,
         )?;
     }
+    Ok(())
+}
+
+/// Store that `named_by` says `holder` has the key.
+pub(super) fn insert_holder_row(
+    tx: &rusqlite::Transaction<'_>,
+    stream_id: &[u8; 16],
+    epoch: u32,
+    key_id: &[u8],
+    holder: &[u8],
+    named_by: &[u8],
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO stream_key_holders
+         (stream_id, epoch, key_id, holder_device_id, named_by)
+         VALUES (?, ?, ?, ?, ?)",
+        params![&stream_id[..], epoch, key_id, holder, named_by],
+    )?;
+    Ok(())
+}
+
+/// Store that `named_by` says `made_by` made the key. What it said of who holds
+/// the key is then complete once everything it wrote to the vault-meta stream up
+/// to `known_from` is here; 0 where the envelope that says so said that too.
+pub(super) fn insert_origin_row(
+    tx: &rusqlite::Transaction<'_>,
+    (stream_id, epoch, key_id): (&[u8; 16], u32, &[u8]),
+    made_by: &[u8],
+    named_by: &[u8],
+    known_from: u64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO stream_key_origins
+             (stream_id, epoch, key_id, made_by, named_by, known_from_seq)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET
+            known_from_seq = MIN(known_from_seq, excluded.known_from_seq)",
+        params![&stream_id[..], epoch, key_id, made_by, named_by, known_from],
+    )?;
     Ok(())
 }
 

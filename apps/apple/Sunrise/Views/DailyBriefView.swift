@@ -121,6 +121,7 @@ struct DailyBriefBody: View {
 struct MorningSummaryView: View {
     let model: MorningSummaryModel
     let planMyDay: () -> Void
+    @Environment(\.keymap) private var keymap
 
     var body: some View {
         DailyBriefBody(
@@ -143,7 +144,7 @@ struct MorningSummaryView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(AppAction.planMyDay.title, systemImage: AppAction.planMyDay.symbol, action: planMyDay)
-                    .help(Keymap.help(AppAction.planMyDay.title, for: .planMyDay))
+                    .help(keymap.help(AppAction.planMyDay.title, for: .planMyDay))
                     .disabledUnlessEditable(.task)
                     .accessibilityIdentifier("brief.plan-my-day")
             }

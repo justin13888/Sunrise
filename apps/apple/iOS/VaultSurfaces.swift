@@ -38,7 +38,9 @@ extension VaultTabs {
         func body(content: Content) -> some View {
             content
                 .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
-                .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage) }
+                .sheet(isPresented: $showingTriage) {
+                    TriageSheet(model: models.triage, preferences: surfaces.keyboard)
+                }
                 .sheet(isPresented: $showingPlan) { PlanDaySheet(model: models.planDay) }
                 // "Here now" and the places, from `place_arrival` or the
                 // overflow menu.

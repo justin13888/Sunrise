@@ -721,6 +721,11 @@ description = "Reject a tests/ proptest that does not set failure_persistence (t
 # existing counterexample untracked.
 run = ".github/scripts/proptest-persistence-gate.py"
 
+[tasks.migration-order]
+description = "Reject a core migration numbered at or below the highest on the merge base with origin/master, or twice (the CI gate, run locally)"
+# Why: the script's docstring. It reads the local `origin/master`, so fetch first.
+run = ".github/scripts/migration-order-gate.py"
+
 [tasks.apply-refusal]
 description = "Reject a refusal below apply_remote_all's idempotence gate that raises (the CI gate, run locally)"
 # #298. `upsert_sync_cursor`'s doc rests on every refusal below the op-row

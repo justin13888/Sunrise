@@ -171,6 +171,7 @@ final class AppSurfaces {
     private(set) var panel: QuickCapturePanel?
     private let hotkey = HotkeyCenter()
     private var hotkeyWatcher: _Concurrency.Task<Void, Never>?
+    private var layoutWatcher: KeyLayoutWatcher?
     #endif
 
     /// Bind to an open vault. Called when the session unlocks, and again on
@@ -220,9 +221,14 @@ final class AppSurfaces {
         _Concurrency.Task { [notifications] in await notifications.bind(to: bridge) }
         _Concurrency.Task { [keyboard] in await keyboard.bind(to: bridge) }
         #if os(macOS)
-        hotkey.register()
-        hotkeyStatus = hotkey.status
-        // Registration can fail — another app may already hold ⌘⇧N — and when
+        // Again whenever its key is changed, and once the vault's own binding
+        // has been read.
+        keyboard.keysChanged = { [weak self] in self?.registerHotkey() }
+        if layoutWatcher == nil {
+            layoutWatcher = KeyLayoutWatcher { [weak self] in self?.registerHotkey() }
+        }
+        registerHotkey()
+        // Registration can fail — another app may already hold the key — and when
         // it does, nothing will ever post this. Watching anyway costs one
         // suspended task and means the menu bar and the panel take exactly the
         // same path however capture was asked for.
@@ -235,6 +241,17 @@ final class AppSurfaces {
         answerPendingCaptureRequest()
         openHeldLinks()
     }
+
+    #if os(macOS)
+    private func registerHotkey() {
+        if keyboard.isRecording {
+            hotkey.unregister()
+        } else {
+            hotkey.register(keyboard.keymap.chords(for: .quickCaptureGlobal).first)
+        }
+        hotkeyStatus = hotkey.status
+    }
+    #endif
 
     private func followedReminders(for bridge: CoreBridge) -> ReminderScheduler {
         let reminders = ReminderScheduler(
@@ -428,6 +445,9 @@ final class AppSurfaces {
         releaseVault()
         widgets?.withdraw()
         #if os(macOS)
+        keyboard.keysChanged = nil
+        layoutWatcher?.stop()
+        layoutWatcher = nil
         hotkey.unregister()
         hotkeyStatus = hotkey.status
         #endif

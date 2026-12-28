@@ -307,6 +307,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "task_never_stale",
         sql: include_str!("../migrations/0067_task_never_stale.sql"),
     },
+    Migration {
+        id: 68,
+        name: "stream_key_holders",
+        sql: include_str!("../migrations/0068_stream_key_holders.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

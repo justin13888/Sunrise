@@ -101,7 +101,7 @@ fn an_unwound_device_republishing_its_cert_is_handed_nothing() {
     assert_eq!(revocation_row(&db, &c_id), None, "C reads current again");
 
     // An epoch minted *after* the bound, on a stream C has never been served.
-    // `key_envelope_recipients` therefore holds no row saying C has it, which
+    // `stream_key_holders` therefore holds no row saying C has it, which
     // is the whole of what makes a backfill emit anything at all — without
     // this the call is a no-op for reasons that have nothing to do with
     // revocation, and the test would pass against either table.
@@ -115,8 +115,9 @@ fn an_unwound_device_republishing_its_cert_is_handed_nothing() {
     let served_before: i64 = db
         .conn()
         .query_row(
-            "SELECT count(*) FROM key_envelope_recipients
-             WHERE stream_id = ? AND recipient = ?",
+            "SELECT count(*) FROM stream_key_holders
+             WHERE stream_id = ? AND holder_device_id = ?
+                   AND named_by NOT IN (SELECT device_id FROM device_read_bounds)",
             params![&stream[..], &c_id[..]],
             |r| r.get(0),
         )

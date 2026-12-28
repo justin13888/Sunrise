@@ -214,14 +214,14 @@ Where the epoch holds several keys, it is the one this device stored first,
 since a vault is created holding the account's and any other came later from a
 device that chose it. The withdrawal op and the other
 envelopes stay under the current epoch, and wait in `deferred_ops` until the
-vault-meta keys arrive. All the keys the withdrawing device would write under
-at an epoch are sent, because two devices can mint one epoch at once.
+vault-meta keys arrive. All the account's keys at an epoch are sent, because two
+devices can mint one epoch at once. Since #1558 every vault-meta epoch travels
+under the genesis, a rotation's too, so the paragraph below holds of each.
 
 **Each envelope names the other devices known to hold its key**, in `held_by`.
 Some of those keys came from a device that has since been cut off, and sending
 one makes the withdrawing device its sender. The recipient records every device
-named as if it had delivered the key itself, so it reads with such a key and
-never writes under one. A build before `DOC_SCHEMA_V` 38 ignores the names, so
+named, and by whom, so it reads with such a key and never writes under one. A build before `DOC_SCHEMA_V` 38 ignores the names, so
 the withdrawing device does not rely on them: such a key is sent only below a
 newer epoch, and that epoch is minted only where something was written under the
 key. [ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4 says which
@@ -242,7 +242,10 @@ members of the day:
 None of them needs to be a device the relay still serves. They need the
 ciphertext, which the relay's operator, or anyone who copies its store, has. The
 key itself is HPKE-sealed to the reinstated device's `D_D_pub`, so nobody else
-opens it, and no other op moves to an older epoch. The relay holds no Stream
+opens it. Since #1558 a revocation and a `device_read_bound` are under the
+genesis as well (ADR-0041 §Decision 4), so the same readers can tell who revoked
+whom, when, and the reason given. No other op moves to an older epoch. The relay
+holds no Stream
 key, so alone it opens neither the op nor the key in it.
 
 **Where two devices both revoked the device, the release is what sends the

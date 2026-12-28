@@ -144,7 +144,7 @@ fn a_device_certified_after_an_epoch_was_minted_is_backfilled() {
     );
 
     // And it is not done twice: a second publication of the same cert
-    // emits nothing, because `key_envelope_recipients` already has the row.
+    // emits nothing, because `stream_key_holders` already has the row.
     let before = envelopes_to(&ea, &dba, &b_id).len();
     trust_at(&ea, &mut dba, &eb, T0 + 1);
     assert_eq!(
@@ -231,7 +231,7 @@ fn a_device_certified_after_a_rotation_receives_the_epoch_it_missed() {
     assert_eq!(
         envelopes_to(&ea, &dba, &b_id).len(),
         before,
-        "`key_envelope_recipients` still makes a re-published cert emit nothing"
+        "`stream_key_holders` still makes a re-published cert emit nothing"
     );
 }
 

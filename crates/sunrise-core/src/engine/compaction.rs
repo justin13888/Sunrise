@@ -324,7 +324,7 @@ fn reach_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<([u8; 16], u64)>>
 
 /// When `device` was last heard from: the newest stamp among its tips, its
 /// floors and the digests it published. `None` for a device never heard from.
-fn last_heard(conn: &Connection, device: &[u8; 16]) -> rusqlite::Result<Option<u64>> {
+pub(super) fn last_heard(conn: &Connection, device: &[u8; 16]) -> rusqlite::Result<Option<u64>> {
     let v: Option<i64> = conn.query_row(
         "SELECT MAX(t) FROM (
             SELECT o.ts_ms AS t FROM sync_cursors c

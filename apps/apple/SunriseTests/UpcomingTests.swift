@@ -53,7 +53,7 @@ struct UpcomingLayoutTests {
             !TaskListKind.upcomingDefault.acceptsCapture,
             "a line dated past the span would be written and drawn on no day"
         )
-        #expect(TaskListKind.upcomingDefault.emptyHint.isEmpty)
+        #expect(TaskListKind.upcomingDefault.emptyHint(.standard).isEmpty)
         #expect(!TaskListKind.upcomingDefault.acceptsReordering)
         guard case let .upcoming(_, span, contexts) = TaskListKind.upcomingDefault.query(nowMs: 7) else {
             Issue.record("Upcoming reads Query::Upcoming")
@@ -61,7 +61,7 @@ struct UpcomingLayoutTests {
         }
         #expect(span == nil, "the sidebar's Upcoming reads the device's span")
         #expect(contexts.isEmpty)
-        #expect(Keymap.action(for: KeyChord("3", [.command]), scope: .application) == .upcoming)
+        #expect(Keymap.standard.action(for: KeyChord("3", [.command]), scope: .application) == .upcoming)
     }
 }
 
@@ -110,7 +110,7 @@ struct UpcomingModelTests {
         let vault = try await TestVault()
         let model = await model(vault)
         #expect(model.showsNothing)
-        #expect(model.emptyDescription(hinted: false) == L10n.Upcoming.empty(span: "7"))
+        #expect(model.emptyDescription(hinted: false, .standard) == L10n.Upcoming.empty(span: "7"))
         let tomorrow = UpcomingLayout.adding(1, to: model.upcomingToday)
 
         _ = try await vault.bridge.submit(.createTask(draft: task("Report", on: tomorrow)))

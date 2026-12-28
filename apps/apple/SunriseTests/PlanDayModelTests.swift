@@ -238,4 +238,23 @@ struct PlanDayModelTests {
         #expect(model.errorMessage == nil)
         await vault.bridge.shutdown()
     }
+
+    /// ⌥⌘P and the palette's row present the preview, over the screen that is
+    /// there: they go nowhere and leave the calendar's tray alone.
+    @Test
+    func theCommandPresentsThePreviewAndGoesNowhere() async throws {
+        let vault = try await TestVault()
+        let calendar = CalendarModel(bridge: vault.bridge)
+        let trayWasOpen = calendar.tray.isOpen
+        var presented: [DeepLink.Sheet] = []
+        var shown: [Destination] = []
+        let commands = ScreenCommands(
+            calendar: calendar, show: { shown.append($0) }, toRows: {}, present: { presented.append($0) }
+        )
+        #expect(commands.run(.planMyDay))
+        #expect(presented == [.planMyDay])
+        #expect(shown.isEmpty)
+        #expect(calendar.tray.isOpen == trayWasOpen)
+        await vault.bridge.shutdown()
+    }
 }

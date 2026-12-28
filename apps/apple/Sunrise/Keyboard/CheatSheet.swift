@@ -2,16 +2,12 @@ import Foundation
 
 /// What the keyboard can reach from where the user is standing.
 ///
-/// The cheat sheet is specified as *contextual* — `?` in any view — so it has
-/// to know what "here" is. Two facts decide it: whether a task list is on
-/// screen at all, and whether vim mode is on.
+/// The `?` sheet is specified as *contextual*, so it has to know what "here"
+/// is: the screen, which says which scopes are live, the keys in force, and
+/// whether vim mode adds its own.
 struct KeyboardContext: Hashable, Sendable {
-    /// Whether a list of rows is showing. Calendar, Focus and the two briefs
-    /// have no rows, so the row keys are not merely inert there — they are not
-    /// bound, and a sheet that listed them would be lying.
-    var hasList: Bool = false
-    /// Whether a row is under the cursor.
-    var hasSelection: Bool = false
+    var screen: KeyScreen = .other
+    var keymap = Keymap.standard
     var vimMode: Bool = false
 }
 
@@ -29,21 +25,27 @@ struct CheatSheetSection: Identifiable, Hashable, Sendable {
 
 /// The `?` sheet.
 ///
-/// Built from the same `Keymap` the resolver reads, so a binding cannot be
-/// listed here and absent from the app — the failure mode of every hand-written
-/// shortcut list ever shipped.
+/// Built from the same ``Keymap`` the resolver reads, for the scopes
+/// ``KeyScreen`` says are live, so a key that works on a screen is on that
+/// screen's sheet and one that does not is not.
 enum CheatSheet {
     static func sections(for context: KeyboardContext) -> [CheatSheetSection] {
-        // One table, grouped once. Grouping the two keymaps separately would
+        // Grouped once, over every live scope. Grouping them separately would
         // print "Help" twice — ⌘/ under one heading and `?` under an identical
         // one — which is how a reader learns to distrust the sheet.
-        var table = Keymap.application
-        if context.hasList { table += Keymap.list }
-        var built = grouped(table.filter(\.action.isOffered))
-        if context.vimMode, context.hasList {
+        let live = KeySlot.all
+            .filter { context.screen.scopes.contains($0.scope) }
+            .flatMap { slot in
+                context.keymap.chords(for: slot).map {
+                    KeyBinding(chord: $0, action: slot.action, scope: slot.scope)
+                }
+            }
+            .filter(context.screen.answers)
+        var built = grouped(live)
+        if context.vimMode, context.screen.hasRows {
             built.append(vimSection)
         }
-        return built.filter { !$0.rows.isEmpty }
+        return built
     }
 
     /// The vim motions this client honours. Printed as its own section rather
@@ -72,11 +74,13 @@ enum CheatSheet {
             return CheatSheetSection(
                 title: section.title,
                 rows: seen.map { action in
-                    CheatSheetRow(
+                    var chords: [KeyChord] = []
+                    for binding in bindings where binding.action == action {
+                        if !chords.contains(binding.chord) { chords.append(binding.chord) }
+                    }
+                    return CheatSheetRow(
                         title: action.title,
-                        keys: bindings.filter { $0.action == action }
-                            .map(\.chord.display)
-                            .joined(separator: "  /  ")
+                        keys: chords.map(\.display).joined(separator: "  /  ")
                     )
                 }
             )

@@ -77,6 +77,34 @@ struct TriageModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// ↑ and ↓ start at the end they come from, stop at the last row, and
+    /// leave one row selected.
+    @Test
+    func theArrowsWalkTheQueueAndStopAtItsEnds() async throws {
+        let vault = try await TestVault()
+        _ = try await seed(vault)
+        _ = try await seed(vault)
+        let model = TriageModel(bridge: vault.bridge)
+        model.moveSelection(by: 1)
+        #expect(model.selection.isEmpty, "an empty queue has no row to select")
+        await model.refresh()
+        let ids = model.rows.map(\.task.id)
+        try #require(ids.count == 2)
+
+        model.moveSelection(by: 1)
+        #expect(model.selection == [ids[0]])
+        model.moveSelection(by: 1)
+        model.moveSelection(by: 1)
+        #expect(model.selection == [ids[1]])
+        model.selectAll()
+        model.moveSelection(by: -1)
+        #expect(model.selection == [ids[0]])
+        model.selection = []
+        model.moveSelection(by: -1)
+        #expect(model.selection == [ids[1]])
+        await vault.bridge.shutdown()
+    }
+
     /// Keep is one undoable command: the task leaves the queue, and Undo
     /// brings it back.
     @Test
@@ -255,6 +283,86 @@ struct TriageModelTests {
 
         #expect(model.rows.map(\.task.id) == [late])
         #expect(model.errorMessage == nil)
+        await vault.bridge.shutdown()
+    }
+}
+
+/// The queue's keys, from the press to what it writes: the keymap is asked
+/// what the key means and the model is given the answer, as the view does.
+extension TriageModelTests {
+    private func press(_ key: Character, _ modifiers: KeyModifiers = [], on model: TriageModel) -> Bool {
+        guard let command = Keymap.standard.action(for: KeyChord(key, modifiers), scope: .triage)
+        else { return false }
+        return model.run(command, canEdit: true)
+    }
+
+    private func until(_ condition: () -> Bool) async throws {
+        for _ in 0..<250 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(condition())
+    }
+
+    /// Two late tasks, the first of them ticked with ↓.
+    private func queue(_ vault: borrowing TestVault) async throws -> (TriageModel, EntityRef) {
+        _ = try await seed(vault)
+        _ = try await seed(vault)
+        let model = TriageModel(bridge: vault.bridge)
+        await model.refresh()
+        #expect(press(.downArrow, on: model))
+        return (model, try #require(model.selected.first))
+    }
+
+    /// D, X and ⇧K act at once, on the ticked row and no other. A task put off
+    /// is still past its deadline, so D leaves it in the queue.
+    @Test(arguments: [("d", false), ("x", false), ("k", true)] as [(Character, Bool)])
+    func aKeyActsOnTheTickedRow(key: Character, shift: Bool) async throws {
+        let vault = try await TestVault()
+        let (model, ticked) = try await queue(vault)
+        let before = try await task(ticked, in: vault)
+        #expect(press(key, shift ? [.shift] : [], on: model))
+        for _ in 0..<250 where try await task(ticked, in: vault) == before {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.prompt == nil)
+        let task = try await task(ticked, in: vault)
+        #expect((task.state == .done) == (key == "x"))
+        #expect((task.deferredCount == 1) == (key == "d"))
+        if key != "d" { try await until { model.rows.count == 1 && model.rows[0].task.id != ticked } }
+        for row in model.rows where row.task.id != ticked { #expect(row.task.deferredCount == 0) }
+        await vault.bridge.shutdown()
+    }
+
+    /// ⇧D, ⇧X and ⌫ ask first, about the ticked row, and write nothing.
+    @Test(arguments: [("d", true), ("x", true), (Character.deleteKey, false)] as [(Character, Bool)])
+    func aKeyThatNeedsAnAnswerAsksForIt(key: Character, shift: Bool) async throws {
+        let vault = try await TestVault()
+        let (model, ticked) = try await queue(vault)
+        #expect(press(key, shift ? [.shift] : [], on: model))
+        try await until { model.prompt != nil }
+        let asked: String = switch key {
+        case "d": "defer:"
+        case "x": "done:"
+        default: "drop:"
+        }
+        #expect(model.prompt?.id == asked + ticked)
+        if key == "d" { #expect(model.deferDate > model.now) }
+        #expect(model.rows.count == 2)
+        await vault.bridge.shutdown()
+    }
+
+    /// With nothing ticked, or tasks locked, an action's key does nothing;
+    /// Never Ask Again, given a key, is not taken on a task with a deadline.
+    @Test
+    func aKeyWithNothingToActOnIsNotTaken() async throws {
+        let vault = try await TestVault()
+        let (model, _) = try await queue(vault)
+        #expect(!model.run(.triageNever, canEdit: true))
+        #expect(!model.run(.triageKeep, canEdit: false))
+        model.selection = []
+        #expect(!press("d", on: model))
+        #expect(!press(.deleteKey, on: model))
+        #expect(press("?", on: model) == false, "the window's key, in its own scope")
+        #expect(model.run(.cheatSheet, canEdit: false) && model.showsKeys)
+        #expect(model.rows.count == 2)
         await vault.bridge.shutdown()
     }
 }

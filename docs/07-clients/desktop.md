@@ -32,7 +32,7 @@ Evening, plus a row per Stream and per Context.
 | Routines | Recurrence edited in plain English |
 | Review | Weekly, daily, trends and history, with CSV/JSON export; the weekly and daily halves also print |
 | Morning / Evening | The two daily briefs, also saveable as views |
-| Settings | Vault switcher, relay URL, notification prefs, hotkey status, the vim toggle |
+| Settings | Vault switcher, relay URL, notification prefs, hotkey status, the keyboard bindings and the vim toggle |
 | Pairing | A six-leg copy/paste handshake with SAS confirmation |
 | Menu bar | Quick capture, today's counts, sync status |
 | Widget | **Next Up** in Notification Centre and on the desktop: what is left on Today, first things first |

@@ -15,6 +15,13 @@ Alternatives considered below are left as they were decided; where they say
 "plaintext" or "without SQLCipher", read the
 [Amendment](#amendment-2026-12-the-database-is-encrypted-and-its-key-lies-beside-it).
 
+**Amended by** [ADR-0087](./0087-web-vault-passphrase.md): a passphrase, which
+is optional, wraps the vault root, and a vault that has one is protected at rest
+while it is closed. What this page says of the vault at rest is now true of a
+vault with no passphrase. The page no longer falls back to the stub where a
+wrapped root exists or may exist, and the notice's last sentence is now "To
+protect them on this device, set a passphrase".
+
 **Tracked by** [#52](https://github.com/justin13888/Sunrise/issues/52).
 
 ## Context
@@ -174,8 +181,9 @@ no longer true. It becomes:
 > Anyone who can use this browser profile can read them. To protect them on
 > this device, use the Sunrise app.
 
-It is still not in the web client, and the sentence §4 adds once the client
-syncs still holds.
+It is in the web client since [#1549](https://github.com/justin13888/Sunrise/issues/1549),
+with the last sentence ADR-0087 gives it, and the sentence §4 adds once the
+client syncs still holds.
 
 **The rejected alternative.** Encrypting with a key stored beside the database
 was rejected because it "would only make the gap harder to see". The dependency
@@ -184,7 +192,7 @@ below, are what keep the gap visible. The encryption is kept rather than turned
 off. It makes the web database the same format as the native one, and it is the
 half that a passphrase unlock needs in place. What closes the gap is wrapping
 the root, which
-[#1549](https://github.com/justin13888/Sunrise/issues/1549) tracks.
+[ADR-0087](./0087-web-vault-passphrase.md) does.
 
 **What holds it.** `apps/web/e2e/core.e2e.ts` reads `vault.db` out of the
 browser's OPFS and fails if it is a plaintext SQLite file or holds a task's
