@@ -51,8 +51,9 @@ impl Whole {
         };
         self.e.apply(&mut self.db, cmd).unwrap();
     }
+    /// When the routine's open tasks are planned, soonest first.
     fn stream(&self) -> Vec<SunriseTime> {
-        match self
+        let mut planned: Vec<SunriseTime> = match self
             .e
             .query(&self.db, Query::StreamTasks(stream_ref(5)))
             .unwrap()
@@ -61,7 +62,9 @@ impl Whole {
                 t.into_iter().filter_map(|t| t.planned_at).collect()
             }
             other => panic!("{other:?}"),
-        }
+        };
+        planned.sort_by(|a, b| a.cmp_in(b, &jiff::tz::TimeZone::UTC));
+        planned
     }
 }
 
@@ -97,8 +100,10 @@ fn a_whole_day_lapses_with_its_day() {
     set_clock(&w.clock, now);
     w.e.apply(&mut w.db, Command::MaterializeRoutines { now_ms: now })
         .unwrap();
-    let first = w.stream().into_iter().min_by_key(SunriseTime::index_ms);
-    assert_eq!(first, Some(SunriseTime::all_day(date(2023, 11, 15))));
+    assert_eq!(
+        w.stream().first(),
+        Some(&SunriseTime::all_day(date(2023, 11, 15)))
+    );
 }
 
 /// An end on a day keeps that day, and a deadline may be any time of it.
@@ -109,8 +114,7 @@ fn a_whole_day_routine_keeps_its_last_day_and_its_deadline() {
         d.ends_at = Some(SunriseTime::all_day(last));
         d.template.hard_due_offset = Some(CivilOffset::new(0, Some(time(9, 0, 0, 0))));
     });
-    let mut days = w.stream();
-    days.sort_by_key(SunriseTime::index_ms);
+    let days = w.stream();
     assert_eq!(days.last(), Some(&SunriseTime::all_day(last)));
     assert_eq!(days.len(), 3);
     assert_eq!(
