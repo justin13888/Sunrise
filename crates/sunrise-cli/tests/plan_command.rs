@@ -94,6 +94,7 @@ fn plan_previews_applies_on_a_yes_and_is_undone_by_a_later_process() {
     assert_eq!(json["placed"][0]["id"], today.as_str());
     assert_eq!(json["placed"][0]["why"], "planned");
     assert_eq!(json["undated"][0]["id"], loose.as_str());
+    assert_eq!(json["undated"][0]["attachments"], 0);
     assert_eq!(json["applied"], true);
     assert!(!run_in(v, &["plan", "--at", &today, "tomorrow"])
         .status

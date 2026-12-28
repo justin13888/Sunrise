@@ -1,6 +1,7 @@
 //! Read queries.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sunrise_domain::search::{Highlighted, NoticeKind, SearchKind};
 use sunrise_domain::AwaySummary;
 use sunrise_domain::{
@@ -281,6 +282,11 @@ pub enum Query {
     /// Metadata only — the bytes are fetched separately from the blob store
     /// and opened with the `blob_key` each row carries.
     TaskAttachments(EntityRef),
+    /// How many live Attachments each Task has, for the marker on its row.
+    ///
+    /// One read for a whole list, however many rows it has. A Task with none
+    /// is not in the answer, and a removed Attachment is not counted.
+    AttachmentCounts,
     /// Search, answered as the tasks it finds, best match first.
     ///
     /// The query language of [`Query::SearchGrouped`]: `text` is parsed by
@@ -514,6 +520,8 @@ pub enum QueryResult {
     Blocks(Vec<BlockRow>),
     /// `TaskAttachments` returns one Task's attachment metadata.
     Attachments(Vec<Attachment>),
+    /// `AttachmentCounts` returns the Tasks that have any, with how many.
+    AttachmentCounts(BTreeMap<EntityRef, u32>),
     /// `MorningSummary` returns the morning view.
     MorningSummary(Box<MorningSummary>),
     /// `EndOfDayPlan` returns the end-of-day view.

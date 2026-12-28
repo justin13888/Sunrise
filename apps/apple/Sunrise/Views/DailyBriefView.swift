@@ -20,7 +20,7 @@ struct DailyBriefBody: View {
     let nowMs: UInt64
     let timeZone: String
     let names: NameBook
-    /// The tasks whose `hard` place requirement is known not to be met here.
+    /// What the rows show that is not in their tasks.
     let marks: RowMarks
     let complete: (TaskItem) async -> Void
     let snooze: (TaskItem, SnoozeSpan) async -> Void

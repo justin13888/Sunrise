@@ -175,6 +175,9 @@ pub enum CoreQuery {
         /// The task.
         task: EntityRef,
     },
+    /// How many live attachments each task has: the marker on a list's rows,
+    /// in one read.
+    AttachmentCounts,
     /// The calendar grid for one civil day, in the device's zone. Overlap,
     /// not containment: a block running past midnight is on both days.
     DayBlocks {
@@ -384,6 +387,7 @@ impl CoreQuery {
                 settings: settings.into(),
             },
             Self::TaskAttachments { task } => Query::TaskAttachments(task),
+            Self::AttachmentCounts => Query::AttachmentCounts,
             Self::DayBlocks { day_ms } => Query::DayBlocks { day_ms },
             Self::WeekBlocks { week_ms } => Query::WeekBlocks { week_ms },
             Self::Search {
@@ -622,6 +626,11 @@ pub enum CoreQueryResult {
         /// The rows, oldest first.
         attachments: Vec<AttachmentItem>,
     },
+    /// How many live attachments each task has.
+    AttachmentCounts {
+        /// By task id. A task with none is not in it.
+        counts: std::collections::HashMap<String, u32>,
+    },
     /// A rendered export document.
     Export {
         /// The document.
@@ -825,6 +834,9 @@ impl CoreQueryResult {
             },
             QueryResult::Attachments(a) => Self::Attachments {
                 attachments: a.iter().map(AttachmentItem::from).collect(),
+            },
+            QueryResult::AttachmentCounts(c) => Self::AttachmentCounts {
+                counts: c.into_iter().map(|(t, n)| (t.to_str(), n)).collect(),
             },
             QueryResult::Export(body) => Self::Export { body },
             QueryResult::ParkedOps(c) => Self::ParkedOps {

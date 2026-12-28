@@ -46,6 +46,8 @@ pub struct RowFacts {
     pub constraints: Option<String>,
     /// How many times it has been pushed out.
     pub deferrals: i64,
+    /// How many files it has, removed ones not counted.
+    pub attachments: u32,
 }
 
 /// One chip under a row's title.
@@ -191,6 +193,11 @@ pub enum RowSpoken {
     },
     /// Waiting on another task.
     Waiting,
+    /// It has files.
+    Attachments {
+        /// How many.
+        count: u32,
+    },
     /// A chip, as drawn.
     Chip {
         /// The chip.
@@ -200,7 +207,7 @@ pub enum RowSpoken {
 
 /// What the row's one element reads after its title: the state the row
 /// draws as marks — the multi-selection tick, the check, the priority badge,
-/// the waiting icon — then every chip, in the order they are drawn, so the
+/// the waiting icon, the paperclip — then every chip, in the order they are drawn, so the
 /// two cannot drift. Empty for an open task with nothing on it.
 #[must_use]
 pub fn row_spoken(facts: &RowFacts, is_ticked: bool) -> Vec<RowSpoken> {
@@ -216,6 +223,11 @@ pub fn row_spoken(facts: &RowFacts, is_ticked: bool) -> Vec<RowSpoken> {
     }
     if facts.is_blocked {
         parts.push(RowSpoken::Waiting);
+    }
+    if facts.attachments > 0 {
+        parts.push(RowSpoken::Attachments {
+            count: facts.attachments,
+        });
     }
     parts.extend(
         row_chips(facts)
@@ -426,6 +438,7 @@ mod tests {
             is_blocked: true,
             stream: Some("travel".into()),
             estimate: Some("30m".into()),
+            attachments: 2,
             ..RowFacts::default()
         };
         assert_eq!(
@@ -435,6 +448,7 @@ mod tests {
                 RowSpoken::Completed,
                 RowSpoken::Priority { priority: 1 },
                 RowSpoken::Waiting,
+                RowSpoken::Attachments { count: 2 },
                 RowSpoken::Chip {
                     chip: RowChip::Stream {
                         name: "travel".into()

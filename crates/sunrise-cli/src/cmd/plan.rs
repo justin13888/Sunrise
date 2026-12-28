@@ -17,7 +17,7 @@ use sunrise_domain::planner::{PlanDiff, PlanIntent, PlanPin, PlanPosition, Unpla
 use sunrise_domain::{SunriseTime, TodayGroup};
 use sunrise_id::EntityRef;
 
-use super::{read_task, task_id, CmdResult, Ctx};
+use super::{files, read_task, task_id, CmdResult, Ctx};
 
 /// What followed `sunrise plan`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -61,6 +61,7 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let QueryResult::DayToPlan(day) = ctx.core.query(Query::DayToPlan { now_ms }).await? else {
         return Err(strings::general::unexpected_result().into());
     };
+    let files = files::counts(ctx).await?;
     let reader = ctx.reader();
     let mut pinned: Vec<PlanPin> = Vec::new();
     for (task, phrase) in &args.at {
@@ -80,10 +81,16 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     pinned.retain(|p| tasks.contains(&p.task));
     if tasks.is_empty() {
         if ctx.json {
-            sunrise_cli::json::print(&day_json(ctx, &day, &json!([]), &json!([]), false));
+            sunrise_cli::json::print(&day_json(
+                ctx,
+                &day,
+                &files,
+                (&json!([]), &json!([])),
+                false,
+            ));
         } else {
             println!("{}", strings::plan::nothing(&day.date.to_string()));
-            print_undated(&day, args.undated);
+            print_undated(&day, &files, args.undated);
         }
         return Ok(());
     }
@@ -99,7 +106,7 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     if !ctx.json {
         println!("{}", strings::plan::heading(&day.date.to_string()));
         print_diff(ctx, &diff, &titles, Some(&day));
-        print_undated(&day, args.undated);
+        print_undated(&day, &files, args.undated);
     }
     let apply = !diff.is_empty() && (args.yes || (!ctx.json && confirmed()?));
     if apply {
@@ -108,7 +115,7 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     }
     if ctx.json {
         let (placed, unplaced) = diff_json(ctx, &diff, &titles, Some(&day));
-        sunrise_cli::json::print(&day_json(ctx, &day, &placed, &unplaced, apply));
+        sunrise_cli::json::print(&day_json(ctx, &day, &files, (&placed, &unplaced), apply));
     } else if apply {
         println!("{}", strings::plan::applied());
     } else if !diff.is_empty() {
@@ -259,7 +266,7 @@ fn print_diff(
 }
 
 /// How many tasks have no date, or each of them when asked.
-fn print_undated(day: &DayToPlan, list: bool) {
+fn print_undated(day: &DayToPlan, files: &BTreeMap<EntityRef, u32>, list: bool) {
     let count = i64::try_from(day.undated.len()).unwrap_or(i64::MAX);
     if count == 0 {
         return;
@@ -267,7 +274,8 @@ fn print_undated(day: &DayToPlan, list: bool) {
     if list {
         println!("{}", strings::plan::undated());
         for t in &day.undated {
-            println!("  {}  {}", t.task.id.to_str(), t.task.title);
+            let mark = files::mark(files, t.task.id);
+            println!("  {}  {}{mark}", t.task.id.to_str(), t.task.title);
         }
     } else {
         println!("{}", strings::plan::undated_count(count));
@@ -357,8 +365,8 @@ fn diff_json(
 fn day_json(
     ctx: &Ctx<'_>,
     day: &DayToPlan,
-    placed: &Value,
-    unplaced: &Value,
+    files: &BTreeMap<EntityRef, u32>,
+    (placed, unplaced): (&Value, &Value),
     applied: bool,
 ) -> Value {
     let reader = ctx.reader();
@@ -367,7 +375,7 @@ fn day_json(
         "date": day.date.to_string(),
         "placed": placed,
         "unplaced": unplaced,
-        "undated": sunrise_cli::json::tasks(&undated, &reader),
+        "undated": sunrise_cli::json::tasks(&undated, &reader, Some(files)),
         "applied": applied,
     })
 }
