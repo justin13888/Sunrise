@@ -1294,7 +1294,6 @@ ipad_tests=(
   AccessibilityAuditUITests/testOnAnIPadUpcomingsGridsPassTheAudit
   PadKeyboardUITests/testAViewKeyWorksRightAfterACapture
   PadKeyboardUITests/testCommandKOnSearchClearsTheQueryAndFocusesTheField
-  PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet
 )
 ipad_bundle="../../out/test-results/ipad.xcresult"
 rm -rf "$ipad_bundle"

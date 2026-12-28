@@ -7,7 +7,7 @@ import XCTest
 /// hardware-keyboard events: the same path a Magic Keyboard takes, and the one
 /// a `UIKeyCommand` answers. On an iPhone simulator these suites skip, because
 /// a phone leaves the palette and the cheat sheet inert by design. The
-/// `ios-app` task runs three of `PadKeyboardUITests` in its iPad pass.
+/// `ios-app` task runs two of `PadKeyboardUITests` in its iPad pass.
 @MainActor
 class PadKeyboardTestCase: SunriseUITestCase {
     override func setUp() async throws {
