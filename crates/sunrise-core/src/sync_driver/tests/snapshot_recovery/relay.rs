@@ -32,9 +32,25 @@ pub(super) struct EvictingRelay {
     /// is whole.
     pub(super) fails_after: Option<u32>,
     pub(super) refuses: bool,
+    /// How far its log reaches: `None` where it is too old to be asked, and an
+    /// error where it does not answer.
+    pub(super) heads: Option<Result<sunrise_sync::RelayHeads, ()>>,
+    /// When it ends the connection.
+    pub(super) drops: Option<Drops>,
+    /// The envelopes it was sent.
+    pub(super) sent: Vec<Vec<u8>>,
     /// Refuse the next chunks sent, one for each of these, for a rate limit that
     /// is over that much later.
     pub(super) limited: Vec<Duration>,
+}
+
+/// When [`EvictingRelay`] ends the connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drops {
+    /// On every op batch, which it does not take.
+    EveryBatch,
+    /// On the next read, and not again.
+    Once,
 }
 
 impl EvictingRelay {
@@ -104,6 +120,9 @@ impl Transport for EvictingTransport {
                     relay.inbound.push_back(frame(MsgKind::StreamUpdate, &done));
                 }
             }
+            MsgKind::OpBatch if relay.drops == Some(Drops::EveryBatch) => {
+                return Err(TransportError::Unavailable("dropped".into()));
+            }
             MsgKind::OpBatch => {
                 let batch = OpBatchPayload::decode(&payload).unwrap();
                 let ack = AckPayload {
@@ -113,6 +132,7 @@ impl Transport for EvictingTransport {
                 };
                 let ack = frame(MsgKind::Ack, &ack.encode().unwrap());
                 relay.inbound.push_back(ack);
+                relay.sent.extend(batch.ops);
             }
             _ => {}
         }
@@ -121,8 +141,15 @@ impl Transport for EvictingTransport {
 
     async fn recv_frame(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
         loop {
-            if let Some(f) = self.0.lock().inbound.pop_front() {
-                return Ok(Some(f));
+            {
+                let mut relay = self.0.lock();
+                if relay.drops == Some(Drops::Once) {
+                    relay.drops = None;
+                    return Err(TransportError::Unavailable("dropped".into()));
+                }
+                if let Some(f) = relay.inbound.pop_front() {
+                    return Ok(Some(f));
+                }
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -130,6 +157,17 @@ impl Transport for EvictingTransport {
 
     async fn close(&mut self) -> Result<(), TransportError> {
         Ok(())
+    }
+
+    async fn relay_heads(
+        &mut self,
+        _: &[[u8; 16]],
+    ) -> Result<sunrise_sync::RelayHeads, TransportError> {
+        match self.0.lock().heads.clone() {
+            None => Err(TransportError::Unsupported),
+            Some(Err(())) => Err(TransportError::Unavailable("down".into())),
+            Some(Ok(heads)) => Ok(heads),
+        }
     }
 
     async fn snapshot_latest(

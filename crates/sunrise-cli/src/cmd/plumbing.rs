@@ -1,8 +1,9 @@
 //! `sync` and `rebuild`: the vault's plumbing.
 
 use sunrise_cli::i18n::strings;
+use sunrise_client_core::sync_health::{findings, nothing_known_missing, Subject, SyncFinding};
 use sunrise_client_core::sync_status::status_badge;
-use sunrise_core::Core;
+use sunrise_core::{Core, RelayRepair};
 use sunrise_id::{EntityKind, EntityRef};
 
 use super::CmdResult;
@@ -108,13 +109,41 @@ fn update_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
         .collect()
 }
 
-/// One line per stream one device wrote two histories in (ADR-0084 §3).
-fn forked_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
-    status
-        .forked
+/// One line per thing the vault knows about its data (ADR-0086), and one that
+/// says so when it knows of nothing missing or forked.
+fn finding_lines(status: &sunrise_core::SyncStatus) -> Vec<String> {
+    let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    let label = |s: &Subject| stream_label(s.stream_id, s.name.as_ref(), false);
+    let mut lines: Vec<_> = findings(status)
         .iter()
-        .map(|s| strings::sync::forked(&stream_label(s.stream_id, s.name.as_ref(), false)))
-        .collect()
+        .map(|f| match f {
+            SyncFinding::Unfillable => strings::sync::unfillable(),
+            SyncFinding::MissingOps { count: n } => strings::sync::missing(count(*n)),
+            SyncFinding::Forked(s) => strings::sync::forked(&label(s)),
+            SyncFinding::RelayBehind { stream, repair } => {
+                let line = match repair {
+                    RelayRepair::Sending => strings::sync::relay_behind_sending,
+                    RelayRepair::Restored => strings::sync::relay_behind_restored,
+                    RelayRepair::Stuck => strings::sync::relay_behind_stuck,
+                };
+                line(&label(stream))
+            }
+            SyncFinding::Skipped { count: n } => strings::sync::skipped(count(*n)),
+        })
+        .collect();
+    if nothing_known_missing(status) {
+        lines.push(strings::sync::nothing_missing());
+    }
+    lines
+}
+
+/// The code of what became of the changes a relay lost.
+const fn repair_code(repair: RelayRepair) -> &'static str {
+    match repair {
+        RelayRepair::Sending => "sending",
+        RelayRepair::Restored => "restored",
+        RelayRepair::Stuck => "stuck",
+    }
 }
 
 /// The badge kind as a stable code.
@@ -159,6 +188,17 @@ async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
                 })
             })
             .collect();
+        let relay_behind: Vec<_> = status
+            .relay_behind
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "stream": EntityRef::new(EntityKind::Stream, s.stream_id).to_str(),
+                    "name": s.name,
+                    "repair": repair_code(s.repair),
+                })
+            })
+            .collect();
         sunrise_cli::json::print(&serde_json::json!({
             "badge": badge_code(b.kind),
             "pending": b.pending,
@@ -166,6 +206,10 @@ async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
             "needs_update": needs_update,
             "relay_keeps_files": status.relay_keeps_files,
             "forked": forked,
+            "relay_behind": relay_behind,
+            "other_gaps": status.other_gaps,
+            "missing": status.missing_ops,
+            "skipped": status.skipped,
         }));
     } else {
         println!(
@@ -174,7 +218,7 @@ async fn status(ctx: &super::Ctx<'_>) -> CmdResult {
         );
         for line in update_lines(&status)
             .into_iter()
-            .chain(forked_lines(&status))
+            .chain(finding_lines(&status))
         {
             println!("{line}");
         }
@@ -278,7 +322,11 @@ async fn once(core: &Core) -> CmdResult {
                 eprintln!("{}", strings::attachments::transfers_unfinished());
             }
             // A shared stream's does not hold the account's own sync back.
-            for line in update_lines(&sync_status(core).await?) {
+            let status = sync_status(core).await?;
+            for line in update_lines(&status) {
+                println!("{line}");
+            }
+            for line in finding_lines(&status) {
                 println!("{line}");
             }
             Ok(())
@@ -327,7 +375,57 @@ mod tests {
             other_gaps: false,
             relay_keeps_files: false,
             forked: Vec::new(),
+            relay_behind: Vec::new(),
+            missing_ops: 0,
+            skipped: 0,
         }
+    }
+
+    #[test]
+    fn what_is_missing_or_forked_is_said_in_words() {
+        use sunrise_core::{ForkedStream, RelayBehind};
+        let whole = status(SyncState::Disconnected, 0);
+        assert_eq!(
+            finding_lines(&whole),
+            ["sync: nothing is known to be missing"]
+        );
+        let behind = |repair| RelayBehind {
+            stream_id: [7; 16],
+            name: Some("Garden".into()),
+            repair,
+        };
+        let s = sunrise_core::SyncStatus {
+            missing_ops: 1,
+            other_gaps: true,
+            skipped: 2,
+            forked: vec![ForkedStream {
+                stream_id: sunrise_domain::META_DOMAIN_BYTES,
+                name: None,
+            }],
+            relay_behind: [
+                RelayRepair::Sending,
+                RelayRepair::Restored,
+                RelayRepair::Stuck,
+            ]
+            .map(behind)
+            .into(),
+            ..status(SyncState::Live, 0)
+        };
+        assert_eq!(
+            finding_lines(&s),
+            [
+                "sync: the relay dropped changes this device never received; another device may \
+                 still hold them",
+                "sync: 1 change is missing here; another device has yet to send it",
+                "sync: one of your devices has two different histories of your account's records; \
+                 a few changes may be on some of your devices only",
+                "sync: the relay lost changes to Garden; this device is sending them again",
+                "sync: the relay had lost changes to Garden; it has them again",
+                "sync: the relay lost changes to Garden that this device cannot send again yet",
+                "sync: devices skipped ahead 2 times in numbering changes after a restore; \
+                 nothing is missing there",
+            ]
+        );
     }
 
     /// A wait that a refusal or a gap ended names that state; only one that
@@ -400,7 +498,7 @@ mod tests {
     #[test]
     fn a_forked_stream_is_named() {
         let mut last = status(SyncState::Live, 0);
-        assert!(forked_lines(&last).is_empty());
+        assert_eq!(finding_lines(&last), [strings::sync::nothing_missing()]);
         let forked = |stream_id, name: Option<&str>| sunrise_core::ForkedStream {
             stream_id,
             name: name.map(str::to_owned),
@@ -410,7 +508,7 @@ mod tests {
             forked(sunrise_domain::META_DOMAIN_BYTES, None),
         ];
         assert_eq!(
-            forked_lines(&last),
+            finding_lines(&last),
             [
                 strings::sync::forked("Garden"),
                 strings::sync::forked(&strings::sync::account_records()),

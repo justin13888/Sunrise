@@ -305,7 +305,7 @@ pub struct CompactionReport {
 
 /// How far something reaches in one stream: by device, the last seq of its
 /// prefix.
-pub(super) type Reach = BTreeMap<[u8; 16], u64>;
+pub(crate) type Reach = BTreeMap<[u8; 16], u64>;
 
 /// Whether `far` reaches everything `near` does.
 fn reaches(far: &Reach, near: &Reach) -> bool {
@@ -314,7 +314,7 @@ fn reaches(far: &Reach, near: &Reach) -> bool {
 }
 
 /// One `(device_id, seq)` row of a [`Reach`].
-fn reach_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<([u8; 16], u64)>> {
+pub(super) fn reach_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<([u8; 16], u64)>> {
     let device: Vec<u8> = r.get(0)?;
     let seq = u64_of(r.get(1)?);
     Ok(<[u8; 16]>::try_from(device.as_slice())

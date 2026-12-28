@@ -98,6 +98,7 @@ pub mod secret_copies;
 pub mod settings;
 pub mod shares;
 pub mod shifts;
+pub mod sync_health;
 pub mod sync_status;
 pub mod task_change;
 pub mod task_order;

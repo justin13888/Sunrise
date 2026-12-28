@@ -136,7 +136,7 @@ pub use notify::{
     plan_reminders, plan_reminders_reported, snoozes, EndOfDayPlan, MorningSummary, QuietHours,
     QuietHoursPolicy, ReminderCandidate, ReminderIntent, ReminderKind, ReminderPlan,
     ReminderSettings, Snooze, SnoozeKey, SnoozeSpan, UnscheduledReminder, BLOCK_DEFAULT_LEAD_S,
-    QUIET_HOURS_QUEUE_CAP_S, SNOOZED_PREFIX,
+    MORNING_DEFAULT_OFFSET_S, QUIET_HOURS_QUEUE_CAP_S, SNOOZED_PREFIX,
 };
 pub use notify_catalog::{
     deadline_fire_at, focus_hold, place, Delivery, FocusWindow, InterruptionLevel,
@@ -171,8 +171,9 @@ pub use review::{
     WeeklyReview, WeeklyReviewInput,
 };
 pub use routine::{
-    materialization_horizon_days, read_legacy_instant, Routine, RoutineCatchupPolicy, RoutineDraft,
-    RoutinePatch, RoutineReviewCadence, TaskTemplate,
+    end_of_series, materialization_horizon_days, read_legacy_instant, Routine,
+    RoutineCatchupPolicy, RoutineDraft, RoutinePatch, RoutineReviewCadence, TaskTemplate,
+    ALL_DAY_DUE,
 };
 pub use routine_gen::{
     catchup_title, catchup_view, expand, occurrence_key_at, occurrence_task_id,

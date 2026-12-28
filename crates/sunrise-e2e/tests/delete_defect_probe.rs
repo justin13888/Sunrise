@@ -278,6 +278,7 @@ async fn routine_delete_vs_update_converges() {
             ends_at: None,
             scheduling_constraints: vec![],
             catchup_policy: RoutineCatchupPolicy::Skip,
+            shift_policy: sunrise_domain::ShiftPolicy::Pause,
         }))
         .await
         .expect("create routine")

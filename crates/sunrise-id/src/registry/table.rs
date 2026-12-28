@@ -162,6 +162,7 @@ macro_rules! for_each_entity {
                     "routine.shift_policy",
                     "routine.deadlines",
                     "routine.after_completion",
+                    "routine.all_day",
                 ],
                 ops: [
                     /// Create a routine (full state). Boxed to keep the enum small.

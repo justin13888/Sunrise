@@ -8,7 +8,8 @@
 //!   `POST`s upstream per
 //!   [ADR-0023](../../../docs/11-adr/0023-sse-sync-transport.md):
 //!   `POST /sync/session` negotiates, `POST /sync/subscribe` declares the
-//!   streams, `GET /sync/events` fans out with `Last-Event-ID` resumption,
+//!   streams, `POST /sync/heads` says how far the log of each reaches,
+//!   `GET /sync/events` fans out with `Last-Event-ID` resumption,
 //!   `POST /sync/ops` takes a batch and answers with an `Ack`, and
 //!   `POST /sync/session/refresh` renews the credential. There is no WebSocket:
 //!   it and `/sync`'s handshake frames went with ADR-0023, and fan-out,

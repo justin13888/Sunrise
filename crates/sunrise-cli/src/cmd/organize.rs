@@ -16,8 +16,8 @@ use sunrise_domain::{
 use sunrise_id::{EntityKind, EntityRef};
 
 use super::{
-    flag_value, positionals, resolve_context, resolve_home, resolve_stream, Archived, CmdResult,
-    Ctx, LiveNames,
+    flag_value, has, positionals, resolve_context, resolve_home, resolve_stream, Archived,
+    CmdResult, Ctx, LiveNames,
 };
 
 /// `streams [move|create|edit|archive|unarchive|delete …]`.
@@ -442,7 +442,7 @@ fn offset(raw: &str) -> CmdResult<Option<CivilOffset>> {
         .ok_or_else(|| strings::routines::bad_offset(raw).into())
 }
 
-/// `routines [create|edit|archive|unarchive|pause|resume|delete|skip|unskip …]`.
+/// `routines [create|edit|archive|unarchive|pause|resume|delete|skip|unskip|lapsed …]`.
 pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let args = rest.get(1..).unwrap_or_default();
     match rest.first().map(String::as_str) {
@@ -455,7 +455,11 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 return Ok(());
             }
             for (r, row) in rs.iter().zip(routine_rows(&rs)) {
-                let next = row.next.map_or_else(|| "-".to_string(), |t| t.to_string());
+                let next = match row.next {
+                    Some(at) if r.is_all_day() => at.to_zoned(ctx.reader()).date().to_string(),
+                    Some(at) => at.to_string(),
+                    None => "-".to_string(),
+                };
                 let paused = if row.paused { " [paused]" } else { "" };
                 println!(
                     "{}  {:<28} {:<24} next {next} streak {}{paused}",
@@ -512,13 +516,21 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         }
         Some("skip") => skip_routine(ctx, args).await,
         Some("unskip") => unskip_routine(ctx, args).await,
+        Some("lapsed") => {
+            let now_ms = ctx.core.now_ms();
+            super::tasks::list(
+                ctx,
+                ctx.core.query(Query::LapsedOccurrences { now_ms }).await?,
+            )
+            .await
+        }
         Some(other) => Err(strings::routines::unknown_verb(other).into()),
     }
 }
 
 /// `routines create <title>... --rule <RRULE> [--stream S] [--zone Z]
-/// [--starts <when>] [--catchup skip|merge|queue] [--priority N]
-/// [--target D[@HH:MM]] [--due D[@HH:MM]] [--rules <rules>]`.
+/// [--starts <when>] [--all-day] [--ends <when>] [--catchup skip|merge|queue]
+/// [--priority N] [--target D[@HH:MM]] [--due D[@HH:MM]] [--rules <rules>]`.
 ///
 /// `--rule "3 days after completion"` makes one that repeats after it was
 /// last done rather than on the calendar (ADR-0082). `--target` and `--due`
@@ -529,25 +541,27 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
 /// day at 07:00" means 07:00 wherever its owner is, a `floating` anchor at
 /// the `--starts` wall clock in the reader's zone. `--zone` pins it there: a
 /// `zoned` anchor that keeps firing at 07:00 in that zone wherever the reader
-/// goes.
+/// goes. With `--all-day` each occurrence is a day, wherever the reader is.
 async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     const FLAGS: &[&str] = &[
         "--rule",
         "--stream",
         "--zone",
         "--starts",
+        "--ends",
         "--catchup",
         "--priority",
         "--target",
         "--due",
         "--rules",
     ];
-    let title = positionals(args, FLAGS, &[]).join(" ");
+    let title = positionals(args, FLAGS, &["--all-day"]).join(" ");
     let (Some(rule_text), false) = (flag_value(args, "--rule"), title.trim().is_empty()) else {
         return Err(strings::routines::create_usage().into());
     };
     let reader = ctx.reader();
     let pinned = flag_value(args, "--zone");
+    let all_day = whole_days(ctx, args)?;
     let timezone = match &pinned {
         Some(z) => {
             sunrise_client_core::civil::reader_zone(z)?;
@@ -571,10 +585,16 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let civil = starts_at
         .to_zoned(sunrise_client_core::civil::reader_zone(&timezone)?)
         .datetime();
-    let starts_at = if pinned.is_some() {
+    let starts_at = if all_day {
+        SunriseTime::all_day(civil.date())
+    } else if pinned.is_some() {
         sunrise_domain::SunriseTime::zoned(civil, timezone.clone())
     } else {
         sunrise_domain::SunriseTime::floating(civil)
+    };
+    let ends_at = match flag_value(args, "--ends") {
+        Some(e) => end(ctx, &e)?.map(|e| sunrise_domain::end_of_series(&starts_at, e, &timezone)),
+        None => None,
     };
     let draft = RoutineDraft {
         template: TaskTemplate {
@@ -596,7 +616,7 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         rrule: rule(&rule_text)?,
         timezone,
         starts_at,
-        ends_at: None,
+        ends_at,
         scheduling_constraints: match flag_value(args, "--rules") {
             Some(line) => rules(ctx, &line, &[]).await?,
             None => Vec::new(),
@@ -606,6 +626,7 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
             .map(catchup)
             .transpose()?
             .unwrap_or(RoutineCatchupPolicy::Skip),
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     };
     let res = ctx
         .submit(
@@ -615,6 +636,21 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         .await?;
     println!("{}  {}", res.entity.to_str(), title.trim());
     Ok(())
+}
+
+/// Whether `--all-day` is there. A whole day has no time of day and is not in
+/// one zone, so it is refused beside `--zone` or a `--starts` that names a time.
+fn whole_days(ctx: &Ctx<'_>, args: &[String]) -> CmdResult<bool> {
+    if !has(args, "--all-day") {
+        return Ok(false);
+    }
+    let timed = flag_value(args, "--starts")
+        .and_then(|w| sunrise_domain::capture::parse_when_time(&w, ctx.now(), &ctx.reader()))
+        .is_some_and(|at| matches!(at, SunriseTime::Floating { .. } | SunriseTime::Zoned { .. }));
+    if timed || flag_value(args, "--zone").is_some() {
+        return Err(strings::routines::all_day_alone().into());
+    }
+    Ok(true)
 }
 
 /// The offset the flag `name` gives, `was` when it is not there.
@@ -627,15 +663,16 @@ fn offset_flag(
 }
 
 /// `routines edit <id|title>... [--title T] [--rule R] [--zone Z] [--floating]
-/// [--starts <when>] [--ends <when>|-] [--stream S] [--priority N|-]
+/// [--all-day] [--starts <when>] [--ends <when>|-] [--stream S] [--priority N|-]
 /// [--catchup p] [--target D[@HH:MM]|-] [--due D[@HH:MM]|-]
 /// [--rules <rules>] [--scope this|all --at K]`.
 ///
 /// `--zone` moves the routine to another zone keeping its wall-clock time
 /// (ADR-0066 §1); `--floating` unpins it, so it follows the traveller at the
-/// same wall-clock time. `--starts` moves its start, keeping the time of day
-/// when only a day is named, and `--ends` sets the last day or time it may
-/// fall on, `-` for none.
+/// same wall-clock time; `--all-day` gives up the time of day, and a time in
+/// `--starts` gives one back. `--starts` moves its start, keeping the time of
+/// day, or the lack of one, when only a day is named, and `--ends` sets the
+/// last day or time it may fall on, `-` for none.
 ///
 /// `--scope` says how far the edit reaches
 /// (`docs/02-domain/routines-and-recurrence.md` §Edit scope): `all` (the
@@ -662,7 +699,7 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         "--at",
         "--rules",
     ];
-    let target = positionals(args, FLAGS, &["--floating"]).join(" ");
+    let target = positionals(args, FLAGS, &["--floating", "--all-day"]).join(" ");
     let scope = edit_scope(
         flag_value(args, "--scope").as_deref(),
         flag_value(args, "--at").as_deref(),
@@ -694,34 +731,19 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     }
     form.target_offset = offset_flag(args, "--target", form.target_offset.take())?;
     form.hard_due_offset = offset_flag(args, "--due", form.hard_due_offset.take())?;
+    let moved = moved_anchor(ctx, &r.routine, &form.timezone, args)?;
+    if let Some(anchor) = &moved {
+        form.starts_at = anchor.clone();
+    }
     let mut patch = routine_patch(&stored, &form)?;
-    let floating = r.is_floating() || args.iter().any(|a| a == "--floating");
-    let starts = flag_value(args, "--starts");
-    if starts.is_some() || floating != r.is_floating() {
-        let civil = match starts {
-            Some(w) => {
-                let zone = if floating {
-                    ctx.reader()
-                } else {
-                    sunrise_client_core::civil::reader_zone(&form.timezone)?
-                };
-                Some(moved_start(ctx, &r.routine, zone, &w)?)
-            }
-            None => r.anchor_civil(),
-        };
-        patch.starts_at = civil.map(|civil| {
-            if floating {
-                SunriseTime::floating(civil)
-            } else {
-                SunriseTime::zoned(civil, form.timezone.clone())
-            }
-        });
+    if moved.is_some() {
+        patch.starts_at = moved;
     }
     if let Some(line) = flag_value(args, "--rules") {
         patch.scheduling_constraints = Some(rules(ctx, &line, &r.scheduling_constraints).await?);
     }
-    // What the routine editor writes, the anchor `--starts` moves and
-    // `--floating` unpins, and the rules; nothing else is set here.
+    // What the routine editor writes, the anchor `--starts`, `--floating` and
+    // `--all-day` change, and the rules; nothing else is set here.
     if patch.template.is_none()
         && patch.rrule.is_none()
         && patch.timezone.is_none()
@@ -786,28 +808,65 @@ fn end(ctx: &Ctx<'_>, raw: &str) -> CmdResult<Option<SunriseTime>> {
     }
 }
 
-/// The wall clock `--starts` moves `routine` to. A named time is the routine's
-/// own, in whatever zone it is pinned to, as `--ends` and `routines --json`
-/// have it. A day alone, or a span of days, keeps the time of day the routine
-/// has; a shorter span is counted from now, and read in `zone`.
-fn moved_start(
+/// The anchor `--starts`, `--floating` and `--all-day` give `routine`, whose
+/// zone is now `timezone`; `None` when they leave it as it is.
+fn moved_anchor(
     ctx: &Ctx<'_>,
     routine: &Routine,
+    timezone: &str,
+    args: &[String],
+) -> CmdResult<Option<SunriseTime>> {
+    let to_days = whole_days(ctx, args)?;
+    let floating = routine.follows_reader() || has(args, "--floating");
+    let starts = flag_value(args, "--starts");
+    let Some(was) = routine.anchor_civil() else {
+        return Ok(None);
+    };
+    let (day, time) = match &starts {
+        Some(w) => {
+            let zone = if floating {
+                ctx.reader()
+            } else {
+                sunrise_client_core::civil::reader_zone(timezone)?
+            };
+            moved_start(ctx, zone, w)?
+        }
+        None => (was.date(), None),
+    };
+    if to_days || (time.is_none() && routine.is_all_day()) {
+        let anchor = SunriseTime::all_day(day);
+        return Ok((starts.is_some() || anchor != routine.starts_at).then_some(anchor));
+    }
+    if starts.is_none() && floating == routine.follows_reader() {
+        return Ok(None);
+    }
+    let civil = day.to_datetime(time.unwrap_or_else(|| was.time()));
+    Ok(Some(if floating {
+        SunriseTime::floating(civil)
+    } else {
+        SunriseTime::zoned(civil, timezone.to_owned())
+    }))
+}
+
+/// The day `--starts` moves a routine to, and the time when it names one. A
+/// named time is the routine's own, in whatever zone it is pinned to, as
+/// `--ends` and `routines --json` have it. A day alone, or a span of days, has
+/// no time; a shorter span is counted from now, and read in `zone`.
+fn moved_start(
+    ctx: &Ctx<'_>,
     zone: jiff::tz::TimeZone,
     raw: &str,
-) -> CmdResult<jiff::civil::DateTime> {
+) -> CmdResult<(jiff::civil::Date, Option<jiff::civil::Time>)> {
     let reader = ctx.reader();
-    let was = routine.anchor_civil();
     let days = raw.trim().ends_with(['d', 'w', 'D', 'W']);
-    let day = match sunrise_domain::capture::parse_when_time(raw, ctx.now(), &reader) {
-        Some(SunriseTime::AllDay { date }) => date,
-        Some(SunriseTime::Instant { at }) if days => at.to_zoned(reader).date(),
-        Some(SunriseTime::Instant { at }) => return Ok(at.to_zoned(zone).datetime()),
-        Some(SunriseTime::Floating { civil }) => return Ok(civil),
+    let at = match sunrise_domain::capture::parse_when_time(raw, ctx.now(), &reader) {
+        Some(SunriseTime::AllDay { date }) => return Ok((date, None)),
+        Some(SunriseTime::Instant { at }) if days => return Ok((at.to_zoned(reader).date(), None)),
+        Some(SunriseTime::Instant { at }) => at.to_zoned(zone).datetime(),
+        Some(SunriseTime::Floating { civil }) => civil,
         _ => return Err(strings::capture::unreadable_date(raw).into()),
     };
-    let time = was.map(jiff::civil::DateTime::time).unwrap_or_default();
-    Ok(day.to_datetime(time))
+    Ok((at.date(), Some(at.time())))
 }
 
 /// The scope `--scope` names, with the occurrence `--at` names for `this`. No

@@ -17,12 +17,12 @@ Built ([#325](https://github.com/justin13888/Sunrise/issues/325)):
 * **A running chain root per `(stream, device)`**, stored on each op inside the contiguous prefix and extended where the sync cursor moves (`crates/sunrise-core/src/engine/chain.rs#fold_chain`).
 * **A per-stream digest exchanged between replicas** as a `StreamDigest` control op, and compared entry by entry on receipt (`crates/sunrise-core/src/engine/chain.rs#reconcile`).
 * **Fork evidence retention.** A second envelope at a held `(stream, device, seq)` is kept verbatim in `fork_evidence`.
+* **A relay that lost ops gets them back.** A session asks how far the relay's log reaches before it sends anything, and puts back what is above that ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md), §Rollback detection).
+* **Every client says what is missing or forked.** `sunrise sync status` and Settings › Sync print it (§What a client shows).
 
 Still a target:
 
-* **No rollback detection.** §Rollback detection has its input now, the chain roots, but no reconnect handshake compares them with the relay ([#1469](https://github.com/justin13888/Sunrise/issues/1469)).
-* **No integrity indicator in any client.** `Engine::chain_integrity` counts fork evidence, divergences and known missing ops; nothing renders them ([#1467](https://github.com/justin13888/Sunrise/issues/1467)).
-* **No peer-served backfill and no bisection.** A missing op is requested from the relay; a divergence names the device and a seq at or below which two replicas differ, not the first differing op.
+* **No peer-served backfill and no bisection.** A missing op is requested from the relay, and then looked for in the stream's pinned snapshot record; peers do not serve each other's ops ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §3); a divergence names the device and a seq at or below which two replicas differ, not the first differing op.
 * **`server_first_seen_ms` feeds no ordering rule.** The annotation does exist, but only per batch and only as advice: `Ack.server_first_seen_ms` (`crates/sunrise-wire-protocol/src/payloads.rs:108#AckPayload`) is stamped at `crates/sunrise-server/src/api/sync/publish.rs:111,226` and parsed back onto the synthesized `Ack` frame at `crates/sunrise-sync/src/sse/session.rs:160#send_frame`. Nothing persists it and nothing orders by it, and nothing here wants it.
 
 Tampering with any single stored op is caught by the `OpEnvelope` AEAD and signature, which cover fields 14 and 15 like every other header field.
@@ -84,9 +84,14 @@ A known missing op from field 14 or 15 is handled like case 2: it is recorded in
 
 ## Rollback detection
 
-A simpler attack: the relay serves a known-old snapshot to a device after that device was offline.
+A relay can go back: put in place from a backup, or serving an old state on purpose to a device that was offline.
 
-Target mitigation: every device already persists its chain roots per `(stream, device)`. On reconnect, a delivery that cannot extend a stored root is a rollback. Not built: no handshake compares them, and the relay serves from the cursor, which a rollback below the cursor cannot reach.
+Built ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)): at the start of each session, before it sends anything, a device asks for the highest `seq` the relay has of each device in each stream (`POST /api/v1/sync/heads`) and compares it with what it holds (`crates/sunrise-core/src/snapshot_sync/rollback.rs#compare`). It sends its own ops above that again, and a snapshot record brings back the effects of the rest.
+
+What it does not find:
+
+- **An op lost below the relay's highest.** The answer is a maximum. Another op or a digest that names the lost one still counts it as missing.
+- **A relay that lies.** One that hides ops on purpose can answer with the numbers it is expected to have. What finds that is a digest from another device, as in the next section.
 
 ## Fork detection (server view divergence)
 
@@ -94,15 +99,18 @@ A hostile relay could serve different op sets to different devices. Each replica
 
 This is *eventual* tamper evidence, not real-time prevention. We accept the residual risk and document it.
 
-## Per-vault Integrity indicator
+## What a client shows
 
-Target: a persistent UI element in advanced settings, fed by `Engine::chain_integrity`:
+`Query::SyncStatus` carries what the vault knows, `crates/sunrise-client-core/src/sync_health.rs#findings` orders it, and each client words it: `sunrise sync status`, and Settings › Sync on macOS and iOS.
 
-- **Green** — no fork evidence, no divergence, nothing known missing.
-- **Yellow** — ops known missing (`wanted` > 0), which a resync is expected to clear.
-- **Red** — fork evidence or a divergence. The vault keeps syncing; the indicator names the device so the user can revoke it.
+- **Missing**: ops that others name and this vault does not hold (`ChainIntegrity::wanted`), and gaps the relay reported and nothing fills.
+- **Forked**: the streams in which one device wrote two histories.
+- **The relay was behind**: the streams, and whether they were put right.
+- **Skipped**: numbers a device passed over after a restore ([ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)). Nothing is missing there.
 
-A `red` state offers a "save forensic bundle" affordance that exports the relevant envelopes and roots. The envelopes in `fork_evidence` are signed by the device they implicate, so anyone can re-verify them.
+With none of the first three, a client says that nothing is *known* to be missing.
+
+Still a target: naming the device behind a fork, so that the user can revoke it, and exporting the evidence. The envelopes in `fork_evidence` are signed by the device they implicate, so anyone can verify them again.
 
 ## Out of scope
 

@@ -12,20 +12,23 @@ struct RoutineEditorView: View {
     let routine: RoutineItem?
     let streams: NameBook
     let bridge: CoreBridge
+    /// Whether to say that no coming task is there to be edited alone.
+    let onlyRoutine: Bool
     /// One of the two is non-nil: a draft for a creation, an edit otherwise.
-    let commit: (RoutineDraftIn?, RoutineEdit?) async -> Void
+    /// Returns why it was refused, if it was, and the sheet stays open.
+    let commit: (RoutineDraftIn?, RoutineEdit?) async -> String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var recurrence: RecurrenceField
     @State private var streamID: EntityRef
-    @State private var timeZone: String
+    /// When it starts and ends, and how long each task has.
+    @State private var dates: RoutineDates
     @State private var priority: Int
     @State private var energy: Energy?
     @State private var estimateMinutes: Int
     @State private var catchup: RoutineCatchupPolicy
-    @State private var hasEnd: Bool
-    @State private var endsAt: Date
+    @State private var shiftPolicy: ShiftPolicy
     /// When and where each task it makes may be done.
     @State private var constraints: ConstraintsModel
     @State private var catalogue: [PlaceItem] = []
@@ -36,11 +39,13 @@ struct RoutineEditorView: View {
         routine: RoutineItem?,
         streams: NameBook,
         bridge: CoreBridge,
-        commit: @escaping (RoutineDraftIn?, RoutineEdit?) async -> Void
+        onlyRoutine: Bool = false,
+        commit: @escaping (RoutineDraftIn?, RoutineEdit?) async -> String?
     ) {
         self.routine = routine
         self.streams = streams
         self.bridge = bridge
+        self.onlyRoutine = onlyRoutine
         self.commit = commit
         _constraints = State(
             initialValue: ConstraintsModel(constraints: routine?.schedulingConstraints ?? [])
@@ -55,22 +60,25 @@ struct RoutineEditorView: View {
         _recurrence = State(initialValue: routine.map { RecurrenceField(held: $0.rrule) }
             ?? RecurrenceField(text: "every day"))
         _streamID = State(initialValue: template?.streamId ?? inboxStreamId())
-        _timeZone = State(initialValue: routine?.timezone ?? TimeZone.current.identifier)
+        _dates = State(initialValue: routine.map {
+            RoutineDates(form: routineEditorForm(routine: $0), now: Date())
+        } ?? RoutineDates(now: Date()))
         _priority = State(initialValue: Int(template?.priority ?? 0))
         _energy = State(initialValue: template?.energy)
         _estimateMinutes = State(initialValue: Int((template?.estimatedDurationS ?? 0) / 60))
         _catchup = State(initialValue: routine?.catchupPolicy ?? .skip)
-        _hasEnd = State(initialValue: routine?.endsAt != nil)
-        _endsAt = State(
-            initialValue: routine?.endsAt
-                .map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date()
-        )
+        _shiftPolicy = State(initialValue: routine?.shiftPolicy ?? .pause)
     }
 
     private var isCreating: Bool { routine == nil }
 
     var body: some View {
         Form {
+            if onlyRoutine {
+                Text(L10n.RoutineEditor.onlyRoutine)
+                    .font(.callout)
+                    .foregroundStyle(.muted)
+            }
             TextField(
                 L10n.RoutineEditor.titleField,
                 text: $title,
@@ -97,9 +105,10 @@ struct RoutineEditorView: View {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                }
-                Picker(L10n.RoutineEditor.timezone, selection: $timeZone) {
-                    ForEach(Self.zones, id: \.self) { Text($0).tag($0) }
+                } else {
+                    Text(L10n.RoutineEditor.repeatsHint)
+                        .font(.caption)
+                        .foregroundStyle(.muted)
                 }
                 Picker(L10n.RoutineEditor.missed, selection: $catchup) {
                     Text(L10n.RoutineEditor.catchupSkip).tag(RoutineCatchupPolicy.skip)
@@ -111,11 +120,18 @@ struct RoutineEditorView: View {
                         Text(L10n.RoutineEditor.unknown).tag(held)
                     }
                 }
-                Toggle(L10n.RoutineEditor.stopsOnDate, isOn: $hasEnd)
-                if hasEnd {
-                    DatePicker(L10n.RoutineEditor.until, selection: $endsAt, displayedComponents: [.date])
+                Picker(L10n.RoutineEditor.shiftPolicy, selection: $shiftPolicy) {
+                    Text(L10n.RoutineEditor.shiftPause).tag(ShiftPolicy.pause)
+                    Text(L10n.RoutineEditor.shiftTz).tag(ShiftPolicy.shiftTz)
+                    Text(L10n.RoutineEditor.shiftSkip).tag(ShiftPolicy.skip)
+                    Text(L10n.RoutineEditor.shiftUnchanged).tag(ShiftPolicy.unchanged)
+                    if let held = routine?.shiftPolicy, case .unknown = held {
+                        Text(L10n.RoutineEditor.unknown).tag(held)
+                    }
                 }
             }
+
+            RoutineDatesSection(dates: $dates)
 
             Section(L10n.RoutineEditor.eachTask) {
                 Picker(L10n.RoutineEditor.stream, selection: $streamID) {
@@ -148,6 +164,8 @@ struct RoutineEditorView: View {
                 }
             }
 
+            RoutineDeadlinesSection(dates: $dates)
+
             ConstraintSections(model: $constraints, catalogue: catalogue)
 
             Section {
@@ -175,75 +193,75 @@ struct RoutineEditorView: View {
         .navigationTitle(isCreating ? L10n.RoutineEditor.newRoutine : L10n.RoutineEditor.editRoutine)
     }
 
-    /// The device's zone first, then the rest. A routine is nearly always in
-    /// the zone of the person setting it up, and scrolling six hundred names
-    /// to find that one is not a feature.
-    private static let zones: [String] = {
-        let current = TimeZone.current.identifier
-        let rest = TimeZone.knownTimeZoneIdentifiers.filter { $0 != current }.sorted()
-        return [current] + rest
-    }()
-
     private var canSave: Bool {
-        !title.trimmed.isEmpty && recurrence.isValid && constraints.isValid
+        !title.trimmed.isEmpty && recurrence.isValid && constraints.isValid && dates.endsInOrder
+            && dates.deadlinesInOrder
     }
 
     private func save() {
         guard let rule = recurrence.rule else { return }
-        let end = hasEnd ? Timestamp((endsAt.timeIntervalSince1970 * 1000).rounded()) : nil
         Task {
-            if let routine {
-                do {
-                    let form = form(of: routine, rule: rule, end: end)
-                    await commit(nil, try await Self.edit(
-                        opened: routine, form: form, constraints: constraints, bridge: bridge
-                    ))
-                } catch {
-                    saveError = error.localizedDescription
-                    return
+            do {
+                if let routine {
+                    let edit = try await Self.edit(
+                        opened: routine, form: form(of: routine, rule: rule),
+                        constraints: constraints, bridge: bridge
+                    )
+                    saveError = await commit(nil, edit)
+                } else {
+                    saveError = await commit(try draft(rule: rule), nil)
                 }
-            } else {
-                await commit(RoutineDraftIn(
-                    template: Template(
-                        title: title.trimmed,
-                        streamId: streamID,
-                        contexts: [],
-                        energy: energy,
-                        priority: priority == 0 ? nil : UInt8(priority),
-                        estimatedDurationS: estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil,
-                        body: nil,
-                        extra: nil
-                    ),
-                    rrule: rule,
-                    timezone: timeZone,
-                    // The anchor is now: a routine created today starts today,
-                    // and the rule decides which days it fires on.
-                    startsAt: Timestamp(Date().timeIntervalSince1970 * 1000),
-                    endsAt: end,
-                    schedulingConstraints: constraints.constraints,
-                    catchupPolicy: catchup
-                ), nil)
+            } catch {
+                saveError = error.localizedDescription
             }
-            dismiss()
+            if saveError == nil { dismiss() }
         }
     }
 
+    private func draft(rule: Recurrence) throws -> RoutineDraftIn {
+        let values = dates.values
+        return RoutineDraftIn(
+            template: Template(
+                title: title.trimmed,
+                streamId: streamID,
+                contexts: [],
+                energy: energy,
+                priority: priority == 0 ? nil : UInt8(priority),
+                estimatedDurationS: estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil,
+                body: nil,
+                extra: nil,
+                targetOffset: values.target.stored,
+                hardDueOffset: values.deadline.stored
+            ),
+            rrule: rule,
+            timezone: values.zone ?? TimeZone.current.identifier,
+            // `anchor` says it with its kind, and wins.
+            startsAt: Timestamp(values.starts.timeIntervalSince1970 * 1000),
+            endsAt: nil,
+            schedulingConstraints: constraints.constraints,
+            catchupPolicy: catchup,
+            anchor: try dates.anchor(),
+            endsAtTime: try dates.end(),
+            shiftPolicy: shiftPolicy
+        )
+    }
+
     /// What the sheet shows, as the seam's form for `routine`.
-    private func form(of routine: RoutineItem, rule: Recurrence, end: Timestamp?) -> RoutineEditorForm {
+    private func form(of routine: RoutineItem, rule: Recurrence) throws -> RoutineEditorForm {
         var form = routineEditorForm(routine: routine)
         // Minutes left alone post back the stored seconds, as in the task
-        // editor, and an end left alone its own kind.
+        // editor, and the dates left alone their own kinds.
         if estimateMinutes != Int((form.estimatedDurationS ?? 0) / 60) {
             form.estimatedDurationS = estimateMinutes > 0 ? UInt64(estimateMinutes * 60) : nil
         }
-        if routine.endsAt != end { (form.endsAt, form.endsAtTime) = (end, nil) }
+        try dates.apply(to: &form)
         form.title = title.trimmed
         form.streamId = streamID
         form.priority = priority == 0 ? nil : UInt8(priority)
         form.energy = energy
         form.rrule = rule
-        form.timezone = timeZone
         form.catchupPolicy = catchup
+        form.shiftPolicy = shiftPolicy
         return form
     }
 

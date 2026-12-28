@@ -108,7 +108,7 @@ async fn a_caller_with_no_device_is_budgeted_by_account() {
 /// request went on to do, and one device behind an address spending it leaves
 /// the others behind that address alone.
 #[tokio::test]
-async fn sync_requests_are_budgeted_per_device_across_the_five_routes() {
+async fn sync_requests_are_budgeted_per_device_across_the_six_routes() {
     let (client, _, _dir) = client(LimitsConfig {
         sync_requests_per_min: 1,
         ..LimitsConfig::default()
@@ -123,6 +123,11 @@ async fn sync_requests_are_budgeted_per_device_across_the_five_routes() {
         (
             "POST",
             "/api/v1/sync/subscribe",
+            Some(serde_json::json!({ "streams": [] })),
+        ),
+        (
+            "POST",
+            "/api/v1/sync/heads",
             Some(serde_json::json!({ "streams": [] })),
         ),
         (
