@@ -14,7 +14,13 @@ struct ConstraintSections: View {
     let catalogue: [PlaceItem]
 
     /// Which rules show their controls.
-    @State private var opened: Set<UInt32> = []
+    @State private var opened: Set<UInt32>
+
+    init(model: Binding<ConstraintsModel>, catalogue: [PlaceItem], opened: Set<UInt32> = []) {
+        _model = model
+        self.catalogue = catalogue
+        _opened = State(initialValue: opened)
+    }
 
     var body: some View {
         rulesSection
@@ -48,13 +54,14 @@ struct ConstraintSections: View {
             if !model.canAddRule {
                 Text(L10n.Constraints.limit(count: String(ConstraintsModel.maxConstraints)))
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         } header: {
             Text(L10n.Constraints.section)
         } footer: {
             Text(L10n.Constraints.footer)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
+                .accessibilityIdentifier("constraints.footer")
         }
     }
 
@@ -80,7 +87,7 @@ struct ConstraintSections: View {
                 if model.isHardElsewhere {
                     Label(L10n.TaskEditor.placeHardElsewhere, systemImage: "info.circle")
                         .font(.callout)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                         .accessibilityIdentifier("taskEditor.place.hardElsewhere")
                 }
             }
@@ -90,7 +97,7 @@ struct ConstraintSections: View {
                         row.name ?? L10n.TaskEditor.placeDeleted,
                         systemImage: row.deleted ? "mappin.slash" : "mappin.and.ellipse"
                     )
-                    .foregroundStyle(row.deleted ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
+                    .foregroundStyle(row.deleted ? AnyShapeStyle(.formMuted) : AnyShapeStyle(.primary))
                     Spacer()
                     Button(
                         L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),
@@ -111,13 +118,13 @@ struct ConstraintSections: View {
             if let limit = model.addLimit {
                 Text(Self.message(limit))
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         } header: {
             Text(L10n.TaskEditor.placesSection)
         } footer: {
             Text(L10n.TaskEditor.placesFooter)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 
@@ -177,7 +184,7 @@ private struct RuleLabel: View {
             } else {
                 Text(row.rule.severity.label)
                     .font(.caption)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         }
         .accessibilityElement(children: .combine)

@@ -16,10 +16,8 @@ import XCTest
 ///
 /// Every test runs twice, once in each appearance: this class forces dark and
 /// ``AccessibilityAuditLightUITests`` inherits every test and forces light.
-/// The appearance is forced rather than taken from the Mac running the suite,
-/// so a run's result does not depend on how that Mac is set. It is forced by
-/// launch arguments in the app's argument domain, which AppKit reads ahead of
-/// the user's global preference, so nothing in the app changes for it.
+/// Launch arguments ask for it. Dark holds only on a Mac set to dark: AppKit
+/// ignores the argument on one set to light (#1547), and the tests say so.
 @MainActor
 class AccessibilityAuditUITests: SunriseUITestCase {
     enum Appearance {
@@ -436,6 +434,10 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         }
     }
 
+    private static let inspectorCaptions: Set = [
+        "taskEditor.neverStale.caption", "taskEditor.blockers.footer", "constraints.footer"
+    ]
+
     /// The contrast issues ``acceptsIssue(_:)`` accepts, apart so each kind
     /// keeps its reason beside it.
     private func acceptsContrast(on element: XCUIElement) -> Bool {
@@ -472,6 +474,9 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // light (#1357), each reads 4.73:1, muted #6e6e73 on the grouped
         // background's #f7f7f7.
         if element.identifier == "settings.caption" { return true }
+        // Not a defect: three inspector captions, where they wrap. They read
+        // 6.06:1 or better, and failed in the text colour too (#1547).
+        if Self.inspectorCaptions.contains(element.identifier), element.frame.height > 20 { return true }
         // Not a defect: the calendar's first hour label, "12am", in light
         // mode. Measured from the rendered pixels on the first light run,
         // it reads 5.4:1 on the grid's white, as "1am" below it reads
