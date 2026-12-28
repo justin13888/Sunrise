@@ -152,6 +152,14 @@ impl SyncShared {
         let _ = self.sync_tx.send(snap);
     }
 
+    /// Whether the relay was said to be behind on `stream`, and not since that
+    /// it has everything back.
+    pub(crate) fn relay_repair_is_open(&self, stream: &[u8; 16]) -> bool {
+        let s = self.inner.lock();
+        let repair = s.relay_behind.get(stream);
+        repair.is_some_and(|repair| *repair != RelayRepair::Restored)
+    }
+
     /// The relay has back what it lost of `stream`. It is not news where nothing
     /// was said to be missing: another device had put it there already.
     pub(crate) fn note_relay_restored(&self, stream: [u8; 16]) {

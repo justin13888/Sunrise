@@ -16,7 +16,7 @@ use crate::core::Core;
 
 /// How long a stream's pin is left alone after it did not help. One that would
 /// is pinned by another device, which nothing here is told of.
-const LOOK_EVERY_MS: u64 = 60 * 60_000;
+pub(super) const LOOK_EVERY_MS: u64 = 60 * 60_000;
 
 /// When each stream's pin was last asked about for a hole, in this session.
 pub(crate) type HoleLooks = HashMap<[u8; 16], u64>;

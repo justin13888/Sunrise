@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use sunrise_sync::{Transport, TransportError};
 
+use super::holes::LOOK_EVERY_MS;
 use super::pins::{note_failed, pin_does, repair_pin, Pass, PinEnd, Withheld};
 use crate::bytes::hex_short;
 use crate::core::{Core, MetaRead};
@@ -32,9 +33,10 @@ pub(crate) struct Rollback {
 struct Open {
     /// [`RelayLag::lost`].
     lost: Reach,
-    /// Whether the pin was kept as it is, so that a repair waits for what it
-    /// was kept for.
-    kept: bool,
+    /// When the pin was kept as it is, so that a repair waits for what it was
+    /// kept for. Another device may pin a better one meanwhile, and nothing here
+    /// is told of that, so it is looked at again after [`LOOK_EVERY_MS`].
+    kept_at_ms: Option<u64>,
     /// Whether the pin was found not to carry what was lost, and that said.
     told: bool,
 }
@@ -67,7 +69,10 @@ impl Rollback {
             let lag = core
                 .relay_lag(stream, heads.get(&stream).unwrap_or(&none))
                 .map_err(|e| TransportError::Protocol(e.to_string()))?;
-            if lag == RelayLag::default() {
+            // An earlier session may have said that the relay is behind and
+            // ended before it was whole, or another device repaired it since.
+            // [`Self::repair`] says so once nothing is unsent.
+            if lag == RelayLag::default() && !shared.relay_repair_is_open(&stream) {
                 continue;
             }
             if lag.requeued > 0 {
@@ -84,7 +89,7 @@ impl Rollback {
                 stream,
                 Open {
                     lost,
-                    kept: false,
+                    kept_at_ms: None,
                     told: false,
                 },
             );
@@ -127,7 +132,10 @@ impl Rollback {
             if core.waits_for_pin(&stream) || (unsent && (it.told || it.lost.is_empty())) {
                 continue;
             }
-            if it.kept && !core.kept_pin_is_due(&stream, withheld, meta) {
+            let rests = it
+                .kept_at_ms
+                .is_some_and(|at| core.now_ms().abs_diff(at) < LOOK_EVERY_MS);
+            if rests && !core.kept_pin_is_due(&stream, withheld, meta) {
                 continue;
             }
             let lost = it.lost.clone();
@@ -143,7 +151,9 @@ impl Rollback {
                     Ok(true) => Ok(PinEnd::Pinned),
                     Ok(false) => {
                         it.told = true;
-                        shared.note_relay_behind(stream, RelayRepair::Sending);
+                        if it.kept_at_ms.is_none() {
+                            shared.note_relay_behind(stream, RelayRepair::Sending);
+                        }
                         if unsent {
                             continue;
                         }
@@ -158,7 +168,7 @@ impl Rollback {
                     shared.note_relay_restored(stream);
                 }
                 Ok(PinEnd::Kept) => {
-                    it.kept = true;
+                    it.kept_at_ms = Some(core.now_ms());
                     shared.note_relay_behind(stream, RelayRepair::Stuck);
                 }
                 Ok(PinEnd::Unsent) => {}

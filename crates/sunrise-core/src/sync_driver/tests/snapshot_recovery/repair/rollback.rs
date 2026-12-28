@@ -1,5 +1,6 @@
 //! A relay that lost ops it had, as one restored from a backup has (ADR-0086).
 
+use super::super::relay::Drops;
 use super::*;
 use crate::events::SyncStatus;
 use crate::events::{RelayBehind, RelayRepair};
@@ -258,4 +259,63 @@ async fn a_repair_the_rate_limit_holds_up_is_said_to_be_under_way() {
     tokio::time::sleep(Duration::from_secs(120)).await;
     wait_behind(holder, &inbox_is(RelayRepair::Restored)).await;
     assert!(relay.lock().pinned.is_some());
+}
+
+/// The session that queued the lost ops again ends before they are sent. The one
+/// after it finds nothing more to queue, and still says when the relay is whole.
+#[tokio::test(start_paused = true)]
+async fn a_repair_one_session_began_is_settled_by_the_next() {
+    let account = Account::of(1).await;
+    let core = &account.devices[0];
+    let lost = write(core, "Lost").await;
+    let relay = relay_without(core, core, lost.len() as u64);
+    relay.lock().drops = Some(Drops::EveryBatch);
+    connect(core, &relay);
+    wait_behind(core, &inbox_is(RelayRepair::Sending)).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(relay.lock().connects > 2);
+    assert_eq!(
+        status(core).await.relay_behind,
+        inbox_is(RelayRepair::Sending)
+    );
+    relay.lock().drops = None;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    wait_behind(core, &inbox_is(RelayRepair::Restored)).await;
+    // This device's digest of the stream may follow it.
+    let sent = relay.lock().sent.clone();
+    assert_eq!(sent.first(), lost.first());
+    assert_eq!(sent.iter().filter(|op| **op == lost[0]).count(), 1);
+}
+
+/// This device can put nothing back, and another one does. It is said here by the
+/// next session, which finds the relay's log whole, and within hours by the same
+/// one, which finds a pin with what was lost.
+#[tokio::test(start_paused = true)]
+async fn a_repair_another_device_made_is_settled_here() {
+    for same_session in [false, true] {
+        let account = Account::of(3).await;
+        let [writer, holder, other] = &account.devices[..] else {
+            panic!("three devices")
+        };
+        let ops = [write(writer, "One").await, write(writer, "Two").await].concat();
+        read(holder, &ops[1..]).await;
+        read(other, &ops).await;
+        let relay = relay_pinning(None);
+        relay.lock().heads = Some(Ok(heads_of(holder)));
+        connect(holder, &relay);
+        wait_behind(holder, &inbox_is(RelayRepair::Stuck)).await;
+
+        if same_session {
+            relay.lock().pinned = Some(record_of(other, INBOX));
+            account.pass(2 * HOUR);
+        } else {
+            let mut relay = relay.lock();
+            relay.heads = Some(Ok(heads_of(other)));
+            relay.drops = Some(Drops::Once);
+        }
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        wait_behind(holder, &inbox_is(RelayRepair::Restored)).await;
+        let connects = if same_session { 1 } else { 2 };
+        assert_eq!(relay.lock().connects, connects);
+    }
 }
