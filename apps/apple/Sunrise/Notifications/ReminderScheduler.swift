@@ -332,10 +332,14 @@ final class ReminderScheduler {
             case let .snoozeTask(task, span):
                 await perform(.snooze(span), on: task)
                 return
-            case let .skipOccurrence(routine, key, title, at):
+            case let .skipOccurrence(id, key, title, at):
+                guard case let .routine(routine) = try await bridge.query(.entityById(id: id)) else { break }
                 _ = try await bridge.submitUndoable(
-                    .skipRoutineOccurrence(id: routine, occurrenceKey: key),
-                    label: L10n.Routines.undoSkip(occurrence: RoutineModel.moment(at), title: title)
+                    .skipRoutineOccurrence(id: id, occurrenceKey: key),
+                    label: L10n.Routines.undoSkip(
+                        occurrence: RoutineModel.moment(at, of: routine),
+                        title: title
+                    )
                 )
             case .done, .stale: break
             }

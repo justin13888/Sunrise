@@ -46,9 +46,9 @@ mechanisms.
 
 | # | Kind | Trigger | Actions (besides tap-to-open) | Default | Preference keys | Delivery | Level |
 |---|---|---|---|---|---|---|---|
-| 1 | Task reminder | A task's `planned_at` time minus its resolved lead time (§Lead times). Not for date-only plans. | Mark Done · Snooze 1 h · Snooze until tomorrow | on | `notifications.task_reminder.enabled` | scheduled | active |
+| 1 | Task reminder | A task's `planned_at` time minus its resolved lead time (§Lead times); morning-brief time on the day of a date-only one. | Mark Done · Snooze 1 h · Snooze until tomorrow | on | `notifications.task_reminder.enabled` | scheduled | active |
 | 2 | Deadline | A task's `hard_due_at`: lead time before a timed deadline (default 60 min); morning-brief time on the day of a date-only one. Never for `target_at`. | Mark Done · Defer… · Snooze 1 h | on | `notifications.deadline.enabled`, `.lead_s` | scheduled | active |
-| 3 | Routine due | A routine occurrence's `planned_at` time minus its lead time. Replaces #1 for routine tasks, never adds to it. | Mark Done · Skip · Snooze 1 h | on | `notifications.routine_due.enabled` | scheduled | active |
+| 3 | Routine due | A routine occurrence's `planned_at` time minus its lead time; morning-brief time on the day of a date-only one. Replaces #1 for routine tasks, never adds to it. | Mark Done · Skip · Snooze 1 h | on | `notifications.routine_due.enabled` | scheduled | active |
 | 4 | Block start | A block's start minus its lead time (default 15 min). | Start Focus · Snooze 5 min | on | `notifications.block_start.enabled` | scheduled | time-sensitive |
 | 5 | Morning brief | Wake + 15 min per the day schedule; 08:00 without one. | Plan My Day · Open Triage (when the queue is non-empty) | on | `notifications.morning_brief.enabled`, `.offset_s` | scheduled | active |
 | 6 | Late-task triage nudge | Once a day, when the triage queue ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)) is non-empty and has changed since the last nudge. Fires at the morning-brief time, **folded into the brief** when #5 is on. | Open Triage | on | `notifications.triage_nudge.enabled` | scheduled (content refreshed on each re-plan) | passive |
@@ -209,8 +209,9 @@ the queue changed since the last one, so an untouched queue does not nag.
 
 A date with no day schedule fires the brief at 08:00 and the evening plan at
 20:00, whatever their offsets: an offset counts from a wake or a sleep time, and
-that date has neither. A date-only deadline (#2) fires at the morning brief's
-time of its date, whether or not the brief itself is on.
+that date has neither. A date-only deadline (#2), and a task or a routine
+occurrence planned for a day (#1, #3), fires at the morning brief's time of its
+date, whether or not the brief itself is on.
 
 ### Wind-down
 
@@ -272,7 +273,8 @@ at once with the refusal's own message.
 ## Lead times
 
 - Task and routine reminders default to 0 (fire at `planned_at`); block starts
-  to 15 minutes; timed deadlines to 60 minutes.
+  to 15 minutes; timed deadlines to 60 minutes. A lead time counts from a time
+  of day, so none moves the reminder of a date-only plan or deadline.
 - **Hierarchy:** per task → per Stream → global, first non-null wins. `null` and
   `0` are different answers: `0` means "fire at the time", which is the default,
   so it stops the fallback like any other value. The per-task and per-Stream

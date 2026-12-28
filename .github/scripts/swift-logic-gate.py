@@ -225,6 +225,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Print/PrintDocument.swift": moving("print::PrintDocument::paginate"),
     "apps/apple/Sunrise/Print/PrintPage.swift": PLATFORM,
     "apps/apple/Sunrise/Review/ReviewModel.swift": SEAM,
+    "apps/apple/Sunrise/Routines/RoutineDates.swift": SEAM,
     "apps/apple/Sunrise/Routines/RoutineModel.swift": SEAM,
     "apps/apple/Sunrise/Sharing/SessionModelShare.swift": PLATFORM,
     "apps/apple/Sunrise/Sharing/ShareAcceptModel.swift": SEAM,

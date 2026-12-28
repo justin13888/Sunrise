@@ -180,6 +180,7 @@ impl Engine {
             ms_to_ts(since_ms.cast_signed()),
             ms_to_ts(horizon_ms.cast_signed()),
             &self.device_zone(),
+            &Self::day_schedule(db)?,
             settings,
         ))
     }

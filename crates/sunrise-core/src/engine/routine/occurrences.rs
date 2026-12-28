@@ -26,7 +26,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use rusqlite::{params, OptionalExtension, Transaction};
-use sunrise_domain::{OccurrenceKey, Routine, ShiftedOccurrence, SunriseTime, Task};
+use sunrise_domain::{OccurrenceKey, Routine, ShiftedOccurrence, SunriseTime, Task, ALL_DAY_DUE};
 use sunrise_id::EntityRef;
 
 /// What this replica holds of an occurrence's task.
@@ -249,9 +249,12 @@ fn is_open_and(
 
 /// Whether `task` is planned after `now` for a reader in `reader`.
 pub(super) fn planned_after(task: &Task, now: Timestamp, reader: &TimeZone) -> bool {
-    task.planned_at
-        .as_ref()
-        .and_then(|p| p.resolve_in(reader))
+    let due = match task.planned_at.as_ref() {
+        // A day is ahead until it is over, as its key says.
+        Some(SunriseTime::AllDay { .. }) => planned_civil(task).map(SunriseTime::floating),
+        planned => planned.cloned(),
+    };
+    due.and_then(|p| p.resolve_in(reader))
         .is_some_and(|at| at > now)
 }
 
@@ -274,10 +277,12 @@ pub(in crate::engine) fn hard_violated(task: &Task, reader: &TimeZone) -> bool {
 }
 
 /// The intended wall-clock start of an occurrence nobody has moved: the wall
-/// clock its plan names, in whichever zone it names it.
+/// clock its plan names, in whichever zone it names it, or the end of the day
+/// it is planned on ([`ALL_DAY_DUE`]).
 pub(in crate::engine) fn planned_civil(task: &Task) -> Option<DateTime> {
     match task.planned_at.as_ref()? {
         SunriseTime::Floating { civil } | SunriseTime::Zoned { civil, .. } => Some(*civil),
+        SunriseTime::AllDay { date } => Some(date.to_datetime(ALL_DAY_DUE)),
         _ => None,
     }
 }
