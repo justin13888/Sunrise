@@ -13,10 +13,10 @@ Which commit
 - On `master`, the head of the newest earlier nightly that covered its own
   changed lines: its plan job succeeded, and either its shards were skipped
   because nothing had changed, or they all succeeded and its report was written.
-  A shard that reached its time limit succeeds and the report names what it left
-  untested, which turns the report's job red. That job's conclusion is not read,
-  only its report step's, so a day too large for one night does not hold every
-  later one. A nightly whose shards failed, lost their runner or were cancelled
+  A shard that reached its time limit succeeds, and the report names what it left
+  untested. The report job's conclusion is not read, only its report step's, so a
+  night that tested too little of a large day to pass does not hold every later
+  one. A nightly whose shards failed, lost their runner or were cancelled
   is passed over, so its commits stay in the next night's diff, and so is one
   whose report was never written.
 - Where none has yet, the head of the newest nightly from before the commit that
