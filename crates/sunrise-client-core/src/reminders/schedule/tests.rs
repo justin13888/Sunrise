@@ -532,6 +532,7 @@ async fn a_routine_is_skipped_and_a_blocks_task_is_focused_on() {
         ends_at: None,
         scheduling_constraints: Vec::new(),
         catchup_policy: sunrise_domain::RoutineCatchupPolicy::Skip,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     }))
     .await
     .unwrap();

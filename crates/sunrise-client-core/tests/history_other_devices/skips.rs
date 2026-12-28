@@ -28,6 +28,7 @@ async fn daily(v: &Vault) -> EntityRef {
         ends_at: None,
         scheduling_constraints: Vec::new(),
         catchup_policy: RoutineCatchupPolicy::Skip,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     }))
     .await
 }
