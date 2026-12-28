@@ -1,6 +1,6 @@
 //! The tests of later migrations, each over the committed fixture at the
 //! version before it. The shared-Stream migrations, 0056 to 0059, are in
-//! `shared_stream_migrations.rs`.
+//! `shared_stream_migrations.rs`, and 0068 is in `key_holder_migration.rs`.
 
 use super::contents::{STREAM_ALPHA, TASK_IN_ALPHA};
 use super::seed::{BLOCK_NO_STREAM, INBOX_SENTINEL, TASK_NO_STREAM};

@@ -128,8 +128,8 @@ pub struct ReplacedOp {
 }
 
 /// One Stream key of a replaced file, still wrapped under the vault root the
-/// two files share: a `stream_keys` row, and the `stream_key_senders` rows
-/// that name the devices known to hold the key.
+/// two files share: a `stream_keys` row, and the `stream_key_holders` rows
+/// that say who else has the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedKey {
     /// The Stream the key opens.
@@ -144,8 +144,12 @@ pub struct ReplacedKey {
     pub source: String,
     /// When it did.
     pub created_at_ms: i64,
-    /// Every device that delivered it.
-    pub senders: Vec<Vec<u8>>,
+    /// Every device said to hold it, with the device that said so.
+    pub holders: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Who made it, who said so, and the `seq` from which that device's word on
+    /// its holders is complete, as `stream_key_origins` has them. None in an
+    /// older file.
+    pub origins: Vec<(Vec<u8>, Vec<u8>, u64)>,
 }
 
 /// A replaced vault file, read-only.
@@ -311,9 +315,27 @@ impl ReplacedVault {
         if !self.has_table("deferred_ops")? {
             return Ok(());
         }
-        let mut senders_of = if self.has_table("stream_key_senders")? {
+        // An older file is read as 0068 reads one.
+        let mut holders_of = if self.has_table("stream_key_holders")? {
             Some(self.conn.prepare(
-                "SELECT sender_device_id FROM stream_key_senders
+                "SELECT holder_device_id, named_by FROM stream_key_holders
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
+            )?)
+        } else if self.has_table("stream_key_senders")? {
+            Some(self.conn.prepare(
+                "SELECT sender_device_id, sender_device_id FROM stream_key_senders
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3
+                 UNION
+                 SELECT recipient, x'' FROM key_envelope_recipients
+                 WHERE stream_id = ?1 AND epoch = ?2
+                   AND recipient NOT IN (SELECT device_id FROM local_identity)",
+            )?)
+        } else {
+            None
+        };
+        let mut origins_of = if self.has_table("stream_key_origins")? {
+            Some(self.conn.prepare(
+                "SELECT made_by, named_by, known_from_seq FROM stream_key_origins
                  WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
             )?)
         } else {
@@ -332,10 +354,18 @@ impl ReplacedVault {
                 continue;
             };
             let key_id: Vec<u8> = row.get(2)?;
-            let senders = match &mut senders_of {
+            let holders = match &mut holders_of {
                 Some(stmt) => stmt
                     .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
-                        r.get(0)
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                None => Vec::new(),
+            };
+            let origins = match &mut origins_of {
+                Some(stmt) => stmt
+                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                     })?
                     .collect::<rusqlite::Result<_>>()?,
                 None => Vec::new(),
@@ -347,7 +377,8 @@ impl ReplacedVault {
                 wrapped: row.get(3)?,
                 source: row.get(4)?,
                 created_at_ms: row.get(5)?,
-                senders,
+                holders,
+                origins,
             });
         }
         Ok(())

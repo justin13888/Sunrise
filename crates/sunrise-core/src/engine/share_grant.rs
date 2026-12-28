@@ -481,7 +481,7 @@ impl Engine {
                 )));
                 return Err(abort());
             }
-            let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
+            let seal_under = self.control_key(tx, now_ms)?;
             self.emit_control_op(tx, end, now_ms, Some(&seal_under))?;
             if !rotate {
                 return Ok(self.keychain.current_epoch_tx(tx, &stream_id)?.unwrap_or(0));

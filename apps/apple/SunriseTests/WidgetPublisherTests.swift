@@ -294,7 +294,7 @@ struct WidgetPublisherTests {
         let vault = try await TestVault()
         let store = scratchStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        let surfaces = AppSurfaces(widgets: WidgetFeed(store: store, reload: {}))
+        let surfaces = AppSurfaces.isolated(widgets: WidgetFeed(store: store, reload: {}))
 
         surfaces.attach(bridge: vault.bridge)
         let publisher = try #require(surfaces.widgets?.publisher)
@@ -315,7 +315,7 @@ struct WidgetPublisherTests {
         let vault = try await TestVault()
         let store = scratchStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        let surfaces = AppSurfaces(widgets: WidgetFeed(store: store, reload: {}))
+        let surfaces = AppSurfaces.isolated(widgets: WidgetFeed(store: store, reload: {}))
         surfaces.attach(bridge: vault.bridge)
         let publisher = try #require(surfaces.widgets?.publisher)
         await publisher.publish()

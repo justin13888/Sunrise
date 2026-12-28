@@ -232,12 +232,6 @@ pub static PREFERENCE_KEYS: &[PrefSpec] = &[
     enabled("notifications.place_arrival.enabled", false, Device),
     enabled("notifications.enabled", true, Device),
     key(
-        "notifications.primary_device",
-        PrefType::Ref(EntityKind::Device),
-        PrefDefault::Absent,
-        Vault,
-    ),
-    key(
         "notifications.quiet_hours.window",
         PrefType::TimeWindow,
         PrefDefault::Absent,
@@ -248,6 +242,13 @@ pub static PREFERENCE_KEYS: &[PrefSpec] = &[
         PrefType::OneOf(&["queue", "drop"]),
         PrefDefault::Text("queue"),
         VaultOverridable,
+    ),
+    // One register per notification snoozed: two devices snoozing two of
+    // them both keep theirs.
+    entries(
+        "notifications.snoozed",
+        PrefType::Snooze,
+        PrefEntries::Notification,
     ),
     // Device and connection.
     bootstrap("sync.relay_url", PrefType::Url),

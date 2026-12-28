@@ -1,6 +1,7 @@
 //! Minting, absorbing, and which held key is the one written under.
 
 use super::*;
+use crate::control_op::KeyHolder;
 
 #[test]
 fn minting_advances_the_epoch() {
@@ -59,6 +60,15 @@ fn absorbing_the_same_key_twice_is_a_no_op() {
     assert_eq!(kc.stream_keys_at(&sid, 1).len(), 1);
 }
 
+/// Record that this device sealed the key at `(sid, epoch)` to `device`, as a
+/// mint does of every member.
+fn sealed_to(kc: &Keychain, d: &mut Db, sid: &[u8; 16], epoch: u32, device: &[u8; 16]) {
+    let id = stream_key_id(&kc.stream_keys_at(sid, epoch)[0]);
+    let me = kc.device_id();
+    d.with_tx(|tx| kc.record_key_recipient(tx, sid, epoch, id, device, &me))
+        .unwrap();
+}
+
 /// Put `device` in the engine's read bound, as its revocation fold does.
 fn read_bound(d: &Db, device: &[u8; 16]) {
     d.conn()
@@ -92,6 +102,7 @@ fn a_key_a_read_bounded_device_delivered_is_read_but_never_written_under() {
     let (_, mine) = d
         .with_tx(|tx| kc.mint_epoch(tx, &sid, &SystemRng, 0))
         .unwrap();
+    sealed_to(&kc, &mut d, &sid, 1, &cut);
     let theirs = StreamKey::from_bytes([0x5a; 32]);
     assert!(d
         .with_tx(|tx| kc.absorb_stream_key(
@@ -211,6 +222,19 @@ fn a_later_delivery_by_a_current_device_does_not_clear_a_bounded_senders_key() {
     );
 }
 
+/// `sender` says in its envelope that it knows who holds `key`.
+fn vouch(
+    kc: &Keychain,
+    d: &mut Db,
+    (stream, epoch): (&[u8; 16], u32),
+    key: &StreamKey,
+    sender: [u8; 16],
+) {
+    let own = [KeyHolder { device_id: sender }];
+    d.with_tx(|tx| kc.record_key_holders(tx, stream, epoch, stream_key_id(key), &own, &sender))
+        .unwrap();
+}
+
 /// Two keys at the live epoch, the lower `key_id` delivered by a
 /// read-bounded device: the tie-break passes over it rather than
 /// choosing it for being lowest.
@@ -241,6 +265,7 @@ fn the_same_epoch_tie_break_passes_over_a_bounded_senders_key() {
             )
         })
         .unwrap();
+        vouch(&kc, &mut d, (&sid, 1), key, sender);
     }
     read_bound(&d, &cut);
     let (epoch, key) = d
@@ -253,12 +278,12 @@ fn the_same_epoch_tie_break_passes_over_a_bounded_senders_key() {
 /// Every held key delivered by a read-bounded device, which is what a
 /// revocation leaves on most streams until the rotation arrives.
 ///
-/// An ordinary stream reads as having no live key, so the engine mints one.
-/// The vault-meta stream reads as its highest held epoch instead, because
-/// the revocation itself is sealed there under the epoch the cut device
-/// still holds, and a meta mint would seal its own envelopes under itself.
+/// Either stream reads as having no live key, so a write mints one. What the
+/// engine itself writes to the vault-meta stream goes under the highest held
+/// epoch instead, because the revocation is sealed there under the epoch the cut
+/// device still holds.
 #[test]
-fn with_no_writable_key_only_the_vault_meta_stream_falls_back_to_the_held_epoch() {
+fn with_no_writable_key_only_the_engines_own_ops_fall_back_to_the_held_epoch() {
     let root = VaultRootKey::from_bytes([0x18; 32]);
     let mut d = db(&root);
     let kc = open(&mut d, &root);
@@ -283,20 +308,15 @@ fn with_no_writable_key_only_the_vault_meta_stream_falls_back_to_the_held_epoch(
     }
     read_bound(&d, &cut);
 
+    for sid in [ordinary, meta] {
+        assert_eq!(d.with_tx(|tx| kc.current_epoch_tx(tx, &sid)).unwrap(), None);
+        assert!(d
+            .with_tx(|tx| kc.current_stream_key_tx(tx, &sid))
+            .unwrap()
+            .is_none());
+    }
     assert_eq!(
-        d.with_tx(|tx| kc.current_epoch_tx(tx, &ordinary)).unwrap(),
-        None
-    );
-    assert!(d
-        .with_tx(|tx| kc.current_stream_key_tx(tx, &ordinary))
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        d.with_tx(|tx| kc.current_epoch_tx(tx, &meta)).unwrap(),
-        Some(4)
-    );
-    assert_eq!(
-        d.with_tx(|tx| kc.current_stream_key_tx(tx, &meta))
+        d.with_tx(|tx| kc.control_key_tx(tx))
             .unwrap()
             .map(|(e, _)| e),
         Some(4)
@@ -308,11 +328,9 @@ fn with_no_writable_key_only_the_vault_meta_stream_falls_back_to_the_held_epoch(
 ///
 /// Q is revoked while epoch 1, minted here, is live, so Q holds it. R
 /// rotates the stream to epoch 2 and is its sole sender here. Then R is
-/// revoked too. Epoch 2 is not writable, and epoch 1 below it is writable
-/// by sender but held by Q, so an ordinary stream reads as keyless and the
-/// next write mints above both. Before R is bounded, epoch 1 is the
-/// pre-revocation key that stays live until a rotation arrives: nothing
-/// here records that Q holds it.
+/// revoked too. Epoch 2 is no longer the account's, and epoch 1 below it is
+/// held by Q, so the stream reads as keyless and the next write mints above
+/// both.
 #[test]
 fn bounding_a_rotations_sole_sender_mints_rather_than_falling_back_below_it() {
     let root = VaultRootKey::from_bytes([0x19; 32]);
@@ -324,12 +342,10 @@ fn bounding_a_rotations_sole_sender_mints_rather_than_falling_back_below_it() {
         .unwrap();
     let epoch = |d: &mut Db| d.with_tx(|tx| kc.current_epoch_tx(tx, &sid)).unwrap();
 
+    sealed_to(&kc, &mut d, &sid, 1, &q);
+    assert_eq!(epoch(&mut d), Some(1));
     read_bound(&d, &q);
-    assert_eq!(
-        epoch(&mut d),
-        Some(1),
-        "a key minted here stays live after Q's revocation, and Q holds it"
-    );
+    assert_eq!(epoch(&mut d), None, "Q holds it");
 
     d.with_tx(|tx| {
         kc.absorb_stream_key(
@@ -343,6 +359,13 @@ fn bounding_a_rotations_sole_sender_mints_rather_than_falling_back_below_it() {
         )
     })
     .unwrap();
+    vouch(
+        &kc,
+        &mut d,
+        (&sid, 2),
+        &StreamKey::from_bytes([0x5c; 32]),
+        r,
+    );
     assert_eq!(epoch(&mut d), Some(2), "R's rotation, which Q never held");
 
     read_bound(&d, &r);

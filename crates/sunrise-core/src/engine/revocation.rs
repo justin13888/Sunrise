@@ -327,20 +327,15 @@ impl Engine {
             // would receive a key minted by its own revocation. Ordering the
             // write first is the whole fix; nothing downstream needs the
             // register to be absent.
-            // The epoch this transaction's ops will be sealed under, read
-            // before anything is minted — the same value `seal_under` below
-            // resolves to, and the one a peer will see as `env.epoch`.
-            let at_epoch = self
-                .keychain
-                .current_epoch_tx(tx, &META_STREAM)?
-                .unwrap_or(0);
+            let bounded = self.bounded_devices(tx)?;
             self.apply_control_op(
                 tx,
                 &revoke,
                 &self.keychain.device_id(),
                 hlc,
                 now_ms,
-                at_epoch,
+                // Only an identity's transition is ranked by its epoch.
+                0,
             )?;
 
             // **Did the fold believe it?** `apply_control_op` returns `Ok(())`
@@ -380,11 +375,12 @@ impl Engine {
             // The epoch every rotation op is sealed under: read before
             // anything is minted, so it is the epoch the departing devices and
             // the remaining ones all still share.
-            let seal_under = self.ensure_stream_epoch(tx, &META_STREAM, now_ms)?;
+            let seal_under = self.control_key(tx, now_ms)?;
             seq = self.next_seq_tx(tx, &META_STREAM)?;
 
-            // 1. The revocation itself, sealed under the old meta epoch like
-            //    every other op in this transaction.
+            // 1. The revocation itself, under the key whoever is sent the new
+            //    vault-meta epoch can open.
+            let revocation_key = self.revocation_key(tx, now_ms)?;
             self.ops_insert_at(
                 tx,
                 &op_id,
@@ -399,8 +395,8 @@ impl Engine {
                 None,
                 now_ms,
                 &[],
-                seal_under.0,
-                &seal_under.1,
+                revocation_key.0,
+                &revocation_key.1,
             )?;
             // The row is written by `apply_control_op` and by nothing else --
             // it ran above, before the first mint. A second writer here was a
@@ -515,6 +511,10 @@ impl Engine {
                     )?;
                 }
             }
+
+            // What this device wrote under keys the target had sent it opens for
+            // the others only once they have those.
+            self.share_what_was_written_under(tx, &bounded, now_ms);
 
             // Read last, so it reflects the fold this transaction just ran.
             //
@@ -1041,7 +1041,7 @@ impl Engine {
     /// *authenticated* device and not a value the op chose. Neither this function
     /// nor `apply_device_revoke` checks that, and neither could: the column is
     /// written from `env.device_id`
-    /// (`crates/sunrise-core/src/engine/sync.rs:584#apply_remote_all_unchecked`),
+    /// (`crates/sunrise-core/src/engine/sync.rs:585#apply_remote_all_unchecked`),
     /// and what binds that id to a key lives in the sync path and in
     /// `sunrise-crypto`. Cited rather than assumed, because it is the load-bearing
     /// bound of this whole function and it is enforced in another module:
@@ -1054,7 +1054,7 @@ impl Engine {
     ///   verifies the envelope under that key before the op is decrypted or
     ///   applied, and `crates/sunrise-crypto/src/op_envelope/mod.rs#verify_envelope` is
     ///   the check itself: an Ed25519 verify over the envelope's own signed bytes.
-    /// - `crates/sunrise-core/src/engine/sync.rs:697-701#self_authenticating_signer`
+    /// - `crates/sunrise-core/src/engine/sync.rs:699-703#self_authenticating_signer`
     ///   closes the self-authenticating half, refusing a published cert
     ///   whose `body.device_id` is not `env.device_id` — so a device cannot
     ///   present another device's cert and author rows under its id.

@@ -1,0 +1,110 @@
+//! What a stored Stream key may be used for, as SQL (ADR-0041 §Decision 4).
+//!
+//! Each is a predicate over a `stream_keys` row aliased `k`, but for
+//! [`BELIEVED`]. All of them are decided when they are read and not when a
+//! statement arrived, so two devices with the same statements and the same read
+//! bounds decide alike.
+//!
+//! `device_read_bounds` is the engine's table and not this module's. The
+//! keychain reads it here, in one place, because the live epoch is the
+//! keychain's answer and the bound is part of the question.
+
+/// Over a `stream_key_holders` row aliased `h`: this device believes the row.
+/// The holder delivered the key itself, or whoever names it is not cut off here.
+macro_rules! believed {
+    () => {
+        "(h.named_by = h.holder_device_id OR NOT EXISTS (
+    SELECT 1 FROM device_read_bounds n WHERE n.device_id = h.named_by))"
+    };
+}
+
+macro_rules! held_by_a_cut_off_device {
+    () => {
+        concat!(
+            "EXISTS (
+    SELECT 1 FROM stream_key_holders h
+    JOIN device_read_bounds b ON b.device_id = h.holder_device_id
+    WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
+      AND ",
+            believed!(),
+            ")"
+        )
+    };
+}
+
+macro_rules! accounted_for {
+    () => {
+        "(k.source IN ('local', 'legacy', 'recovery') OR EXISTS (
+    SELECT 1 FROM stream_key_origins o
+    WHERE o.stream_id = k.stream_id AND o.epoch = k.epoch AND o.key_id = k.key_id
+      AND NOT EXISTS (
+          SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (o.named_by, o.made_by))
+      AND (o.known_from_seq = 0 OR EXISTS (
+          SELECT 1 FROM sync_cursors s
+          WHERE s.stream_id = zeroblob(16) AND s.device_id = o.named_by
+            AND s.last_applied_seq >= o.known_from_seq))))"
+    };
+}
+
+macro_rules! known_origin {
+    () => {
+        concat!(
+            "(NOT EXISTS (SELECT 1 FROM device_read_bounds) OR ",
+            accounted_for!(),
+            ")"
+        )
+    };
+}
+
+pub(super) const BELIEVED: &str = believed!();
+
+/// The key came with a pairing grant or a key bundle, which say nothing of who
+/// holds it. Whoever gave it holds it too.
+pub(super) const GRANTED: &str = "(k.source IN ('pairing', 'bundle'))";
+
+/// A device in `device_read_bounds` is known to hold the key.
+pub(super) const HELD_BY_A_CUT_OFF_DEVICE: &str = held_by_a_cut_off_device!();
+
+/// Every device that holds the key is known here, as far as whoever made it or
+/// passed it on knew: this device made it, or a device that is not cut off did
+/// and is known to have (`stream_key_origins`, migration 0068).
+///
+/// `core-v0.2.0` passes a key on without saying whom it had it from, so one a
+/// cut-off device planted there arrives here as that build's own (issue #1558).
+/// What tells the two apart is that it seals a key it *made* to every member and
+/// then to the account identity, and one it passes on to a single device. So its
+/// identity copy says that it made the key, once everything it wrote before that
+/// copy is here too: that is where it said whom it sealed the key to.
+pub(super) const ACCOUNTED_FOR: &str = accounted_for!();
+
+/// [`ACCOUNTED_FOR`], or no device is cut off here, so none can have planted it.
+pub(super) const KNOWN_ORIGIN: &str = known_origin!();
+
+/// The account may write under the key: no cut-off device is known to hold it,
+/// nor could one without this device being told. ADR-0041 §Decision 4 is the
+/// rule: a device writes under no other.
+pub(super) const WRITABLE_KEY: &str = concat!(
+    "k.epoch >= 1 AND NOT ",
+    held_by_a_cut_off_device!(),
+    " AND ",
+    known_origin!()
+);
+
+/// The key is the account's: this device minted it or was given it with its
+/// vault, or a device that is not cut off sent it or says another has it. The
+/// others are known only from devices that are cut off, and are read with and
+/// nothing else.
+pub(super) const COUNTED_KEY: &str =
+    "k.epoch >= 1 AND (k.source NOT IN ('envelope', 'bundle') OR EXISTS (
+    SELECT 1 FROM stream_key_holders c
+    WHERE c.stream_id = k.stream_id AND c.epoch = k.epoch AND c.key_id = k.key_id
+      AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = c.named_by)))";
+
+/// A device that is not cut off made the key. It sealed the key to every device
+/// it meant to have it, so one it left out may be one that it had cut off and
+/// this device has not heard of.
+pub(super) const MADE_BY_A_MEMBER: &str = "(k.source IN ('local', 'legacy', 'recovery') OR EXISTS (
+    SELECT 1 FROM stream_key_origins m
+    WHERE m.stream_id = k.stream_id AND m.epoch = k.epoch AND m.key_id = k.key_id
+      AND NOT EXISTS (
+          SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (m.named_by, m.made_by))))";

@@ -83,10 +83,12 @@ mod oplog;
 mod park;
 mod place;
 mod planner;
+mod planted;
 mod preferences;
 mod query;
 mod rebuild;
 mod replay;
+mod resting;
 mod restored;
 mod review;
 mod revocation;
@@ -689,11 +691,6 @@ impl Engine {
                 span_days,
                 contexts,
             } => self.query_upcoming(db, now_ms, span_days, &contexts),
-            Query::ReminderIntents {
-                now_ms,
-                horizon_ms,
-                settings,
-            } => self.query_reminder_intents(db, now_ms, horizon_ms, &settings),
             Query::DayBlocks { day_ms } => self.query_day_blocks(db, day_ms),
             Query::WeekBlocks { week_ms } => self.query_week_blocks(db, week_ms),
             Query::Search {

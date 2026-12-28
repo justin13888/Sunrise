@@ -206,7 +206,7 @@ Payload schema by kind is defined in the domain specs (`02-domain/*.md`) for `cr
 | `device_revoke_withdraw` | 1 | `{ revoked_device_id }` — the sender withdraws its own revocation of that device ([ADR-0056](../11-adr/0056-a-revocation-is-withdrawn-only-by-its-author.md)); the sender is the envelope's, so the op can withdraw nothing else |
 | `device_revoke_withdraw_by_identity` | 1 | `{ revoked_device_id, identity_id, identity_sig }` — the account identity in force withdraws the sender's own authority revocation of that device ([ADR-0058](../11-adr/0058-the-account-identity-is-the-membership-authority.md) §6); it reaches only the sender's authority pair, never an ordinary one; see the CDDL below |
 | `device_read_bound` | 1 | `{ device_id, basis }` — the sender's fold bounded `device_id` from the ordinary pair `(basis, device_id)`; a replica believes it while nothing revokes the sender and that pair is live ([ADR-0078](../11-adr/0078-device-read-bounds-replicate-as-a-fact.md)); see the CDDL below |
-| `key_envelope` | 1 | `{ stream_id, epoch, recipient, key_id, hpke_ciphertext, held_by? }`; `held_by` names the other devices known to hold the key, absent when there are none |
+| `key_envelope` | 1 | `{ stream_id, epoch, recipient, key_id, hpke_ciphertext, held_by? }`; `held_by` names the other devices known to hold the key, and says who made it by listing the maker first and the sender too; absent when it would be empty |
 | `share_grant` | 1 | `{ person, recipient_id_d_pub, grant, reseal? }` — the account's record of one Stream shared with one Person; `grant` is the canonical `ShareGrantPayload` of [`sharing-with-others.md`](./sharing-with-others.md) (`{ stream_id, epoch, recipient_identity_id, role, expires_at?, hpke_ct, identity_sig }`); `reseal` is `true` on a grant a rotation or a backfill re-sealed, absent otherwise; see the CDDL below |
 | `share_revoke` | 1 | `{ stream_id, recipient_identity_id, effective_at_ms }` — the owner's account ends one share; the emitter rotates the Stream beside it; see the CDDL below |
 | `share_decline` | 1 | `{ stream_id, recipient_identity_id, declined_at_ms }` — the owner's account records that the recipient declined one share, which ends it with no rotation; see the CDDL below |
@@ -257,7 +257,7 @@ KeyEnvelopePayload = {
     "recipient" => { "Device" => bstr .size 16 } / { "Identity" => bstr .size 16 },
     "key_id" => bstr .size 8,      ; derive_key("sunrise.stream_key_id.v1", stream_key, 8)
     "hpke_ciphertext" => bstr,     ; enc(32) || ct(32) || tag(16)
-    ? "held_by" => [ + { "device_id" => bstr .size 16 } ],  ; at most 64, neither the sender nor the recipient; a reader takes the first 64 and records those it has a certificate for
+    ? "held_by" => [ + { "device_id" => bstr .size 16 } ],  ; at most 64, never the recipient; the sender is on it only where it made the key or the maker told it so, and the maker is then first; a reader takes the first 64 and records those it has a certificate for
 }
 
 DeviceRevokePayload = {

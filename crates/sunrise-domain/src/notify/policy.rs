@@ -54,26 +54,16 @@ impl QuietHours {
     }
 }
 
-/// The per-device half of notification settings.
-///
-/// Deliberately **not** replicated state. The spec configures quiet hours per
-/// device and makes exactly one device primary, so these travel in with the
-/// query rather than living on an entity that would sync them to devices they
-/// do not describe.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What planning the reminders takes from this device's preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReminderSettings {
-    /// The device's global lead time in seconds — the floor of the hierarchy.
+    /// The global lead time in seconds of a task and a routine reminder: the
+    /// floor of the hierarchy.
     pub default_lead_s: u32,
+    /// A block reminder's floor, `notifications.block_start.lead_s`.
+    pub block_lead_s: u32,
     /// Quiet window; `None` means never quiet.
     pub quiet_hours: Option<QuietHours>,
-    /// Whether this device is the account's primary reminder device.
-    ///
-    /// A non-primary device plans **nothing**: the spec's dedup rule is "the
-    /// primary handles reminders; other devices stay silent". The fallback
-    /// when the primary goes quiet is a server-side decision (it is the only
-    /// party that can see a device stop checking in), so a client that has
-    /// been told to take over passes `true` here.
-    pub is_primary_device: bool,
 }
 
 impl Default for ReminderSettings {
@@ -81,8 +71,8 @@ impl Default for ReminderSettings {
         Self {
             // Spec default: fire at the scheduled time.
             default_lead_s: 0,
+            block_lead_s: BLOCK_DEFAULT_LEAD_S,
             quiet_hours: None,
-            is_primary_device: true,
         }
     }
 }

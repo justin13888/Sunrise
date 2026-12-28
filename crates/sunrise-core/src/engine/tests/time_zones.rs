@@ -433,7 +433,7 @@ fn a_zone_change_replans_the_floating_reminder_and_keeps_the_zoned_one() {
             &db,
             now.cast_signed(),
             horizon,
-            ReminderSettings::default(),
+            &ReminderSettings::default(),
         )
     };
     let fire = |plan: &[sunrise_domain::ReminderIntent], id: EntityRef| {

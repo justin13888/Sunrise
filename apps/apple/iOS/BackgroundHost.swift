@@ -40,16 +40,16 @@ final class BackgroundHost {
     private var surfaces: AppSurfaces?
 
     /// Bind to the app's session and surfaces. The run each background task
-    /// performs: sync the vault, re-plan reminders from what arrived, redraw
-    /// the widgets, and file the push token if the relay does not hold it.
+    /// performs: re-plan reminders and redraw the widgets, sync the vault, do
+    /// both again from what arrived, and file the push token if the relay does not hold it.
     func attach(session: SessionModel, surfaces: AppSurfaces) {
         self.session = session
         self.surfaces = surfaces
         let push = push
         sync = BackgroundSync(scheduler: SystemBackgroundScheduler()) {
-            let result = await session.backgroundSync { bridge in
+            let result = await session.backgroundSync(replan: { bridge in
                 await Self.refresh(surfaces, from: bridge)
-            }
+            })
             // An expired run has already been answered; the upload waits for
             // the next run rather than outliving this one's budget.
             guard !_Concurrency.Task.isCancelled else { return result }
@@ -69,26 +69,13 @@ final class BackgroundHost {
     ///
     /// iOS runs the filter's intent when a Focus turns on or off, often with
     /// Sunrise suspended or not running at all, and the reminders the OS is
-    /// already holding are what a Focus has to mute. With a vault bound to
-    /// the surfaces, its scheduler reconciles. Without one, the vault is
-    /// opened the way an intent opens it, re-planned once, and closed again.
+    /// already holding are what a Focus has to mute. A visit to the vault with
+    /// nothing to do in it is a re-plan, whether it is open or has to be.
     func focusFilterChanged() async {
-        if let reminders = surfaces?.reminders {
-            await reminders.reconcile()
-            return
-        }
-        _ = try? await IntentVault.withVault { bridge in
-            await Self.replanReminders(from: bridge)
-        }
-    }
-
-    private static func replanReminders(from bridge: CoreBridge) async {
-        let preferences = NotificationPreferences()
-        // Read from the vault before planning: unbound, they are the defaults.
-        await preferences.bind(to: bridge)
-        let reminders = ReminderScheduler(bridge: bridge, preferences: preferences) { _ in }
-        await reminders.refreshAuthorization()
-        await reminders.reconcile()
+        // A vault the user locked holds nothing with the OS, and re-planning
+        // would put its titles back.
+        guard surfaces?.vault != nil || session?.mayOpenInBackground != false else { return }
+        try? await IntentVault.withVault { _ in }
     }
 
     /// Register the two task handlers. Must run before launch finishes —
@@ -126,15 +113,12 @@ final class BackgroundHost {
     }
 
     /// Bring what the OS shows from outside the app up to date with the vault
-    /// a background run just synced. A cold background launch has no window,
+    /// a background run has open. A cold background launch has no window,
     /// so nothing has bound the surfaces to this vault yet; binding them here
     /// is what the window would have done, and it rebinds on appearing.
     private static func refresh(_ surfaces: AppSurfaces, from bridge: CoreBridge) async {
         if surfaces.vault !== bridge { surfaces.attach(bridge: bridge) }
-        if let reminders = surfaces.reminders {
-            await reminders.refreshAuthorization()
-            await reminders.reconcile()
-        }
+        await surfaces.reminders?.reconcile()
         surfaces.widgets?.refresh()
     }
 }
