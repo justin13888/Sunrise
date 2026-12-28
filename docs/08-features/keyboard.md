@@ -213,9 +213,12 @@ preference `keyboard.bindings`
 ([`preferences.md`](../02-domain/preferences.md)).
 
 The Mac's system-wide capture shortcut follows its binding too: it is registered
-again when the binding changes, for the key that types that character on the
-keyboard layout in use, and not at all when it is cleared. While a new key is
-being pressed, no menu and no system-wide shortcut answers.
+again when the binding or the keyboard layout changes, for the key that types
+that character on the layout in use. Where none does, as for a Latin letter on a
+Cyrillic, Greek or Hebrew layout, it is the key that types it on the layout macOS
+uses for ASCII. A cleared shortcut is not registered: Settings says there is
+none, and neither Settings nor the menu bar shows that as a problem. While a new
+key is being pressed, no menu and no system-wide shortcut answers.
 
 **What is stored.** One JSON object. Each key names a binding as `scope.action`,
 and each value is its list of keys; an empty list is a key taken away. A binding

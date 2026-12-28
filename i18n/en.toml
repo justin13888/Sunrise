@@ -2364,6 +2364,8 @@ hotkey_active = "{shortcut} opens quick capture from anywhere."
 hotkey_taken = "Another app already uses {shortcut}. Quick capture is still on the menu bar."
 # {code} is the operating system's numeric error status.
 hotkey_unavailable = "The system refused the shortcut (error {code}). Quick capture is still on the menu bar."
+# The user removed the shortcut on purpose; not a failure.
+hotkey_off = "No shortcut. Quick capture is still on the menu bar."
 hotkey_idle = "Not registered."
 
 [apple.ios]

@@ -154,6 +154,7 @@ final class AppSurfaces {
     private(set) var panel: QuickCapturePanel?
     private let hotkey = HotkeyCenter()
     private var hotkeyWatcher: _Concurrency.Task<Void, Never>?
+    private var layoutWatcher: KeyLayoutWatcher?
     #endif
 
     /// Bind to an open vault. Called when the session unlocks, and again on
@@ -210,6 +211,9 @@ final class AppSurfaces {
         // Again whenever its key is changed, and once the vault's own binding
         // has been read.
         keyboard.keysChanged = { [weak self] in self?.registerHotkey() }
+        if layoutWatcher == nil {
+            layoutWatcher = KeyLayoutWatcher { [weak self] in self?.registerHotkey() }
+        }
         registerHotkey()
         // Registration can fail — another app may already hold the key — and when
         // it does, nothing will ever post this. Watching anyway costs one
@@ -227,7 +231,11 @@ final class AppSurfaces {
 
     #if os(macOS)
     private func registerHotkey() {
-        hotkey.register(keyboard.menuKeymap.chords(for: .quickCaptureGlobal).first)
+        if keyboard.isRecording {
+            hotkey.unregister()
+        } else {
+            hotkey.register(keyboard.keymap.chords(for: .quickCaptureGlobal).first)
+        }
         hotkeyStatus = hotkey.status
     }
     #endif
@@ -457,6 +465,8 @@ final class AppSurfaces {
         widgets?.withdraw()
         #if os(macOS)
         keyboard.keysChanged = nil
+        layoutWatcher?.stop()
+        layoutWatcher = nil
         hotkey.unregister()
         hotkeyStatus = hotkey.status
         #endif

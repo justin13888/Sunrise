@@ -7498,6 +7498,17 @@
         }
       }
     },
+    "apple.mac.hotkey_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No shortcut. Quick capture is still on the menu bar."
+          }
+        }
+      }
+    },
     "apple.mac.hotkey_taken": {
       "extractionState": "manual",
       "localizations": {

@@ -91,10 +91,11 @@ struct AccountView: View {
                 LabeledContent(L10n.Account.QuickCapture.shortcut) {
                     HStack(spacing: 8) {
                         Text(shortcut.isEmpty ? L10n.Keyboard.Editor.none : shortcut).monospaced()
-                        Image(systemName: hotkey.isActive
-                            ? "checkmark.circle"
-                            : "exclamationmark.triangle")
-                            .foregroundStyle(hotkey.isActive ? .green : .orange)
+                        Image(systemName: hotkey.symbol)
+                            .foregroundStyle(
+                                hotkey.isActive ? AnyShapeStyle(.green)
+                                    : hotkey.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted)
+                            )
                     }
                 }
                 Text(hotkey.explanation(keyboard.keymap))

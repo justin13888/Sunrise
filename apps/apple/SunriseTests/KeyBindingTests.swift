@@ -1,3 +1,6 @@
+#if os(macOS)
+import Carbon.HIToolbox
+#endif
 import Foundation
 import Testing
 
@@ -251,6 +254,86 @@ struct KeyCodeTests {
         #expect(KeyCode.typing(.upArrow) == 0x7E)
         #expect(KeyCode.typing("\u{F8FF}") == nil)
         #expect(KeyModifiers([.command, .shift]).carbon == 0x0300)
+    }
+
+    /// No key types an `n` on a Russian, Greek or Hebrew keyboard. The place
+    /// is then the one it has on the keyboard that types ASCII there.
+    @Test
+    func aLatinLetterIsFoundOnANonLatinKeyboard() throws {
+        let american = try layout("com.apple.keylayout.US")
+        for name in ["Russian", "Greek", "Hebrew"] {
+            let own = try layout("com.apple.keylayout.\(name)")
+            #expect(KeyCode.typing("n", on: [own]) == nil, "\(name)")
+            #expect(KeyCode.typing("n", on: [own, american]) == UInt16(kVK_ANSI_N), "\(name)")
+        }
+        let dvorak = try layout("com.apple.keylayout.Dvorak")
+        #expect(KeyCode.typing("n", on: [dvorak, american]) == UInt16(kVK_ANSI_L), "the layout in use first")
+        #expect(KeyCode.layouts().count == 2, "the one in use, and the one for ASCII")
+    }
+
+    private func layout(_ id: String) throws -> Data {
+        let wanted = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        let found = TISCreateInputSourceList(wanted, true)?.takeRetainedValue() as? [TISInputSource]
+        let source = try #require(found?.first, "\(id)")
+        return try #require(KeyCode.layout(of: source))
+    }
+}
+
+/// When the system-wide shortcut is reserved, with nothing reserved for real.
+@MainActor
+struct HotkeyCenterTests {
+    private final class Reservation: HotkeyReservation {
+        var taken: [UInt16] = []
+        /// Where the layout in use has the key.
+        var place: UInt16? = 45
+        override func take(_ keyCode: UInt16, modifiers: UInt32) -> OSStatus {
+            taken.append(keyCode)
+            return noErr
+        }
+        override func release() {}
+    }
+
+    /// The same key on another layout is another place on the keyboard.
+    @Test
+    func theKeyIsReservedAgainWhenTheLayoutMovesIt() {
+        let reservation = Reservation()
+        let center = HotkeyCenter(reservation: reservation) { _ in reservation.place }
+        let chord = press("n", [.command, .shift])
+        center.register(chord)
+        center.register(chord)
+        #expect(reservation.taken == [45], "once while nothing changes")
+        reservation.place = 37
+        center.register(chord)
+        #expect(reservation.taken == [45, 37])
+        #expect(center.status == .active)
+        reservation.place = nil
+        center.register(chord)
+        #expect(!center.status.isActive && center.status.needsAttention)
+    }
+
+    /// Taking the key away is a choice and not a failure.
+    @Test
+    func aClearedKeyIsOffAndNotAProblem() {
+        let center = HotkeyCenter(reservation: Reservation()) { _ in 45 }
+        center.register(press("n", [.command, .shift]))
+        center.register(nil)
+        #expect(center.status == .off)
+        #expect(!center.status.isActive && !center.status.needsAttention)
+        center.unregister()
+        #expect(center.status == .idle)
+    }
+
+    @Test
+    func aChangeOfLayoutIsHeardWhileAnotherAppIsInFront() async throws {
+        let name = "net.justinchung.sunrise.test.\(UUID().uuidString)"
+        var heard = 0
+        let watcher = KeyLayoutWatcher(named: name) { heard += 1 }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(name), object: nil, userInfo: nil, deliverImmediately: false
+        )
+        for _ in 0..<250 where heard == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard == 1)
+        watcher.stop()
     }
 }
 #endif

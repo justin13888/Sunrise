@@ -39,7 +39,7 @@ struct MenuBarView: View {
 
             Button(L10n.Menu.quickCapture, action: openCapture)
                 .keyboardShortcut(for: .quickCaptureGlobal, in: keymap)
-            if !hotkey.isActive {
+            if hotkey.needsAttention {
                 Text(hotkey.explanation(keymap)).font(.caption2).foregroundStyle(.muted)
             }
             Button(L10n.Menu.openApp, action: openMain)

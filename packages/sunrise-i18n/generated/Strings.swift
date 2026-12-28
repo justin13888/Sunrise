@@ -3349,6 +3349,8 @@ enum L10n {
         static func hotkeyUnavailable(code: String) -> String {
             L10n.tr("apple.mac.hotkey_unavailable", code)
         }
+        /// No shortcut. Quick capture is still on the menu bar.
+        static var hotkeyOff: String { L10n.tr("apple.mac.hotkey_off") }
         /// Not registered.
         static var hotkeyIdle: String { L10n.tr("apple.mac.hotkey_idle") }
     }
