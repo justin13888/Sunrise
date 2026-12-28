@@ -35,8 +35,8 @@ final class KeyboardTips {
     /// The one sentence a tip is. Short on purpose: a coachmark that has to be
     /// read twice has already failed. The keys are the keymap's, not typed out
     /// here, so the tip cannot teach a chord the app does not answer.
-    static var hint: String {
-        L10n.Keyboard.tipHint(palette: Keymap.shortcutLabel(for: .commandPalette))
+    static func hint(_ keymap: Keymap) -> String {
+        L10n.Keyboard.tipHint(palette: keymap.shortcutLabel(for: .commandPalette))
     }
 
     /// Where the client settings file lives.
@@ -67,9 +67,10 @@ final class KeyboardTips {
 struct KeyboardTipsCoachmark: View {
     @Bindable var tips: KeyboardTips
 
-    /// Built from the keymap, like ``KeyboardTips/hint``.
+    /// Built from the keymap, like ``KeyboardTips/hint(_:)``. No vault is open on the
+    /// first-run screen, so no key has been changed.
     static var text: String {
-        L10n.Keyboard.coachmark(shortcut: Keymap.shortcutLabel(for: .quickCaptureGlobal))
+        L10n.Keyboard.coachmark(shortcut: Keymap.standard.shortcutLabel(for: .quickCaptureGlobal))
     }
 
     var body: some View {

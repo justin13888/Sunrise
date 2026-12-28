@@ -278,4 +278,10 @@ pub static PREFERENCE_KEYS: &[PrefSpec] = &[
         PrefDefault::Bool(false),
         Device,
     ),
+    key(
+        "keyboard.bindings",
+        PrefType::Text,
+        PrefDefault::Absent,
+        Device,
+    ),
 ];

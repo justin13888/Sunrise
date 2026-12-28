@@ -48,6 +48,10 @@ class PadKeyboardTestCase: SunriseUITestCase {
         return field
     }
 
+    /// Return on the hardware keyboard. `typeKey(.return)` types a carriage
+    /// return, which iOS answers as no key at all; a line feed is the key.
+    func pressReturn() { app.typeKey("\n", modifierFlags: []) }
+
     func cheatSheetIsOpen() -> Bool {
         app.descendants(matching: .any)["cheatsheet"].exists
     }

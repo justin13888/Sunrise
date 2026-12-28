@@ -295,10 +295,9 @@ final class TaskListModel {
 
     func delete(_ task: TaskItem) async { await write(.delete, to: [task]) }
 
-    /// Take `task` out of the Inbox and leave it with no stream and no date:
-    /// the answer "this needs neither" (ADR-0046 §3).
-    func keepWithoutStream(_ task: TaskItem) async {
-        await run(.markTriaged(ids: [task.id]), label: L10n.Undo.keepWithoutStream(title: task.title))
+    /// Out of the Inbox with no stream and no date: "this needs neither" (ADR-0046 §3).
+    func keepWithoutStream(_ tasks: [TaskItem]) async {
+        await run(.markTriaged(ids: tasks.map(\.id)), label: ListCommand.keptLabel(tasks))
     }
 
     /// Push a task out to `days` days from today, keeping its time of day and

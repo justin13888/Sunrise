@@ -27,7 +27,8 @@ struct MenuBarScene: View {
                 model: model,
                 openMain: { openWindow.showMainWindow(among: surfaces.windows) },
                 openCapture: { surfaces.openQuickCapture() },
-                hotkey: surfaces.hotkeyStatus
+                hotkey: surfaces.hotkeyStatus,
+                keymap: surfaces.keyboard.menuKeymap
             )
             // Keyed on the model's identity, not left bare. A vault switch
             // hands this branch a *different* `MenuBarModel` in the same place

@@ -74,10 +74,7 @@ struct BlockChipAccessibilityTests {
     /// resize keys, the day keys, and the commit and cancel that end a plan.
     @Test
     func everyPlanningKeyIsANamedAction() {
-        let keys = Keymap.planning.map { $0.key }
-        let all: [PlanKey] = [.earlier, .later, .shorter, .longer, .previousDay, .nextDay, .commit, .cancel]
-        #expect(Set(keys) == Set(all))
-        let names = keys.map(\.spokenName)
+        let names = PlanKey.allCases.map(\.action.title)
         #expect(names.allSatisfy { !$0.isEmpty })
         #expect(Set(names).count == names.count)
     }

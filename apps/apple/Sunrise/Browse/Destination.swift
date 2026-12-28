@@ -126,24 +126,24 @@ enum TaskListKind: Equatable, Hashable, Identifiable {
     /// on Search, the field, and then a fresh query. Empty for a list nothing
     /// typed can fill: a context, a place, a saved view, a filtered Today, or
     /// Upcoming refuses capture.
-    var emptyHint: String {
+    func emptyHint(_ keymap: Keymap) -> String {
         switch self {
         case .today, .inbox, .stream, .unplanned:
-            acceptsCapture ? Keymap.pressHint(.quickCapture, L10n.Browse.hintCapture(keys:)) : ""
+            acceptsCapture ? keymap.pressHint(.quickCapture, L10n.Browse.hintCapture(keys:)) : ""
         case .context, .upcoming, .place, .savedView:
             ""
         case let .search(text) where text.trimmed.isEmpty:
-            Keymap.pressHint(.searchInView, L10n.Browse.hintSearchField(keys:))
+            keymap.pressHint(.searchInView, L10n.Browse.hintSearchField(keys:))
         case .search:
-            Keymap.pressHint(.searchGlobal, L10n.Browse.hintSearchNew(keys:))
+            keymap.pressHint(.searchGlobal, L10n.Browse.hintSearchNew(keys:))
         }
     }
 
-    /// What the empty view says: ``emptyMessage``, then ``emptyHint`` where
+    /// What the empty view says: ``emptyMessage``, then ``emptyHint(_:)`` where
     /// the device has a keyboard to press it on — a phone's empty Inbox
     /// telling its owner to press ⌘N would be teaching a key they do not have.
-    func emptyDescription(hinted: Bool) -> String {
-        let hint = hinted ? emptyHint : ""
+    func emptyDescription(hinted: Bool, _ keymap: Keymap) -> String {
+        let hint = hinted ? emptyHint(keymap) : ""
         return hint.isEmpty ? emptyMessage : "\(emptyMessage) \(hint)"
     }
 

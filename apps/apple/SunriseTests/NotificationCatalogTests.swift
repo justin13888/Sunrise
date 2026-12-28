@@ -220,3 +220,23 @@ struct ReminderResponseTests {
         #expect(link(UNNotificationDefaultActionIdentifier) == nil)
     }
 }
+
+/// The key that a kind's row in Settings shows.
+struct NotificationKeyTests {
+    @Test
+    func aKindShowsTheKeyOfWhatItOpens() {
+        #expect(NotificationKind.morningBrief.keyLabel(in: .standard) == "⌥⌘M")
+        #expect(NotificationKind.triageNudge.keyLabel(in: .standard) == "⌘4")
+        #expect(NotificationKind.placeArrival.keyLabel(in: .standard).isEmpty)
+    }
+
+    /// The key in force, not the one the command ships with.
+    @Test
+    func aChangedKeyIsTheOneShown() throws {
+        let triage = try #require(KeySlot.byID["application.triage"])
+        let moved = Keymap(overrides: [triage: [KeyChord("j", [.command])]])
+        #expect(NotificationKind.triageNudge.keyLabel(in: moved) == "⌘J")
+        let cleared = Keymap(overrides: [triage: []])
+        #expect(NotificationKind.triageNudge.keyLabel(in: cleared).isEmpty)
+    }
+}
