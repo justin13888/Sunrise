@@ -194,7 +194,8 @@ struct PlanDayModelTests {
         await model.pin(mine, at: Date())
         let moves = try #require(model.diff).moves
         var elsewhere = TaskEdit()
-        elsewhere.setDueAt = .instant(at: await vault.bridge.nowMs() + 30 * 24 * 60 * 60 * 1000)
+        let nextMonth = await Int64(vault.bridge.nowMs()) + 2_592_000_000
+        elsewhere.setDueAt = .instant(at: nextMonth)
         _ = try await vault.bridge.submit(.updateTask(id: mine, edit: elsewhere))
 
         #expect(await model.apply() == false)

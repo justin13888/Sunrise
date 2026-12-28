@@ -20,9 +20,17 @@ final class TimeAwayUITests: SunriseUITestCase {
         app.typeText("start time away")
         app.typeKey(.return, modifierFlags: [])
         enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
-        activate(any("time-away.streams"), named: "the streams to keep")
-        let trip = app.switches["Trip"].firstMatch
+        let streams = app.disclosureTriangles["time-away.streams"].firstMatch
+        XCTAssertTrue(streams.appears(within: 10), "the sheet offers the streams to keep")
+        // The triangle itself, which is drawn this far into the row's frame.
+        streams.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 24, dy: 0))
+            .click()
+        // A switch in a form is named by the text beside it, so by its place:
+        // the one after "Ends by itself" is the first stream's.
+        let trip = app.sheets.switches.element(boundBy: 1)
         activate(trip, named: "Trip's switch")
+        XCTAssertTrue(waitUntil(timeout: 5) { "\(trip.value ?? "")" == "1" }, "Trip is kept in view")
         activate(app.buttons["time-away.save"].firstMatch, named: "Start")
 
         let mark = any("time-away.mark")
