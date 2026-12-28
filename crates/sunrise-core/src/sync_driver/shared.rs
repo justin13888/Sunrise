@@ -43,7 +43,7 @@ struct SharedState {
     /// ([`SyncStatus::relay_behind`]).
     relay_behind: BTreeMap<[u8; 16], RelayRepair>,
     /// How far, by stream, a pinned record has yet to reach before the relay has
-    /// back what it lost ([`SyncShared::relay_lost`]).
+    /// back what it lost ([`SyncShared::note_relay_lost`]).
     relay_lost: BTreeMap<[u8; 16], Reach>,
     /// Whether the relay is too old to erase a file. Outlives a session: the
     /// next one asks again, and says only what changed.

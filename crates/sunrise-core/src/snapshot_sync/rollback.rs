@@ -31,8 +31,8 @@ pub(crate) struct Rollback {
 
 #[derive(Debug)]
 struct Open {
-    /// [`RelayLag::lost`], of this session and of those before it that ended
-    /// before a pin reached it.
+    /// What [`SyncShared::note_relay_lost`] answered: what this session found
+    /// lost, and what those before it did that ended before a pin reached it.
     lost: Reach,
     /// When the pin was kept as it is, so that a repair waits for what it was
     /// kept for. Another device may pin a better one meanwhile, and nothing here

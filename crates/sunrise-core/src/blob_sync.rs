@@ -7,7 +7,8 @@
 //! session (`crate::sync_driver`):
 //!
 //! - [`up_pass`]: what is queued for upload (`crate::blob_upload`), after what
-//!   has been removed or restored (`crate::blob_removal`);
+//!   has been removed or restored (`crate::blob_removal`), and then what the
+//!   relay lost (`crate::blob_reupload`);
 //! - [`down_pass`]: what somebody asked for (`crate::blob_fetch`), then what
 //!   this device fetches unasked, then the attachments of Streams shared with
 //!   this account.
