@@ -40,15 +40,17 @@ struct TaskRowView: View {
         return highlighted.attributed
     }
 
+    private var ink: RowInk { RowInk(isSelected: isTicked || isCursor) }
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Button {
                 Task { await complete() }
             } label: {
                 Image(systemName: facets.isDone ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(facets.isDone ? AnyShapeStyle(.green) : AnyShapeStyle(.muted))
+                    .foregroundStyle(facets.isDone ? ink.of(.success, else: .green) : ink.muted)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CompletionMarkStyle(dims: !facets.isDone))
             // Completing a task: the circle becomes a check once the core has
             // written the op, and the swap is drawn rather than cut. The
             // same on the first completion as on the hundredth (ADR-0072
@@ -66,7 +68,7 @@ struct TaskRowView: View {
             if isTicked {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(ink.of(.accentStrong, else: .tint))
                     .accessibilityHidden(true)
             }
 
@@ -75,27 +77,27 @@ struct TaskRowView: View {
                     if let priority = facets.priority {
                         Text("!\(priority)")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(priority <= 2 ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
+                            .foregroundStyle(priority <= 2 ? ink.of(.warning, else: .orange) : ink.muted)
                             .accessibilityLabel(L10n.TaskRow.priority(priority: Int(priority)))
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                     Text(title)
                         .strikethrough(facets.isDone)
-                        .foregroundStyle(facets.isDone ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
+                        .foregroundStyle(facets.isDone ? ink.muted : AnyShapeStyle(.primary))
                         .modifier(TaskRowText(
                             value: Self.spokenValue(facets, isTicked: isTicked),
                             isSelected: isTicked || isCursor
                         ))
                     if facets.isBlocked {
                         Image(systemName: "pause.circle")
-                            .foregroundStyle(.muted)
+                            .foregroundStyle(ink.muted)
                             .help(L10n.TaskRow.waiting)
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
                     if facets.attachments > 0 {
                         let label = L10n.TaskRow.attachments(count: Int(facets.attachments))
                         Image(systemName: "paperclip")
-                            .foregroundStyle(.muted)
+                            .foregroundStyle(ink.muted)
                             .help(label)
                             .accessibilityLabel(label)
                             .accessibilityHidden(TaskRowText.speaksTheRow)
@@ -151,7 +153,7 @@ struct TaskRowView: View {
                         .font(.caption)
                         // The palette's muted, not `.secondary`, which falls
                         // under 4.5:1 at caption size on a light surface.
-                        .foregroundStyle(chip.isLate ? AnyShapeStyle(.orange) : AnyShapeStyle(.muted))
+                        .foregroundStyle(chip.isLate ? ink.of(.warning, else: .orange) : ink.muted)
                 }
             }
         }
@@ -337,5 +339,17 @@ private struct TaskRowText: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+/// A row's completion mark, plain but for one thing: the check of a completed
+/// task is not dimmed. Its button is off because the work is done, and the check
+/// is what says so (#1620).
+private struct CompletionMarkStyle: ButtonStyle {
+    let dims: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed || (dims && !isEnabled) ? 0.5 : 1)
     }
 }
