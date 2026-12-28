@@ -10,6 +10,7 @@
 //! | `core.queryJson(queryJson)`          | [`WebCore::query_json`]     |
 //! | `core.closeVault()`                  | [`WebCore::close`]          |
 //! | `checkRelayUrl(input)`               | [`relay::check_relay_url_json`] |
+//! | `wrapRoot`, `unwrapRoot`, `wrappedRootState` | [`passphrase`]      |
 //!
 //! A command is [`sunrise_core::Command`] and a query [`sunrise_core::Query`]
 //! in `serde_json`'s externally tagged form — `{"CreateTask":{…}}`, `"Inbox"` —
@@ -37,13 +38,15 @@
 //!
 //! # What the web vault is not
 //!
-//! It is **not safe at rest**. The database in OPFS is `SQLCipher`, as it is
-//! natively, but the vault root the caller hands over is its key, and the
-//! worker keeps that root unprotected in the same OPFS: whoever can read this
-//! origin's storage has both. Nor may two tabs hold the vault; the worker
-//! enforces that with `navigator.locks` before it calls [`WebCore::open`],
-//! because the process-wide file lock native clients take has no filesystem to
-//! stand on here. Both are ADR-0055's accepted gaps, the first as amended.
+//! It is **safe at rest only under a passphrase**, and one is optional. The
+//! database in OPFS is `SQLCipher`, as it is natively, and the vault root the
+//! caller hands over is its key. Without a passphrase the worker keeps that
+//! root as it is in the same OPFS, so whoever can read this origin's storage
+//! has both. With one it keeps only the wrapped form ([`passphrase`],
+//! ADR-0087). Nor may two tabs hold the vault; the worker enforces that with
+//! `navigator.locks` before it calls [`WebCore::open`], because the
+//! process-wide file lock native clients take has no filesystem to stand on
+//! here (ADR-0055).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -52,6 +55,7 @@ use sunrise_crypto::keys::VaultRootKey;
 use thiserror::Error;
 
 pub mod calls;
+pub mod passphrase;
 pub mod relay;
 
 /// The browser build: OPFS, `Date.now()`, and the `wasm-bindgen` exports.
@@ -98,6 +102,8 @@ pub mod web {
         app: String,
         timezone: String,
     ) -> Result<WasmCore, JsError> {
+        // Wiped on every way out; the caller wipes its own copy.
+        let root = zeroize::Zeroizing::new(root);
         let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new()
             .directory(POOL_DIRECTORY)
             .build();
