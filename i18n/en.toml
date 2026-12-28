@@ -1772,6 +1772,9 @@ complete = "Complete"
 edit_ellipsis = "Edit…"
 defer_tomorrow = "Defer to tomorrow"
 defer_week = "Defer a week"
+# Gives the selected tasks times in the free time of the next 7 days, shown
+# first and written only if the user agrees.
+spread_ellipsis = "Spread Over 7 Days…"
 schedule_ellipsis = "Schedule…"
 move_to_stream_ellipsis = "Move to stream…"
 start_focus = "Start focus session"
@@ -2015,6 +2018,54 @@ move_confirm = "{count, plural, one {Move # open task to tomorrow?} other {Move 
 move_them = "Move them"
 move_message = "Each task's deferral count goes up. That is the point: it is how a task that keeps slipping becomes visible."
 
+[apple.plan_day]
+# The title of the sheet that shows a plan before it is written: for today, and
+# for a selection spread over the coming days.
+title = "Plan My Day"
+spread_title = "Spread Over 7 Days"
+# Writes the plan on screen.
+apply = "Apply"
+# The plan has no tasks.
+empty_title = "Nothing to plan"
+empty_message = "Tasks planned for today with no time, carried over, or due today are planned here."
+# The heading over tasks the plan found no time for. Each says why, in one of
+# the lines below.
+did_not_fit = "Did not fit"
+no_room = "No free time long enough"
+past_deadline = "No free time before its deadline"
+constraint = "Its limits allow none of the free time"
+planned_later = "Already planned for later"
+not_searched = "Not reached: the plan was too large"
+# {title} is the task it waits on. The second is for one not on this device.
+waits_on = "Waits on “{title}”, which has no time ahead"
+waits = "Waits on a task that has no time ahead"
+# Under a time that goes against one of the task's own preferences.
+breaks_a_limit = "Against one of its preferences"
+# Under the plan, when the planner stopped at its limit.
+truncated = "This plan was too large to search in full."
+# In place of Apply writing, after something changed while the plan was open.
+changed = "Something changed since this was planned. Here is the new plan."
+# A time the user chose is one that task cannot have.
+refused = "A task cannot have the time chosen for it."
+# The menu on each row, and its items. {title} is a task's title.
+edit = "Change"
+edit_task = "Change “{title}”"
+set_time = "Set a Time…"
+clear_time = "Choose the Time for Me"
+leave_out = "Leave Out"
+# The sheet Set a Time… opens, and its button.
+set_time_title = "Set a Time"
+set_time_confirm = "Set"
+# The panel of tasks with no date, closed at first; its button and its title.
+undated = "No Date"
+undated_help = "Tasks with no date. None is planned unless you add it."
+undated_empty = "No undated tasks"
+add = "Add to the plan"
+add_task = "Add “{title}” to the plan"
+# What the Undo menu calls each: it follows the word Undo.
+undo = "{count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}"
+undo_spread = "{count, plural, one {spread # task} other {spread # tasks}}"
+
 [apple.triage]
 # The triage queue's title: its sheet's navigation title, the Mac toolbar
 # button and the iOS overflow menu item that open it.
@@ -2044,8 +2095,11 @@ select_all = "Select all"
 # says a sheet asks one more question first. "Defer" alone picks the day.
 defer_to_date = "Defer to…"
 defer_to_date_help = "Move to a day you choose."
-defer_action = "Next Free Day"
-defer_help = "Move to the next free day."
+defer_action = "Next Free Slot"
+defer_help = "Move to the next free time in the coming days, before its deadline."
+# Above the queue, after Next Free Slot moved tasks there: {time} is a day and a
+# time, the earliest when there are several.
+moved_to = "{count, plural, one {Moved to {time}.} other {Moved # tasks, the first to {time}.}}"
 already_done = "Already done…"
 already_done_help = "Mark done at the time it was really done."
 drop = "Drop…"
@@ -2351,7 +2405,7 @@ inbox = "Go to Inbox"
 triage = "Triage"
 calendar = "Go to Calendar"
 unplanned = "Go to Unplanned"
-# Opens today on the calendar with the tasks that still need a time beside it.
+# Shows a plan for today, to apply or cancel. Also the button's name.
 plan_my_day = "Plan My Day"
 focus_screen = "Go to Focus"
 routines = "Go to Routines"
@@ -3164,6 +3218,10 @@ USAGE:
                                  give one task a new title
     sunrise defer <id>... <when> push tasks out, counting the deferral; a day
                                  keeps the plan's time and kind
+    sunrise defer <id>... spread [--yes]
+                                 push tasks into the free time of the next 7
+                                 days, none past its deadline; shows where each
+                                 goes and what did not fit, and asks first
     sunrise schedule <id>... <when>|-
                                  set or clear the plan, without counting a
                                  deferral
@@ -3191,6 +3249,13 @@ USAGE:
     sunrise show <id>            one task's fields, each time with its kind
     sunrise undo | redo          reverse or replay this vault's last write
     sunrise today                list today's tasks
+    sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]
+                 [--yes]         give today's tasks times in its free time:
+                                 those planned for today with no time, carried
+                                 over, or due today, and any <id> named. Shows
+                                 the plan, then asks before it writes; `undo`
+                                 takes it all back. --undated lists the tasks
+                                 with no date, which are not planned
     sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then
                                  the undated tasks of each stream
     sunrise inbox                list the Inbox: open tasks with no stream,
@@ -3841,8 +3906,6 @@ done = "{id}  done {when}"
 dropped = "{id}  dropped"
 kept = "{id}  kept"
 never = "{id}  never stale"
-# {when} of `deferred` above, for `triage defer <id> next`.
-next_free_slot = "the next free slot"
 
 [cli.reorder]
 usage = "usage: move <id>... before|after <id> | move <id>... first|last"
@@ -3879,9 +3942,41 @@ one_task = "retitle takes one task: a title is what tells two tasks apart, so on
 bad_title = "that title will not do: {error}"
 
 [cli.defer]
-usage = "usage: defer <id>... <when>; see `sunrise help`"
+usage = "usage: defer <id>... <when>|spread [--yes]; see `sunrise help`"
 needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
+
+[cli.plan]
+usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]"
+# {time} is what followed --at <id>.
+needs_time = "`{time}` is not a time of day; give one such as `3pm` or `15:30`"
+# stdout, above the plan. {date} is the day, e.g. 2026-03-04.
+heading = "Plan for {date}"
+nothing = "nothing to plan for {date}"
+# stderr, after the plan. Only y and yes are read as a yes, in every language.
+confirm = "Apply this plan? [y/N]"
+applied = "applied; `sunrise undo` takes it back"
+not_applied = "nothing was changed"
+# stderr, when a task changed or time passed while the question was open.
+changed = "something changed since this was planned; here is the new plan"
+# stdout, above the tasks the plan found no time for, each followed by one of
+# the reasons below in brackets.
+did_not_fit = "Did not fit"
+no_room = "no free time long enough"
+past_deadline = "no free time before its deadline"
+constraint = "its limits allow none of the free time"
+# {title} is the task it waits on.
+waits_on = "waits on “{title}”, which has no time ahead"
+planned_later = "already planned for later"
+not_searched = "not reached: the plan was too large"
+# stdout, when the planner stopped at its limit.
+truncated = "the plan was too large to search in full"
+# In brackets after a task. {place} is the places it can be done at.
+at_place = "at {place}"
+breaks_a_limit = "against one of its preferences"
+# stdout, above or in place of the tasks with no date.
+undated = "Not planned, no date"
+undated_count = "{count, plural, one {# task has no date and is not planned; --undated lists it} other {# tasks have no date and are not planned; --undated lists them}}"
 
 [cli.focus]
 nothing_actionable = "nothing actionable — everything is blocked, done, or unscheduled"
@@ -4104,6 +4199,7 @@ unchanged = "{action} changed nothing, so there is nothing to undo for it"
 # Step names, inserted as {action} above. {title} is a task's title, {name}
 # a stream's, context's or routine's name or an id.
 capture = "capture “{title}”"
+plan_day = "{count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}"
 complete = "complete “{title}”"
 edit = "edit “{name}”"
 # {occurrence} names an occurrence, e.g. 2026-03-04T09:00 or #7.

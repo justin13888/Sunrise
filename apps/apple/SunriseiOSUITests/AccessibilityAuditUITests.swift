@@ -217,7 +217,8 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         press("2", .command, for: app.navigationBars["Inbox"])
         capture("Renew passport")
         dismissKeyboard()
-        press("p", [.command, .option], for: app.descendants(matching: .any)["calendar-tray"].firstMatch)
+        press("5", .command, for: app.navigationBars["Calendar"])
+        press("t", [.command, .shift], for: app.descendants(matching: .any)["calendar-tray"].firstMatch)
         try audit("The calendar with its task tray")
     }
 
@@ -238,8 +239,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
 
     // MARK: - Helpers
 
-    /// Press a key until it puts `element` on screen: the simulator loses one
-    /// now and then.
+    /// Press a key until it puts `element` on screen: the simulator loses one at times.
     private func press(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags, for element: XCUIElement) {
         for _ in 0..<4 where !element.exists {
             app.typeKey(key, modifierFlags: modifiers)

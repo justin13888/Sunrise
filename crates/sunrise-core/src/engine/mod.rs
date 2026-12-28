@@ -639,6 +639,10 @@ impl Engine {
     /// [`EngineError::NotFound`] for a query naming an entity or saved view
     /// this replica does not hold, and storage and CBOR failures from the
     /// read.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each query, and nothing but the call it makes"
+    )]
     pub fn query(&self, db: &Db, q: Query) -> Result<QueryResult, EngineError> {
         match q {
             Query::Today { now_ms, contexts } => self.query_today(db, now_ms, &contexts),
@@ -712,6 +716,7 @@ impl Engine {
             Query::Preferences => self.query_preferences(db).map(QueryResult::Preferences),
             Query::DaySchedule { at_ms } => self.query_day_schedule(db, at_ms),
             Query::TodayView { now_ms, contexts } => self.query_today_view(db, now_ms, &contexts),
+            Query::DayToPlan { now_ms } => self.query_day_to_plan(db, now_ms),
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
             Query::Blocked => Self::query_blocked(db),
