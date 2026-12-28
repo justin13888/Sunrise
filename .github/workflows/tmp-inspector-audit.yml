@@ -1,0 +1,72 @@
+# Temporary (#1547): the task inspector's accessibility audit, in both
+# appearances, on a hosted Mac. Removed before the branch is handed over.
+name: Temporary inspector audit
+
+on:
+  push:
+    branches: [fix/1547-inspector-accessibility-audit]
+    paths: [".github/workflows/tmp-inspector-audit.yml", "apps/apple/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Task inspector audit
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: apple
+          save-if: false
+      - name: Add the iOS slices to the pinned toolchain
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Install mise and XcodeGen
+        run: brew install --quiet mise xcodegen
+      - name: Trust mise config
+        run: mise trust --yes
+      - name: Install the pinned SwiftLint
+        run: mise install swiftlint
+      - name: Developer mode
+        run: DevToolsSecurity -status
+      - name: mise run apple-xcframework
+        run: mise run apple-xcframework
+      - name: Generate the project
+        working-directory: apps/apple
+        run: xcodegen generate --quiet
+      - name: Build for testing
+        working-directory: apps/apple
+        run: >-
+          xcodebuild build-for-testing
+          -project Sunrise.xcodeproj -scheme SunriseUITests
+          -destination 'platform=macOS,arch=arm64' -quiet
+          SUNRISE_FFI_PREBUILT=1
+      - name: Audit the task inspector in dark and light
+        working-directory: apps/apple
+        timeout-minutes: 15
+        run: >-
+          xcodebuild test-without-building
+          -project Sunrise.xcodeproj -scheme SunriseUITests
+          -destination 'platform=macOS,arch=arm64'
+          -resultBundlePath ../../out/test-results/audit.xcresult
+          -only-testing:SunriseUITests/AccessibilityAuditUITests/testTheTaskEditorPassesTheAudit
+          -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit
+      - name: Upload the result bundle
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: inspector-audit
+          path: out/test-results/audit.xcresult
+          if-no-files-found: warn
+          retention-days: 3
