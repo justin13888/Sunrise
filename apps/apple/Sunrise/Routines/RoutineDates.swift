@@ -125,7 +125,9 @@ struct RoutineDates {
     }
 
     func anchor() throws -> TimeValue {
-        try routineAnchor(ms: ms(values.starts), allDay: values.allDay, pinned: values.zone, reader: Self.reader)
+        try routineAnchor(
+            ms: ms(values.starts), allDay: values.allDay, pinned: values.zone, reader: Self.reader
+        )
     }
 
     /// The last day, whole; `nil` for a routine that does not stop.
