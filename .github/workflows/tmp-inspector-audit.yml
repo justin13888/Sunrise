@@ -30,8 +30,6 @@ jobs:
         with:
           shared-key: apple
           save-if: false
-      - name: Add the iOS slices to the pinned toolchain
-        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - name: Install mise and XcodeGen
         run: brew install --quiet mise xcodegen
       - name: Trust mise config
@@ -40,8 +38,32 @@ jobs:
         run: mise install swiftlint
       - name: Developer mode
         run: DevToolsSecurity -status
-      - name: mise run apple-xcframework
-        run: mise run apple-xcframework
+      # The Mac slice alone, from the task's own commands: the audit needs no
+      # other, and the three together took twenty minutes.
+      - name: Restore the framework
+        id: framework
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            out/SunriseCore.xcframework
+            out/swift
+          key: tmp-1547-mac-framework
+      - name: Build the Mac framework
+        if: steps.framework.outputs.cache-hit != 'true'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "26.0"
+          T: aarch64-apple-darwin
+          L: sunrise_core_bindings
+        run: |
+          mkdir -p build/headers out/swift
+          cargo build -p sunrise-core-bindings --release --target $T
+          cargo build --locked --release --manifest-path tools/uniffi-bindgen/Cargo.toml
+          tools/uniffi-bindgen/target/release/uniffi-bindgen generate \
+            --library target/$T/release/lib$L.dylib --language swift --out-dir out/swift
+          cp out/swift/${L}FFI.h build/headers/
+          printf 'module %sFFI {\n    header "%sFFI.h"\n    export *\n}\n' $L $L > build/headers/module.modulemap
+          xcodebuild -create-xcframework -library target/$T/release/lib$L.a \
+            -headers build/headers -output out/SunriseCore.xcframework
       - name: Generate the project
         working-directory: apps/apple
         run: xcodegen generate --quiet
@@ -52,21 +74,49 @@ jobs:
           -project Sunrise.xcodeproj -scheme SunriseUITests
           -destination 'platform=macOS,arch=arm64' -quiet
           SUNRISE_FFI_PREBUILT=1
-      - name: Audit the task inspector in dark and light
+      - name: Audit the task inspector in light
+        if: ${{ !cancelled() }}
+        working-directory: apps/apple
+        timeout-minutes: 10
+        run: |
+          defaults delete -g AppleInterfaceStyle || true
+          xcodebuild test-without-building \
+            -project Sunrise.xcodeproj -scheme SunriseUITests \
+            -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath ../../out/test-results/light.xcresult \
+            -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit
+      - name: Audit the task inspector in dark
+        if: ${{ !cancelled() }}
+        working-directory: apps/apple
+        timeout-minutes: 10
+        run: |
+          defaults write -g AppleInterfaceStyle Dark
+          xcodebuild test-without-building \
+            -project Sunrise.xcodeproj -scheme SunriseUITests \
+            -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath ../../out/test-results/dark.xcresult \
+            -only-testing:SunriseUITests/AccessibilityAuditUITests/testTheTaskEditorPassesTheAudit
+      # Whether the auditor's verdict on the wrapped captions follows their
+      # contrast at all: the same light audit with them in the text colour.
+      - name: Audit in light with the captions in the text colour
+        if: ${{ !cancelled() }}
         working-directory: apps/apple
         timeout-minutes: 15
-        run: >-
-          xcodebuild test-without-building
-          -project Sunrise.xcodeproj -scheme SunriseUITests
-          -destination 'platform=macOS,arch=arm64'
-          -resultBundlePath ../../out/test-results/audit.xcresult
-          -only-testing:SunriseUITests/AccessibilityAuditUITests/testTheTaskEditorPassesTheAudit
-          -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit
-      - name: Upload the result bundle
+        run: |
+          defaults delete -g AppleInterfaceStyle || true
+          grep -q 'by: 0.25' Sunrise/Views/TaskEditorView.swift
+          sed -i '' 's/by: 0.25/by: 1.0/' Sunrise/Views/TaskEditorView.swift
+          xcodebuild test \
+            -project Sunrise.xcodeproj -scheme SunriseUITests \
+            -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath ../../out/test-results/light-text-colour.xcresult \
+            -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit \
+            SUNRISE_FFI_PREBUILT=1
+      - name: Upload the result bundles
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: inspector-audit
-          path: out/test-results/audit.xcresult
+          path: out/test-results
           if-no-files-found: warn
           retention-days: 3
