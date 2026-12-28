@@ -3306,6 +3306,7 @@ dependencies = [
  "sunrise-pairing",
  "sunrise-relay-client",
  "sunrise-server",
+ "sunrise-storage",
  "sunrise-sync",
  "sunrise-test-seed",
  "sunrise-wire-protocol",

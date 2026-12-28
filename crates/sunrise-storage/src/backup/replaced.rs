@@ -150,6 +150,22 @@ pub struct ReplacedKey {
     /// its holders is complete, as `stream_key_origins` has them. None in an
     /// older file.
     pub origins: Vec<(Vec<u8>, Vec<u8>, u64)>,
+    /// The revocations it is said to come after, as `stream_key_revocations` has
+    /// them. None in an older file.
+    pub revocations: Vec<ReplacedRevocation>,
+}
+
+/// One row of `stream_key_revocations`, but for the key it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedRevocation {
+    /// Who said so.
+    pub named_by: Vec<u8>,
+    /// The device that was cut off.
+    pub device_id: Vec<u8>,
+    /// The device that revoked it.
+    pub revoked_by: Vec<u8>,
+    /// The revocation's own HLC.
+    pub op_hlc: (i64, i64),
 }
 
 /// A replaced vault file, read-only.
@@ -341,6 +357,15 @@ impl ReplacedVault {
         } else {
             None
         };
+        let mut revocations_of = if self.has_table("stream_key_revocations")? {
+            Some(self.conn.prepare(
+                "SELECT named_by, device_id, revoked_by, op_hlc_ms, op_hlc_logical
+                 FROM stream_key_revocations
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
+            )?)
+        } else {
+            None
+        };
         let mut stmt = self.conn.prepare(
             "SELECT stream_id, epoch, key_id, wrapped, source, created_at_ms
              FROM stream_keys ORDER BY rowid",
@@ -370,6 +395,19 @@ impl ReplacedVault {
                     .collect::<rusqlite::Result<_>>()?,
                 None => Vec::new(),
             };
+            let revocations = match &mut revocations_of {
+                Some(stmt) => stmt
+                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
+                        Ok(ReplacedRevocation {
+                            named_by: r.get(0)?,
+                            device_id: r.get(1)?,
+                            revoked_by: r.get(2)?,
+                            op_hlc: (r.get(3)?, r.get(4)?),
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                None => Vec::new(),
+            };
             each(ReplacedKey {
                 stream_id,
                 epoch,
@@ -379,6 +417,7 @@ impl ReplacedVault {
                 created_at_ms: row.get(5)?,
                 holders,
                 origins,
+                revocations,
             });
         }
         Ok(())

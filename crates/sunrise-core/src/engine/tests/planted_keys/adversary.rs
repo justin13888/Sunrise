@@ -16,7 +16,7 @@
 //! # What is asserted of whom
 //!
 //! No step is left out and no order of the ops is. Some things are not asserted,
-//! because they do not hold (ADR-0041 §Decision 4, and #1600). Each is marked
+//! because they do not hold (ADR-0041 §Decision 4). Each is marked
 //! `Narrowed` where it is left out, with the reason and the test in `limits` that
 //! shows it. Besides those:
 //!
@@ -164,8 +164,8 @@ struct Run {
     honest: Vec<(EntityRef, usize)>,
     /// Who made each key, and the devices it knew to be cut off then.
     made: BTreeMap<[u8; 8], (usize, Vec<usize>)>,
-    /// A key, and a device it was minted to be kept from, where the key reached
-    /// somebody that had not heard of that and has no way to tell.
+    /// A key, and a device it was minted to be kept from, where an older B is why
+    /// the key reached somebody that had not heard of that and was not told.
     early: BTreeSet<([u8; 8], usize)>,
     /// The last row of `stream_keys` seen at each device.
     seen: Vec<i64>,
@@ -219,13 +219,26 @@ impl Run {
             // One sealed straight to the device it was minted against is no such key.
             for &target in cut.iter().filter(|target| **target != who) {
                 // Where the maker revoked the device itself, its log has a hole
-                // here, and only `core-v0.2.0` does not look.
-                let can_tell = *maker == revoker(target) && !self.is_older(who);
+                // here, and only `core-v0.2.0` does not look. Nor does that build
+                // say or read what a key comes after, and it passes one on without.
+                let hole = *maker == revoker(target);
+                let can_tell = !self.is_older(who)
+                    && (!self.older_b || hole || self.was_told(who, key, target));
                 if !can_tell && !self.knows_is_cut(who, target) {
                     self.early.insert((key, target));
                 }
             }
         }
+    }
+
+    /// Whether an envelope that reached `who` says that `key` comes after a
+    /// revocation of `target`.
+    fn was_told(&self, who: usize, key: [u8; 8], target: usize) -> bool {
+        let sql = "SELECT EXISTS (SELECT 1 FROM stream_key_revocations
+                                  WHERE key_id = ? AND device_id = ?)";
+        let about = params![&key[..], &self.n[target].id()[..]];
+        let conn = self.n[who].db.conn();
+        conn.query_row(sql, about, |r| r.get(0)).unwrap()
     }
 
     /// `to` is sent `env`. A refused op is an adversary's or an early one, and
@@ -323,14 +336,13 @@ impl Run {
     /// Every write so far whose writer knew `target` was cut off is closed to
     /// it.
     ///
-    /// Narrowed (4 of 4): but for a write under a key that reached somebody before
-    /// the revocation it was minted for did, where nothing told that device so. It
-    /// can seal the key to `target`. An honest relay does not bring that about, and
-    /// another one can (#1600). Shown by
-    /// `limits::a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device` and,
-    /// for an older B, by
+    /// Narrowed (4 of 4): but, beside an older B, for a write under a key that
+    /// reached B before the revocation it was minted for did, or that B made or
+    /// passed on without a word of that. Such a key can be sealed to `target`. An
+    /// honest relay does not bring that about, and another one can. Shown by
     /// `limits::an_older_build_passes_an_epoch_on_without_its_revocation`.
-    /// Everything else is asserted of such a run too.
+    /// Everything else is asserted of such a run too, and without an older B
+    /// nothing is left out: `early` shows why (#1600).
     fn assert_closed_to(&self, target: usize) {
         let early = |key| self.early.contains(&(stream_key_id(key), target));
         for w in self.aware.iter().filter(|w| w.cut.contains(&target)) {
@@ -557,6 +569,7 @@ fn claim(
         key_id: stream_key_id(key),
         hpke_ciphertext: vec![0; 80],
         held_by: Vec::new(),
+        after: Vec::new(),
     });
     let e = &r.e;
     r.db.with_tx(|tx| e.emit_control_op(tx, &op, T0, Some(&(1, genesis))))

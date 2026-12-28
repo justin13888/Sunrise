@@ -328,6 +328,7 @@ fn a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_o
         key_id: [0u8; 8],
         hpke_ciphertext: vec![0u8; 48],
         held_by: Vec::new(),
+        after: Vec::new(),
     }))
     .expect("encode the inner op");
     let (seq, env) = dba

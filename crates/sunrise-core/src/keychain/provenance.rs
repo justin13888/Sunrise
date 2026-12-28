@@ -553,6 +553,7 @@ impl Keychain {
         if p.epoch < GENESIS_EPOCH || *sender == self.device_id {
             return Ok(());
         }
+        self.record_known_revocations(tx, p, sender)?;
         if p.held_by.is_empty() && matches!(p.recipient, Recipient::Identity(_)) {
             let key = (&p.stream_id, p.epoch, &p.key_id[..]);
             return insert_origin_row(tx, key, sender, sender, seq);

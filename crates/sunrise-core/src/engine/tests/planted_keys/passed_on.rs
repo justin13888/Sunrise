@@ -9,7 +9,13 @@ const DOMAINS: [[u8; 16]; 2] = [META_STREAM, PRIVATE_DOMAIN_BYTES];
 
 /// `from` seals to `to` a key it holds, saying nothing of who else does, as
 /// `core-v0.2.0` passes one on.
-fn pass_on_silently(from: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32, key: &StreamKey) {
+pub(super) fn pass_on_silently(
+    from: &mut Node,
+    to: &mut Node,
+    stream: [u8; 16],
+    epoch: u32,
+    key: &StreamKey,
+) {
     let op = InnerOp::KeyEnvelope(KeyEnvelopePayload {
         stream_id: stream,
         epoch,
@@ -27,6 +33,7 @@ fn pass_on_silently(from: &mut Node, to: &mut Node, stream: [u8; 16], epoch: u32
             )
             .unwrap(),
         held_by: Vec::new(),
+        after: Vec::new(),
     });
     let genesis = from.e.keychain.stream_keys_at(&META_STREAM, 1)[0].clone();
     let e = &from.e;

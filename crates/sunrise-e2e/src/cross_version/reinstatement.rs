@@ -18,11 +18,12 @@ use sunrise_core::{Clock, Command, Core, RevokeReason, SystemClock, WithdrawalOu
 use sunrise_crypto::suite::{AeadAlgId, SigAlgId};
 use sunrise_crypto::{
     hpke_seal, key_envelope_info, seal_envelope, stream_key_id, DeviceDhKeyPair,
-    DeviceSigningKeyPair, OpEnvelope, StreamKey,
+    DeviceSigningKeyPair, OpEnvelope, StreamKey, VaultRootKey,
 };
 use sunrise_domain::{INBOX_STREAM_BYTES, META_DOMAIN_BYTES};
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_server::ServerConfig;
+use sunrise_storage::Db;
 
 use super::events::{take_head_events, LoggedEvent};
 use super::future::encode;
@@ -63,7 +64,7 @@ pub async fn reinstatement_crossing(mode: &Mode, planted: Planted) -> Option<Str
         baseline_ref,
         b,
         device_a,
-        ..
+        root,
     } = open_pair(mode, dir.path(), addr, &clock)
         .await
         .unwrap_or_else(|(_, refusal)| panic!("the account did not open: {refusal:?}"));
@@ -118,8 +119,10 @@ pub async fn reinstatement_crossing(mode: &Mode, planted: Planted) -> Option<Str
     .await;
     assert!(a.task(missed).await.is_none(), "A is cut off");
 
+    let mut revoked = None;
     if let Some((id, keys)) = planter {
         plant(&core_c, &keys_c, id, &keys, planted).await;
+        revoked = Some(id);
     }
     let withdrawn = core_c
         .submit(Command::WithdrawRevocation { device_id: target })
@@ -149,10 +152,32 @@ pub async fn reinstatement_crossing(mode: &Mode, planted: Planted) -> Option<Str
     assert!(logged.is_empty(), "classed as corrupt: {logged:?}");
     a.close().await;
     Box::new(b).close().await;
+    let id_c = core_c.device_id();
     drop(core_c);
     Box::new(c).close().await;
     relay.abort();
+    if let Some(id) = revoked {
+        assert_names_the_revocation(&dir.path().join("b"), root, id_c, id);
+    }
     baseline_ref
+}
+
+/// What C's keys say they come after (ADR-0041 §Decision 4): B's vault has C's
+/// word that they follow the revocation of `revoked`. C seals a key the same way
+/// to everybody, so what A read above said it as well, and a build that does not
+/// know the field took it.
+fn assert_names_the_revocation(dir: &Path, root: [u8; 32], c: [u8; 16], revoked: [u8; 16]) {
+    let root = VaultRootKey::from_bytes(root);
+    let db = Db::open(&dir.join("vault.db"), &root).expect("B's vault");
+    let named: i64 = db
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM stream_key_revocations WHERE named_by = ?1 AND device_id = ?2",
+            [&c[..], &revoked[..]],
+            |r| r.get(0),
+        )
+        .expect("read what B was told");
+    assert!(named > 0, "C's keys name the revocation");
 }
 
 /// The secrets of a device: what seals an op as it, and what is sealed to it.
@@ -212,6 +237,7 @@ async fn plant(c: &Core, to: &Secrets, from: [u8; 16], keys: &Secrets, planted: 
             key_id: stream_key_id(&StreamKey::from_bytes(bytes)),
             hpke_ciphertext: hpke_seal(&to_pub, &info, &bytes, b"", &mut rng).expect("seal"),
             held_by: Vec::new(),
+            after: Vec::new(),
         };
         // The externally tagged form every build's inner-op codec reads.
         let payload = encode(&Value::Map(vec![(

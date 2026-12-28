@@ -139,6 +139,7 @@
 
 mod crypto;
 mod device;
+mod early;
 mod envelopes;
 /// One real vault, sealed by this build and committed, that the keychain must
 /// open. Test-only, and a module inside the crate rather than a file under

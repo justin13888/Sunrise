@@ -232,6 +232,24 @@ pub(super) fn insert_replaced_key(
             *known_from,
         )?;
     }
+    for r in &key.revocations {
+        tx.execute(
+            "INSERT OR IGNORE INTO stream_key_revocations
+                 (stream_id, epoch, key_id, named_by, device_id, revoked_by,
+                  op_hlc_ms, op_hlc_logical)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![
+                &key.stream_id[..],
+                key.epoch,
+                key.key_id,
+                r.named_by,
+                r.device_id,
+                r.revoked_by,
+                r.op_hlc.0,
+                r.op_hlc.1
+            ],
+        )?;
+    }
     Ok(())
 }
 

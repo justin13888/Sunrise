@@ -38,6 +38,7 @@ impl Engine {
                 key_id: stream_key_id(key),
                 hpke_ciphertext,
                 held_by: Vec::new(),
+                after: Vec::new(),
             });
             self.emit_control_op(tx, &inner, now_ms, None)?;
             self.keychain.note_sealed(&stream_id, epoch, device_id);

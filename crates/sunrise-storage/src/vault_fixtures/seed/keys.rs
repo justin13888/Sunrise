@@ -319,6 +319,20 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0069: and that it knew of the retired device's revocation then.
+        table: "stream_key_revocations",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(1)),
+            ("key_id", B(ALPHA_KEY_ID)),
+            ("named_by", B(&DEVICE_LAPTOP)),
+            ("device_id", B(&DEVICE_RETIRED)),
+            ("revoked_by", B(&DEVICE_LAPTOP)),
+            ("op_hlc_ms", I(RETIRED_AT_MS)),
+            ("op_hlc_logical", I(3)),
+        ],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),

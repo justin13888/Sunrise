@@ -312,6 +312,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stream_key_holders",
         sql: include_str!("../migrations/0068_stream_key_holders.sql"),
     },
+    Migration {
+        id: 69,
+        name: "stream_key_revocations",
+        sql: include_str!("../migrations/0069_stream_key_revocations.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

@@ -500,6 +500,56 @@ device holds, such an op is sealed under it and that device reads it. It learns
 what it could already learn from the envelopes sealed under the genesis
 (ADR-0056 §4), and never a Stream key.
 
+#### What a key comes after
+
+A device that is sent an epoch, and not the revocation it was minted for, takes
+the revoked device for a member. It would answer that device's certificate with the
+epoch ([#1600](https://github.com/justin13888/Sunrise/issues/1600)). An honest
+relay does not bring that about, since it keeps the order ops reached it in. One
+that holds the revocation back does, and needs no key for it.
+
+So every `key_envelope` names the revocations its sender knew of
+(`KeyEnvelopePayload::after`, `DOC_SCHEMA_V` 40). For each device the sender has
+read-bounded it names that device, who revoked it and the revocation's own time,
+once for each device whose revocation of it stands. To those it adds the ones it was
+told of with the key and lacks itself, so they travel with the key.
+`stream_key_revocations` (migration 0069) keeps them for each key with the device
+that said so, and they are believed as who holds a key is: while that device is not
+read-bounded here.
+
+> **The rule.** A device does not answer a certificate with a key that is said to
+> come after a revocation it lacks.
+
+It lacks one while it neither bounds the revoked device nor knows of a withdrawal
+later than that revocation. To have seen the revocation is not enough. Where this
+device's fold does not believe it (ADR-0078), the one that named it did.
+
+- *Nothing else waits for it.* The device reads with the key, writes under it and
+  mints as before. A withdrawal sends every key all the same, since it is the user's
+  word and not the device's own. Where the device shares a planted key with the
+  members that lack it, only the devices named as revoked are left out.
+- *The device that made a key answers whatever is said of it.* So does every device
+  that has the revocation.
+- *If the revocation never arrives*, this device never answers for that key, for
+  anybody. An honest new device then has it from its maker, from any device that has
+  the revocation, or from its pairing grant. If all of those are gone it lacks the
+  key, and what was written under it. Once the revocation does arrive, the new device
+  is sent the key when it publishes its certificate again.
+- *It is a claim and is not checked.* A member that lies can have the others leave a
+  key to its maker, until that member is cut off. It gives nobody a key.
+- *An envelope names at most 64.* Devices with a certificate here come first, and the
+  latest cut before older ones. In an account that has cut off more than that, the
+  oldest are not named.
+- *An envelope without the field says nothing*, and the key is passed on as before.
+  Refusing it would lock new devices out of every account that has an older build.
+
+The revocations are named and not the sender's heads, the last op it had of each
+device. Heads would cover every op the sender had read, but one op nobody can open
+leaves a hole for good, and the key would then never be passed on. They are named by
+what the ledger of revocations keeps of one and not by `seq`, because a compacted
+log no longer says which op it was, and because a withdrawal is told from an earlier
+one by that time.
+
 #### What a backfill sends
 
 A device that applies a certificate, or withdraws a revocation, seals its keys
@@ -526,6 +576,8 @@ So the choice is the same for every recipient.
   revocation of the very device that asks. The maker answers the same
   certificate. If it never does, the device lacks that key until it publishes a
   certificate once the hole is filled. A withdrawal sends the key all the same.
+  The same holds for a key that comes after a revocation the sender lacks, by the
+  section above.
 - *A Stream whose live key is damaged on the sender is left out whole*, and
   logged ([#1573](https://github.com/justin13888/Sunrise/issues/1573)). Its older
   epochs were superseded. The vault-meta stream is sent without that key.
@@ -558,7 +610,12 @@ op.
   epoch it would write under first. The grant then carries one key per epoch, up
   to that one: one of the account's where there is one. On the vault-meta stream
   planted keys are left out. A Stream whose live key is damaged is left out as
-  above, and the pairing goes through.
+  above, and the pairing goes through. Nor has it a field for what a key comes
+  after
+  ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
+  Leaving out every key known only from a grant was tried. No device then says that
+  the others have those keys, so each paired device mints an epoch of its own on its
+  first revocation.
 - *The key bundle* carries the account's keys up to the counted epoch, and at
   that epoch only those the publisher would write under. A planted key is left
   out. One that another device passed on to read with counts as that device's,
@@ -652,14 +709,17 @@ an epoch more than 64 above its highest.
   has not heard shares what it wrote when it hears. Another `core-v0.2.0` device
   takes the key for its sender's and writes under it, whatever it knows, until a
   newer device writes above.
-- It answers a certificate with every key it holds, whether or not it has all its
-  maker wrote. Where it was sent an epoch and not the revocation before it, which
-  takes a relay that holds an op back, it seals that epoch to the revoked device.
+- It ignores what a key comes after, names nothing itself, and answers a certificate
+  with every key it holds. Where it was sent an epoch and not the revocation before
+  it, which takes a relay that holds an op back, it seals that epoch to the revoked
+  device. A key it made or passed on says nothing to a newer device either, unless
+  the maker's own envelopes reached that one too.
   It seals what it sends under the vault-meta epoch it writes under, so the
   revoked device opens it where the new vault-meta epoch was held back as well.
   That device then reads what was written under the epoch, until the next one.
-  Updating every device before one is removed avoids it
-  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
+  Updating every device before one is removed avoids it. A build at `DOC_SCHEMA_V` 38
+  or 39 differs in one thing: it leaves a key to its maker where the maker's own log
+  has a hole.
 - It does not share what *it* wrote under a planted key, so that stays closed to
   every device it did not pass the key on to. Where that was an op on the
   vault-meta stream, those devices do not have its whole log either. They then
@@ -682,13 +742,14 @@ an epoch more than 64 above its highest.
   the propagation half of the read bound, and it ends when the revocation
   arrives. What it wrote under a planted key in that time reaches the others
   then.
-- *A relay that reorders.* A device mints for a revocation it was sent, so an
-  honest relay, which keeps the order ops reached it in, sends the others that
-  revocation before the epoch. One that sends the epoch first, and then a
-  certificate of the revoked device, has a device that has not heard seal the
-  epoch to it. A hole in the minting device's own log is noticed. The absence of
-  another device's op is not
-  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
+- *A relay that holds a revocation back.* The device it keeps it from goes on
+  writing where the revoked one reads, for as long as it does. It does not pass on
+  what the others made after the cut, by "What a key comes after", with these
+  exceptions. An older build does, as above. So does a device for a key that only an
+  older build, a pairing grant or a key bundle gave it, if the relay also holds back
+  what the key's maker sent: a restored vault for the keys of its bundle, and a
+  joiner whose sponsor had not heard for those of its grant
+  ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
 - *A device that is itself revoked* and has not heard that it was taken back. It
   may not mint, so what it writes to the vault-meta stream goes under the epoch
   the others share, also where another device it knows is cut off reads that.

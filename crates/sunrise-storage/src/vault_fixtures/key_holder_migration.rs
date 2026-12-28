@@ -1,8 +1,9 @@
-//! Migration 0068, which says who holds each Stream key (ADR-0041 §Decision 4),
-//! and the restore that reads a file from before it as the migration would.
+//! Migrations 0068 and 0069, which say who holds each Stream key and what it
+//! comes after (ADR-0041 §Decision 4), and the restore that reads a file from
+//! before them as they would.
 
 use super::{fixture_dir, fixture_key, fixture_name, open_migrated, row_count};
-use crate::backup::replaced::ReplacedVault;
+use crate::backup::replaced::{ReplacedRevocation, ReplacedVault};
 use crate::db::Db;
 
 /// Migration 0068 (#1558) over a real v64 vault: what the two older tables said
@@ -129,4 +130,56 @@ fn a_replaced_file_from_before_0068_names_the_holders_the_migration_does() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert_eq!(read, migrated);
+}
+
+/// Migration 0069 (#1600) over a real v68 vault: nothing is known of what its keys
+/// come after, and who holds them is as it was.
+#[test]
+fn a_v68_vaults_keys_come_after_nothing_known() {
+    let (_dir, db) = open_migrated(&fixture_name(68));
+    assert_eq!(row_count(&db, "stream_key_revocations"), 0);
+    assert_eq!(row_count(&db, "stream_key_holders"), 1);
+    assert_eq!(row_count(&db, "stream_key_origins"), 1);
+}
+
+/// A restore takes what each key comes after from the file it replaced, and
+/// nothing from one before 0069.
+#[test]
+fn a_replaced_file_gives_what_its_keys_come_after() {
+    let name = fixture_name(68);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(&name);
+    std::fs::copy(fixture_dir().join(&name), &path).unwrap();
+    let add_a_key = "INSERT INTO stream_keys
+             (stream_id, epoch, key_id, wrapped, source, created_at_ms)
+         SELECT stream_id, epoch, key_id, zeroblob(8), 'envelope', 1 FROM stream_key_origins;";
+    let older = rusqlite::Connection::open(&path).unwrap();
+    Db::apply_sqlcipher_key(&older, &fixture_key()).unwrap();
+    older.execute_batch(add_a_key).unwrap();
+    drop(older);
+    let read = || {
+        let mut read = Vec::new();
+        let replaced = ReplacedVault::open(&path, &fixture_key()).unwrap();
+        replaced
+            .for_each_stream_key(|key| read.extend(key.revocations))
+            .unwrap();
+        read
+    };
+    assert_eq!(read(), []);
+
+    let db = Db::open(&path, &fixture_key()).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO stream_key_revocations
+             SELECT stream_id, epoch, key_id, x'01', x'02', x'03', 4, 5 FROM stream_key_origins;",
+        )
+        .unwrap();
+    drop(db);
+    let row = ReplacedRevocation {
+        named_by: vec![1],
+        device_id: vec![2],
+        revoked_by: vec![3],
+        op_hlc: (4, 5),
+    };
+    assert_eq!(read(), [row]);
 }

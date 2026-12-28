@@ -27,6 +27,13 @@ struct StringCatalogTests {
         #expect(message.contains("until someone signs out or turns reminders off on it"))
     }
 
+    /// An older build ignores what a key says it comes after (ADR-0041 §Decision 4).
+    @Test
+    func removingADeviceSaysToUpdateTheOthersFirst() {
+        let message = L10n.Devices.removeConfirmMessage
+        #expect(message.contains("Update Sunrise on your other devices first"))
+    }
+
     @Test
     func pluralsSelectTheirArm() {
         #expect(L10n.Devices.unwound(count: 1).contains("one other device, because"))

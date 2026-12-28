@@ -1,0 +1,29 @@
+-- 0069: which revocations each Stream key comes after (issue #1600, ADR-0041
+-- section "Decision" 4).
+--
+-- A device that is sent an epoch, and not the revocation it was minted for, takes
+-- the revoked device for a member and would answer its certificate with the epoch.
+-- Whoever sends a key now names the revocations it knew of
+-- (`KeyEnvelopePayload.after`).
+--
+-- One row here is one such statement: `named_by` says that it knew `revoked_by`
+-- had revoked `device_id`, at the revocation's own HLC. That is what
+-- `device_revoke_ops` keeps of a revocation, so a withdrawal of it can be told
+-- from one of an earlier one. `revoked_by` is sixteen zero bytes where `named_by`
+-- had the cut from its sponsor alone. As in `stream_key_holders`, a statement is
+-- stored whoever makes it, and believed while `named_by` is not in
+-- `device_read_bounds`.
+--
+-- The table starts empty. No older op names a revocation, and a key nobody has
+-- said this of is passed on as before.
+CREATE TABLE stream_key_revocations (
+    stream_id      BLOB    NOT NULL,
+    epoch          INTEGER NOT NULL,
+    key_id         BLOB    NOT NULL,
+    named_by       BLOB    NOT NULL,
+    device_id      BLOB    NOT NULL,
+    revoked_by     BLOB    NOT NULL,
+    op_hlc_ms      INTEGER NOT NULL,
+    op_hlc_logical INTEGER NOT NULL,
+    PRIMARY KEY (stream_id, epoch, key_id, named_by, device_id, revoked_by)
+) WITHOUT ROWID;

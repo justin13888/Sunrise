@@ -365,7 +365,12 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 ///
 /// `39` adds `Task.never_stale` (#1473), omitted when false. A v38 build keeps
 /// it as an unknown field and still calls the task stale: no feature or floor.
-pub const DOC_SCHEMA_V: u16 = 39;
+///
+/// `40` adds `after` to `KeyEnvelope` (#1600), absent when empty: the revocations
+/// whoever sends a key knew of. A device that lacks one does not answer a
+/// certificate with the key. A v39 build ignores the field and answers it, as it
+/// did: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 40;
 
 mod fingerprint;
 #[cfg(test)]
@@ -786,7 +791,11 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// holds a Stream key, with who made it. It is filled from
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
 /// longer read. No projection moves.
-pub const STORAGE_V: u16 = 68;
+///
+/// `69` is migration `0069_stream_key_revocations.sql` (#1600, ADR-0041
+/// §Decision 4): `stream_key_revocations`, the revocations each Stream key is
+/// said to come after, which starts empty. No projection moves.
+pub const STORAGE_V: u16 = 69;
 
 #[cfg(test)]
 mod tests;

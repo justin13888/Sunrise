@@ -2354,6 +2354,10 @@
         {
             "fields": [
                 {
+                    "name": "after",
+                    "type": "Vec<KnownRevocation>"
+                },
+                {
                     "name": "epoch",
                     "type": "u32"
                 },
@@ -2406,6 +2410,29 @@
             ],
             "keeps_unknowns": false,
             "name": "KeyShare",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "device_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "hlc_logical",
+                    "type": "u32"
+                },
+                {
+                    "name": "hlc_ms",
+                    "type": "u64"
+                },
+                {
+                    "name": "revoked_by",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "KnownRevocation",
             "shape": "record"
         },
         {
