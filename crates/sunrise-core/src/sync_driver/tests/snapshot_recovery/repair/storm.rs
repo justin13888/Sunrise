@@ -6,6 +6,8 @@ use super::forks::titles;
 use super::*;
 use std::collections::BTreeSet;
 
+mod deaf;
+
 /// One thing that happens in the account. A device is named by its place among
 /// those that may do it.
 #[derive(Debug, Clone, Copy)]
@@ -59,12 +61,21 @@ struct Storm {
     held: Vec<Vec<String>>,
     written: usize,
     days: u64,
+    /// The member the relay keeps the revocation from.
+    deaf: Option<deaf::Deaf>,
+}
+
+/// Every key `core` holds.
+fn all_keys(core: &Core) -> BTreeSet<[u8; 32]> {
+    let held = core.held_stream_keys();
+    held.values().flat_map(|e| e.values().copied()).collect()
 }
 
 /// `to` reads every vault-meta op `from` ever wrote, in whatever order they
-/// apply.
-async fn read_all_meta(from: &Core, to: &Core) {
+/// apply, but those in `kept_back`.
+async fn read_all_meta(from: &Core, to: &Core, kept_back: &[Vec<u8>]) {
     let mut left = from.own_stream_ops(META_STREAM);
+    left.retain(|op| !kept_back.contains(op));
     loop {
         let mut refused = Vec::new();
         for op in &left {
@@ -89,6 +100,14 @@ impl Storm {
     /// least first, or any. The other ids follow from their seeds, so an order
     /// that needs a certain compactor names the founder's place alone.
     async fn new(place: Option<usize>) -> Self {
+        let it = Self::unrevoked(place).await;
+        revoke(it.core(it.account.founder), it.core(it.revoked)).await;
+        it.share_meta().await;
+        it
+    }
+
+    /// The same account before one is revoked.
+    async fn unrevoked(place: Option<usize>) -> Self {
         let mut account = Account::of(4).await;
         while place.is_some_and(|place| place != account.founder) {
             account = Account::of(4).await;
@@ -113,6 +132,7 @@ impl Storm {
             held: vec![Vec::new(); 4],
             written: 0,
             days: 0,
+            deaf: None,
             copy,
             account,
         };
@@ -121,8 +141,6 @@ impl Storm {
         for d in 0..4 {
             it.read(d, usize::MAX).await;
         }
-        revoke(it.core(it.account.founder), it.core(revoked)).await;
-        it.share_meta().await;
         it
     }
 
@@ -131,9 +149,14 @@ impl Storm {
         for _ in 0..2 {
             for from in self.members() {
                 for to in self.members().into_iter().filter(|to| *to != from) {
-                    read_all_meta(self.core(from), self.core(to)).await;
+                    let deaf = self.deaf.as_ref();
+                    let kept_back = deaf.map_or(&[][..], |deaf| deaf.kept_from(to));
+                    read_all_meta(self.core(from), self.core(to), kept_back).await;
                 }
             }
+        }
+        if let Some(deaf) = &self.deaf {
+            self.asks_the_deaf(deaf).await;
         }
         for d in self.members() {
             acknowledged(self.core(d));
@@ -333,6 +356,10 @@ impl Storm {
     /// and each catches up from what is pinned. All of them then hold what any
     /// held, which is returned, and only a compactor still uploads.
     async fn settle(mut self) -> (Self, BTreeSet<String>) {
+        if self.deaf.as_ref().is_some_and(deaf::Deaf::hears) {
+            self.deaf = None;
+            self.share_meta().await;
+        }
         for d in [self.copied, self.whole] {
             self.read(d, usize::MAX).await;
         }
@@ -388,8 +415,11 @@ impl Storm {
 /// Run `steps` in an account with the founder's id at `place`, and then let it
 /// settle. The pin alone then brings a device that joins every edit.
 async fn weathers(place: Option<usize>, steps: &[Step]) {
-    let storm = Storm::new(place).await.weather(steps).await;
-    let (mut storm, all) = storm.settle().await;
+    weathers_in(Storm::new(place).await, steps).await;
+}
+
+async fn weathers_in(storm: Storm, steps: &[Step]) {
+    let (mut storm, all) = storm.weather(steps).await.settle().await;
     storm.pin_brings(&all).await;
 }
 
@@ -537,7 +567,7 @@ mod orders {
 
     /// Any order of steps, of which few enough make a day pass, or a device
     /// join, that the devices still know each other at the end.
-    fn storm() -> impl Strategy<Value = Vec<Step>> {
+    pub(super) fn storm() -> impl Strategy<Value = Vec<Step>> {
         proptest::collection::vec(step(), 1..24).prop_map(|mut steps| {
             let (mut days, mut pairs) = (0, 0);
             steps.retain(|step| match step {

@@ -257,6 +257,25 @@ impl Core {
         Ok(self.seal_snapshot(stream)?.ok())
     }
 
+    /// Send this device's certificate again, which asks for the keys it lacks.
+    pub(crate) fn republish_cert(&self) {
+        let mut db = self.db.lock();
+        self.engine.publish_device_cert_again(&mut db);
+    }
+
+    /// How many of this vault's rows say it sealed `key` to `holder` itself.
+    pub(crate) fn sealed_to(&self, key: &[u8; 32], holder: &[u8; 16]) -> i64 {
+        let id = sunrise_crypto::stream_key_id(&sunrise_crypto::StreamKey::from_bytes(*key));
+        let sql = "SELECT count(*) FROM stream_key_holders
+                   WHERE holder_device_id = ?1 AND named_by = ?2 AND key_id = ?3";
+        let by = self.device_id();
+        let db = self.db.lock();
+        let row = db
+            .conn()
+            .query_row(sql, [&holder[..], &by[..], &id[..]], |r| r.get(0));
+        row.unwrap()
+    }
+
     /// Write a digest of `stream`, due or not.
     pub(crate) fn publish_digest(&self, stream: [u8; 16]) {
         let mut db = self.db.lock();
