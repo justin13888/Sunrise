@@ -174,6 +174,10 @@ private struct UpcomingWeekGrid: View {
                 column(day, plan: plans[index], hours: columns[index], stripHeight: stripHeight)
             }
         }
+        // A chip shortly before midnight is a line tall however little of the
+        // day is left, and so ends below the hours. At a large text size that is
+        // past the space the shell leaves, where the list cannot scroll (#1617).
+        .padding(.bottom, max(0, hourLabelHeight - 16))
         .environment(\.calendarMetrics, CalendarMetrics(labelHeight: hourLabelHeight, homeLines: home.lines))
         .accessibilityElement(children: .contain)
         // Named, so VoiceOver says what it has entered and the auditor does

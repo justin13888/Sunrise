@@ -57,8 +57,9 @@ struct RowWalkTests {
         )
     }
 
-    /// Tasks of today, of the days after it, at an hour of tomorrow, and
-    /// undated ones for the Unplanned section.
+    /// Tasks of today, of the days after it, at hours of tomorrow, and undated
+    /// ones for the Unplanned section. One runs over midnight, whatever the time
+    /// is now: the week draws it at the foot of today and at the head of tomorrow.
     private func fill(_ vault: borrowing TestVault) async throws -> TaskListModel {
         let defaults = try #require(UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)"))
         let model = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault, defaults: defaults)
@@ -70,8 +71,10 @@ struct RowWalkTests {
             let date = UpcomingLayout.adding(day, to: today)
             drafts += (1...3).map { draft("Report \($0) in \(day) days", at: .allDay(date: date)) }
         }
-        let now = Int64(await vault.bridge.nowMs())
-        drafts += [20, 30].map { draft("Report at an hour", at: .instant(at: now + $0 * 3_600_000)) }
+        let tomorrow = UpcomingLayout.adding(1, to: today)
+        for time in ["\(today)T23:56:00", "\(tomorrow)T00:30:00", "\(tomorrow)T10:00:00"] {
+            drafts.append(draft("Report at an hour", at: .floating(civil: time)))
+        }
         for draft in drafts { _ = try await vault.bridge.submit(.createTask(draft: draft)) }
         return model
     }
