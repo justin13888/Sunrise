@@ -40,15 +40,15 @@ struct FoldingGroupTests {
     @Test
     func aPressUnfoldsTheGroup() async throws {
         try await expectAPressUnfolds(Host()) { element in
-            Self.attribute(element, kAXValueAttribute) as? String == "Inside"
+            SpokenElements.attribute(element, kAXValueAttribute) as? String == "Inside"
         }
     }
 
     @Test
     func aPressUnfoldsARule() async throws {
         try await expectAPressUnfolds(RuleHost()) { element in
-            Self.attribute(element, kAXDescriptionAttribute) as? String == L10n.Constraints.remove
-                || Self.attribute(element, kAXTitleAttribute) as? String == L10n.Constraints.remove
+            SpokenElements.attribute(element, kAXDescriptionAttribute) as? String == L10n.Constraints.remove
+                || SpokenElements.attribute(element, kAXTitleAttribute) as? String == L10n.Constraints.remove
         }
     }
 
@@ -67,49 +67,40 @@ struct FoldingGroupTests {
         window.orderFrontRegardless()
         defer { window.close() }
 
-        let triangle = try #require(await Self.element(in: title) { element in
-            Self.attribute(element, kAXRoleAttribute) as? String == kAXDisclosureTriangleRole
-        })
+        let triangle = try await Self.element("the disclosure triangle", in: title) { element in
+            SpokenElements.attribute(element, kAXRoleAttribute) as? String == kAXDisclosureTriangleRole
+        }
         var actions: CFArray?
         AXUIElementCopyActionNames(triangle, &actions)
         #expect((actions as? [String])?.contains(kAXPressAction) == true)
 
         AXUIElementPerformAction(triangle, kAXPressAction as CFString)
-        let inside = await Self.element(in: title, where: isInside)
-        #expect(inside != nil, "the press drew the group's content")
+        _ = try await Self.element("the group's content, which the press draws", in: title, where: isInside)
+    }
+
+    private struct Missing: Error, CustomStringConvertible {
+        let description: String
     }
 
     /// The first element of the titled window that matches, once there is one.
+    /// The error says whether it was the window or the element that never came.
     private static func element(
+        _ name: String,
         in title: String,
         where matches: (AXUIElement) -> Bool
-    ) async -> AXUIElement? {
-        let app = AXUIElementCreateApplication(getpid())
+    ) async throws -> AXUIElement {
+        var isListed = false
         for _ in 0 ..< 100 {
-            let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-            for window in windows where attribute(window, kAXTitleAttribute) as? String == title {
-                if let found = first(in: window, where: matches) { return found }
+            for window in SpokenElements.windows
+            where SpokenElements.attribute(window, kAXTitleAttribute) as? String == title {
+                isListed = true
+                if let found = SpokenElements.first(in: window, where: matches) { return found }
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(50))
         }
-        return nil
-    }
-
-    private static func first(
-        in element: AXUIElement,
-        where matches: (AXUIElement) -> Bool
-    ) -> AXUIElement? {
-        if matches(element) { return element }
-        for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-            if let found = first(in: child, where: matches) { return found }
-        }
-        return nil
-    }
-
-    private static func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
-        var value: AnyObject?
-        AXUIElementCopyAttributeValue(element, name as CFString, &value)
-        return value
+        throw Missing(description: isListed
+            ? "the window came without \(name)"
+            : "the window never came, and so not \(name)")
     }
 }
 #endif

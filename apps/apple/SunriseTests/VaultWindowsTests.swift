@@ -23,14 +23,14 @@ struct VaultWindowsTests: ShellTesting {
         let root = window(showing: RootView(session: session, surfaces: surfaces))
         #expect(try await eventually { surfaces.windows.openAnother != nil })
         let snapshot = window(showing: Text(verbatim: "A snapshot"))
-        #expect(snapshot.canBecomeMain && isInFront(snapshot, of: root))
+        #expect(snapshot.canBecomeMain && OwnWindows.isInFront(snapshot, of: root))
 
         surfaces.follow(try #require(URL(string: "sunrise://triage")))
-        #expect(isInFront(root, of: snapshot), "a link")
+        #expect(OwnWindows.isInFront(root, of: snapshot), "a link")
 
         snapshot.makeKeyAndOrderFront(nil)
         #expect(surfaces.windows.bringForward(), "a menu item")
-        #expect(isInFront(root, of: snapshot))
+        #expect(OwnWindows.isInFront(root, of: snapshot))
 
         root.contentView = nil
         root.close()
@@ -67,13 +67,6 @@ struct VaultWindowsTests: ShellTesting {
         window.contentView = NSHostingView(rootView: content)
         window.makeKeyAndOrderFront(nil)
         return window
-    }
-
-    private func isInFront(_ window: NSWindow, of other: NSWindow) -> Bool {
-        let order = NSApplication.shared.orderedWindows
-        guard let first = order.firstIndex(of: window),
-              let second = order.firstIndex(of: other) else { return false }
-        return first < second
     }
 }
 #endif
