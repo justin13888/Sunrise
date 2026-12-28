@@ -119,6 +119,10 @@ final class AppSurfaces {
     /// ``PrintDocument/refusal(for:reviewTab:)``, which produces it.
     private(set) var printRefusal: String? = L10n.Print.refusalNothingSelected
 
+    /// Whether time away runs in the open vault, for the menu items that change
+    /// or end it. Pushed here by the shell, as ``printRefusal`` is.
+    var isAway = false
+
     /// The window reporting what its current screen can do with ⌘P.
     func printRefusalChanged(to reason: String?) {
         printRefusal = reason

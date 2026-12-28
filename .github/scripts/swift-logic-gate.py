@@ -230,6 +230,11 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Sharing/SessionModelShare.swift": PLATFORM,
     "apps/apple/Sunrise/Sharing/ShareAcceptModel.swift": SEAM,
     "apps/apple/Sunrise/Sharing/SharedStreamsModel.swift": SEAM,
+    "apps/apple/Sunrise/Shifts/ShiftEditorView.swift": PRESENTATION,
+    # What a shift sets aside and when it can change are
+    # `sunrise_domain::shift`'s.
+    "apps/apple/Sunrise/Shifts/ShiftFocus.swift": SEAM,
+    "apps/apple/Sunrise/Shifts/ShiftModel.swift": SEAM,
     "apps/apple/Sunrise/Sync/BackgroundSync.swift": PLATFORM,
     "apps/apple/Sunrise/Sync/EditGateModel.swift": SEAM,
     "apps/apple/Sunrise/Sync/ParkedOpsModel.swift": SEAM,
@@ -254,6 +259,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Tasks/TaskConflictsModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskEditorModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskFacets.swift": SEAM,
+    "apps/apple/Sunrise/Tasks/TaskListModel+Rows.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskListModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/ThumbnailRenderer.swift": PLATFORM,
     "apps/apple/Sunrise/Tasks/TriageKeys.swift": SHELL,

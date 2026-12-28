@@ -1853,7 +1853,7 @@ enum L10n {
         static var timezone: String { L10n.tr("apple.routine_editor.timezone") }
         /// Wherever I am
         static var floating: String { L10n.tr("apple.routine_editor.floating") }
-        /// During a context shift
+        /// During time away
         static var shiftPolicy: String { L10n.tr("apple.routine_editor.shift_policy") }
         /// Pause
         static var shiftPause: String { L10n.tr("apple.routine_editor.shift_pause") }
@@ -1891,7 +1891,7 @@ enum L10n {
         }
         /// This changes the whole routine. You can change a single task once it is made.
         static var onlyRoutine: String { L10n.tr("apple.routine_editor.only_routine") }
-        /// {count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}
+        /// {count, plural, one {Not saved. The version of Sunrise on {names} is too old for this. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this. Update Sunrise on each of them, then save again.}}
         static func updateDevices(count: Int, names: String) -> String {
             L10n.tr("apple.routine_editor.update_devices", count, names)
         }
@@ -1937,6 +1937,125 @@ enum L10n {
         static var newRoutine: String { L10n.tr("apple.routine_editor.new_routine") }
         /// Edit routine
         static var editRoutine: String { L10n.tr("apple.routine_editor.edit_routine") }
+    }
+
+    enum TimeAway {
+        /// Time away
+        static var title: String { L10n.tr("apple.time_away.title") }
+        /// Start time away
+        static var startTitle: String { L10n.tr("apple.time_away.start_title") }
+        /// Time away
+        static var editTitle: String { L10n.tr("apple.time_away.edit_title") }
+        /// Time away: {name}
+        static func mark(name: String) -> String {
+            L10n.tr("apple.time_away.mark", name)
+        }
+        /// Change it or end it
+        static var markHint: String { L10n.tr("apple.time_away.mark_hint") }
+        /// Until {when}
+        static func until(when: String) -> String {
+            L10n.tr("apple.time_away.until", when)
+        }
+        /// Name
+        static var name: String { L10n.tr("apple.time_away.name") }
+        /// Trip to Tokyo
+        static var namePrompt: String { L10n.tr("apple.time_away.name_prompt") }
+        /// Started {when}
+        static func started(when: String) -> String {
+            L10n.tr("apple.time_away.started", when)
+        }
+        /// End time away
+        static var end: String { L10n.tr("apple.time_away.end") }
+        /// Everything you set aside comes back as it was. You can undo this.
+        static var endCaption: String { L10n.tr("apple.time_away.end_caption") }
+        /// Ends by itself
+        static var hasEnd: String { L10n.tr("apple.time_away.has_end") }
+        /// Ends
+        static var ends: String { L10n.tr("apple.time_away.ends") }
+        /// It ends before it starts.
+        static var endsInPast: String { L10n.tr("apple.time_away.ends_in_past") }
+        /// Where
+        static var `where`: String { L10n.tr("apple.time_away.where") }
+        /// Time zone
+        static var zone: String { L10n.tr("apple.time_away.zone") }
+        /// No change
+        static var zoneSame: String { L10n.tr("apple.time_away.zone_same") }
+        /// Routines set to use local time follow this time zone.
+        static var zoneCaption: String { L10n.tr("apple.time_away.zone_caption") }
+        /// Place
+        static var place: String { L10n.tr("apple.time_away.place") }
+        /// None
+        static var placeNone: String { L10n.tr("apple.time_away.place_none") }
+        /// Only a note for you. It changes nothing.
+        static var placeCaption: String { L10n.tr("apple.time_away.place_caption") }
+        /// Deleted place
+        static var placeDeleted: String { L10n.tr("apple.time_away.place_deleted") }
+        /// Keep in view
+        static var keep: String { L10n.tr("apple.time_away.keep") }
+        /// Streams
+        static var keepStreams: String { L10n.tr("apple.time_away.keep_streams") }
+        /// Contexts
+        static var keepContexts: String { L10n.tr("apple.time_away.keep_contexts") }
+        /// {count, plural, =0 {None} one {# chosen} other {# chosen}}
+        static func keepCount(count: Int) -> String {
+            L10n.tr("apple.time_away.keep_count", count)
+        }
+        /// Choose what to keep in view, and everything else is grouped and folded in Today and in your streams. Choose nothing, and all of it stays in view.
+        static var keepCaptionNone: String { L10n.tr("apple.time_away.keep_caption_none") }
+        /// Everything else is grouped under “{heading}”, folded. You can still open and search it, and its deadlines still remind you.
+        static func keepCaption(heading: String) -> String {
+            L10n.tr("apple.time_away.keep_caption", heading)
+        }
+        /// Routines pause during time away, unless you set one otherwise when you edit it.
+        static var routinesCaption: String { L10n.tr("apple.time_away.routines_caption") }
+        /// Start
+        static var start: String { L10n.tr("apple.time_away.start") }
+        /// Paused for {name}
+        static func pausedFor(name: String) -> String {
+            L10n.tr("apple.time_away.paused_for", name)
+        }
+        /// Shows or hides what is set aside.
+        static var pausedHint: String { L10n.tr("apple.time_away.paused_hint") }
+        /// “{title}” is saved under “{heading}”.
+        static func captureNote(title: String, heading: String) -> String {
+            L10n.tr("apple.time_away.capture_note", title, heading)
+        }
+        /// “{name}” has ended.
+        static func ended(name: String) -> String {
+            L10n.tr("apple.time_away.ended", name)
+        }
+        /// While you were away
+        static var seeSummary: String { L10n.tr("apple.time_away.see_summary") }
+        /// No time away is running.
+        static var noneRunning: String { L10n.tr("apple.time_away.none_running") }
+        /// While you were away
+        static var summaryTitle: String { L10n.tr("apple.time_away.summary_title") }
+        /// {name}, {start} to {end}
+        static func summaryWindow(name: String, start: String, end: String) -> String {
+            L10n.tr("apple.time_away.summary_window", name, start, end)
+        }
+        /// Missed
+        static var missed: String { L10n.tr("apple.time_away.missed") }
+        /// Deadlines passed
+        static var deadlinesPassed: String { L10n.tr("apple.time_away.deadlines_passed") }
+        /// Captured
+        static var captured: String { L10n.tr("apple.time_away.captured") }
+        /// Nothing was missed, no deadline passed and nothing was captured.
+        static var summaryEmpty: String { L10n.tr("apple.time_away.summary_empty") }
+        /// The summary could not be read.
+        static var summaryFailed: String { L10n.tr("apple.time_away.summary_failed") }
+        /// start of “{name}”
+        static func undoStart(name: String) -> String {
+            L10n.tr("apple.time_away.undo_start", name)
+        }
+        /// edit “{name}”
+        static func undoEdit(name: String) -> String {
+            L10n.tr("apple.time_away.undo_edit", name)
+        }
+        /// end of “{name}”
+        static func undoEnd(name: String) -> String {
+            L10n.tr("apple.time_away.undo_end", name)
+        }
     }
 
     enum StreamEditor {
@@ -3137,6 +3256,12 @@ enum L10n {
             static var review: String { L10n.tr("apple.keyboard.command.review") }
             /// Here Now
             static var places: String { L10n.tr("apple.keyboard.command.places") }
+            /// Start Time Away…
+            static var startTimeAway: String { L10n.tr("apple.keyboard.command.start_time_away") }
+            /// Change Time Away…
+            static var editTimeAway: String { L10n.tr("apple.keyboard.command.edit_time_away") }
+            /// End Time Away
+            static var endTimeAway: String { L10n.tr("apple.keyboard.command.end_time_away") }
             /// Settings…
             static var settings: String { L10n.tr("apple.keyboard.command.settings") }
             /// Find in This List

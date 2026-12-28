@@ -159,10 +159,11 @@ Defaults follow platform conventions.
 | Undo | `Cmd+Z` | `Ctrl+Z` | `Ctrl+Z` |
 | Redo | `Cmd+Shift+Z` | `Ctrl+Y` | `Ctrl+Y` |
 
-Unplanned, Focus, Routines, Review and Here Now have no key to begin with. The
-palette and the menus reach them, and each can be given one. So can Keep without
-a stream, which the palette runs on an Inbox row, and the triage queue's Never
-ask again, which has none because only the task's editor takes it back later.
+Unplanned, Focus, Routines, Review, Here Now and the three commands of
+[time away](./time-away.md) have no key to begin with. The palette and the menus
+reach them, and each can be given one. So can Keep without a stream, which the
+palette runs on an Inbox row, and the triage queue's Never ask again, which has
+none because only the task's editor takes it back later.
 
 ### Keys of one screen
 

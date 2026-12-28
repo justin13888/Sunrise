@@ -102,6 +102,8 @@ extension VaultTabs {
                     VStack(spacing: 0) {
                         SyncWarningBanner(presentation: models.sync.presentation)
                         ReadOnlyBanner(model: models.editGate)
+                        ShiftMark(model: models.shifts)
+                        ShiftNotes(model: models.shifts)
                         if let shortfall = models.undo.shortfall {
                             NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
                                 .background(.bar)
@@ -115,6 +117,7 @@ extension VaultTabs {
                         }
                     }
                 }
+                .modifier(ShiftSurfaces(models: models, surfaces: surfaces) { surfaces.open(.entity($0)) })
                 .environment(\.editGate, models.editGate)
                 .environment(\.attachReports, models.attachReports)
                 .following(models.time)

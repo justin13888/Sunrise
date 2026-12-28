@@ -1505,9 +1505,9 @@ starts = "Starts"
 # time follows the reader from zone to zone.
 timezone = "Time zone"
 floating = "Wherever I am"
-# Picker: what the routine does during a context shift, such as a trip, and its
-# choices. "Use local time" moves the routine to the trip's time zone.
-shift_policy = "During a context shift"
+# Picker: what the routine does during time away (`apple.time_away`), and its
+# choices. "Use local time" moves the routine to the time zone of the time away.
+shift_policy = "During time away"
 shift_pause = "Pause"
 shift_tz = "Use local time"
 shift_skip = "Skip"
@@ -1534,9 +1534,10 @@ early_deadline = "This is before the task starts, at {time}. Pick a later time o
 # At the top of the editor when the routine has no coming task to edit alone.
 only_routine = "This changes the whole routine. You can change a single task once it is made."
 # In the editor when saving was refused, because {count} of the person's other
-# devices run a version of Sunrise that would show the routine wrongly. {names}
+# devices run a version of Sunrise that would show it wrongly: a routine, or
+# time away (`apple.time_away`), whose sheet says the same. {names}
 # lists those devices.
-update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}"
+update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this. Update Sunrise on each of them, then save again.}}"
 # In that list, the devices whose names are not known.
 unnamed_devices = "{count, plural, one {another device} other {# other devices}}"
 # Section holding how long each task has after the occurrence it is for.
@@ -1564,6 +1565,89 @@ create = "Create"
 # The sheet's title when making or editing a routine.
 new_routine = "New routine"
 edit_routine = "Edit routine"
+
+[apple.time_away]
+# "Time away" is what the apps call a context shift (ADR-0073): a trip, a
+# holiday, a leave. The user names it, says what to keep in view, and
+# everything else is grouped and folded until it ends. {name} is always the
+# name the user gave it, such as "Trip to Tokyo".
+title = "Time away"
+# Titles of the sheet that starts one and of the sheet that changes one.
+start_title = "Start time away"
+edit_title = "Time away"
+# The mark on screen while one runs: its name alone is drawn beside a suitcase
+# on the Mac; the whole line is drawn on iPhone and iPad and spoken on both.
+mark = "Time away: {name}"
+# Spoken after the mark, and the Mac's tooltip: what pressing it does.
+mark_hint = "Change it or end it"
+# Beside the mark on iPhone and iPad. {when} is a date and time.
+until = "Until {when}"
+# The name field, and the example in it while empty.
+name = "Name"
+name_prompt = "Trip to Tokyo"
+# Under the title of one that runs. {when} is a date and time.
+started = "Started {when}"
+# The button that ends the one that runs, and the line under it.
+end = "End time away"
+end_caption = "Everything you set aside comes back as it was. You can undo this."
+# Toggle, and the date picker it reveals, for one that ends by itself.
+has_end = "Ends by itself"
+ends = "Ends"
+ends_in_past = "It ends before it starts."
+# Section, and the picker of the time zone the user will be in, whose first
+# choice says it does not change.
+where = "Where"
+zone = "Time zone"
+zone_same = "No change"
+zone_caption = "Routines set to use local time follow this time zone."
+# Picker of one of the user's places, and its first choice. It is a note only.
+place = "Place"
+place_none = "None"
+place_caption = "Only a note for you. It changes nothing."
+# A place that was deleted since.
+place_deleted = "Deleted place"
+# Section with the streams and contexts to go on seeing, each a folded list of
+# switches. {count} is how many are switched on.
+keep = "Keep in view"
+keep_streams = "Streams"
+keep_contexts = "Contexts"
+keep_count = "{count, plural, =0 {None} one {# chosen} other {# chosen}}"
+# Under that section: what happens to the rest, before and after a choice.
+keep_caption_none = "Choose what to keep in view, and everything else is grouped and folded in Today and in your streams. Choose nothing, and all of it stays in view."
+keep_caption = "Everything else is grouped under “{heading}”, folded. You can still open and search it, and its deadlines still remind you."
+# Under everything: what routines do.
+routines_caption = "Routines pause during time away, unless you set one otherwise when you edit it."
+# Button that starts one.
+start = "Start"
+# Heading of the folded group of tasks set aside, in Today and in a list.
+paused_for = "Paused for {name}"
+# The hint on that heading, read after whether it is open.
+paused_hint = "Shows or hides what is set aside."
+# Under a list's capture field, when what was typed went into that group.
+# {title} is the task's title, {heading} the group's heading.
+capture_note = "“{title}” is saved under “{heading}”."
+# A line shown when one ended by itself or on another device, and the button
+# beside it that opens the summary below.
+ended = "“{name}” has ended."
+see_summary = "While you were away"
+# Said when a command that changes or ends one is asked for and none runs. Also
+# the reason those menu items are greyed out.
+none_running = "No time away is running."
+# The summary after one ends: its title, when it ran, the three sections and
+# the line in place of all three when they are empty.
+summary_title = "While you were away"
+summary_window = "{name}, {start} to {end}"
+missed = "Missed"
+deadlines_passed = "Deadlines passed"
+captured = "Captured"
+summary_empty = "Nothing was missed, no deadline passed and nothing was captured."
+# In place of the summary when it cannot be read.
+summary_failed = "The summary could not be read."
+# What the Undo and Redo menu items name after the word "Undo" or "Redo",
+# lower case.
+undo_start = "start of “{name}”"
+undo_edit = "edit “{name}”"
+undo_end = "end of “{name}”"
 
 [apple.stream_editor]
 # The Stream's name field.
@@ -2359,6 +2443,11 @@ routines = "Go to Routines"
 review = "Go to Review"
 # Opens the sheet of tasks the place the user is at satisfies.
 places = "Here Now"
+# Time away (`apple.time_away`): a sheet to start one, the sheet of the one
+# that runs, and the end of it.
+start_time_away = "Start Time Away…"
+edit_time_away = "Change Time Away…"
+end_time_away = "End Time Away"
 settings = "Settings…"
 search_in_view = "Find in This List"
 search_global = "Search Everything"

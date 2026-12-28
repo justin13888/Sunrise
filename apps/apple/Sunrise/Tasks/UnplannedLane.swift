@@ -31,6 +31,16 @@ struct UnplannedLane {
         guard case let .unplanned(report) = result else { return UnplannedLane(showsAll: showsAll) }
         return UnplannedLane(tasks: report.tasks, total: Int(report.total), showsAll: showsAll)
     }
+
+    /// The section without the tasks time away sets aside, of a lane that
+    /// holds every one.
+    func without(_ aside: ShiftFocus, showsAll: Bool) -> UnplannedLane {
+        let rest = tasks.filter { !aside.contains($0.id) }
+        return UnplannedLane(
+            tasks: showsAll ? rest : Array(rest.prefix(Int(Self.preview))),
+            total: rest.count, showsAll: showsAll
+        )
+    }
 }
 
 /// The Unplanned section as a list draws it.

@@ -13,6 +13,7 @@ User-visible feature specs. Each spec defines the user contract; implementations
 | [`focus-mode.md`](./focus-mode.md) | Single-task focus with timer |
 | [`time-blocking.md`](./time-blocking.md) | Calendar grid + Block bindings + external calendar bridge |
 | [`recurrence-engine.md`](./recurrence-engine.md) | Routine generation |
+| [`time-away.md`](./time-away.md) | A trip or a leave: what to keep in view, and what is grouped until it ends |
 | [`search.md`](./search.md) | Local FTS with structured operators |
 | [`notifications.md`](./notifications.md) | Local reminders + peer-driven notifications |
 | [`reviews-and-stats.md`](./reviews-and-stats.md) | Weekly review flow + per-Stream stats |

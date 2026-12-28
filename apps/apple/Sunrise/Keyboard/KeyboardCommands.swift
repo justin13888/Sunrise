@@ -312,6 +312,7 @@ struct KeyCommandMenus: Commands {
         ForEach(menus.flatMap(\.actions).filter(\.isOffered), id: \.self) { action in
             Button(action.title) { surfaces.request(action) }
                 .keyboardShortcut(for: action, in: surfaces.keyboard.menuKeymap)
+                .disabled(action.needsTimeAway && !surfaces.isAway)
         }
     }
 }

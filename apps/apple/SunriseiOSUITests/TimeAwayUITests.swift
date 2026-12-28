@@ -1,0 +1,102 @@
+import XCTest
+
+/// Time away from start to end on the phone (#1603): More starts it, the bar
+/// above the tabs shows it, Today folds what it does not keep, and the bar's
+/// sheet ends it into the summary.
+final class TimeAwayUITests: SunriseUITestCase {
+    func testItIsStartedSeenAndEnded() {
+        createVault()
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["sidebar.add"], named: "Browse's Add menu")
+        activate(app.buttons["New stream"], named: "New stream")
+        enter("Trip", into: app.textFields["stream.name"], named: "the stream's name field")
+        activate(app.buttons["Create"], named: "the sheet's Create button")
+
+        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        capture("Slides")
+        dismissKeyboard()
+
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        activate(app.buttons["Start Time Away…"], named: "Start Time Away")
+        enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        app.typeText("\n")
+        let streams = app.descendants(matching: .any)["time-away.streams"].firstMatch
+        activate(streams, named: "the streams to keep")
+        let trip = app.switches["Trip"].firstMatch
+        XCTAssertTrue(trip.appears(within: 10), "each stream has a switch")
+        trip.switches.firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { trip.value as? String == "1" }, "Trip is kept in view")
+        activate(app.buttons["time-away.save"], named: "Start")
+
+        let mark = app.buttons["time-away.mark"]
+        XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
+        XCTAssertEqual(mark.label, "Time away: Tokyo")
+
+        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        let paused = app.buttons["paused-section"].firstMatch
+        XCTAssertTrue(paused.appears(within: 10), "Today groups what it does not keep")
+        XCTAssertFalse(app.staticTexts["Slides"].exists, "folded")
+        // Far from its words, which is where a thumb lands.
+        paused.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["Slides"].appears(within: 10), "and one tap away")
+
+        activate(mark, named: "the bar")
+        activate(app.buttons["time-away.end"], named: "End time away")
+        XCTAssertTrue(
+            app.navigationBars["While you were away"].appears(within: 10), "ending it says what happened"
+        )
+        activate(app.buttons["time-away.summary.done"], named: "Done")
+        XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists && !paused.exists }, "all of it is gone")
+        XCTAssertTrue(app.staticTexts["Slides"].appears(within: 10), "and the task is back in Today")
+    }
+
+    /// At the largest text size every control is still there to press, and
+    /// neither the sheet, the bar nor the summary cuts its words off.
+    func testItHoldsAtTheLargestTextSize() throws {
+        relaunch(adding: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        // Onboarding scrolls at this size, and Create is below the fold.
+        let create = app.buttons["onboarding.create"]
+        XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
+        for _ in 0..<6 where !create.isHittable { app.swipeUp() }
+        createVault()
+
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        activate(app.buttons["Start Time Away…"], named: "Start Time Away")
+        XCTAssertTrue(app.textFields["time-away.name"].appears(within: 10), "the sheet opened")
+        try audit("the sheet")
+        enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        activate(app.buttons["time-away.save"], named: "Start")
+
+        let mark = app.buttons["time-away.mark"]
+        XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
+        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        picture("the bar")
+        activate(mark, named: "the bar")
+        let end = app.buttons["time-away.end"]
+        XCTAssertTrue(end.appears(within: 10), "the sheet offers the end first")
+        try audit("the sheet of one that runs")
+        activate(end, named: "End time away")
+        XCTAssertTrue(app.buttons["time-away.summary.done"].appears(within: 10), "the summary opened")
+        try audit("the summary")
+        activate(app.buttons["time-away.summary.done"], named: "Done")
+        XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists }, "the bar is gone")
+    }
+
+    private func picture(_ screen: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = screen
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    private func audit(_ screen: String) throws {
+        picture(screen)
+        let types: XCUIAccessibilityAuditType = [.sufficientElementDescription, .hitRegion, .textClipped]
+        try app.performAccessibilityAudit(for: types) { issue in
+            XCTFail("\(screen): \(issue.compactDescription) \(issue.element?.debugDescription ?? "")")
+            return true
+        }
+    }
+}

@@ -14,6 +14,7 @@ enum EditedEntity: String, CaseIterable, Sendable {
     case attachment
     case focusSession = "focus_session"
     case reviewSnapshot = "review_snapshot"
+    case shift
 }
 
 /// What this build may edit in the open vault (ADR-0045 §8).

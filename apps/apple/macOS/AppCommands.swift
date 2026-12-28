@@ -192,7 +192,10 @@ struct GoMenuItems: View {
             if [.today, .searchInView, .commandPalette, .toggleInspector].contains(action) {
                 Divider()
             }
-            CommandMenuItem(surfaces: surfaces, action: action)
+            CommandMenuItem(
+                surfaces: surfaces, action: action,
+                unavailable: action.needsTimeAway && !surfaces.isAway ? L10n.TimeAway.noneRunning : nil
+            )
         }
     }
 }

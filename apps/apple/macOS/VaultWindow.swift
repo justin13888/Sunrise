@@ -70,6 +70,7 @@ struct VaultWindow: View {
             VStack(spacing: 0) {
                 SyncWarningBanner(presentation: sync.presentation)
                 ReadOnlyBanner(model: models.editGate)
+                ShiftNotes(model: models.shifts)
                 // The other half of the first-run coachmark. Dismissing turns
                 // the preference off rather than hiding one instance: someone
                 // who has read it once has read it.
@@ -105,6 +106,7 @@ struct VaultWindow: View {
                     canSave: selection?.primary != nil
                 )
             }
+            ToolbarItem(placement: .status) { ShiftMark(model: models.shifts) }
             ToolbarItem(placement: .status) {
                 SyncStatusView(presentation: sync.presentation)
             }
@@ -167,6 +169,7 @@ struct VaultWindow: View {
         // window, because the menu that started it lives in a scene that has
         // nowhere to put one.
         .modifier(IcalSurfaces(model: surfaces.ical))
+        .modifier(ShiftSurfaces(models: models, surfaces: surfaces) { surfaces.open(.entity($0)) })
         .modifier(
             KeyboardSurfaces(
                 models: models,
@@ -344,7 +347,7 @@ struct VaultWindow: View {
         case .quickCaptureGlobal: surfaces.openQuickCapture()
         case .quickCapture: openCapture()
         case .commandPalette:
-            palette.present(hasSelection: !rows.isEmpty && screen.hasRows, inInbox: activeList.kind == .inbox)
+            palette.present(on: screen, rows: rows, list: activeList, shifts: models.shifts)
         case .newStream: creatingStream = true
         case .cheatSheet: showCheatSheet()
         case .undo: Task { await undo.undo() }
@@ -460,6 +463,7 @@ extension VaultWindow {
         default:
             return ScreenCommands(
                 calendar: calendar,
+                shifts: models.shifts,
                 show: { selection = $0 },
                 toRows: { pane = .rows },
                 present: present

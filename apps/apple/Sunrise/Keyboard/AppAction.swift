@@ -30,6 +30,10 @@ enum AppAction: String, CaseIterable, Hashable, Sendable {
     case routines
     case review
     case places
+    /// Time away: a context shift (``ShiftModel``).
+    case startTimeAway
+    case editTimeAway
+    case endTimeAway
     case searchInView
     case searchGlobal
     case commandPalette
@@ -132,6 +136,10 @@ extension AppAction {
     /// The palette reads this to grey an entry out rather than hide it: a
     /// command that vanishes when it cannot run teaches nobody that it exists.
     var needsSelection: Bool { section == .task }
+
+    /// Whether it changes or ends the time away that runs, and so waits for
+    /// one to.
+    var needsTimeAway: Bool { self == .editTimeAway || self == .endTimeAway }
 
     /// Whether the palette lists it: every command that can run from
     /// anywhere. One that acts on the text, the block or the queue row that

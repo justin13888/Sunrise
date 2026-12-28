@@ -365,7 +365,7 @@ extension TaskListModel {
     /// so it is empty when no day holds a task or a block and nothing is
     /// unplanned; Today, when it has no row and nothing is unplanned.
     var showsNothing: Bool {
-        if showsUnplanned { return false }
+        if showsUnplanned || !paused.isEmpty { return false }
         return kind.isUpcoming ? upcoming.allSatisfy(\.isEmpty) : tasks.isEmpty
     }
 

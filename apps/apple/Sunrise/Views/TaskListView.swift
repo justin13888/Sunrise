@@ -64,6 +64,8 @@ struct TaskRows: View {
     /// Which row a drag is over, for the drop-target treatment.
     @State private var targeted: EntityRef?
     @State private var foldedSections: Set<TodayGroupItem> = [.late]
+    /// Whether what time away set aside is unfolded.
+    @State var pausedOpen = false
     /// The task a phone tapped, pushed onto the stack this list is in.
     @State private var pushed: TaskItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,10 +92,11 @@ struct TaskRows: View {
     /// excluded. A cursor inside a collapsed section would be a cursor nobody
     /// can see, and `X` would then complete a task that is not on screen.
     private var visible: [TaskItem] {
-        guard model.kind.isToday else { return model.tasks }
+        let paused = pausedOpen ? model.paused.tasks : []
+        guard model.kind.isToday else { return model.shown + paused }
         return model.unplannedVisible + model.groups
             .filter { !foldedSections.contains($0.group) }
-            .flatMap(\.tasks)
+            .flatMap(\.tasks) + paused
     }
 
     var body: some View {
@@ -239,7 +242,7 @@ struct TaskRows: View {
                     section(group)
                 }
             } else {
-                ForEach(model.tasks, id: \.id) { row($0) }
+                ForEach(model.shown, id: \.id) { row($0) }
                     #if os(iOS)
                     // **Task → Task (reorder)** on iOS. The row's own drop
                     // target below never receives a drag another row of this
@@ -253,6 +256,7 @@ struct TaskRows: View {
                     } : nil)
                     #endif
             }
+            pausedSection
         }
         #if os(macOS)
         // A double-click on a row moves the keyboard into the inspector. Here

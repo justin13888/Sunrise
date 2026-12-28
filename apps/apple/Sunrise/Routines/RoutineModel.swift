@@ -242,13 +242,13 @@ final class RoutineModel {
             await refresh()
             return true
         } catch {
-            errorMessage = Self.refusal(error, devices: await devices())
+            errorMessage = Self.refusal(error, devices: await Self.devices(of: bridge))
             return false
         }
     }
 
     /// The account's devices, as their ids and names.
-    private func devices() async -> [String: String] {
+    static func devices(of bridge: CoreBridge) async -> [String: String] {
         guard case let .devices(rows)? = try? await bridge.query(.deviceList) else { return [:] }
         return Dictionary(rows.map { ($0.deviceId, $0.nickname) }) { first, _ in first }
     }
