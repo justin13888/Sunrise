@@ -236,6 +236,8 @@ struct NoLiteralChordTests {
         ("onExitCommand", ["TaskInspector.swift", "QuickCaptureView.swift"]),
         ("onDeleteCommand", []), ("onMoveCommand", []), ("onCommand(", []),
         ("onPlayPauseCommand", []), ("onCutCommand", []),
+        // ⌘V, which is the system's and which Settings gives to nothing else.
+        ("onPasteCommand", ["AttachmentIntake.swift"]),
         ("UIKeyCommand(", []), ("performKeyEquivalent", []), ("func keyDown", []),
         ("addLocalMonitor", ["KeyRecorder.swift"]), ("addGlobalMonitor", []),
         ("func pressesBegan", ["KeyRecorder.swift"])

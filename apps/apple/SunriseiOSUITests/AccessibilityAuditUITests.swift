@@ -154,7 +154,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         // One grid's findings do not hide the next grid's.
         continueAfterFailure = true
         // ⌘3 is Upcoming, as on the Mac.
-        app.typeKey("3", modifierFlags: .command)
+        press("3", .command, for: app.buttons["7 days"])
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
         let spans = ["7 days", "14 days", "30 days"]
         for (grid, span) in zip(grids, spans) {
@@ -429,7 +429,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // inspector's #fafafa, and the auditor passes the same sentence
             // at the default size and Today's own empty state drawn the same
             // way beside it.
-            if element.label == "Select a task to see its details here." { return true }
+            // The task tray's, in the same column and colours: 4.86:1 as well.
+            if ["Select a task to see its details here.",
+                "Drag one onto the calendar, or place it in the next free slot."]
+                .contains(element.label) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
