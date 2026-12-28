@@ -108,6 +108,7 @@ mod contents;
 mod curated;
 mod from_v13;
 mod from_v17;
+mod key_holder_migration;
 mod later_migrations;
 mod read_bound_claims;
 mod seed;

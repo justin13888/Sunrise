@@ -8,7 +8,7 @@ fn recorded(n: &Node, stream: [u8; 16], epoch: u32, key: &StreamKey) -> Vec<[u8;
     let mut stmt =
         n.db.conn()
             .prepare(
-                "SELECT sender_device_id FROM stream_key_senders
+                "SELECT DISTINCT holder_device_id FROM stream_key_holders
                  WHERE stream_id = ? AND epoch = ? AND key_id = ? ORDER BY 1",
             )
             .unwrap();

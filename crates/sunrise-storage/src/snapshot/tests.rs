@@ -175,8 +175,19 @@ fn verify_flags_a_byte_flipped_copy() {
     let snap = db
         .create_snapshot(SnapshotKind::Daily, stamp_at(NOW_MS))
         .unwrap();
+    // A page of the table just filled. One of the schema's would leave the file
+    // unreadable instead.
+    let page: usize = Db::open_read_only(&snap.path, &key())
+        .unwrap()
+        .conn()
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'streams'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     let mut bytes = fs::read(&snap.path).unwrap();
-    let at = bytes.len() - 4096 + 100;
+    let at = (page - 1) * 4096 + 100;
     bytes[at] ^= 0x01;
     fs::write(&snap.path, &bytes).unwrap();
 

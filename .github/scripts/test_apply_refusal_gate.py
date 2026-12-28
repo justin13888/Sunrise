@@ -38,8 +38,8 @@ SIG = (
 CLEAN_CONTROL = SIG + (
     "    match inner {\n"
     "        InnerOp::KeyEnvelope(p) => {\n"
-    "            let live = self.keychain.max_epoch_tx(tx, &p.stream_id)?.unwrap_or(0);\n"
-    "            if p.epoch > live + 8 {\n"
+    "            let bounded = self.is_read_bounded(tx, &p.sender)?;\n"
+    "            if bounded && p.epoch < 1 {\n"
     '                tracing::warn!(ev = "core.key.refused", "a leap Err(x)");\n'
     "                return Ok(Vec::new());\n"
     "            }\n"

@@ -296,6 +296,29 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0068: the retired device is named as holding the key above.
+        table: "stream_key_holders",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(1)),
+            ("key_id", B(ALPHA_KEY_ID)),
+            ("holder_device_id", B(&DEVICE_RETIRED)),
+            ("named_by", B(&DEVICE_LAPTOP)),
+        ],
+    },
+    SeedRow {
+        // 0068: and that it made the key.
+        table: "stream_key_origins",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(1)),
+            ("key_id", B(ALPHA_KEY_ID)),
+            ("made_by", B(&DEVICE_LAPTOP)),
+            ("named_by", B(&DEVICE_LAPTOP)),
+            ("known_from_seq", I(0)),
+        ],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),
