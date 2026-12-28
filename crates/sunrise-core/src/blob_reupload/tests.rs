@@ -178,6 +178,30 @@ async fn a_metered_network_is_not_used_for_the_file() {
     assert_eq!(f.relay.blobs.len(), 2);
 }
 
+/// Uploads the relay keeps refusing wait out their hour. They do not hold up what
+/// the relay lost.
+#[tokio::test]
+async fn uploads_that_are_refused_hold_nothing_back() {
+    let mut f = Fixture::new().await;
+    let task = a_task(&f.core).await;
+    for n in 0..MAX_UPLOADS_PER_DRAIN {
+        let bytes = format!("refused {n}");
+        f.core
+            .attach_file(task, "b.txt".into(), "text/plain".into(), bytes.as_bytes())
+            .await
+            .unwrap();
+    }
+    let now_ms = i64::try_from(f.core.now_ms()).unwrap();
+    let refused = f.core.db().conn().execute(
+        "UPDATE blob_uploads SET attempts = 9, last_attempt_ms = ?1, last_error = 'BLOB_TOO_LARGE'",
+        [now_ms],
+    );
+    assert_eq!(refused.unwrap(), MAX_UPLOADS_PER_DRAIN);
+    f.restore_relay();
+    f.pass().await;
+    assert_eq!(f.relay.blobs.len(), 2, "the lost file and its thumbnail");
+}
+
 /// Every device has a turn of its own at a file, until the longest wait.
 #[test]
 fn turns_differ_by_device_and_are_bounded() {

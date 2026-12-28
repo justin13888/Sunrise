@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use sunrise_sync::{SyncState, Transport, TransportError};
 
 use crate::blob_cache::AutoFetchPolicy;
@@ -216,7 +216,10 @@ async fn queue_those_due<T: Transport + ?Sized>(
     }
     // No more than a few at a time, so that the other devices find their turn,
     // and none in front of what this device alone has.
-    let full = core.uploads_queued().map_err(|e| local(&e))? >= MAX_UPLOADS_PER_DRAIN;
+    // One the relay refuses waits up to an hour between tries and is never given
+    // up, so only those that are due count.
+    let due_already = core.pending_blob_uploads().map_err(|e| local(&e))?;
+    let full = due_already.len() >= MAX_UPLOADS_PER_DRAIN;
     let policy = core.current_auto_fetch_policy();
     let (now, later): (Vec<_>, Vec<_>) = {
         let held = files_held(core.db().conn()).map_err(|e| local(&e))?;
@@ -351,9 +354,10 @@ impl Core {
     }
 
     /// How many uploads are queued, due or not.
+    #[cfg(test)]
     fn uploads_queued(&self) -> Result<usize, CoreError> {
         let count = "SELECT COUNT(*) FROM blob_uploads";
-        let n: i64 = self.db().conn().query_row(count, params![], |r| r.get(0))?;
+        let n: i64 = self.db().conn().query_row(count, [], |r| r.get(0))?;
         Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 }
