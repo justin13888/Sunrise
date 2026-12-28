@@ -203,7 +203,7 @@ struct TaskEditorView: View {
                     Text(fields.estimateMinutes > 0
                         ? shortDuration(secs: UInt64(fields.estimateMinutes * 60))
                         : L10n.TaskEditor.estimateNone)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                 }
             }
 
@@ -241,7 +241,7 @@ struct TaskEditorView: View {
         return Section {
             Toggle(isOn: field(model, \.hasTarget)) {
                 Text(L10n.TaskEditor.hasTarget)
-                Text(L10n.TaskEditor.targetCaption)
+                Text(L10n.TaskEditor.targetCaption).foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("taskEditor.hasTarget")
             if fields.hasTarget {
@@ -260,7 +260,7 @@ struct TaskEditorView: View {
             }
             Toggle(isOn: field(model, \.hasDue)) {
                 Text(L10n.TaskEditor.hasDeadline)
-                Text(L10n.TaskEditor.deadlineCaption)
+                Text(L10n.TaskEditor.deadlineCaption).foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("taskEditor.hasDeadline")
             if fields.hasDue {
@@ -275,12 +275,26 @@ struct TaskEditorView: View {
                 Text(fields.hasTarget || fields.hasDue
                     ? L10n.TaskEditor.neverStaleOverridden
                     : L10n.TaskEditor.neverStaleCaption)
+                    .foregroundStyle(.formMuted)
             }
             .disabled(fields.hasTarget || fields.hasDue)
             .accessibilityIdentifier("taskEditor.neverStale")
         } header: {
             Text(L10n.TaskEditor.datesSection)
         }
+    }
+}
+
+extension ShapeStyle where Self == ThemedColor {
+    /// Secondary text in the inspector's form. A Mac draws a form's rows on
+    /// a grey fill, #ececec in light, where ``muted`` reads 4.29:1; this is
+    /// muted a quarter of the way to the text colour, and holds AA there.
+    static var formMuted: ThemedColor {
+        let light = SunrisePalette.resolved(for: .light)
+        return ThemedColor(
+            light: light.muted.mix(with: light.fg, by: 0.25),
+            dark: SunrisePalette.resolved(for: .dark).muted
+        )
     }
 }
 
@@ -343,10 +357,10 @@ private struct BlockersSection: View {
                     Label {
                         Text(row.title ?? L10n.Blockers.gone)
                             .strikethrough(!row.open)
-                            .foregroundStyle(row.open ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                            .foregroundStyle(row.open ? AnyShapeStyle(.primary) : AnyShapeStyle(.formMuted))
                     } icon: {
                         Image(systemName: row.open ? "pause.circle" : "checkmark.circle")
-                            .foregroundStyle(.muted)
+                            .foregroundStyle(.formMuted)
                     }
                     .accessibilityValue(row.open ? L10n.Blockers.open : L10n.Blockers.closed)
                     Spacer()
@@ -377,7 +391,7 @@ private struct BlockersSection: View {
             Text(L10n.Blockers.section)
         } footer: {
             Text(L10n.Blockers.footer)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 }

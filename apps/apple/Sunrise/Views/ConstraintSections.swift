@@ -54,13 +54,13 @@ struct ConstraintSections: View {
             if !model.canAddRule {
                 Text(L10n.Constraints.limit(count: String(ConstraintsModel.maxConstraints)))
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         } header: {
             Text(L10n.Constraints.section)
         } footer: {
             Text(L10n.Constraints.footer)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 
@@ -86,7 +86,7 @@ struct ConstraintSections: View {
                 if model.isHardElsewhere {
                     Label(L10n.TaskEditor.placeHardElsewhere, systemImage: "info.circle")
                         .font(.callout)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                         .accessibilityIdentifier("taskEditor.place.hardElsewhere")
                 }
             }
@@ -96,7 +96,7 @@ struct ConstraintSections: View {
                         row.name ?? L10n.TaskEditor.placeDeleted,
                         systemImage: row.deleted ? "mappin.slash" : "mappin.and.ellipse"
                     )
-                    .foregroundStyle(row.deleted ? AnyShapeStyle(.muted) : AnyShapeStyle(.primary))
+                    .foregroundStyle(row.deleted ? AnyShapeStyle(.formMuted) : AnyShapeStyle(.primary))
                     Spacer()
                     Button(
                         L10n.TaskEditor.placeRemove(place: row.name ?? L10n.TaskEditor.placeDeleted),
@@ -117,13 +117,13 @@ struct ConstraintSections: View {
             if let limit = model.addLimit {
                 Text(Self.message(limit))
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         } header: {
             Text(L10n.TaskEditor.placesSection)
         } footer: {
             Text(L10n.TaskEditor.placesFooter)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 
@@ -183,7 +183,7 @@ private struct RuleLabel: View {
             } else {
                 Text(SeverityPicker.label(row.rule.severity))
                     .font(.caption)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
         }
         .accessibilityElement(children: .combine)
