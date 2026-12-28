@@ -42,11 +42,11 @@ struct RoutineDatesSection: View {
         } else if dates.keepsEndTime, let end = dates.endTime {
             Text(L10n.RoutineEditor.untilTime(time: end.formatted(date: .omitted, time: .shortened)))
                 .font(.caption)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         } else {
             Text(L10n.RoutineEditor.untilCaption)
                 .font(.caption)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
         }
     }
 
@@ -94,7 +94,7 @@ private struct OffsetFields: View {
     var body: some View {
         Toggle(isOn: $offset.isOn) {
             Text(title)
-            Text(caption).font(.caption).foregroundStyle(.muted)
+            Text(caption).font(.caption).foregroundStyle(.formMuted)
         }
         if offset.isOn {
             Stepper(value: $offset.days, in: 0...366) {

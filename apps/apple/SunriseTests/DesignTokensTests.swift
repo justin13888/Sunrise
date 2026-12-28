@@ -57,6 +57,24 @@ struct DesignTokensTests {
         #expect(dark.bg == Color(SunriseTokens.Surface.Dark.bg))
     }
 
+    /// A form's secondary text holds AA on what a Mac draws the inspector's
+    /// form on: its rows and the space between them, as measured in #1547.
+    @Test(arguments: [
+        (ColorScheme.light, 0xEC), (.light, 0xF1), (.dark, 0x1B), (.dark, 0x14)
+    ])
+    func formSecondaryTextHoldsAAOnTheInspectorsForm(_ scheme: ColorScheme, _ grey: Int) {
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        let text = ThemedColor.formMuted.resolve(in: environment)
+        let fill = Color(.sRGB, white: Double(grey) / 255)
+        let levels = [text, fill].map { color in
+            let light = color.resolve(in: environment)
+            return 0.2126 * light.linearRed + 0.7152 * light.linearGreen + 0.0722 * light.linearBlue
+        }
+        let ratio = ((levels.max() ?? 0) + 0.05) / ((levels.min() ?? 0) + 0.05)
+        #expect(ratio >= 4.5, "\(scheme) on \(grey): \(ratio)")
+    }
+
     /// The whole point of returning `Animation?`: Reduce Motion is `nil`, not a
     /// shorter duration.
     @Test
