@@ -49,17 +49,6 @@ struct AttachmentRow: Identifiable, Equatable {
     }
 }
 
-/// What the pane asks the vault about bytes in motion. ``CoreBridge`` answers
-/// it in the app. The tests answer for one, because a vault with no relay to
-/// talk to never has a transfer, a hold or an erased file.
-protocol AttachmentTransferSource: Sendable {
-    func attachmentTransfers() async -> [AttachmentTransferItem]
-    func attachmentUploadHold(_ attachment: AttachmentItem) async throws -> UploadHold?
-    func fetchAttachment(_ id: EntityRef) async throws
-}
-
-extension CoreBridge: AttachmentTransferSource {}
-
 /// What the pane is showing for the selected row.
 enum AttachmentPreviewing: Equatable {
     /// An image's bytes, drawn inline.
@@ -110,7 +99,6 @@ final class AttachmentsModel {
     /// Decoded thumbnails, by attachment. Filled as the sync driver fetches
     /// them; a row without one draws its type's symbol.
     private(set) var thumbnails: [EntityRef: Data] = [:]
-    private(set) var isBusy = false
     /// The transfers running now, uploads and downloads, read from the core
     /// while there are any.
     private(set) var transfers: [EntityRef: AttachmentTransferItem] = [:]
@@ -125,7 +113,9 @@ final class AttachmentsModel {
 
     private let bridge: CoreBridge
     private let source: any AttachmentTransferSource
-    private let task: EntityRef
+    let task: EntityRef
+    private let title: String
+    let reports: AttachReports
     /// Whether this device syncs, which is when "not uploaded yet" is news.
     private let syncs: Bool
     /// The `fetchAttachment` calls in flight, one per row.
@@ -139,12 +129,16 @@ final class AttachmentsModel {
     init(
         bridge: CoreBridge,
         task: EntityRef,
+        title: String = "",
         syncs: Bool,
+        reports: AttachReports? = nil,
         source: (any AttachmentTransferSource)? = nil
     ) {
         self.bridge = bridge
         self.source = source ?? bridge
         self.task = task
+        self.title = title
+        self.reports = reports ?? AttachReports()
         self.syncs = syncs
     }
 
@@ -258,26 +252,50 @@ final class AttachmentsModel {
     }
 
     /// Attach a file the user picked or dropped, whole or not at all.
-    func attach(contentsOf url: URL) async {
-        isBusy = true
-        defer { isBusy = false }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            // Rendered while the security scope is held: QuickLook
-            // Thumbnailing reads the file itself (ADR-0053 §1).
-            let preview = await ThumbnailRenderer.preview(of: url)
-            _ = try await bridge.attachFile(
-                at: url,
-                to: task,
-                mimeType: Self.mimeType(of: url),
-                preview: preview
-            )
+    func attach(contentsOf url: URL) async { await attach([.file(url)]) }
+
+    /// Attach `files`, one after another, each whole or not at all. One that
+    /// cannot be added stops none of the others, and ``attachReport`` names
+    /// it, and those that were.
+    func attach(_ files: [IncomingFile]) async {
+        guard !files.isEmpty else { return }
+        reports.begin(task, title: title)
+        defer { reports.end(task) }
+        for file in files {
+            var report = AttachReport()
+            do {
+                let (name, note) = try await attach(file)
+                report.added = [name]
+                if let note { report.notes = [note] }
+            } catch {
+                report.failed = [.init(name: file.name, reason: error.localizedDescription)]
+            }
+            reports.add(report, to: task)
             await refresh()
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
+
+    /// Attach one, and return its name and what it left behind.
+    private func attach(_ file: IncomingFile) async throws -> (name: String, note: String?) {
+        let opened = try await file.open()
+        let url = opened.url
+        defer { if opened.isCopy { PreviewFiles.remove(url) } }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Rendered while the security scope is held: QuickLook Thumbnailing
+        // reads the file itself (ADR-0053 §1).
+        let preview = await ThumbnailRenderer.preview(of: url)
+        let added = try await bridge.attachFile(
+            at: url,
+            to: task,
+            mimeType: Self.mimeType(of: url),
+            preview: preview
+        )
+        return (added.filename, opened.note)
+    }
+
+    /// The system's file picker could not say what was picked.
+    func pickingFailed(_ error: any Error) { errorMessage = error.localizedDescription }
 
     /// Download one attachment's bytes, whatever its size.
     ///

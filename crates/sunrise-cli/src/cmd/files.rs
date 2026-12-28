@@ -1,11 +1,12 @@
 //! Attachments: list, attach, detach, download, cancel.
 
+use std::collections::BTreeMap;
 use sunrise_cli::i18n::strings;
 use sunrise_core::{
     AttachError, AttachPreview, AttachmentFetchState, Command, Core, Query, QueryResult,
     TransferDirection, UploadHold,
 };
-use sunrise_id::EntityKind;
+use sunrise_id::{EntityKind, EntityRef};
 
 use super::{flag_value, id_of, positionals, task_id, CmdResult, Ctx};
 
@@ -76,6 +77,23 @@ async fn transfer_line(core: &Core) -> Option<String> {
     }
     parts.sort();
     (!parts.is_empty()).then(|| parts.join("  "))
+}
+
+/// How many files each task has: what a list marks its rows from, one read
+/// for the whole list.
+pub(super) async fn counts(ctx: &Ctx<'_>) -> CmdResult<BTreeMap<EntityRef, u32>> {
+    match ctx.core.query(Query::AttachmentCounts).await? {
+        QueryResult::AttachmentCounts(counts) => Ok(counts),
+        _ => Err(strings::general::unexpected_result().into()),
+    }
+}
+
+/// The end of a task's row when it has files, `  (2 attachments)`; empty when
+/// it has none.
+pub(super) fn mark(files: &BTreeMap<EntityRef, u32>, task: EntityRef) -> String {
+    files.get(&task).map_or_else(String::new, |n| {
+        format!("  ({})", strings::attachments::marker(i64::from(*n)))
+    })
 }
 
 /// `attachments <task-id>` — one task's attachments and where their bytes are.

@@ -62,12 +62,13 @@ struct TaskEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.editGate) private var editGate
+    @Environment(\.attachReports) private var attachReports
     @State private var pane: TaskEditorPane
     /// The task and the form over it, built when the editor first appears
-    /// rather than in `init`. SwiftUI rebuilds this struct on every redraw of whatever holds it, and
-    /// an initial `@State` value is evaluated on every one of those even
-    /// though only the first is kept: seeding the form there ran the seam's
-    /// reads on each keystroke into the list behind it.
+    /// rather than in `init`. SwiftUI rebuilds this struct on every redraw of
+    /// whatever holds it, and an initial `@State` value is evaluated on every
+    /// one of those even though only the first is kept: seeding the form there
+    /// ran the seam's reads on each keystroke into the list behind it.
     @State private var model: TaskEditorModel?
     /// Built the first time their pane is shown: each runs its own query and
     /// follows its own change feed, which a task whose Activity nobody opens
@@ -473,7 +474,8 @@ extension TaskEditorView {
         switch pane {
         case .attachments where attachments == nil:
             attachments = AttachmentsModel(
-                bridge: bridge, task: opened.id, syncs: AppSettings().syncIsConfigured
+                bridge: bridge, task: opened.id, title: model?.task.title ?? opened.title,
+                syncs: AppSettings().syncIsConfigured, reports: attachReports
             )
         case .details where blockers == nil:
             blockers = BlockersModel(bridge: bridge, task: opened.id)
