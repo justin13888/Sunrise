@@ -22,7 +22,7 @@ extension AppAction {
     /// moving to another one.
     var actsOnARow: Bool {
         switch self {
-        case .markDone, .deferTask, .schedule, .moveToStream, .focusMode,
+        case .markDone, .deferTask, .schedule, .moveToStream, .keepWithoutStream, .focusMode,
              .openDetail, .toggleSelection: true
         default: false
         }

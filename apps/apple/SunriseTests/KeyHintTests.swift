@@ -73,16 +73,26 @@ struct KeyHintTests {
 /// binding only the people who read the source have.
 @MainActor
 struct KeymapReachTests {
-    /// Every bound action this platform offers.
+    /// The iPad's More menu and the triage queue's name a row with its key.
+    @Test @MainActor
+    func aRowOfAMenuNamesTheKeyInForce() throws {
+        let inbox = try #require(KeySlot.byID["application.inbox"])
+        let mine = Keymap(overrides: [inbox: [KeyChord("j", [.command])]])
+        #expect(mine.rowTitle("Inbox", for: .inbox) == "Inbox   ⌘J")
+        #expect(mine.rowTitle(to: .review).hasPrefix(Destination.review.title))
+        #expect(Keymap.standard.rowTitle(to: .list(.inbox)) == "Inbox   ⌘2")
+    }
+
+    /// Every action this platform offers that has a key, or can be given one.
     private var bound: [AppAction] {
-        AppAction.allCases.filter { $0.isOffered && !Keymap.standard.chords(for: $0).isEmpty }
+        AppAction.allCases.filter { $0.isOffered && !Keymap.everyCommandKeyed.chords(for: $0).isEmpty }
     }
 
     /// Every command that runs from anywhere is in the palette. The palette
     /// does not list itself: it is already open.
     @Test
     func everyApplicationActionIsInThePalette() {
-        for binding in Keymap.standard.bindings(in: .application)
+        for binding in Keymap.everyCommandKeyed.bindings(in: .application)
         where binding.action.isOffered && binding.action != .commandPalette && binding.action != .quit {
             #expect(
                 CommandPaletteModel.catalogue.contains(binding.action),
@@ -93,8 +103,10 @@ struct KeymapReachTests {
 
     @Test
     func everyBoundActionIsOnSomeCheatSheet() {
-        let titles = Set(KeyScreen.all.flatMap { CheatSheet.sections(for: KeyboardContext(screen: $0)) }
-            .flatMap(\.rows).map(\.title))
+        let titles = Set(
+            KeyScreen.all.map { KeyboardContext(screen: $0, keymap: .everyCommandKeyed) }
+                .flatMap(CheatSheet.sections(for:)).flatMap(\.rows).map(\.title)
+        )
         for action in bound {
             #expect(titles.contains(action.title), "\(action.title) has a key and no cheat-sheet row")
         }
@@ -106,7 +118,7 @@ struct KeymapReachTests {
     /// them through ``Keymap/menuTitle(_:for:)``.
     @Test
     func everyApplicationActionIsInAMenu() {
-        for binding in Keymap.standard.bindings(in: .application) where binding.action.isOffered {
+        for binding in Keymap.everyCommandKeyed.bindings(in: .application) where binding.action.isOffered {
             #expect(
                 CommandTable.spec(for: binding.action).menu != nil,
                 "\(binding.action.title) is bound to \(binding.chord.display) and in no menu"
@@ -202,7 +214,7 @@ struct NoLiteralChordTests {
             "CommandPaletteView.swift .upArrow", "CommandPaletteView.swift .downArrow",
             "CommandPaletteView.swift .return", "QuickCaptureView.swift .escape"
         ]
-        let sites = try Self.sites(of: ".onKeyPress(")
+        let sites = try Self.sites(of: "onKeyPress(")
             .filter { !$0.argument.hasPrefix("phases:") && !$0.argument.hasPrefix("Keymap.fixed(") }
         #expect(!sites.isEmpty)
         for site in sites {
@@ -211,6 +223,81 @@ struct NoLiteralChordTests {
             let action = try #require(documented[key], "\(key) is read outside the keymap")
             #expect(CommandTable.spec(for: action).isFixed)
         }
+    }
+
+    /// Every other way to hear a key, and the only files that may use it. Each
+    /// asks the keymap what it heard: `onKeyChord` and ``PlanningKeys`` for
+    /// every press, and the recorder to hand it to Settings. The two
+    /// `onExitCommand`s are Esc in a field, which the table has as Leave Field,
+    /// and Esc in the capture sheet.
+    @Test(arguments: [
+        ("onKeyPress(phases:", ["KeyboardCommands.swift", "BlockChip.swift"]),
+        ("onKeyPress(keys:", []), ("onKeyPress(characters:", []), ("onKeyPress {", []),
+        ("onExitCommand", ["TaskInspector.swift", "QuickCaptureView.swift"]),
+        ("onDeleteCommand", []), ("onMoveCommand", []), ("onCommand(", []),
+        ("onPlayPauseCommand", []), ("onCutCommand", []),
+        ("UIKeyCommand(", []), ("performKeyEquivalent", []), ("func keyDown", []),
+        ("addLocalMonitor", ["KeyRecorder.swift"]), ("addGlobalMonitor", []),
+        ("func pressesBegan", ["KeyRecorder.swift"])
+    ] as [(String, Set<String>)])
+    func aKeyIsHeardOnlyWhereTheKeymapIsAsked(call: String, files: Set<String>) throws {
+        let found = Set(try Self.sites(of: call).map(\.file))
+        #expect(found == files, "\(call)")
+    }
+
+    /// And no view decides for itself what a key it was handed means: a chord
+    /// is written out only in the table and in the rules about keys, and a
+    /// press is compared with one only by the keymaps.
+    @Test
+    func noViewComparesAKeyWithALiteral() throws {
+        let table: Set = [
+            "CommandTable.swift", "CommandTableScreens.swift", "KeyChord.swift", "KeyRules.swift",
+            "KeyRecorder.swift", "Keymap.swift", "StoredBindings.swift", "VimMode.swift"
+        ]
+        for call in ["KeyChord(", "KeyEquivalent(", ".characters ==", ".key ==", "case KeyEquivalent."] {
+            for site in try Self.sites(of: call) where !table.contains(site.file) {
+                // A press turned into a chord, for the keymap; the key of a
+                // stored setting or of a search filter, which is a word.
+                let isRead = ["press)", "self)", "key", "Self."].contains { site.argument.hasPrefix($0) }
+                    || site.argument.prefixMatch(of: /"\w{2,}"/) != nil
+                #expect(isRead, "\(site.file):\(site.line) \(call)\(site.argument)")
+            }
+        }
+    }
+
+    /// The scopes a view asks the keymap about are its screen's: with one more
+    /// a key would work there that the `?` sheet leaves out, and with one less
+    /// the sheet would name a key that does nothing.
+    @Test
+    func aViewReadsTheScopesOfItsScreen() throws {
+        let expected: [String: (scopes: Set<KeyScope>, screens: [KeyScreen])] = [
+            // And the planning keys, asked for on Upcoming alone.
+            "KeyboardCommands.swift": ([.list, .window], [.list(capture: true), .upcoming, .search]),
+            "TaskListView.swift": ([.list, .window], [.list(capture: true), .upcoming, .search]),
+            "TriageView.swift": ([.triage, .window], [.triage]),
+            "CalendarTaskTray.swift": ([.tray], [.calendar]),
+            "BlockChip.swift": ([.block], [.calendar]),
+            "VaultTabs.swift": ([.window], [.calendar]),
+            "VaultWindow.swift": ([.window], [.calendar])
+        ]
+        var seen: Set<String> = []
+        for site in try Self.sites(of: "scopes: [") where !site.argument.hasPrefix("KeyScope]") {
+            let names = site.argument.prefix { $0 != "]" }.split(separator: ",")
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .")) }
+            let scopes = Set(names.compactMap(KeyScope.init(rawValue:)))
+            #expect(scopes.count == names.count, "\(site.file):\(site.line) \(site.argument)")
+            let mine = try #require(expected[site.file], "\(site.file) asks the keymap for keys")
+            #expect(scopes == mine.scopes, "\(site.file):\(site.line)")
+            for screen in mine.screens {
+                #expect(scopes.isSubset(of: Set(screen.scopes)), "\(site.file) on \(screen)")
+            }
+            seen.insert(site.file)
+        }
+        #expect(seen == Set(expected.keys))
+        // And no other way to ask: these take one scope, or the block's.
+        #expect(Set(try Self.sites(of: ".action(for:").map(\.file)) == ["KeyboardCommands.swift"])
+        let planning = Set(try Self.sites(of: ".planKey(for:").map(\.file))
+        #expect(planning == ["BlockChip.swift", "UpcomingViews.swift"])
     }
 
     private struct Site {
@@ -233,7 +320,10 @@ struct NoLiteralChordTests {
                     .components(separatedBy: .newlines)
                 for (index, raw) in lines.enumerated() {
                     let code = raw.components(separatedBy: "//").first ?? raw
-                    guard let use = code.range(of: call) else { continue }
+                    // Not the tail of a longer name: `KeyChord(` in `onKeyChord(`.
+                    guard let use = code.range(of: call),
+                          !(call.first?.isLetter == true && code[..<use.lowerBound].last?.isLetter == true)
+                    else { continue }
                     let argument = code[use.upperBound...].trimmingCharacters(in: .whitespaces)
                     found.append(Site(file: file.lastPathComponent, line: index + 1, argument: argument))
                 }

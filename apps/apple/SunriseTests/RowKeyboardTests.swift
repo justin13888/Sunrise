@@ -22,7 +22,9 @@ struct RowKeyboardTests {
         #expect(!AppAction.quickCaptureGlobal.needsTheScreen)
     }
 
-    /// Every list key either moves, asks for a screen, or acts on the row.
+    /// Every command that can have a key on a list either moves, asks for a
+    /// screen, or acts on the row: also one with no key until the user gives
+    /// it one.
     @Test
     func theKeysThatActOnARow() {
         let others: Set<AppAction> = [
@@ -30,7 +32,7 @@ struct RowKeyboardTests {
             .closeDetail, .cheatSheet, .commandPalette, .searchInView, .undo, .redo
         ]
         let scopes: [KeyScope] = [.list, .vim, .window]
-        for action in Set(scopes.flatMap { Keymap.standard.bindings(in: $0) }.map(\.action)) {
+        for action in Set(KeySlot.all.filter { scopes.contains($0.scope) }.map(\.action)) {
             #expect(action.actsOnARow != others.contains(action), "\(action)")
         }
     }

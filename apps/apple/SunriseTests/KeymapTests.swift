@@ -346,12 +346,15 @@ struct CheatSheetTests {
     /// Every key that works on a screen is on that screen's sheet. The
     /// resolver is asked, not the sheet's own list: a binding answered in a
     /// scope that is live there, and missing here, fails.
-    @Test
-    func everyKeyThatWorksOnAScreenIsOnItsSheet() {
+    @Test(arguments: [Keymap.standard, .everyCommandKeyed])
+    func everyKeyThatWorksOnAScreenIsOnItsSheet(keymap: Keymap) {
+        for slot in KeySlot.all where slot.isRebindable && keymap != .standard {
+            #expect(!keymap.chords(for: slot).isEmpty, "\(slot.id) has a key to be walked with")
+        }
         for screen in KeyScreen.all {
-            let here = KeyboardContext(screen: screen, vimMode: true)
+            let here = KeyboardContext(screen: screen, keymap: keymap, vimMode: true)
             let rows = CheatSheet.sections(for: here).flatMap(\.rows)
-            for binding in screen.scopes.flatMap({ Keymap.standard.bindings(in: $0) })
+            for binding in screen.scopes.flatMap({ keymap.bindings(in: $0) })
             where screen.answers(binding) {
                 let (title, key) = (binding.action.title, binding.chord.display)
                 #expect(
