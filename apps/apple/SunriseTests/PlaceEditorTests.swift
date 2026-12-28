@@ -113,8 +113,7 @@ struct PlaceEditorTests {
         let scheduler = ReminderScheduler(
             bridge: vault.bridge,
             preferences: NotificationPreferences(defaults: defaults),
-            center: center,
-            route: { _ in }
+            center: center
         )
         await scheduler.start()
         scheduler.stopObservingTimeChanges()

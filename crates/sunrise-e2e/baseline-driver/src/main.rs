@@ -34,7 +34,7 @@ use sunrise_core::{
     FIELD_OPS_FEATURE,
 };
 use sunrise_crypto::keys::VaultRootKey;
-use sunrise_domain::{TaskDraft, TaskPatch, INBOX_STREAM_BYTES};
+use sunrise_domain::{PrefTarget, PrefValue, TaskDraft, TaskPatch, INBOX_STREAM_BYTES};
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_sync::SseTransport;
 use tracing::field::{Field, Visit};
@@ -208,6 +208,18 @@ impl Driver {
                 self.submit(Command::UpdateTask {
                     id: task_ref(req)?,
                     patch,
+                })
+                .await
+            }
+            // `value` is a `PrefValue` as serde writes it, which both builds do
+            // alike for the kinds the harness sends.
+            "set_preference" => {
+                let value = req.get("value").cloned().unwrap_or(Value::Null);
+                self.submit(Command::SetPreference {
+                    key: str_field(req, "key")?.to_owned(),
+                    value: serde_json::from_value::<PrefValue>(value)
+                        .map_err(|e| e.to_string())?,
+                    target: PrefTarget::Vault,
                 })
                 .await
             }

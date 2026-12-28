@@ -12,7 +12,7 @@ struct VaultWindowsTests: ShellTesting {
     @Test
     func aSnapshotWindowInFrontIsNotAVaultWindow() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let session = SessionModel(
             location: VaultLocation(directory: URL.temporaryDirectory.appending(path: "none-\(UUID())")),
@@ -44,7 +44,7 @@ struct VaultWindowsTests: ShellTesting {
     @Test
     func aTapWithNoVaultWindowOpensOneAndRunsOnce() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         var opened = 0
         surfaces.windows.openAnother = { opened += 1 }

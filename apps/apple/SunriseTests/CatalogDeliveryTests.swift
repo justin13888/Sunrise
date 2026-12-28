@@ -13,8 +13,14 @@ import Testing
 /// wind-down and always raises the zone notice.
 @MainActor
 struct CatalogDeliveryTests {
-    private let tokyo = "Asia/Tokyo"
     private let vancouver = "America/Vancouver"
+    private let travel = Travel()
+
+    /// The zone the OS says the device is in, which starts in Tokyo.
+    @MainActor
+    private final class Travel {
+        var zone = "Asia/Tokyo"
+    }
 
     private func makeScheduler(
         _ vault: borrowing TestVault,
@@ -29,7 +35,7 @@ struct CatalogDeliveryTests {
             bridge: vault.bridge,
             preferences: preferences,
             center: center,
-            route: { _ in }
+            currentZone: { [travel] in travel.zone }
         )
         return (scheduler, preferences)
     }
@@ -40,7 +46,7 @@ struct CatalogDeliveryTests {
 
     /// The scheduler's alerts that are the zone notice.
     private func zoneNotices(_ center: FakeNotificationCenter) async -> [PlannedNotification] {
-        await center.scheduled.filter { $0.category == .catalog(.timezoneChanged) }
+        await center.scheduled.filter { $0.category == ReminderCategory(.timezoneChanged) }
     }
 
     /// A vault with the zone notice on, planned once in Tokyo, so the ledger
@@ -50,7 +56,6 @@ struct CatalogDeliveryTests {
         _ name: String,
         center: FakeNotificationCenter
     ) async throws -> (ReminderScheduler, NotificationPreferences) {
-        _ = try await vault.bridge.reportTimeZone(tokyo)
         let (scheduler, preferences) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
@@ -72,33 +77,27 @@ struct CatalogDeliveryTests {
         for day: Weekday in [.su, .mo, .tu, .we, .th, .fr, .sa] {
             await days.set(.weekday(day: day), window: window)
         }
-        _ = try await vault.bridge.reportTimeZone(tokyo)
         let (scheduler, _) = makeScheduler(vault, name, center: center)
         await scheduler.start()
         scheduler.stopObservingTimeChanges()
 
-        let identifier = NotificationCatalog.windDown
-        let added = await center.scheduled.filter { $0.identifier == identifier }
-        let first = try #require(added.first, "a sleep time schedules wind-down")
-        #expect(added.count == 1)
-        #expect(first.category == .catalog(.windDown))
-        #expect(scheduler.catalogScheduled.contains { $0.identifier == identifier })
+        let planned = scheduler.scheduled.filter { $0.category == ReminderCategory(.windDown) }
+        let first = try #require(planned.first, "a sleep time schedules wind-down")
+        let identifier = first.identifier
+        #expect(await center.scheduled.count { $0.identifier == identifier } == 1)
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
-        let replaced = await center.scheduled.filter { $0.identifier == identifier }
-        let pending = await center.pending
-        #expect(replaced.count == 2, "a moved wind-down is handed over again")
-        #expect(replaced.last?.revision != first.revision)
-        #expect(pending.count { $0 == identifier } == 1, "it replaces the held one")
+        let handed = await center.scheduled.filter { $0.identifier == identifier }
+        #expect(handed.count == 2, "a moved wind-down is handed over again")
+        #expect(handed.last?.revision != first.revision)
+        #expect(await center.pending.count { $0 == identifier } == 1, "it replaces the held one")
 
         await scheduler.setKind(.windDown, enabled: false)
-        let cancelled = await center.cancelled
-        let after = await center.pending
-        #expect(cancelled.contains(identifier))
-        #expect(!after.contains(identifier))
-        #expect(!scheduler.catalogScheduled.contains { $0.identifier == identifier })
-        #expect(scheduler.errorMessage == nil)
+        #expect(await center.cancelled.contains(identifier))
+        #expect(await !center.pending.contains(identifier))
+        #expect(!scheduler.scheduled.contains { $0.category == ReminderCategory(.windDown) })
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -114,7 +113,7 @@ struct CatalogDeliveryTests {
         let device = await vault.bridge.deviceId()
         #expect(await zoneNotices(center).isEmpty, "the first zone seen is no news")
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
 
         let notice = try #require(await zoneNotices(center).first)
@@ -137,7 +136,7 @@ struct CatalogDeliveryTests {
         let center = FakeNotificationCenter()
         let (scheduler, _) = try await plannedInTokyo(vault, name, center: center)
 
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         async let first: Void = scheduler.reconcile()
         async let second: Void = scheduler.reconcile()
         _ = await (first, second)
@@ -158,7 +157,7 @@ struct CatalogDeliveryTests {
         let device = await vault.bridge.deviceId()
 
         await center.refuse(prefix: NotificationCatalog.prefixes.alert)
-        _ = try await vault.bridge.reportTimeZone(vancouver)
+        travel.zone = vancouver
         await scheduler.reconcile()
         #expect(scheduler.errorMessage != nil)
         #expect(await zoneNotices(center).isEmpty)
@@ -168,7 +167,7 @@ struct CatalogDeliveryTests {
         await scheduler.reconcile()
         #expect(await zoneNotices(center).count == 1)
         #expect(preferences.ledger(for: device)?.contains(vancouver) == true)
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 
@@ -195,7 +194,7 @@ struct CatalogDeliveryTests {
         #expect(stalled.value == .bool(value: false))
         #expect(zone.source == .vault)
         #expect(zone.vaultSet)
-        #expect(scheduler.errorMessage == nil)
+        #expect(scheduler.problems.isEmpty)
         await vault.bridge.shutdown()
     }
 }

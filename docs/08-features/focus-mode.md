@@ -25,7 +25,7 @@ A dedicated mode that takes one task and removes everything else.
 
 - From any task list: `f` or "Focus" button on a hovered/selected task.
 - From a Block: tap a bound task within it.
-- From a notification: a reminder push has a "Focus now" action.
+- From a notification: a block's reminder has a **Start Focus** button.
 - From the **Focus Planner** (below), which proposes what to work on next.
 
 ## Focus Planner — choosing what to focus on

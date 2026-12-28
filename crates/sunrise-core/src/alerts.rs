@@ -51,3 +51,20 @@ pub struct SecurityEvent {
     /// Whether the event is about this device: its own revocation.
     pub this_device: bool,
 }
+
+/// A task a peer changed in a stream shared with this account (#17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedChange {
+    /// The owner's stream.
+    pub stream_id: [u8; 16],
+    /// Its name.
+    pub stream: String,
+    /// The task.
+    pub task: EntityRef,
+    /// Its title now.
+    pub title: String,
+    /// Whether it is done now.
+    pub done: bool,
+    /// When the change reached this device, epoch ms.
+    pub received_ms: u64,
+}

@@ -38,6 +38,9 @@ struct SunriseiOSApp: App {
         _session = State(initialValue: session)
         _surfaces = State(initialValue: surfaces)
         BackgroundHost.shared.attach(session: session, surfaces: surfaces)
+        // Before launch finishes, which is when the press that launched the
+        // app is delivered.
+        surfaces.receiveNotifications(for: session)
     }
 
     var body: some Scene {

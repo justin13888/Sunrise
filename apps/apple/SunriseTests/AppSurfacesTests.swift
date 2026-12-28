@@ -104,7 +104,7 @@ struct AppSurfacesTests {
     func aCaptureAfterAVaultSwitchReachesTheNewVault() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -132,7 +132,7 @@ struct AppSurfacesTests {
     func attachingANewVaultRebuildsEverySurfaceBoundToTheOldOne() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -158,7 +158,7 @@ struct AppSurfacesTests {
     func reattachingTheSameVaultLeavesTheSurfacesWorking() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -177,7 +177,7 @@ struct AppSurfacesTests {
     /// so — the whole point of the panel is that nothing typed into it is lost.
     @Test
     func aCaptureWithNoOpenVaultIsRefusedRatherThanSwallowed() async throws {
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         #expect(surfaces.vault == nil)
 
         await #expect(throws: CaptureError.noOpenVault) {
@@ -192,7 +192,7 @@ struct AppSurfacesTests {
     func detachingLetsGoOfTheVault() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -226,7 +226,7 @@ struct AppSurfacesTests {
     func theRoutineTimerRunsAgainstTheOpenVault() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -249,7 +249,7 @@ struct AppSurfacesTests {
     func aVaultSwitchRestartsTheTimerAgainstTheNewVault() async throws {
         let fixture = try fixture()
         let session = fixture.session
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         await session.start()
         await session.createVault()
@@ -278,7 +278,7 @@ struct AppSurfacesTests {
     /// the same lie in a smaller costume.
     @Test
     func theTimerStaysStoppedWithNoVaultOpen() async {
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         await surfaces.startRoutineTimer()
         #expect(surfaces.routineTimer == .stopped)
         #expect(surfaces.routineTimer.summary == "Not running")
