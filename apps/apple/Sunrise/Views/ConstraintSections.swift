@@ -61,6 +61,7 @@ struct ConstraintSections: View {
         } footer: {
             Text(L10n.Constraints.footer)
                 .foregroundStyle(.formMuted)
+                .accessibilityIdentifier("constraints.footer")
         }
     }
 

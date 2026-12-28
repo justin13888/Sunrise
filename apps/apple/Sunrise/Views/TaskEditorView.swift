@@ -276,6 +276,7 @@ struct TaskEditorView: View {
                     ? L10n.TaskEditor.neverStaleOverridden
                     : L10n.TaskEditor.neverStaleCaption)
                     .foregroundStyle(.formMuted)
+                    .accessibilityIdentifier("taskEditor.neverStale.caption")
             }
             .disabled(fields.hasTarget || fields.hasDue)
             .accessibilityIdentifier("taskEditor.neverStale")
@@ -392,6 +393,7 @@ private struct BlockersSection: View {
         } footer: {
             Text(L10n.Blockers.footer)
                 .foregroundStyle(.formMuted)
+                .accessibilityIdentifier("taskEditor.blockers.footer")
         }
     }
 }
