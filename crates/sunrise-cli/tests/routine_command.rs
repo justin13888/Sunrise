@@ -7,8 +7,12 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run_in(vault: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_sunrise"))
-        .args(args)
+    sunrise(vault, args).output().expect("run sunrise")
+}
+
+fn sunrise(vault: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sunrise"));
+    cmd.args(args)
         .env("SUNRISE_VAULT", vault)
         .env("SUNRISE_KEYSTORE", vault.join("keystore"))
         // Saved views live in the per-device config directory.
@@ -16,14 +20,16 @@ fn run_in(vault: &Path, args: &[&str]) -> Output {
         .env("SUNRISE_LOG_FILE", vault.join("log.ndjson"))
         .env_remove("SUNRISE_SYNC_URL")
         .env_remove("SUNRISE_VAULT_ROOT")
-        .env_remove("SUNRISE_TZ")
-        .output()
-        .expect("run sunrise")
+        .env_remove("SUNRISE_TZ");
+    cmd
 }
 
 /// Run and require success, returning stdout.
 fn ok(vault: &Path, args: &[&str]) -> String {
-    let out = run_in(vault, args);
+    succeeded(args, &run_in(vault, args))
+}
+
+fn succeeded(args: &[&str], out: &Output) -> String {
     assert!(
         out.status.success(),
         "`sunrise {}` failed: {}\n{}",
@@ -283,11 +289,25 @@ fn a_routine_can_be_all_day() {
         assert!(!edit(flags).status.success(), "{flags:?}");
     }
 
+    // An end at a time becomes that whole day, so the last day stays.
+    let whole = serde_json::json!(["all_day", "2031-04-02"]);
+    let end = || serde_json::json!([row()["ends_at"]["kind"], row()["ends_at"]["value"]]);
+    assert!(edit(&["--ends", "2031-04-02 17:00"]).status.success());
+    assert_eq!(end()[0], "floating");
+    assert!(edit(&["--all-day"]).status.success());
+    assert_eq!(end(), whole);
+    ok(v, &["undo"]);
+    assert_eq!(end()[0], "floating");
+    let both = ["--all-day", "--ends", "2031-04-02 09:00"];
+    assert!(edit(&both).status.success());
+    assert_eq!(end(), whole);
+
     // The list says the day of the next one, and no time.
     ok(v, &["routines", "edit", "Vitamins", "--ends", "-"]);
     #[rustfmt::skip]
     ok(v, &[
         "routines", "create", "Water", "--rule", "FREQ=DAILY", "--all-day",
+        "--ends", "2131-04-02 09:00",
     ]);
     let rows: serde_json::Value = serde_json::from_str(&ok(v, &["routines", "--json"])).unwrap();
     let water = rows
@@ -296,27 +316,56 @@ fn a_routine_can_be_all_day() {
         .iter()
         .find(|r| r["title"] == "Water")
         .unwrap();
+    assert_eq!(water["ends_at"]["value"], "2131-04-02");
     let (day, _) = water["next_key"].as_str().unwrap().split_once('T').unwrap();
     let list = ok(v, &["routines"]);
     let line = list.lines().find(|l| l.contains("Water")).unwrap();
     assert!(line.contains(&format!("next {day} ")), "{line}");
 }
 
-/// `routines lapsed` leaves out what is still to come. That a missed one is in
-/// it is the core's to test: an occurrence lapses a day after it was due, and
-/// the binary reads the real clock.
+/// `routines lapsed` lists each day that passed and none still ahead. The
+/// binary reads the real clock, here in UTC, so the missed ones are made by a
+/// routine that queues them and is then told to skip.
 #[test]
 fn lapsed_lists_nothing_still_ahead() {
     let dir = tempfile::tempdir().unwrap();
-    let v = dir.path();
-    ok(
-        v,
-        &["routines", "create", "Stretch", "--rule", "FREQ=DAILY"],
-    );
-    let lapsed: serde_json::Value =
-        serde_json::from_str(&ok(v, &["routines", "lapsed", "--json"])).unwrap();
-    assert_eq!(lapsed, serde_json::json!([]));
-    assert_eq!(ok(v, &["routines", "lapsed"]), "");
+    let utc = |args: &[&str]| {
+        let out = sunrise(dir.path(), args).env("SUNRISE_TZ", "UTC").output();
+        succeeded(args, &out.expect("run sunrise"))
+    };
+    let lapsed = || -> Vec<serde_json::Value> {
+        serde_json::from_str(&utc(&["routines", "lapsed", "--json"])).unwrap()
+    };
+    let today = || {
+        jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date()
+    };
+    let first = today().checked_sub(jiff::Span::new().days(3)).unwrap();
+    #[rustfmt::skip]
+    utc(&[
+        "routines", "create", "Stretch", "--rule", "FREQ=DAILY", "--all-day",
+        "--starts", &first.to_string(), "--catchup", "queue",
+    ]);
+    assert_eq!(lapsed(), Vec::<serde_json::Value>::new());
+    assert_eq!(utc(&["routines", "lapsed"]), "");
+
+    let before = today();
+    utc(&["routines", "edit", "Stretch", "--catchup", "skip"]);
+    let days: Vec<String> = lapsed()
+        .iter()
+        .map(|t| t["scheduled_at"]["value"].as_str().unwrap().to_owned())
+        .collect();
+    let to = |end: jiff::civil::Date| -> Vec<String> {
+        first
+            .series(jiff::Span::new().days(1))
+            .take_while(|d| *d < end)
+            .map(|d| d.to_string())
+            .collect()
+    };
+    // Midnight may come between the reads.
+    assert!(days == to(before) || days == to(today()), "{days:?}");
+    assert!(utc(&["routines", "lapsed"]).contains("Stretch"));
 }
 
 /// A typed rule this build cannot expand would be saved as a routine that

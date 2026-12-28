@@ -592,6 +592,10 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     } else {
         sunrise_domain::SunriseTime::floating(civil)
     };
+    let ends_at = match flag_value(args, "--ends") {
+        Some(e) => end(ctx, &e)?.map(|e| sunrise_domain::end_of_series(&starts_at, e, &timezone)),
+        None => None,
+    };
     let draft = RoutineDraft {
         template: TaskTemplate {
             title: title.trim().to_owned(),
@@ -612,10 +616,7 @@ async fn create_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         rrule: rule(&rule_text)?,
         timezone,
         starts_at,
-        ends_at: match flag_value(args, "--ends") {
-            Some(e) => end(ctx, &e)?,
-            None => None,
-        },
+        ends_at,
         scheduling_constraints: match flag_value(args, "--rules") {
             Some(line) => rules(ctx, &line, &[]).await?,
             None => Vec::new(),
@@ -730,9 +731,13 @@ async fn edit_routine(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     }
     form.target_offset = offset_flag(args, "--target", form.target_offset.take())?;
     form.hard_due_offset = offset_flag(args, "--due", form.hard_due_offset.take())?;
+    let moved = moved_anchor(ctx, &r.routine, &form.timezone, args)?;
+    if let Some(anchor) = &moved {
+        form.starts_at = anchor.clone();
+    }
     let mut patch = routine_patch(&stored, &form)?;
-    if let Some(anchor) = moved_anchor(ctx, &r.routine, &form.timezone, args)? {
-        patch.starts_at = Some(anchor);
+    if moved.is_some() {
+        patch.starts_at = moved;
     }
     if let Some(line) = flag_value(args, "--rules") {
         patch.scheduling_constraints = Some(rules(ctx, &line, &r.scheduling_constraints).await?);

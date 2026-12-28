@@ -11,7 +11,7 @@ use super::{
     civil_frame_rule, expand, occurrence_task_id, within_bound, ExpandError, Occurrence,
     OccurrenceKey,
 };
-use crate::routine::Routine;
+use crate::routine::{end_of_series, Routine};
 use crate::time::SunriseTime;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -19,6 +19,20 @@ use jiff::Timestamp;
 use sunrise_id::EntityRef;
 
 impl Routine {
+    /// This routine as its series reads it: normalized, with the end and the
+    /// `UNTIL` it means ([`end_of_series`]). Two devices can together leave an
+    /// end at a time on a routine that is all day, so what is stored is not
+    /// changed here.
+    fn as_read(&self) -> Self {
+        let mut r = self.clone().normalized();
+        if r.is_all_day() {
+            let whole = |t| end_of_series(&r.starts_at, t, &r.timezone);
+            r.ends_at = r.ends_at.take().map(whole);
+            r.rrule.until = r.rrule.until.take().map(whole);
+        }
+        r
+    }
+
     /// Every occurrence of this routine's rule within `window`, resolved for
     /// a reader in `reader`, before the end, pause and skip filters of
     /// [`Routine::occurrences_in`]: the series as the rule and the anchor
@@ -33,7 +47,7 @@ impl Routine {
         window: (Timestamp, Timestamp),
         reader: &TimeZone,
     ) -> Result<Vec<Occurrence>, ExpandError> {
-        let r = self.clone().normalized();
+        let r = self.as_read();
         let Some(anchor) = r.anchor_civil() else {
             return Ok(Vec::new());
         };
@@ -132,7 +146,7 @@ impl Routine {
     /// key's minute with the anchor's seconds, which the key leaves out.
     #[must_use]
     pub fn occurrence_civil(&self, key: &OccurrenceKey) -> Option<DateTime> {
-        let r = self.clone().normalized();
+        let r = self.as_read();
         let anchor = r.anchor_civil()?;
         let at = civil_utc(key.civil()?)?;
         let end = at
@@ -165,7 +179,7 @@ impl Routine {
     /// Whether an occurrence intended at `civil` is within the routine's end.
     #[must_use]
     pub fn within_end(&self, civil: DateTime) -> bool {
-        let r = self.clone().normalized();
+        let r = self.as_read();
         let Some(end) = r.ends_at.as_ref() else {
             return true;
         };
@@ -197,7 +211,7 @@ impl Routine {
             near.checked_add(span).unwrap_or(Timestamp::MAX),
         );
         let utc = TimeZone::UTC;
-        let r = self.clone().normalized();
+        let r = self.as_read();
         let anchor = r.anchor_civil()?;
         expand(&r.civil_frame_rule(), anchor, &utc, window)
             .ok()?
@@ -215,10 +229,7 @@ impl Routine {
         if self.is_all_day() {
             return SunriseTime::floating(civil).resolve_in(reader);
         }
-        self.clone()
-            .normalized()
-            .occurrence_time(civil)
-            .resolve_in(reader)
+        self.as_read().occurrence_time(civil).resolve_in(reader)
     }
 }
 

@@ -21,8 +21,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use sunrise_domain::planner::{carried, edited_event, EndPick, SeriesPick};
 use sunrise_domain::{
-    Block, BlockException, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy,
-    RoutinePatch, ShiftPolicy, SunriseTime, Task, TaskPatch, TaskTemplate,
+    end_of_series, Block, BlockException, BlockPatch, CivilOffset, Energy, RRule, Routine,
+    RoutineCatchupPolicy, RoutinePatch, ShiftPolicy, SunriseTime, Task, TaskPatch, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 use thiserror::Error;
@@ -697,8 +697,9 @@ pub fn routine_form_onto(
 /// The Apple editor sent the template, the rule, the zone, the policy and the
 /// end on every save. `ends_at` is a `SunriseTime` and is compared as the
 /// value it is, kind included, so an end the form did not touch keeps its
-/// kind. An anchor pinned to the routine's zone moves with it, so a zone
-/// change alone sends no anchor.
+/// kind, unless the routine is all day: an end at a time then becomes that
+/// whole day ([`end_of_series`]). An anchor pinned to the routine's zone moves
+/// with it, so a zone change alone sends no anchor.
 ///
 /// # Errors
 /// [`EditorError::EmptyTitle`] for a blank title.
@@ -725,6 +726,10 @@ pub fn routine_patch(
         other => other.clone(),
     };
     let starts_at = pinned(&form.starts_at);
+    let ends_at = form
+        .ends_at
+        .clone()
+        .map(|end| end_of_series(&starts_at, end, &form.timezone));
     Ok(RoutinePatch {
         starts_at: (starts_at != pinned(&stored.starts_at)).then_some(starts_at),
         shift_policy: (form.shift_policy != stored.shift_policy).then(|| form.shift_policy.clone()),
@@ -733,7 +738,7 @@ pub fn routine_patch(
         timezone: (form.timezone != stored.timezone).then(|| form.timezone.clone()),
         catchup_policy: (form.catchup_policy != stored.catchup_policy)
             .then(|| form.catchup_policy.clone()),
-        ends_at: changed(stored.ends_at.as_ref(), form.ends_at.clone()),
+        ends_at: changed(stored.ends_at.as_ref(), ends_at),
         ..RoutinePatch::default()
     })
 }

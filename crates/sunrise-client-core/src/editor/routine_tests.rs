@@ -112,3 +112,34 @@ fn a_routine_sends_its_anchor_only_when_it_moves() {
     assert_eq!(patch.shift_policy, Some(ShiftPolicy::Skip));
     assert!(patch.starts_at.is_none() && patch.template.is_none());
 }
+
+/// A whole day has no time to stop at, so an end at a time becomes that whole
+/// day: with the anchor, when the same day is picked again, and for an end
+/// the routine already had. A routine at a time keeps its end's time.
+#[test]
+fn a_routine_made_all_day_keeps_its_last_day() {
+    let last = date(2026, 3, 20);
+    let five = SunriseTime::floating(last.at(17, 0, 0, 0));
+    let mut stored = routine();
+    stored.ends_at = Some(five.clone());
+
+    let mut form = routine_form(&stored);
+    form.starts_at = SunriseTime::floating(date(2026, 3, 3).at(9, 0, 0, 0));
+    assert_eq!(routine_patch(&stored, &form).unwrap().ends_at, None);
+
+    form.starts_at = SunriseTime::all_day(date(2026, 3, 2));
+    let whole = Some(Some(SunriseTime::all_day(last)));
+    assert_eq!(routine_patch(&stored, &form).unwrap().ends_at, whole);
+
+    stored.starts_at = form.starts_at.clone();
+    let form = routine_form(&stored);
+    assert_eq!(routine_patch(&stored, &form).unwrap().ends_at, whole);
+
+    stored.ends_at = None;
+    assert_eq!(
+        routine_patch(&stored, &routine_form(&stored))
+            .unwrap()
+            .ends_at,
+        None
+    );
+}

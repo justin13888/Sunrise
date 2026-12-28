@@ -101,6 +101,11 @@ pub fn notification_policy(prefs: &[ResolvedPref]) -> NotificationPolicy {
         _ => None,
     };
     let defaults = ReminderSettings::default();
+    let morning_offset_s = offset(
+        prefs,
+        "notifications.morning_brief.offset_s",
+        defaults.morning_offset_s,
+    );
     NotificationPolicy {
         enabled: flag(prefs, "notifications.enabled", true),
         kinds: NotificationKind::ALL
@@ -118,10 +123,11 @@ pub fn notification_policy(prefs: &[ResolvedPref]) -> NotificationPolicy {
                 "notifications.block_start.lead_s",
                 defaults.block_lead_s,
             ),
+            morning_offset_s,
             quiet_hours,
         },
         deadline_lead_s: uint(prefs, "notifications.deadline.lead_s", 3600),
-        morning_offset_s: offset(prefs, "notifications.morning_brief.offset_s", 900),
+        morning_offset_s,
         evening_offset_s: offset(prefs, "notifications.evening_plan.offset_s", 7200),
         wind_down_lead_s: uint(prefs, "notifications.wind_down.lead_s", 3600),
         cadence: match value(prefs, "review.cadence") {

@@ -385,6 +385,18 @@ pub fn read_legacy_instant(t: SunriseTime, timezone: &str) -> SunriseTime {
     }
 }
 
+/// `end`, the end or the `UNTIL` of a routine anchored at `starts_at`, as that
+/// routine reads it. One that is all day has no time of day to stop at, so an
+/// end at a time is that whole day, on the wall clock the end names, and the
+/// last day stays. Any other is unchanged.
+#[must_use]
+pub fn end_of_series(starts_at: &SunriseTime, end: SunriseTime, timezone: &str) -> SunriseTime {
+    match civil_of(&end, timezone) {
+        Some(civil) if starts_at.is_all_day() => SunriseTime::all_day(civil.date()),
+        _ => end,
+    }
+}
+
 /// Patch applied via `Command::UpdateRoutine`. `Some(None)` clears an optional
 /// field; `None` leaves it unchanged (mirrors [`crate::task::TaskPatch`]).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
