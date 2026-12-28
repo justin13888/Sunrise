@@ -269,6 +269,7 @@ fn an_auto_place_slots_unplanned_tasks_into_the_first_free_time() {
         tasks: vec![t],
         day: jiff::civil::date(2026, 3, 4),
         not_before: None,
+        pinned: Vec::new(),
     };
     let diff = e.plan_preview(&db, &intent, NOW_MS).unwrap();
     let PlanPosition::Slot { start, .. } = &diff.moves[0].after else {

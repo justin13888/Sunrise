@@ -29,6 +29,9 @@ enum DeepLink: Equatable, Sendable {
     /// stale tasks waiting on a decision, which the triage nudge and the
     /// morning brief's Open Triage open.
     case triage
+    /// `sunrise://plan` — the day's plan, previewed ("Plan My Day"), which the
+    /// morning summary's button and the morning brief's action open.
+    case planMyDay
     /// `sunrise://upcoming` — what is coming up, which the time-zone notice's
     /// Review Times opens. The calendar is where timed items are laid out.
     case upcoming
@@ -120,6 +123,7 @@ enum DeepLink: Equatable, Sendable {
         "morning": .morningSummary,
         "evening": .endOfDayPlan,
         "triage": .triage,
+        "plan": .planMyDay,
         "upcoming": .upcoming,
         "sync": .sync,
         "devices": .devices,
@@ -153,6 +157,8 @@ enum DeepLink: Equatable, Sendable {
             parts.path = "/\(id)"
         case .triage:
             parts.host = "triage"
+        case .planMyDay:
+            parts.host = "plan"
         case .upcoming:
             parts.host = "upcoming"
         case .sync:
@@ -187,6 +193,8 @@ enum DeepLink: Equatable, Sendable {
         case triage
         /// "Here now" and the places, from `place_arrival` or the toolbar.
         case places
+        /// The day's plan, before it is written.
+        case planMyDay
     }
 
     /// The sheet this link opens, if it opens one — and then it is not a
@@ -195,6 +203,7 @@ enum DeepLink: Equatable, Sendable {
         switch self {
         case .sync, .devices, .security, .sharedStreams: .settings
         case .triage: .triage
+        case .planMyDay: .planMyDay
         case .hereNow: .places
         default: nil
         }
@@ -214,7 +223,7 @@ enum DeepLink: Equatable, Sendable {
         case .endOfDayPlan: .evening
         case .upcoming: .calendar
         case .review: .review
-        case .capture, .triage, .sync, .devices, .security, .share, .hereNow, .sharedStreams: nil
+        case .capture, .triage, .planMyDay, .sync, .devices, .security, .share, .hereNow, .sharedStreams: nil
         // Start Focus lands where the session it started is.
         case let .press(press): press.action == .startFocus ? .focus : nil
         case let .entity(id): Self.home(of: id)

@@ -32,26 +32,25 @@ pub struct PlanUndoResult {
     pub skipped: Vec<PlanUndoSkip>,
 }
 
-/// The most recent previews, newest last, each with the `now` it was solved
-/// at.
+/// The most recent previews, newest last.
 #[derive(Debug, Default)]
-pub(crate) struct PlanCache(VecDeque<(PlanDiff, u64)>);
+pub(crate) struct PlanCache(VecDeque<PlanDiff>);
 
 impl PlanCache {
-    fn remember(&mut self, diff: PlanDiff, now_ms: u64) {
-        self.0.retain(|(d, _)| d.id != diff.id);
-        self.0.push_back((diff, now_ms));
+    fn remember(&mut self, diff: PlanDiff) {
+        self.forget(diff.id);
+        self.0.push_back(diff);
         while self.0.len() > PLAN_CACHE_SIZE {
             self.0.pop_front();
         }
     }
 
-    fn get(&self, id: PlanDiffId) -> Option<(PlanDiff, u64)> {
-        self.0.iter().find(|(d, _)| d.id == id).cloned()
+    fn get(&self, id: PlanDiffId) -> Option<PlanDiff> {
+        self.0.iter().find(|d| d.id == id).cloned()
     }
 
     fn forget(&mut self, id: PlanDiffId) {
-        self.0.retain(|(d, _)| d.id != id);
+        self.0.retain(|d| d.id != id);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -71,12 +70,11 @@ impl Core {
         if self.is_closed() {
             return Err(PlanError::Closed);
         }
-        let now_ms = self.now_ms();
         let diff = {
             let db = self.db.lock();
-            self.engine.plan_preview(&db, intent, now_ms)?
+            self.engine.plan_preview(&db, intent, self.now_ms())?
         };
-        self.plans.lock().remember(diff.clone(), now_ms);
+        self.plans.lock().remember(diff.clone());
         Ok(diff)
     }
 
@@ -84,12 +82,14 @@ impl Core {
     /// store its inverse with it for [`Self::plan_undo`].
     ///
     /// Never re-solves: the inputs the diff was solved from are read again
-    /// and digested, and any difference refuses with nothing written.
+    /// and digested, and any difference refuses with nothing written. The time
+    /// is one of them, to the snap, so a plan left open until its times have
+    /// passed, or its day has, is not written.
     ///
     /// # Errors
     /// [`PlanError::Unknown`] (`PLAN_UNKNOWN`) for a diff that is not
     /// remembered; [`PlanError::Stale`] (`PLAN_STALE`) when an input changed
-    /// since the preview; [`PlanError::NotCommittable`] for a diff with a
+    /// or the time moved on since the preview; [`PlanError::NotCommittable`] for a diff with a
     /// Blocking violation; [`PlanError::Invalid`] for a block move that would
     /// leave a recurring block's exception applying to nothing, which the
     /// preview flags unless the block changed since; [`PlanError::Closed`]
@@ -98,10 +98,10 @@ impl Core {
         if self.is_closed() {
             return Err(PlanError::Closed);
         }
-        let (diff, now_ms) = self.plans.lock().get(id).ok_or(PlanError::Unknown)?;
+        let diff = self.plans.lock().get(id).ok_or(PlanError::Unknown)?;
         let (moved, commit) = {
             let mut db = self.db.lock();
-            self.engine.plan_apply(&mut db, &diff, now_ms)?
+            self.engine.plan_apply(&mut db, &diff, self.now_ms())?
         };
         self.plans.lock().forget(id);
         let items = diff

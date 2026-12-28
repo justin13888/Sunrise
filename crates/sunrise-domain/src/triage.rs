@@ -172,9 +172,10 @@ pub const fn can_exempt(task: &Task) -> bool {
 pub enum DeferTarget {
     /// This time, of the kind given.
     At(SunriseTime),
-    /// The next free slot, resolved by the core before any op is written.
-    /// Until the planner (#343) lands it is the next planner day, as an
-    /// all-day value of its date, which starts at that day's start.
+    /// The next free slot, resolved by the core's planner before any op is
+    /// written: the first gap in the coming days that keeps the task's
+    /// constraints, its deadline, what it waits on and everything already
+    /// planned, never earlier than its plan.
     NextFreeSlot,
 }
 

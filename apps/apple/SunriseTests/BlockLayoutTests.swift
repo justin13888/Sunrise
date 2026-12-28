@@ -376,6 +376,7 @@ struct PlanSummaryTests {
                     item: "tsk_1", before: .unplanned, day: "2026-03-04", reason: .noRoomInDay
                 )
             ],
+            unplaced: [],
             violations: [],
             committable: committable,
             truncated: truncated

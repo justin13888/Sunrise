@@ -77,7 +77,7 @@ struct RoutineEditorView: View {
             if onlyRoutine {
                 Text(L10n.RoutineEditor.onlyRoutine)
                     .font(.callout)
-                    .foregroundStyle(.muted)
+                    .foregroundStyle(.formMuted)
             }
             TextField(
                 L10n.RoutineEditor.titleField,
@@ -100,7 +100,7 @@ struct RoutineEditorView: View {
                 if let summary = recurrence.summary {
                     Label(summary, systemImage: "checkmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                 } else if let problem = recurrence.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -108,7 +108,7 @@ struct RoutineEditorView: View {
                 } else {
                     Text(L10n.RoutineEditor.repeatsHint)
                         .font(.caption)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                 }
                 Picker(L10n.RoutineEditor.missed, selection: $catchup) {
                     Text(L10n.RoutineEditor.catchupSkip).tag(RoutineCatchupPolicy.skip)
@@ -159,7 +159,7 @@ struct RoutineEditorView: View {
                         Text(estimateMinutes > 0
                             ? shortDuration(secs: UInt64(estimateMinutes * 60))
                             : L10n.RoutineEditor.estimateNone)
-                            .foregroundStyle(.muted)
+                            .foregroundStyle(.formMuted)
                     }
                 }
             }

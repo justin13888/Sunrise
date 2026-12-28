@@ -139,10 +139,6 @@ async fn defer(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             None => return Err(strings::capture::unreadable_date(p).into()),
         },
     };
-    let shown = match &to {
-        DeferTarget::At(t) => when::describe(t, &reader),
-        DeferTarget::NextFreeSlot => strings::triage::next_free_slot(),
-    };
     submit(
         ctx,
         ids.clone(),
@@ -150,7 +146,10 @@ async fn defer(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         strings::undo::defer,
     )
     .await?;
+    // Read back, because the core chose where the next free slot is.
     for id in ids {
+        let to = read_task(ctx.core, id).await?.planned_at;
+        let shown = to.map_or_else(|| "-".into(), |t| when::describe(&t, &reader));
         println!("{}", strings::triage::deferred(&id.to_str(), &shown));
     }
     Ok(())

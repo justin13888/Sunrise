@@ -40,6 +40,7 @@ struct VaultWindow: View {
     @State private var showingSettings = false
     @State private var showingTriage = false
     @State private var showingPlaces = false
+    @State private var showingPlan = false
 
     // The keyboard. One selection and one set of row sheets for the whole
     // window, shared by Today, a stream, Search and the command palette — so
@@ -123,6 +124,7 @@ struct VaultWindow: View {
             }
         }
         .sheet(isPresented: $showingTriage) { TriageSheet(model: models.triage, preferences: keys) }
+        .sheet(isPresented: $showingPlan) { PlanDaySheet(model: models.planDay) }
         .sheet(isPresented: $showingPlaces) { HereNowSheet(bridge: bridge, monitor: surfaces.places) }
         .sheet(isPresented: $savingView) {
             SaveViewSheet(
@@ -278,7 +280,7 @@ struct VaultWindow: View {
         case .review:
             ReviewView(model: review)
         case .morning:
-            MorningSummaryView(model: morning)
+            MorningSummaryView(model: morning) { showingPlan = true }
         case .evening:
             EndOfDayPlanView(model: evening)
         case .none:
@@ -421,6 +423,7 @@ extension VaultWindow {
         case .settings: showingSettings = true
         case .triage: showingTriage = true
         case .places: showingPlaces = true
+        case .planMyDay: showingPlan = true
         }
     }
 

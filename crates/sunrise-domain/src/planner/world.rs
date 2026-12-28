@@ -7,7 +7,7 @@ use super::series_edit::{edited_event, SeriesPick};
 use super::{
     intent_items, rules, to_ts, Edge, MoveRole, OccurrenceScope, PlanDay, PlanDiff, PlanDiffId,
     PlanInputs, PlanIntent, PlanIntentError, PlanMove, PlanOccurrence, PlanPosition, PlanRule,
-    PlanSeverity, PlanTask, PlanUnscheduled, PlanViolation, UnscheduleReason,
+    PlanSeverity, PlanTask, PlanUnplaced, PlanUnscheduled, PlanViolation, UnscheduleReason,
 };
 use crate::time::SunriseTime;
 use jiff::civil::Date;
@@ -74,6 +74,15 @@ pub(crate) struct Item<'a> {
 /// end's ([`second_passes`]).
 type Passes = (Vec<(i64, i64)>, Vec<(i64, i64)>);
 
+/// What a solve decided: every item's position after it, those that changed
+/// as they are written, and the items it could not place.
+pub(super) struct Changes<'c> {
+    pub(super) after: &'c [Pos],
+    pub(super) out_after: &'c BTreeMap<usize, PlanPosition>,
+    pub(super) unscheduled: &'c BTreeMap<usize, UnscheduleReason>,
+    pub(super) unplaced: Vec<PlanUnplaced>,
+}
+
 #[derive(Debug)]
 pub(crate) struct World<'a> {
     pub(crate) inputs: &'a PlanInputs,
@@ -111,6 +120,11 @@ impl<'a> World<'a> {
             window
                 .iter()
                 .position(|d| d.day.0.as_second() <= s && s < d.day.1.as_second())
+        };
+        let meets = |s: i64, e: i64| {
+            window
+                .iter()
+                .any(|d| s < d.day.1.as_second() && d.day.0.as_second() < e)
         };
         let mut items = Vec::new();
         for t in &inputs.tasks {
@@ -188,7 +202,7 @@ impl<'a> World<'a> {
             }
             let class = if subject {
                 Class::Subject
-            } else if day.is_none() && day_of(e - 1).is_none() {
+            } else if day.is_none() && !meets(s, e) {
                 continue;
             } else if b.fixed || b.occurrence.is_some() || s < now || day.is_none() {
                 Class::Fixed
@@ -419,12 +433,16 @@ impl<'a> World<'a> {
     pub(super) fn report(
         &self,
         intent: &PlanIntent,
-        after: &[Pos],
-        out_after: &BTreeMap<usize, PlanPosition>,
-        unscheduled: &BTreeMap<usize, UnscheduleReason>,
+        changes: Changes<'_>,
         invalid_subject: Option<usize>,
         truncated: bool,
     ) -> PlanDiff {
+        let Changes {
+            after,
+            out_after,
+            unscheduled,
+            unplaced,
+        } = changes;
         let before: Vec<Pos> = self.items.iter().map(|i| i.before.clone()).collect();
         let was = rules::all_violations(self, &before, None);
         let now = rules::all_violations(self, after, invalid_subject);
@@ -492,6 +510,7 @@ impl<'a> World<'a> {
             intent: intent.clone(),
             moves,
             unscheduled,
+            unplaced,
             violations,
             committable,
             truncated,
