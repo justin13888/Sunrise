@@ -3209,6 +3209,8 @@ version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "rand 0.10.2",
+ "rand_core 0.10.1",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3222,8 +3224,10 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "zeroize",
 ]
 
 [[package]]

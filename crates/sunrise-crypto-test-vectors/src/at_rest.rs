@@ -292,3 +292,33 @@ pub mod key_bundle {
         "90a5c242c88a57b0f1fc5e14d99e1a75c0d93db8ad9dfe037e80df2907",
     ));
 }
+
+/// A vault root wrapped under a passphrase, frozen whole (ADR-0087).
+///
+/// `magic(5) || salt(16) || nonce(24) || XChaCha20-Poly1305_seal(
+/// Argon2id(passphrase, salt), nonce, vault_root,
+/// "sunrise.vault_root.passphrase.v1" || magic || salt || nonce)` per
+/// `docs/03-crypto/data-encryption-format.md` §Passphrase-wrapped vault root.
+///
+/// Unlike the rest of this file it was computed outside this repository's
+/// code, by OpenSSL's Argon2id and a separate XChaCha20-Poly1305. It pins the
+/// magic and its version, the Argon2id parameters, the header layout and the
+/// associated data. The passphrase holds letters whose NFC and NFD forms
+/// differ; these are the NFC bytes.
+pub mod passphrase_wrapped_root {
+    /// What the user typed, in NFC.
+    pub const PASSPHRASE: &str = "Cr\u{e8}me br\u{fb}l\u{e9}e, twice nightly";
+    /// The Argon2id salt.
+    pub const SALT: [u8; 16] = [0xa1; 16];
+    /// The AEAD nonce.
+    pub const NONCE: [u8; 24] = [0xb2; 24];
+    /// The root inside.
+    pub const VAULT_ROOT: [u8; 32] = [0x5c; 32];
+    /// The file.
+    pub const WRAPPED: [u8; 93] = crate::hex(concat!(
+        "53520a0001a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1b2b2b2b2b2b2b2b2b2",
+        "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b23cb8293a0217eb1e62e7b46bf44a77",
+        "4b3a6771881721f8695362ba7721115d632cc36e081fbeb4042f4981cf52",
+        "0286d3",
+    ));
+}

@@ -31,6 +31,12 @@ sunrise-crypto = { workspace = true }
 # The typed calls build the core's own `TaskDraft` and parse an `EntityRef`.
 sunrise-domain = { workspace = true }
 sunrise-id = { workspace = true }
+# The passphrase over the vault root (`src/passphrase.rs`, ADR-0087): its NFC
+# form, the wiping, and the salt and nonce.
+unicode-normalization = { workspace = true }
+zeroize = { workspace = true }
+rand = { workspace = true }
+rand_core = { workspace = true }
 
 # Everything below exists only in the browser build. On a native target this
 # crate is the JSON dispatch layer and nothing else, which is what lets its
@@ -39,8 +45,8 @@ sunrise-id = { workspace = true }
 # SQLite for `wasm32-unknown-unknown`. `ffi-sqlite-wasm-rs` swaps
 # `libsqlite3-sys` for `sqlite-wasm-rs`, and the workspace's `bundled-sqlcipher`
 # turns on that crate's `sqlcipher` feature (since `rusqlite` 0.43), so the web
-# database is SQLCipher too. Its key is stored unprotected in the same OPFS, so
-# it is not safe at rest: the web gap ADR-0055 accepts, as amended.
+# database is SQLCipher too. Its key is in the same OPFS, protected only once
+# the user sets a passphrase (ADR-0055 as amended, ADR-0087).
 rusqlite = { workspace = true, features = ["ffi-sqlite-wasm-rs"] }
 # 0.6 is the line `rusqlite` 0.43 binds (`>=0.6.3, <0.7`); `WasmOsCallback` is
 # the clock, sleep and randomness the SAHPool VFS asks its host for.
