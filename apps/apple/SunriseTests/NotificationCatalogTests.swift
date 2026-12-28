@@ -196,7 +196,7 @@ struct ReminderResponseTests {
     func aButtonThatOpensGoesWhereTheNotificationPoints() {
         let brief = [ReminderPayload.link: "sunrise://morning"]
         #expect(link(UNNotificationDefaultActionIdentifier, brief) == .morningSummary)
-        #expect(link(NotificationAction.planMyDay.identifier, brief) == .morningSummary)
+        #expect(link(NotificationAction.planMyDay.identifier, brief) == .planMyDay)
         #expect(link(NotificationAction.openTriage.identifier, brief) == .triage)
         #expect(link(NotificationAction.keep.identifier, brief) == nil)
     }

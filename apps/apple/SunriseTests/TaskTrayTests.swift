@@ -108,23 +108,6 @@ struct TaskTrayTests {
         await finish(model, vault)
     }
 
-    /// Plan My Day is today, one day wide, with the tray open.
-    @Test
-    func planMyDayShowsTodayWithTheTray() async throws {
-        let vault = try await TestVault()
-        let model = await model(vault)
-        model.tray.isOpen = false
-        model.span = .week
-        model.planToday()
-        #expect(model.span == .day)
-        #expect(model.tray.isOpen)
-        #expect(model.tray.wantsKeyboard, "also when it was open already")
-        try await until {
-            (model.windowStartMs..<model.windowEndMs).contains(Int64(model.nowMs))
-        }
-        await finish(model, vault)
-    }
-
     /// ⌘↓ and ⌘↑ walk the blocks in time order and stop at the ends.
     @Test
     func theBlockWalkStopsAtTheEnds() async throws {

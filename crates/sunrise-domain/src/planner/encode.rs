@@ -4,7 +4,7 @@
 use super::{
     Edge, OccurrenceScope, PlanBase, PlanBlock, PlanBlocker, PlanDay, PlanDiff, PlanDiffId,
     PlanEvent, PlanInputs, PlanIntent, PlanOccurrence, PlanPosition, PlanTask, SlotTarget,
-    UnscheduleKeep,
+    UnplacedReason, UnscheduleKeep,
 };
 use crate::time::SunriseTime;
 use jiff::tz::TimeZone;
@@ -54,7 +54,7 @@ pub fn plan_base(inputs: &PlanInputs) -> PlanBase {
             f.u64(bytes.len() as u64);
             f.0.update(&bytes);
         }
-        f.u8(u8::from(t.in_progress) | (u8::from(t.bound) << 1));
+        f.u8(u8::from(t.in_progress) | (u8::from(t.bound) << 1) | (u8::from(t.closed) << 2));
     }
     let mut blocks: Vec<&PlanBlock> = inputs.blocks.iter().collect();
     blocks.sort_by(|a, b| {
@@ -244,18 +244,29 @@ impl Feed {
                 tasks,
                 day,
                 not_before,
+                pinned,
             } => {
                 self.u8(5);
                 ids(self, tasks);
                 self.str(&day.to_string());
                 self.opt_time(not_before.as_ref());
+                self.u64(pinned.len() as u64);
+                for p in pinned {
+                    self.id(p.task);
+                    self.time(&p.at);
+                }
+            }
+            PlanIntent::Spread { tasks, from } => {
+                self.u8(6);
+                ids(self, tasks);
+                self.str(&from.to_string());
             }
         }
     }
 }
 
 /// The diff's id: BLAKE3 over (base, intent, moves, unscheduled,
-/// violations), truncated to 16 bytes.
+/// unplaced, violations), truncated to 16 bytes.
 pub(super) fn diff_id(diff: &PlanDiff) -> PlanDiffId {
     let mut f = Feed::new(b"sunrise.planner.diff.v1");
     f.0.update(&diff.base.0);
@@ -274,6 +285,22 @@ pub(super) fn diff_id(diff: &PlanDiff) -> PlanDiffId {
         f.position(&u.before);
         f.str(&u.day.to_string());
         f.u8(u.reason as u8);
+    }
+    f.u64(diff.unplaced.len() as u64);
+    for u in &diff.unplaced {
+        f.id(u.item);
+        let (code, on) = match u.reason {
+            UnplacedReason::NoRoom => (0, None),
+            UnplacedReason::PastDeadline => (1, None),
+            UnplacedReason::Constraint => (2, None),
+            UnplacedReason::WaitsOn(blocker) => (3, Some(blocker)),
+            UnplacedReason::PlannedLater => (4, None),
+            UnplacedReason::NotSearched => (5, None),
+        };
+        f.u8(code);
+        if let Some(blocker) = on {
+            f.id(blocker);
+        }
     }
     f.u64(diff.violations.len() as u64);
     for v in &diff.violations {

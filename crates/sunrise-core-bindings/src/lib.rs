@@ -85,6 +85,7 @@ pub mod pairing_relay;
 pub mod place_editing;
 pub mod place_monitor;
 pub mod places;
+pub mod plan_day;
 pub mod planner;
 pub mod print;
 pub mod query;

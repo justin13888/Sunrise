@@ -347,6 +347,8 @@ enum ReminderResponse {
         switch NotificationAction(identifier: actionIdentifier) {
         case nil, .keep, .reconnect: return nil
         case .openTriage: return .triage
+        // The brief itself opens the morning summary; its button, the plan.
+        case .planMyDay: return .planMyDay
         // An alert is posted once and is in no plan, so there is no firing to
         // check. The one alert with this button is a place arrival's, and
         // completing its task twice is completing it once.

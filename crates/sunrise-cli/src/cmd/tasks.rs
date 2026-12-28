@@ -501,7 +501,8 @@ fn ids_and_phrase(
     Ok((ids, phrase))
 }
 
-/// `defer <id>... <when>` — push tasks out to a new date.
+/// `defer <id>... <when>|spread [--yes]` — push tasks out to a new date, or into the
+/// free time of the coming days (`plan.rs`).
 ///
 /// Separate from `edit ^when`, which merely sets `scheduled_at`. This is
 /// [`Command::DeferTaskTo`], which also bumps the task's `deferred_count`, and
@@ -518,6 +519,11 @@ fn ids_and_phrase(
 pub(super) async fn defer(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let (ids, phrase) = ids_and_phrase(rest, strings::defer::usage, strings::defer::needs_date)?;
     note_unknown_zone(ctx);
+    match phrase.trim() {
+        "spread" => return super::plan::spread(ctx, ids, false).await,
+        "spread --yes" | "--yes spread" => return super::plan::spread(ctx, ids, true).await,
+        _ => {}
+    }
     let reader = ctx.reader();
     let now = ctx.now();
     let plan = when::read(&phrase, now, &reader)
