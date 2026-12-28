@@ -61,13 +61,16 @@ struct CaptureBar: View {
                         focus.handToRows(by: keyboard)
                         return .handled
                     }
+                    .modifier(CommandPeriod(isLive: focus.wrappedValue == .capture) {
+                        focus.handToRows(by: keyboard)
+                    })
                 }
                 Button(L10n.Action.add, action: submit)
                     .accessibilityIdentifier("capture.add")
                     .accentProminentButton()
                     .fixedSize()
                     .disabled(!model.canCommit)
-                    .keyboardShortcut(Keymap.submitCapture)
+                    .keyboardShortcut(Keymap.fixed(.submitCapture))
             }
             .padding(10)
             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 8))

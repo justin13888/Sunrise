@@ -119,6 +119,31 @@ struct PlannedRepeatingDragTests {
         await vault.bridge.shutdown()
     }
 
+    /// The same by key: Return on one event's plan asks which events before
+    /// anything is written, and the answer is what is written.
+    @Test
+    func returnOnOneEventsPlanAsksWhichEvents() async throws {
+        let vault = try await TestVault()
+        let model = try await model(vault)
+        let row = try event(model)
+        var answer: ((OccurrenceScope) -> Void)?
+        let press = { (key: PlanKey) in model.press(key, on: row) { _, commit in answer = commit } }
+
+        #expect(press(.later))
+        for _ in 0..<250 where model.planner.plan == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(answer == nil)
+        #expect(press(.commit))
+        let commit = try #require(answer, "Return asked which events")
+        #expect(try start(model) == hour(model, 9), "nothing is written before the answer")
+
+        commit(.this)
+        let moved = hour(model, 9) + Int64(model.snapMinutes) * 60_000
+        for _ in 0..<250 where try start(model) != moved { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(try start(model) == moved)
+        #expect(try await nextDaysStart(model) == 9, "the rest of the series stays")
+        await vault.bridge.shutdown()
+    }
+
     /// **All events.** The answer re-solves the drag that previewed as this
     /// event, and the commit moves the series: the next day's event moves by
     /// as much as the dragged one.

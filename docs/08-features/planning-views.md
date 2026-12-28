@@ -219,26 +219,29 @@ zone now is in it too, flagged and listed first, until it is re-planned
 and soft, [#1084](https://github.com/justin13888/Sunrise/issues/1084)).
 [#335](https://github.com/justin13888/Sunrise/issues/335) builds it: the
 core's `Query::Triage` and `Command::Triage`, and `sunrise triage
-[list|defer|done|drop|keep]` on the CLI; the macOS tray is a Mac pass.
+[list|defer|done|drop|keep]` on the CLI; the Apple apps show it as a sheet,
+from the toolbar or the More menu and on ⌘4.
 
 - **Where it appears:** a sidebar entry with a count badge (hidden at zero), ⌘4;
   the folded Late section of Today links to it; the morning brief's **Open
   Triage** action opens it ([`notifications.md`](./notifications.md)).
 - **Rows** show the task, its lateness state and since when, and its Stream.
-- **Four actions**, each on a single row or a multi-selection, each with its key
+- **Five actions**, each on a single row or a multi-selection, each with its key
   hint:
-  - **Defer** (`D`): pick a day, or "next free slot" from the planner, previewed
-    like any drag. It writes `planned_at` and `+1` on `deferred_count`, whether
-    issued as `Command::Triage` or committed from the preview with
-    `plan_commit` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
+  - **Defer** (`D` for the next free day, `Shift+D` to pick a day or a time):
+    writes `planned_at` and `+1` on `deferred_count`, whether issued as
+    `Command::Triage` or committed from a planner preview with `plan_commit`
+    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
   - **Already done** (`X`, with `Shift+X` to choose when): completes with a backdated
     `completed_at`.
   - **Drop** (`Backspace`): cancels, with an optional reason.
   - **Keep** (`Shift+K`; plain `k` is vim's "up"): acknowledges; the task
     leaves the tray until its next lateness transition.
+  - **Never ask again** (no key to begin with): stops asking about a task for
+    lying untouched. Offered only on tasks with no target or deadline.
 - **Bulk is one command.** A multi-selection issues one `Command::Triage` over
   all its ids, validated all-or-nothing, and is one undo step.
-- **Nothing is automatic.** Nothing leaves the tray except by one of these four
+- **Nothing is automatic.** Nothing leaves the tray except by one of these
   actions or by the task changing.
 
 ## Stream view
@@ -353,8 +356,8 @@ marker beside the vault records the import. The CLI runs it the first time
 
 Vertical day columns × hour rows, spanning each planner day. Blocks render as
 coloured rectangles tinted by Stream; external events in their calendar's
-colour, visibly fixed to the planner. Tasks with no time live in a drawer; dragging one onto
-the grid places it, and every drag previews its ripple before the drop
+colour, visibly fixed to the planner. Tasks with no time live in a tray beside the grid ([`interaction-patterns.md`](../07-clients/interaction-patterns.md#drag-and-drop-matrix)); dragging one onto
+the grid, or placing it from its row, plans it, and every drag previews its ripple before the drop
 ([`planner.md`](./planner.md)).
 
 ## Stream of streams

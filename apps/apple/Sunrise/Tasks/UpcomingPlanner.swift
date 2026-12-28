@@ -370,10 +370,10 @@ extension TaskListModel {
     }
 
     /// The empty state's sentence, with the span the core actually used.
-    func emptyDescription(hinted: Bool) -> String {
-        guard kind.isUpcoming else { return kind.emptyDescription(hinted: hinted) }
+    func emptyDescription(hinted: Bool, _ keymap: Keymap) -> String {
+        guard kind.isUpcoming else { return kind.emptyDescription(hinted: hinted, keymap) }
         let message = L10n.Upcoming.empty(span: String(upcomingSpan))
-        let hint = hinted ? kind.emptyHint : ""
+        let hint = hinted ? kind.emptyHint(keymap) : ""
         return hint.isEmpty ? message : "\(message) \(hint)"
     }
 

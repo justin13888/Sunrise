@@ -7,12 +7,22 @@ import SwiftUI
 final class SheetSave {
     /// Why the last save was refused.
     private(set) var refusal: String?
+    /// Whether a save is being written, or was and the sheet is on its way out.
+    /// Its button is off meanwhile, and a press that came first does nothing.
+    private(set) var isBusy = false
 
-    /// `write` returns why it was refused, or `nil` once it is made.
-    func run(_ write: () async -> String?, close: () -> Void) async {
+    /// `write` returns why it was refused, or `nil` once it is made. With no
+    /// `close` the sheet stays open either way and can save again.
+    func run(_ write: () async -> String?, close: (() -> Void)?) async {
+        guard !isBusy else { return }
+        isBusy = true
         refusal = nil
         refusal = await write()
-        if refusal == nil { close() }
+        guard refusal == nil, let close else {
+            isBusy = false
+            return
+        }
+        close()
     }
 
     func dismissRefusal() { refusal = nil }
@@ -85,7 +95,7 @@ struct BlockDraftSheetView: View {
                         }, close: { dismiss() })
                     }
                 }
-                .disabled(endsAt <= startsAt)
+                .disabled(endsAt <= startsAt || saving.isBusy)
                 .disabledUnlessEditable(.block)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("block.add")
@@ -211,7 +221,7 @@ struct BlockEditorView: View {
                         }
                     }
                 }
-                .disabled(endsAt <= startsAt)
+                .disabled(endsAt <= startsAt || saving.isBusy)
                 .disabledUnlessEditable(.block)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("block.save")
@@ -388,7 +398,7 @@ private struct AdjustableBlock: View {
                     move(from, to, reach)
                 }
             }
-            .disabled(endsAt <= startsAt)
+            .disabled(endsAt <= startsAt || saving.isBusy)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .refusal(of: saving)
@@ -400,7 +410,7 @@ private struct AdjustableBlock: View {
         Task {
             await saving.run({
                 await model.moveBlock(row, toStartMs: from, toEndMs: to, reach: reach)
-            }, close: {})
+            }, close: nil)
         }
     }
 }

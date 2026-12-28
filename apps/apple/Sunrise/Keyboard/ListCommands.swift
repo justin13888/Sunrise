@@ -217,6 +217,10 @@ enum ListCommand {
         switch action {
         case .markDone: Task { await list.complete(targets) }
         case .deferTask: Task { await list.defer_(targets, byDays: 1) }
+        case .keepWithoutStream:
+            let kept = targets.filter { $0.state != .done && $0.state != .cancelled }
+            guard list.kind == .inbox, !kept.isEmpty else { return false }
+            Task { await list.keepWithoutStream(kept) }
         case .focusMode:
             // One task, even with several ticked. A focus session is a
             // commitment to one thing, which is the entire point of it.
@@ -227,6 +231,14 @@ enum ListCommand {
         default: return false
         }
         return true
+    }
+
+    /// What Undo calls keeping `tasks` without a stream.
+    static func keptLabel(_ tasks: [TaskItem]) -> String {
+        guard tasks.count == 1, let only = tasks.first else {
+            return L10n.Undo.keepManyWithoutStream(count: tasks.count)
+        }
+        return L10n.Undo.keepWithoutStream(title: only.title)
     }
 
     /// The keys a list can only pass upward.

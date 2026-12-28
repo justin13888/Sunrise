@@ -95,8 +95,7 @@ struct SearchView: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .foregroundStyle(.muted)
-                .keyboardShortcut(Keymap.saveSearch)
-                .help(Keymap.help(L10n.Search.save, chord: Keymap.saveSearch))
+                .boundKey(for: .saveSearch)
                 .disabled(!model.canSave)
                 .accessibilityIdentifier("search.save")
         }
@@ -127,7 +126,7 @@ struct SearchView: View {
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             if index == 0 {
-                                Text(Keymap.acceptSuggestion.display)
+                                Text(Keymap.fixed(.acceptSuggestion).display)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.tertiary)
                             }
@@ -223,12 +222,12 @@ private struct SearchFieldKeys: ViewModifier {
                 focus.handToRows(by: keyboard)
                 return .handled
             }
-            .onKeyPress(Keymap.acceptSuggestion.keyEquivalent) {
+            .onKeyPress(Keymap.fixed(.acceptSuggestion).keyEquivalent) {
                 guard let first = model.completions.first else { return .ignored }
                 model.accept(first)
                 return .handled
             }
-            .onKeyPress(Keymap.removeScope.keyEquivalent) {
+            .onKeyPress(Keymap.fixed(.removeScope).keyEquivalent) {
                 model.deleteBackward() ? .handled : .ignored
             }
     }
