@@ -150,6 +150,7 @@ pub fn router(config: &crate::ServerConfig, metrics: &crate::Metrics) -> ApiRout
         .mount(kynos::routes![
             sync::session,
             sync::subscribe,
+            sync::stream_heads,
             sync::ops,
             sync::refresh,
             sync::events

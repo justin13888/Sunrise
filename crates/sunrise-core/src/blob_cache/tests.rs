@@ -622,8 +622,18 @@ async fn the_launch_indexing_pass_runs_once_per_vault() {
 
 /// Every `ev` field the events emitted on this thread carried, while the
 /// guard lives.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct EvLog(Arc<PLMutex<Vec<String>>>);
+
+impl Default for EvLog {
+    /// The capture pins the interest cache of `tracing` first: without that, a
+    /// callsite another test's thread reached with nobody listening stays cached
+    /// as one that nobody wants, and this log misses its events.
+    fn default() -> Self {
+        let _ = sunrise_log::test_util::events_emitted_by(|| {});
+        Self(Arc::default())
+    }
+}
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EvLog {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {

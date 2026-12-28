@@ -9,7 +9,7 @@ use sunrise_sync::{SnapshotPinned, Transport, TransportError};
 use super::{blob_id_of, upload, Publishable};
 use crate::blob_transfer::read_record_within;
 use crate::bytes::hex_short;
-use crate::core::{Core, MetaRead, NoSeal, PinRead, PinReadiness};
+use crate::core::{Core, CoreError, MetaRead, NoSeal, PinRead, PinReadiness};
 use crate::engine::{covers, SnapshotRefusal};
 
 /// Publish every snapshot record this replica should (see
@@ -61,16 +61,17 @@ pub(crate) async fn publish<T: Transport + ?Sized>(
     pass.learned
 }
 
-/// What the streams of one [`publish`] pass share.
+/// What the streams of one pass share: [`publish`], or the repair of a relay
+/// that was rolled back.
 pub(crate) struct Pass<'a> {
     /// Whether a pinned record taught this vault anything.
-    learned: bool,
+    pub(super) learned: bool,
     /// How much longer the pass waits out the relay's rate limit.
-    patience: &'a mut Duration,
+    pub(super) patience: &'a mut Duration,
 }
 
 /// Say that a record did not reach the relay, and wait before the next attempt.
-fn note_failed(core: &Core, stream: [u8; 16], e: &TransportError) {
+pub(super) fn note_failed(core: &Core, stream: [u8; 16], e: &TransportError) {
     core.note_pin_failed(stream);
     tracing::warn!(
         ev = "sync.snapshot.publish_failed",
@@ -102,7 +103,8 @@ async fn repair_overdue<T: Transport + ?Sized>(
         return;
     };
     for stream in streams {
-        let end = match is_complete(core, transport, stream, pass).await {
+        let complete = |core: &Core, blob_id| core.pin_is_complete(stream, blob_id);
+        let end = match pin_does(core, transport, stream, pass, complete).await {
             Ok(true) => {
                 withheld.remove(&stream);
                 Ok(PinEnd::Kept)
@@ -123,24 +125,30 @@ async fn repair_overdue<T: Transport + ?Sized>(
     }
 }
 
-/// Whether the relay pins a record of `stream` that brings a device all this
-/// vault has held for long ([`Core::pin_is_complete`]). One by a writer this
-/// vault refuses, or with a signature that is not its writer's, never does,
-/// however far it says it reaches: [`repair_pin`] judges what becomes of it.
+/// Whether the relay pins a record of `stream` that `does` what a caller wants
+/// of it, by what the record claims: `does` answers `None` until this vault has
+/// read that, which is then fetched. Whether it brings a device all this vault
+/// has held for long ([`Core::pin_is_complete`]) is one such question, and
+/// whether it brings what the relay lost ([`Core::pin_reaches`]) another.
+///
+/// One by a writer this vault refuses, or with a signature that is not its
+/// writer's, never does, however far it says it reaches: [`repair_pin`] judges
+/// what becomes of it.
 ///
 /// In a stream with a fork the record can also hold what this vault lacks and
 /// its frontier does not state, so it is joined ([`Core::join_pinned`]).
-async fn is_complete<T: Transport + ?Sized>(
+pub(super) async fn pin_does<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     stream: [u8; 16],
     pass: &mut Pass<'_>,
+    does: impl Fn(&Core, [u8; 16]) -> Result<Option<bool>, CoreError>,
 ) -> Result<bool, TransportError> {
     let Some(pin) = transport.snapshot_latest(&stream).await? else {
         return Ok(false);
     };
-    if let Some(complete) = core.pin_is_complete(stream, pin.blob_id).map_err(local)? {
-        return Ok(complete);
+    if let Some(it_does) = does(core, pin.blob_id).map_err(local)? {
+        return Ok(it_does);
     }
     match read_record_within(transport, &pin.blob_id, None, pass.patience).await? {
         Some(record) if blob_id_of(&record) == pin.blob_id => {
@@ -151,8 +159,8 @@ async fn is_complete<T: Transport + ?Sized>(
                 let joined = core.join_pinned(stream, &record).map_err(local)?;
                 pass.learned |= joined.is_some_and(|fork| fork.raised);
             }
-            let complete = core.pin_is_complete(stream, pin.blob_id).map_err(local)?;
-            Ok(complete.unwrap_or_default())
+            let it_does = does(core, pin.blob_id).map_err(local)?;
+            Ok(it_does.unwrap_or_default())
         }
         // Gone, damaged, or not what the pin names: [`weigh`] reads it again.
         _ => Ok(false),

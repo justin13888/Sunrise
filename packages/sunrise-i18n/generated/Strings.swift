@@ -1230,6 +1230,138 @@ enum L10n {
         static var readOnlySome: String { L10n.tr("apple.sync.read_only_some") }
     }
 
+    enum SyncHealth {
+        /// Changes
+        static var title: String { L10n.tr("apple.sync_health.title") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.sync_health.checking") }
+        /// Nothing is known to be missing.
+        static var nothingMissing: String { L10n.tr("apple.sync_health.nothing_missing") }
+        /// Changes are still arriving.
+        static var catchingUp: String { L10n.tr("apple.sync_health.catching_up") }
+        /// The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them.
+        static var unfillable: String { L10n.tr("apple.sync_health.unfillable") }
+        /// {count, plural, one {# change is missing here. Another device has yet to send it.} other {# changes are missing here. Another device has yet to send them.}}
+        static func missing(count: Int) -> String {
+            L10n.tr("apple.sync_health.missing", count)
+        }
+        /// One of your devices has two different histories of {stream}. A few changes may be on some of your devices only.
+        static func forked(stream: String) -> String {
+            L10n.tr("apple.sync_health.forked", stream)
+        }
+        /// The relay lost changes to {stream}. This device is sending them again.
+        static func relayBehindSending(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_sending", stream)
+        }
+        /// The relay had lost changes to {stream}. It has them again.
+        static func relayBehindRestored(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_restored", stream)
+        }
+        /// The relay lost changes to {stream} that this device cannot send again yet. Open Sunrise on your other devices.
+        static func relayBehindStuck(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_stuck", stream)
+        }
+        /// {count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}
+        static func skipped(count: Int) -> String {
+            L10n.tr("apple.sync_health.skipped", count)
+        }
+    }
+
+    enum Conflicts {
+        /// Conflicting Changes
+        static var title: String { L10n.tr("apple.conflicts.title") }
+        /// Two devices changed this before they had synced. Sunrise shows one value and kept the other.
+        static var footer: String { L10n.tr("apple.conflicts.footer") }
+        /// None
+        static var none: String { L10n.tr("apple.conflicts.none") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.conflicts.checking") }
+        /// Tasks with conflicting changes
+        static var settingsLabel: String { L10n.tr("apple.conflicts.settings_label") }
+        /// Untitled task
+        static var untitled: String { L10n.tr("apple.conflicts.untitled") }
+        /// {title} (deleted)
+        static func deletedTask(title: String) -> String {
+            L10n.tr("apple.conflicts.deleted_task", title)
+        }
+        /// Shown now
+        static var shownNow: String { L10n.tr("apple.conflicts.shown_now") }
+        /// Other value
+        static var otherValue: String { L10n.tr("apple.conflicts.other_value") }
+        /// Keep This
+        static var keep: String { L10n.tr("apple.conflicts.keep") }
+        /// Use This
+        static var use: String { L10n.tr("apple.conflicts.use") }
+        /// Keep {field}: {value}
+        static func keepSpoken(field: String, value: String) -> String {
+            L10n.tr("apple.conflicts.keep_spoken", field, value)
+        }
+        /// Use {field}: {value}
+        static func useSpoken(field: String, value: String) -> String {
+            L10n.tr("apple.conflicts.use_spoken", field, value)
+        }
+        /// Use “{value}”?
+        static func confirmTitle(value: String) -> String {
+            L10n.tr("apple.conflicts.confirm_title", value)
+        }
+        /// The other value is removed on all your devices. This cannot be undone.
+        static var confirmMessage: String { L10n.tr("apple.conflicts.confirm_message") }
+        /// Nothing
+        static var valueUnset: String { L10n.tr("apple.conflicts.value_unset") }
+        /// Deleted
+        static var valueDeleted: String { L10n.tr("apple.conflicts.value_deleted") }
+        /// Not deleted
+        static var valueNotDeleted: String { L10n.tr("apple.conflicts.value_not_deleted") }
+        /// Another value
+        static var valueOther: String { L10n.tr("apple.conflicts.value_other") }
+        /// A stream not received yet
+        static var valueUnnamedStream: String { L10n.tr("apple.conflicts.value_unnamed_stream") }
+        /// Another device changed this task before it knew of the deletion.
+        static var editedWhileDeleted: String { L10n.tr("apple.conflicts.edited_while_deleted") }
+        /// These tasks wait for each other, so one of the links is ignored: {tasks}. Remove a link to end this.
+        static func cycle(tasks: String) -> String {
+            L10n.tr("apple.conflicts.cycle", tasks)
+        }
+        /// a task not received yet
+        static var cycleUnknown: String { L10n.tr("apple.conflicts.cycle_unknown") }
+
+        enum Field {
+            /// Title
+            static var title: String { L10n.tr("apple.conflicts.field.title") }
+            /// Notes
+            static var body: String { L10n.tr("apple.conflicts.field.body") }
+            /// Stream
+            static var stream: String { L10n.tr("apple.conflicts.field.stream") }
+            /// Status
+            static var state: String { L10n.tr("apple.conflicts.field.state") }
+            /// Planned
+            static var planned: String { L10n.tr("apple.conflicts.field.planned") }
+            /// Target
+            static var target: String { L10n.tr("apple.conflicts.field.target") }
+            /// Deadline
+            static var due: String { L10n.tr("apple.conflicts.field.due") }
+            /// When and Where
+            static var constraints: String { L10n.tr("apple.conflicts.field.constraints") }
+            /// Assigned To
+            static var assignee: String { L10n.tr("apple.conflicts.field.assignee") }
+            /// Deletion
+            static var deleted: String { L10n.tr("apple.conflicts.field.deleted") }
+            /// Waiting on
+            static var blockedBy: String { L10n.tr("apple.conflicts.field.blocked_by") }
+        }
+
+        enum State {
+            /// To do
+            static var todo: String { L10n.tr("apple.conflicts.state.todo") }
+            /// In progress
+            static var inProgress: String { L10n.tr("apple.conflicts.state.in_progress") }
+            /// Done
+            static var done: String { L10n.tr("apple.conflicts.state.done") }
+            /// Cancelled
+            static var cancelled: String { L10n.tr("apple.conflicts.state.cancelled") }
+        }
+    }
+
     enum Platform {
         /// Done
         static var checklistDone: String { L10n.tr("apple.platform.checklist_done") }

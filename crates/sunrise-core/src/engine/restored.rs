@@ -37,7 +37,7 @@ use crate::bytes::to16;
 /// the replaced file cannot be read. The positions skipped stay a gap in the
 /// device's chain unless the relay still has their ops, which costs peers a
 /// longer catch-up; signing one twice would cost an edit.
-const UNREADABLE_LEAP: u64 = 1 << 20;
+pub(super) const UNREADABLE_LEAP: u64 = 1 << 20;
 
 /// The `own_seq_floor` row for every stream.
 const EVERY_STREAM: &[u8] = &[];

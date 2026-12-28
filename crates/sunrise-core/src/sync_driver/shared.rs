@@ -1,13 +1,13 @@
 //! The driver's live state, shared with `Core` across the task boundary.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 use tokio::sync::{broadcast, Notify};
 
-use crate::events::{StreamNeedsUpdate, SyncStatus};
+use crate::events::{RelayBehind, RelayRepair, StreamNeedsUpdate, SyncStatus};
 use sunrise_sync::SyncState;
 
 #[derive(Debug)]
@@ -38,6 +38,9 @@ struct SharedState {
     /// Whether the relay reported a gap without naming its stream. Nothing
     /// can recover that one, so [`Self::other_gaps`] stays set with it.
     unnamed_gap: bool,
+    /// The streams the relay lost ops of, in this process
+    /// ([`SyncStatus::relay_behind`]).
+    relay_behind: BTreeMap<[u8; 16], RelayRepair>,
     /// Whether the relay is too old to erase a file. Outlives a session: the
     /// next one asks again, and says only what changed.
     relay_keeps_files: bool,
@@ -92,6 +95,7 @@ impl SyncShared {
                 needs_update: Vec::new(),
                 other_gaps: false,
                 unnamed_gap: false,
+                relay_behind: BTreeMap::new(),
                 relay_keeps_files: false,
             }),
             sync_tx,
@@ -117,6 +121,51 @@ impl SyncShared {
             // In the vault, which this has no hold of: `Query::SyncStatus` reads
             // it there.
             forked: Vec::new(),
+            relay_behind: Self::behind_of(s),
+            missing_ops: 0,
+            skipped: 0,
+        }
+    }
+
+    fn behind_of(s: &SharedState) -> Vec<RelayBehind> {
+        let named = |(stream_id, repair): (&[u8; 16], &RelayRepair)| RelayBehind {
+            stream_id: *stream_id,
+            name: None,
+            repair: *repair,
+        };
+        s.relay_behind.iter().map(named).collect()
+    }
+
+    /// [`SyncStatus::relay_behind`], without names.
+    pub(crate) fn relay_behind(&self) -> Vec<RelayBehind> {
+        Self::behind_of(&self.inner.lock())
+    }
+
+    /// The relay lost ops of `stream`, and `repair` is what comes of it.
+    pub(crate) fn note_relay_behind(&self, stream: [u8; 16], repair: RelayRepair) {
+        let mut s = self.inner.lock();
+        if s.relay_behind.insert(stream, repair) == Some(repair) {
+            return;
+        }
+        let snap = Self::status_of(&s);
+        drop(s);
+        let _ = self.sync_tx.send(snap);
+    }
+
+    /// Whether the relay was said to be behind on `stream`, and not since that
+    /// it has everything back.
+    pub(crate) fn relay_repair_is_open(&self, stream: &[u8; 16]) -> bool {
+        let s = self.inner.lock();
+        let repair = s.relay_behind.get(stream);
+        repair.is_some_and(|repair| *repair != RelayRepair::Restored)
+    }
+
+    /// The relay has back what it lost of `stream`. It is not news where nothing
+    /// was said to be missing: another device had put it there already.
+    pub(crate) fn note_relay_restored(&self, stream: [u8; 16]) {
+        let said = self.inner.lock().relay_behind.contains_key(&stream);
+        if said {
+            self.note_relay_behind(stream, RelayRepair::Restored);
         }
     }
 

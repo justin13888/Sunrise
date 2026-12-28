@@ -4766,13 +4766,105 @@ pub mod sync {
         out
     }
 
-    /// sync: one of your devices has two different histories of {stream}; both sets of edits are kept
+    /// sync: one of your devices has two different histories of {stream}; a few changes may be on some of your devices only
     #[must_use]
     pub fn forked(stream: &str) -> String {
         let mut out = String::new();
         out.push_str("sync: one of your devices has two different histories of ");
         out.push_str(stream);
-        out.push_str("; both sets of edits are kept");
+        out.push_str("; a few changes may be on some of your devices only");
+        out
+    }
+
+    /// sync: the relay dropped changes this device never received; another device may still hold them
+    #[must_use]
+    pub fn unfillable() -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay dropped changes this device never received; another device may still hold them");
+        out
+    }
+
+    /// sync: {count, plural, one {# change is} other {# changes are}} missing here; another device has yet to send {count, plural, one {it} other {them}}
+    #[must_use]
+    pub fn missing(count: i64) -> String {
+        let mut out = String::new();
+        out.push_str("sync: ");
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" change is");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" changes are");
+            }
+        }
+        out.push_str(" missing here; another device has yet to send ");
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str("it");
+            }
+            _ => {
+                out.push_str("them");
+            }
+        }
+        out
+    }
+
+    /// sync: the relay lost changes to {stream}; this device is sending them again
+    #[must_use]
+    pub fn relay_behind_sending(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay lost changes to ");
+        out.push_str(stream);
+        out.push_str("; this device is sending them again");
+        out
+    }
+
+    /// sync: the relay had lost changes to {stream}; it has them again
+    #[must_use]
+    pub fn relay_behind_restored(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay had lost changes to ");
+        out.push_str(stream);
+        out.push_str("; it has them again");
+        out
+    }
+
+    /// sync: the relay lost changes to {stream} that this device cannot send again yet
+    #[must_use]
+    pub fn relay_behind_stuck(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("sync: the relay lost changes to ");
+        out.push_str(stream);
+        out.push_str(" that this device cannot send again yet");
+        out
+    }
+
+    /// sync: {count, plural, one {a device skipped ahead} other {devices skipped ahead # times}} in numbering changes after a restore; nothing is missing there
+    #[must_use]
+    pub fn skipped(count: i64) -> String {
+        let mut out = String::new();
+        out.push_str("sync: ");
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str("a device skipped ahead");
+            }
+            _ => {
+                out.push_str("devices skipped ahead ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" times");
+            }
+        }
+        out.push_str(" in numbering changes after a restore; nothing is missing there");
+        out
+    }
+
+    /// sync: nothing is known to be missing
+    #[must_use]
+    pub fn nothing_missing() -> String {
+        let mut out = String::new();
+        out.push_str("sync: nothing is known to be missing");
         out
     }
 

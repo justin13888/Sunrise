@@ -286,6 +286,25 @@ pub struct SchedulingRuleRow {
     pub problem: Option<RuleProblem>,
 }
 
+/// `rule` in words, its places named from `catalogue`.
+fn phrase(rule: &ScheduleConstraint, catalogue: &[PlaceItem], unnamed: &str) -> String {
+    sunrise_domain::phrase::constraint_phrase(rule, &|id| {
+        catalogue
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| unnamed.to_owned(), |p| p.name.clone())
+    })
+}
+
+/// One constraint in words, whether it is a rule or a place on its own. How
+/// strongly it holds is the caller's to say. See [`scheduling_rules`] for
+/// `unnamed`.
+#[uniffi::export]
+#[must_use]
+pub fn constraint_phrase(rule: Constraint, catalogue: Vec<PlaceItem>, unnamed: String) -> String {
+    phrase(&ScheduleConstraint::from(rule), &catalogue, &unnamed)
+}
+
 /// Every rule in the list: each constraint that is not a place on its own.
 /// `unnamed` is what a place `catalogue` lacks is called.
 #[uniffi::export]
@@ -298,17 +317,11 @@ pub fn scheduling_rules(
     let held = PlaceRequirement::from(state);
     let outside = constraint_rules::outside_plan(&held.constraints, held.plan.as_ref());
     let list = held.constraints;
-    let name = |id: EntityRef| {
-        catalogue
-            .iter()
-            .find(|p| p.id == id)
-            .map_or_else(|| unnamed.clone(), |p| p.name.clone())
-    };
     constraint_rules::rules(&list)
         .into_iter()
         .map(|i| SchedulingRuleRow {
             index: u32::try_from(i).unwrap_or(u32::MAX),
-            phrase: sunrise_domain::phrase::constraint_phrase(&list[i], &name),
+            phrase: phrase(&list[i], &catalogue, &unnamed),
             problem: constraint_rules::rule_problem(&list[i])
                 .or_else(|| outside.contains(&i).then_some(RuleProblem::OutsidePlan)),
             rule: Constraint::from(&list[i]),

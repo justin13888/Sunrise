@@ -136,8 +136,8 @@ pub use engine::{
     PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
 pub use events::{
-    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, ForkedStream, StreamNeedsUpdate,
-    SyncStatus,
+    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, ForkedStream, RelayBehind,
+    RelayRepair, StreamNeedsUpdate, SyncStatus,
 };
 pub use feature::{
     FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE,

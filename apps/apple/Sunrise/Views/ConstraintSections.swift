@@ -182,7 +182,7 @@ private struct RuleLabel: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
-                Text(SeverityPicker.label(row.rule.severity))
+                Text(row.rule.severity.label)
                     .font(.caption)
                     .foregroundStyle(.formMuted)
             }
@@ -323,15 +323,7 @@ private struct SeverityPicker: View {
 
     var body: some View {
         Picker(L10n.TaskEditor.placeSeverity, selection: $selection) {
-            ForEach(choices, id: \.self) { Text(Self.label($0)).tag($0) }
-        }
-    }
-
-    static func label(_ severity: ConstraintSeverity) -> String {
-        switch severity {
-        case .hard: L10n.TaskEditor.placeHard
-        case .soft: L10n.TaskEditor.placeSoft
-        case .unknown: L10n.TaskEditor.placeSeverityOther
+            ForEach(choices, id: \.self) { Text($0.label).tag($0) }
         }
     }
 }

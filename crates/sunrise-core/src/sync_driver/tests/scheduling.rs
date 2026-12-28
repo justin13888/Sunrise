@@ -18,11 +18,13 @@ use crate::sync_driver::schedule::{
     backoff_sleep, next_backoff_delay, next_deadline, reconnect_delay, retransmit_due, Deadlines,
     Due, InflightBatch, LossEvidence, MonotonicClock, MAX_RETRY_AFTER,
 };
-use crate::sync_driver::{send_pending, SyncShared, MIN_RESYNC_GAP};
+use crate::sync_driver::send_queue::{op_budget_wait, send_pending, turn_of};
+use crate::sync_driver::{SyncShared, MIN_RESYNC_GAP};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use sunrise_error::ErrorCode;
 use sunrise_sync::Backoff;
 use sunrise_sync::{Transport, TransportError};
 use tokio::sync::broadcast;
@@ -650,4 +652,43 @@ fn the_pump_wakes_for_whichever_deadline_comes_first() {
         start + Duration::from_millis(50),
         "the soonest retransmit wins over the resync and its own sibling"
     );
+}
+
+/// A turn ends at the first batch, so that its ack is read before the next goes
+/// out. While the relay's op budget holds the batches, everything else goes.
+#[test]
+fn a_turn_sends_one_batch_and_none_that_is_held() {
+    let frame = |byte| Outgoing::Frame(vec![byte]);
+    let queued = || vec![frame(1), Outgoing::Batch(1), frame(2), Outgoing::Batch(2)];
+
+    let mut queue = queued();
+    assert_eq!(turn_of(&mut queue, false), [frame(1), Outgoing::Batch(1)]);
+    assert_eq!(turn_of(&mut queue, false), [frame(2), Outgoing::Batch(2)]);
+    assert_eq!(turn_of(&mut queue, false), []);
+
+    let mut queue = queued();
+    assert_eq!(turn_of(&mut queue, true), [frame(1), frame(2)]);
+    assert_eq!(queue, [Outgoing::Batch(1), Outgoing::Batch(2)]);
+}
+
+/// Only a rate limit that says when it is over holds the batches, and no relay
+/// can hold them for longer than it can put off a reconnect.
+#[test]
+fn a_named_rate_limit_holds_the_batches_up_to_a_cap() {
+    let refused = |code: ErrorCode, retry_after| TransportError::Server {
+        code: code.as_str(),
+        message: String::new(),
+        retry_after,
+    };
+    let secs = |n| Some(Duration::from_secs(n));
+    let limited = |retry_after| op_budget_wait(&refused(ErrorCode::RateLimited, retry_after));
+    assert_eq!(limited(secs(20)), secs(20));
+    assert_eq!(limited(secs(0)), secs(1));
+    assert_eq!(limited(secs(1 << 40)), Some(MAX_RETRY_AFTER));
+    assert_eq!(limited(None), None);
+    assert_eq!(
+        op_budget_wait(&refused(ErrorCode::RelayStorageUnavailable, secs(20))),
+        None
+    );
+    assert_eq!(op_budget_wait(&TransportError::Cancelled), None);
 }
