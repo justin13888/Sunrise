@@ -2130,6 +2130,16 @@ breaks_a_limit = "Against one of its preferences"
 truncated = "This plan was too large to search in full."
 # In place of Apply writing, after something changed while the plan was open.
 changed = "Something changed since this was planned. Here is the new plan."
+# In place of Apply writing, when a time in the plan passed while it was open.
+passed = "A time in this plan has passed. Apply again to use it anyway."
+# Over the plan, while time away sets tasks of today aside. {heading} is "Paused
+# for Tokyo", as the list has it. The first is while they are left out, with the
+# button that plans them; the second once they are planned, with the one that
+# leaves them out again.
+paused_out = "{count, plural, one {# task left out} other {# tasks left out}}: {heading}"
+paused_in = "{count, plural, one {# task included} other {# tasks included}}: {heading}"
+include_paused = "Plan Them Too"
+leave_paused_out = "Leave Them Out"
 # A time the user chose is one that task cannot have.
 refused = "A task cannot have the time chosen for it."
 # The menu on each row, and its items. {title} is a task's title.
@@ -3340,12 +3350,14 @@ USAGE:
     sunrise undo | redo          reverse or replay this vault's last write
     sunrise today                list today's tasks
     sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]
-                 [--yes]         give today's tasks times in its free time:
+                 [--paused] [--yes]
+                                 give today's tasks times in its free time:
                                  those planned for today with no time, carried
                                  over, or due today, and any <id> named. Shows
                                  the plan, then asks before it writes; `undo`
                                  takes it all back. --undated lists the tasks
-                                 with no date, which are not planned
+                                 with no date, which are not planned; --paused
+                                 plans those the shift in force sets aside
     sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then
                                  the undated tasks of each stream
     sunrise inbox                list the Inbox: open tasks with no stream,
@@ -4037,7 +4049,7 @@ needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
 
 [cli.plan]
-usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]"
+usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--paused] [--yes]"
 # {time} is what followed --at <id>.
 needs_time = "`{time}` is not a time of day; give one such as `3pm` or `15:30`"
 # stdout, above the plan. {date} is the day, e.g. 2026-03-04.
@@ -4049,6 +4061,9 @@ applied = "applied; `sunrise undo` takes it back"
 not_applied = "nothing was changed"
 # stderr, when a task changed or time passed while the question was open.
 changed = "something changed since this was planned; here is the new plan"
+# stderr, in place of the line above, when the plan is the same but a time in it
+# is over: it is asked about again rather than written into the past.
+passed = "a time in this plan has passed; nothing is written unless you say so again"
 # stdout, above the tasks the plan found no time for, each followed by one of
 # the reasons below in brackets.
 did_not_fit = "Did not fit"
@@ -4066,6 +4081,9 @@ at_place = "at {place}"
 breaks_a_limit = "against one of its preferences"
 # stdout, above or in place of the tasks with no date.
 undated = "Not planned, no date"
+# stdout, after the plan. {name} is the context shift in force, which sets these
+# tasks aside.
+paused_count = "{count, plural, one {# task is paused for {name} and not planned; --paused plans it} other {# tasks are paused for {name} and not planned; --paused plans them}}"
 undated_count = "{count, plural, one {# task has no date and is not planned; --undated lists it} other {# tasks have no date and are not planned; --undated lists them}}"
 
 [cli.focus]

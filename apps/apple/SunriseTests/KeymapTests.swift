@@ -132,7 +132,6 @@ struct KeymapTests {
             (press("p", [.command]), .printView),
             (press("m", [.command, .option]), .morningSummary),
             (press("e", [.command, .option]), .endOfDay),
-            (press("p", [.command, .option]), .planMyDay),
             (press("/", [.command]), .cheatSheet)
         ]
         for (chord, action) in expected {

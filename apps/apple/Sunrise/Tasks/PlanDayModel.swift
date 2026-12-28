@@ -67,6 +67,8 @@ final class PlanDayModel {
     private(set) var added: [EntityRef] = []
     private var removed: Set<EntityRef> = []
     private var pinned: [EntityRef: TimeValue] = [:]
+    /// Whether ``paused`` is planned too.
+    private(set) var takesPaused = false
     /// Whether this spreads a selection rather than planning a day.
     private(set) var isSpread = false
     /// The selection being spread, less what was finished or deleted since.
@@ -85,6 +87,13 @@ final class PlanDayModel {
         return day.undated.filter { !added.contains($0.task.id) }
     }
 
+    /// The day's tasks that time away sets aside, out of the plan until the
+    /// user takes them in.
+    var paused: [TaskToPlanItem] { isSpread ? [] : day?.paused ?? [] }
+
+    /// What they are grouped under in Today.
+    var pausedHeading: String { L10n.TimeAway.pausedFor(name: day?.pausedFor ?? "") }
+
     /// Whether Apply would write anything.
     var canApply: Bool { diff.map { $0.committable && !$0.moves.isEmpty } ?? false }
 
@@ -95,6 +104,7 @@ final class PlanDayModel {
         added = []
         removed = []
         pinned = [:]
+        takesPaused = false
         note = nil
         await refresh()
     }
@@ -152,6 +162,13 @@ final class PlanDayModel {
         await preview()
     }
 
+    /// Plan what time away sets aside too, or leave it out again.
+    func takePaused(_ takes: Bool) async {
+        takesPaused = takes
+        removed.subtract(paused.map(\.task.id))
+        await preview()
+    }
+
     /// Put a task at a time of the user's own, which the others go around.
     func pin(_ task: EntityRef, at date: Date) async {
         do {
@@ -181,9 +198,19 @@ final class PlanDayModel {
             return true
         } catch BindingError.PlanStale(_), BindingError.PlanUnknown(_) {
             // Something was edited since. The same plan again is what the
-            // user agreed to; another is shown for them to decide.
+            // user agreed to, unless a time in it has passed; that and any
+            // other are shown for them to decide.
             await refresh()
-            guard let diff, diff.moves == shown.moves, (try? await commit(diff)) != nil else {
+            guard let diff, diff.moves == shown.moves else {
+                note = L10n.PlanDay.changed
+                return false
+            }
+            let now = await bridge.nowMs()
+            guard !rows.contains(where: { ($0.startMs ?? .max) < now }) else {
+                note = L10n.PlanDay.passed
+                return false
+            }
+            guard (try? await commit(diff)) != nil else {
                 note = L10n.PlanDay.changed
                 return false
             }
@@ -215,7 +242,7 @@ final class PlanDayModel {
         guard let day else { return [] }
         let own = isSpread
             ? spreading.map { TaskToPlanItem(task: $0, why: nil, places: []) }
-            : day.tasks
+            : day.tasks + (takesPaused ? day.paused : [])
         let extra = added.compactMap { id in day.undated.first { $0.task.id == id } }
         return (own + extra).filter { !removed.contains($0.task.id) }
     }

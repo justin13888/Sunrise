@@ -15,6 +15,7 @@ use self::split::{join_split, place_move, split_rows, Placed};
 use super::block::{move_anchor, read_block, SeriesSplit};
 use super::day_schedule::schedule_in;
 use super::ids::{blob16, domain_bytes, ms_to_ts, time_from_parts, time_to_parts};
+use super::routine::OccurrenceView;
 use super::snapshot::in_tx;
 use super::task::{read_task, TaskWrite};
 use super::{Engine, EngineError};
@@ -792,7 +793,10 @@ impl Engine {
         done.ok_or(PlanError::Unknown)
     }
 
-    /// The [`PlanInputs`] of the planner days `intent` touches.
+    /// The [`PlanInputs`] of the planner days `intent` touches, with every
+    /// routine occurrence at the time a view shows it
+    /// ([`Self::occurrence_view`]). One a view hides takes no time, unless
+    /// `intent` names it.
     #[allow(
         clippy::too_many_lines,
         reason = "its steps run in order over shared locals; splitting it is a refactor of its own"
@@ -807,6 +811,7 @@ impl Engine {
         let tz = self.device_zone();
         let schedule = schedule_in(conn)?;
         let named = named(intent);
+        let shown = self.occurrence_view(conn, now_ms)?;
         // Where each subject is now: a task's plan, a block's start, or the
         // start of the occurrence of a recurring block the intent names.
         let mut subjects: Vec<Option<SunriseTime>> = Vec::new();
@@ -814,7 +819,7 @@ impl Engine {
         let mut dragged: Option<PlanBlock> = None;
         for id in &named {
             subjects.push(match id.kind() {
-                EntityKind::Task => read_live_task(conn, *id)?.planned_at,
+                EntityKind::Task => shown.as_shown(read_live_task(conn, *id)?).planned_at,
                 EntityKind::Block => {
                     let block = read_block(conn, id.bytes())?
                         .filter(|b| !b.deleted)
@@ -926,13 +931,20 @@ impl Engine {
                 }
             }
         }
+        if !window.is_empty() {
+            // Each is in the days it is shown on, whichever it is stored on.
+            ids.extend(shown.moved());
+        }
         let mut tasks = Vec::new();
         for id in ids {
-            let Some(task) = read_task(conn, id.bytes())? else {
+            let Some(task) = read_task(conn, id.bytes())?.map(|t| shown.as_shown(t)) else {
                 continue;
             };
             let subject = named.contains(&id);
             if !subject {
+                if shown.hides(&id) {
+                    continue;
+                }
                 let in_window = task
                     .planned_at
                     .as_ref()
@@ -942,7 +954,7 @@ impl Engine {
                     continue;
                 }
             }
-            tasks.push(self.plan_task(conn, &schedule, &task)?);
+            tasks.push(self.plan_task(conn, &schedule, &shown, &task)?);
         }
 
         // Blocks and occurrences overlapping the window, and every subject.
@@ -999,14 +1011,18 @@ impl Engine {
         &self,
         conn: &rusqlite::Connection,
         schedule: &DaySchedule,
+        shown: &OccurrenceView,
         task: &Task,
     ) -> Result<PlanTask, PlanError> {
         let tz = self.device_zone();
         let mut blocked_by = Vec::new();
         for b in &task.blocked_by {
-            let Some(blocker) = read_task(conn, b.bytes())? else {
+            let Some(mut blocker) = read_task(conn, b.bytes())?.map(|t| shown.as_shown(t)) else {
                 continue;
             };
+            if shown.hides(b) {
+                blocker.planned_at = None;
+            }
             if blocker.deleted || !is_open(&blocker) {
                 continue;
             }

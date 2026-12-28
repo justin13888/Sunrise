@@ -39,6 +39,11 @@ pub struct DayToPlanItem {
     pub date: jiff::civil::Date,
     /// The tasks to place, in Today's order.
     pub tasks: Vec<TaskToPlanItem>,
+    /// The day's tasks the shift in force sets aside, in Today's order: never
+    /// placed unless the user takes them in.
+    pub paused: Vec<TaskToPlanItem>,
+    /// That shift's name; None where `paused` is empty.
+    pub paused_for: Option<String>,
     /// The open tasks with no date, newest first: to add from, and never
     /// placed unless added.
     pub undated: Vec<TaskToPlanItem>,
@@ -49,6 +54,8 @@ impl From<&DayToPlan> for DayToPlanItem {
         Self {
             date: d.date,
             tasks: d.tasks.iter().map(Into::into).collect(),
+            paused: d.paused.iter().map(Into::into).collect(),
+            paused_for: d.paused_for.clone(),
             undated: d.undated.iter().map(Into::into).collect(),
         }
     }

@@ -2737,6 +2737,20 @@ enum L10n {
         static var truncated: String { L10n.tr("apple.plan_day.truncated") }
         /// Something changed since this was planned. Here is the new plan.
         static var changed: String { L10n.tr("apple.plan_day.changed") }
+        /// A time in this plan has passed. Apply again to use it anyway.
+        static var passed: String { L10n.tr("apple.plan_day.passed") }
+        /// {count, plural, one {# task left out} other {# tasks left out}}: {heading}
+        static func pausedOut(count: Int, heading: String) -> String {
+            L10n.tr("apple.plan_day.paused_out", count, heading)
+        }
+        /// {count, plural, one {# task included} other {# tasks included}}: {heading}
+        static func pausedIn(count: Int, heading: String) -> String {
+            L10n.tr("apple.plan_day.paused_in", count, heading)
+        }
+        /// Plan Them Too
+        static var includePaused: String { L10n.tr("apple.plan_day.include_paused") }
+        /// Leave Them Out
+        static var leavePausedOut: String { L10n.tr("apple.plan_day.leave_paused_out") }
         /// A task cannot have the time chosen for it.
         static var refused: String { L10n.tr("apple.plan_day.refused") }
         /// Change

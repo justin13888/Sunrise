@@ -37,6 +37,8 @@ mod settle;
 mod streak;
 mod view;
 
+pub(super) use view::OccurrenceView;
+
 pub(super) use occurrences::occurrence_key_of_task;
 pub(super) use rows::{
     catchup_policy_str, decode_blob_opt, encode_blob_opt, encode_rrule, encode_streak_state,

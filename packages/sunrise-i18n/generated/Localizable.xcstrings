@@ -10810,6 +10810,17 @@
         }
       }
     },
+    "apple.plan_day.include_paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Them Too"
+          }
+        }
+      }
+    },
     "apple.plan_day.leave_out": {
       "extractionState": "manual",
       "localizations": {
@@ -10817,6 +10828,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Leave Out"
+          }
+        }
+      }
+    },
+    "apple.plan_day.leave_paused_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave Them Out"
           }
         }
       }
@@ -10843,6 +10865,17 @@
         }
       }
     },
+    "apple.plan_day.passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A time in this plan has passed. Apply again to use it anyway."
+          }
+        }
+      }
+    },
     "apple.plan_day.past_deadline": {
       "extractionState": "manual",
       "localizations": {
@@ -10850,6 +10883,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "No free time before its deadline"
+          }
+        }
+      }
+    },
+    "apple.plan_day.paused_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@: %2$@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task included"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks included"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.plan_day.paused_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@: %2$@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task left out"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks left out"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

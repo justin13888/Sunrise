@@ -54,6 +54,9 @@ completed and are dragged as anywhere else.
   question the user asked; and the widgets. Nothing is ever out of reach of
   search.
 - What is captured into a list that groups it says where it went.
+- **Plan My Day** leaves out what Today groups, by the same rule, says how many
+  tasks that is, and has a button that plans them too. `sunrise plan` does the
+  same with `--paused` ([`planner.md`](./planner.md) §Plan My Day).
 
 One that names nothing to keep groups nothing. Which tasks are grouped is
 `Shift::sets_aside` in `crates/sunrise-domain/src/shift.rs`.

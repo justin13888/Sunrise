@@ -362,10 +362,10 @@ impl Shift {
     /// reader in `tz` at `now`. What is due stays where the list shows it,
     /// whatever the shift says, and so does a deadline that names no moment.
     #[must_use]
-    pub fn sets_aside(
+    pub fn sets_aside<'a>(
         &self,
         stream: Option<&EntityRef>,
-        contexts: &[EntityRef],
+        contexts: impl IntoIterator<Item = &'a EntityRef>,
         hard_due_at: Option<&SunriseTime>,
         now: Timestamp,
         tz: &TimeZone,

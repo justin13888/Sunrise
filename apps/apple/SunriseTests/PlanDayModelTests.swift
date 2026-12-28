@@ -162,7 +162,8 @@ struct PlanDayModelTests {
         let mine = try await create(vault, "Write the report", at: .allDay(date: day))
         let model = PlanDayModel(bridge: vault.bridge)
         await model.open()
-        await model.pin(mine, at: Date())
+        // Ahead still when it is applied, and today but for the last minute.
+        await model.pin(mine, at: Date().addingTimeInterval(60))
         let shown = try #require(model.diff)
         let start = try #require(model.rows.first?.startMs)
 
@@ -177,6 +178,62 @@ struct PlanDayModelTests {
         #expect(model.note == nil)
         let written = try #require(try await plan(of: mine, vault))
         #expect(timeValueMs(value: written, tz: TimeZone.current.identifier) == start)
+        await vault.bridge.shutdown()
+    }
+
+    /// A time the user chose passed while the plan was open: the same plan is
+    /// asked about again, not written into the past, and the next Apply is
+    /// the answer (#1627).
+    @Test
+    func applyAsksAgainAboutATimeThatHasPassed() async throws {
+        let vault = try await TestVault()
+        let day = try await today(vault)
+        let mine = try await create(vault, "Write the report", at: .allDay(date: day))
+        let model = PlanDayModel(bridge: vault.bridge)
+        await model.open()
+        await model.pin(mine, at: Date())
+        let moves = try #require(model.diff).moves
+        var elsewhere = TaskEdit()
+        elsewhere.setDueAt = .instant(at: await vault.bridge.nowMs() + 30 * 24 * 60 * 60 * 1000)
+        _ = try await vault.bridge.submit(.updateTask(id: mine, edit: elsewhere))
+
+        #expect(await model.apply() == false)
+        #expect(model.note == L10n.PlanDay.passed)
+        #expect(model.diff?.moves == moves, "the same plan")
+        #expect(try await plan(of: mine, vault) == .allDay(date: day), "and none of it written")
+
+        #expect(await model.apply())
+        #expect(model.note == nil)
+        #expect(try await plan(of: mine, vault) != .allDay(date: day))
+        await vault.bridge.shutdown()
+    }
+
+    /// What Today folds for time away is out of the plan, counted, and one
+    /// step from being in it.
+    @Test
+    func whatTimeAwaySetsAsideIsLeftOutUntilTakenIn() async throws {
+        let vault = try await TestVault()
+        let day = try await today(vault)
+        let trip = try await SystemSurfaceFixture.stream("Trip", in: vault.bridge)
+        let mine = try await create(vault, "Slides", at: .allDay(date: day))
+        let model = PlanDayModel(bridge: vault.bridge)
+        await model.open()
+        #expect(model.paused.isEmpty && model.rows.map(\.id) == [mine])
+
+        let shifts = ShiftModel(bridge: vault.bridge)
+        var form = ShiftForm(now: Date())
+        form.name = "Tokyo"
+        form.streams = [trip]
+        #expect(await shifts.start(form) == nil)
+        await model.refresh()
+        #expect(model.rows.isEmpty && !model.canApply)
+        #expect(model.paused.map(\.task.id) == [mine])
+        #expect(model.pausedHeading == L10n.TimeAway.pausedFor(name: "Tokyo"))
+
+        await model.takePaused(true)
+        #expect(model.rows.map(\.id) == [mine])
+        await model.takePaused(false)
+        #expect(model.rows.isEmpty)
         await vault.bridge.shutdown()
     }
 

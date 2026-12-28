@@ -7,7 +7,7 @@ pub(super) const OBJECTS: &[JsonObject] = &[
         &["plan"],
         "",
         "{date, placed: [{id, title, why, places, starts_at, ends_at}], unplaced: [{id, title, \
-             reason, waits_on}], undated, applied}",
+             reason, waits_on}], paused, undated, applied}",
         PLAIN,
     ),
     (
