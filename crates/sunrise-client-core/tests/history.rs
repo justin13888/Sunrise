@@ -13,9 +13,10 @@ use sunrise_core::{
     Unlock,
 };
 use sunrise_crypto::keys::VaultRootKey;
+use sunrise_domain::planner::PlanIntent;
 use sunrise_domain::{
-    ContextDraft, ContextPatch, NoteBody, PlaceDraft, PlacePatch, StreamColor, StreamDraft,
-    StreamPatch, SunriseTime, Task, TaskDraft, TaskPatch, TaskState, TriageAction,
+    ContextDraft, ContextPatch, DeferTarget, NoteBody, PlaceDraft, PlacePatch, StreamColor,
+    StreamDraft, StreamPatch, SunriseTime, Task, TaskDraft, TaskPatch, TaskState, TriageAction,
 };
 use sunrise_id::EntityRef;
 
@@ -666,5 +667,88 @@ async fn an_undo_with_nothing_left_to_reverse_leaves_the_older_step() {
     );
     assert_eq!(task_state(&core, one).await, Some(TaskState::Done));
     assert_eq!(history.labels().undo.as_deref(), Some("older"));
+    core.shutdown().await;
+}
+
+async fn plan_of(core: &Core, id: EntityRef) -> Option<SunriseTime> {
+    match core.query(Query::EntityById(id)).await {
+        Ok(QueryResult::Task(t)) => t.planned_at,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A previewed plan committed through the history is one step: an undo puts
+/// back every plan it changed, and a redo writes the same times again.
+#[tokio::test]
+async fn a_committed_plan_is_one_step_undone_and_redone() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let one = core.submit(draft("One")).await.unwrap().entity;
+    let two = core.submit(draft("Two")).await.unwrap().entity;
+    let day = jiff::civil::date(2026, 1, 1);
+    let intent = PlanIntent::AutoPlace {
+        tasks: vec![one, two],
+        day,
+        not_before: None,
+        pinned: Vec::new(),
+    };
+    let diff = core.plan_preview(&intent).unwrap();
+    let (done, refused) = history
+        .commit_plan(&core, &diff, "plan the day".into())
+        .await
+        .unwrap();
+    assert_eq!((done.moved, refused), (2, None));
+    let placed = [plan_of(&core, one).await, plan_of(&core, two).await];
+    assert!(placed.iter().all(Option::is_some) && placed[0] != placed[1]);
+    assert_eq!(history.labels().undo.as_deref(), Some("plan the day"));
+
+    history.undo(&core).await.unwrap();
+    assert_eq!(plan_of(&core, one).await, None);
+    assert_eq!(plan_of(&core, two).await, None);
+    history.redo(&core).await.unwrap();
+    assert_eq!(
+        [plan_of(&core, one).await, plan_of(&core, two).await],
+        placed
+    );
+
+    // A diff no longer remembered writes nothing and leaves no step.
+    assert!(history
+        .commit_plan(&core, &diff, "again".into())
+        .await
+        .is_err());
+    assert_eq!(history.labels().undo.as_deref(), Some("plan the day"));
+    core.shutdown().await;
+}
+
+/// The redo of a "next free slot" writes the slot it found, not whichever is
+/// free by then.
+#[tokio::test]
+async fn redoing_a_next_free_slot_puts_the_same_slot_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path()).await;
+    let history = UndoHistory::new();
+    let id = core.submit(draft("One")).await.unwrap().entity;
+    let defer = Command::Triage {
+        ids: vec![id],
+        action: TriageAction::Defer {
+            to: DeferTarget::NextFreeSlot,
+        },
+    };
+    history.submit(&core, defer, "defer".into()).await.unwrap();
+    let slot = plan_of(&core, id).await;
+    assert!(slot.is_some());
+    history.undo(&core).await.unwrap();
+    assert_eq!(plan_of(&core, id).await, None);
+
+    let taken = core.submit(draft("In its place")).await.unwrap().entity;
+    let patch = TaskPatch {
+        planned_at: Some(slot.clone()),
+        ..TaskPatch::default()
+    };
+    let take = Command::UpdateTask { id: taken, patch };
+    core.submit(take).await.unwrap();
+    history.redo(&core).await.unwrap();
+    assert_eq!(plan_of(&core, id).await, slot);
     core.shutdown().await;
 }

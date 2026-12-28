@@ -368,6 +368,14 @@ pub enum Query {
         /// Filter to these contexts (empty means all).
         contexts: Vec<EntityRef>,
     },
+    /// What "Plan My Day" plans (`docs/08-features/planner.md` §Plan My Day):
+    /// today's tasks with no time yet, and the undated ones a user may add.
+    /// The client sends the first, less what the user took out and with what
+    /// they added, as a [`sunrise_domain::planner::PlanIntent::AutoPlace`].
+    DayToPlan {
+        /// "Now" (ms since epoch).
+        now_ms: u64,
+    },
     /// Each named task's lateness for the reader now (ADR-0047 §2), in the
     /// order asked: what a list that is not Today or the triage queue shows
     /// a lateness badge from. Refused with `NotFound` for a task this
@@ -530,6 +538,9 @@ pub enum QueryResult {
     SavedView(Box<SavedViewResult>),
     /// `TodayView` returns Today's rows, in group order.
     TodayView(Vec<TodayRow>),
+    /// `DayToPlan` returns the day and its tasks. Boxed to keep the enum
+    /// small.
+    DayToPlan(Box<DayToPlan>),
     /// `Lateness` returns one row per task asked for, in that order.
     Lateness(Vec<TaskLateness>),
     /// `Triage` returns the queue, in its order.
@@ -614,6 +625,33 @@ pub struct TodayRow {
     pub deadline: Option<sunrise_domain::TodayRowDeadline>,
     /// Its lateness for the reader now.
     pub lateness: sunrise_domain::LatenessState,
+}
+
+/// What [`Query::DayToPlan`] returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DayToPlan {
+    /// The reader's planner day now.
+    pub date: jiff::civil::Date,
+    /// The open tasks to place, in Today's order: planned for the day with no
+    /// time, carried over, then due that day
+    /// ([`sunrise_domain::to_plan`]). One bound to a block still ahead has
+    /// its time already, and is left out.
+    pub tasks: Vec<TaskToPlan>,
+    /// The open tasks with no plan and no deadline, newest first: shown to
+    /// add from, and never placed unless added.
+    pub undated: Vec<TaskToPlan>,
+}
+
+/// One task of [`DayToPlan`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaskToPlan {
+    /// The task.
+    pub task: Task,
+    /// Why it is planned; `None` for an undated one.
+    pub why: Option<sunrise_domain::TodayGroup>,
+    /// The names of the places it has to be done at, any of which will do.
+    /// Shown, and never used to place it (ADR-0051 §4).
+    pub places: Vec<String>,
 }
 
 /// One row of [`Query::Lateness`].

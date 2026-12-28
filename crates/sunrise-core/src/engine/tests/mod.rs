@@ -322,4 +322,5 @@ mod unknown_values;
 mod reviews;
 
 /// The planner seam: preview a gesture, commit exactly the diff (#343).
+mod plan_day;
 mod plan_diff;

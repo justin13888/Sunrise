@@ -228,9 +228,12 @@ from the toolbar or the More menu and on ⌘4.
 - **Rows** show the task, its lateness state and since when, and its Stream.
 - **Five actions**, each on a single row or a multi-selection, each with its key
   hint:
-  - **Defer** (`D` for the next free day, `Shift+D` to pick a day or a time):
-    writes `planned_at` and `+1` on `deferred_count`, whether issued as
-    `Command::Triage` or committed from a planner preview with `plan_commit`
+  - **Defer** (`D` for the next free slot, `Shift+D` to pick a day or a time): the
+    slot is the planner's ([`planner.md`](./planner.md) §Placing tasks). Next
+    free slot writes at once, with no preview: it is one press and one undo
+    step, and the queue then says what time was chosen. Spreading a selection
+    over the coming days shows the plan first and commits it with
+    `plan_commit`. Each writes `planned_at` and `+1` on `deferred_count`
     ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
   - **Already done** (`X`, with `Shift+X` to choose when): completes with a backdated
     `completed_at`.

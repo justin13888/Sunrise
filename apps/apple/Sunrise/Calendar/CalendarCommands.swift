@@ -18,15 +18,6 @@ extension CalendarModel {
         }
     }
 
-    /// Plan My Day: today's grid, with the tasks still to be placed on it
-    /// beside it.
-    func planToday() {
-        tray.isOpen = true
-        tray.wantsKeyboard = true
-        if span != .day { span = .day }
-        Task { await goToToday() }
-    }
-
     /// Every block on the grid, day by day and then in time order, each once:
     /// one that runs past midnight is drawn on both days.
     var blocksInOrder: [PlacedBlock] {

@@ -55,10 +55,12 @@ final class TaskConflictsModel {
     private let bridge: CoreBridge
     private let task: EntityRef?
 
-    /// `task` is the one task to read, or `nil` for all of them.
-    init(bridge: CoreBridge, task: EntityRef?) {
+    /// `task` is the one task to read, or `nil` for all of them. `groups` is
+    /// what to show before the first answer.
+    init(bridge: CoreBridge, task: EntityRef?, groups: [Group]? = nil) {
         self.bridge = bridge
         self.task = task
+        self.groups = groups
     }
 
     func refresh() async {

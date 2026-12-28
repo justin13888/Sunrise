@@ -180,6 +180,7 @@ fn a_search_places_nothing_in_the_second_pass() {
                         tasks: vec![tid(n)],
                         day: d,
                         not_before: Some(at(d, (1, 45))),
+                        pinned: Vec::new(),
                     },
                 )
                 .unwrap();

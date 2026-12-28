@@ -134,6 +134,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `show <id>` | one task, with its `lateness` and `blockers`, an array of `{id, title, open}`: `open` whether that task still holds this one back, `title` `null` when this device does not hold it |
 | `triage`, `triage list` | array of tasks in the triage queue's order, each with its `lateness` and `hard_violation`: `true` when its plan breaks a `hard` scheduling constraint in the reader's zone now, recomputed on this read, else `false` |
 | `upcoming [7\|14\|30]` | `{today, span_days, days: [{date, start_ms, end_ms, blocks, planned, due, targets}], no_date: [{stream, no_stream, tasks, total}]}`, `blocks` as in `blocks`, `planned`, `due` (hard deadlines), `targets` (soft ones) and `tasks` arrays of tasks |
+| `plan` | `{date, placed: [{id, title, why, places, starts_at, ends_at}], unplaced: [{id, title, reason, waits_on}], undated, applied}`: the plan "Plan My Day" would make of the day ([`../08-features/planner.md`](../08-features/planner.md) §Plan My Day). `why` is `planned`, `carried_over`, `due_today` or `null` for a task named on the line, `places` the names of the places it is to be done at, `reason` one of `no_room`, `past_deadline`, `constraint`, `waits_on`, `planned_later`, `not_searched`, `waits_on` the id of the task it waits on or `null`, and `undated` an array of the tasks with no date, which are not planned. With `--json` nothing is asked: the plan is written, and `applied` is `true`, only with `--yes` |
 | `next` | array of `{task, unblocks}` |
 | `streams` | array of `{id, name, color, open_tasks, archived, paused, sort_order}` |
 | `contexts` | array of `{id, name, description, tasks, archived}` |
@@ -437,6 +438,20 @@ the plan keeps its kind and time of day, so a floating 09:00 deferred to
 tomorrow is a floating 09:00 tomorrow wherever its owner is
 ([ADR-0066](../11-adr/0066-times-survive-travel.md) §4); a phrase that names a
 time (`tomorrow 3pm`) is the user choosing it, and is written as typed.
+`defer <id>... spread` gives each task a time in the free time of the next 7
+days, none past its deadline, and lists what did not fit
+([`../08-features/planner.md`](../08-features/planner.md) §Placing tasks). It
+prints that and asks before it writes it, and `--yes` skips the question, both as
+in `plan`. With `--json` it prints `{placed, unplaced, applied}`, each as in
+`plan`. `triage defer <id>... next` writes at once and prints the time it chose
+([ADR-0047](../11-adr/0047-deadlines-and-lateness.md) §4).
+
+`plan` prints the day's plan and asks before it writes it: `y` applies it, and
+anything else, or no answer, changes nothing. An `<id>` on the line is planned
+too, `--skip <id>` leaves one out, `--at <id> <time>` puts one at a time of your
+own, and `--yes` applies without asking. With `--json` nothing is asked, and only
+`--yes` writes. If something changed or time passed while the question was open,
+the new plan is printed and asked about instead. `undo` takes the whole plan back.
 
 `schedule` sets the plan without counting a deferral: a day is that day, all
 day, because "schedule for tomorrow" names no time of day; `-` clears it.

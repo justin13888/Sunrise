@@ -106,7 +106,6 @@ struct KeyChordTests {
 }
 
 /// The macOS column of `docs/08-features/keyboard.md`, asserted row by row.
-///
 /// Deliberately literal. These are not tests that the app agrees with itself —
 /// they are the spec, transcribed a second time by a different hand, and they
 /// fail if either copy drifts.
@@ -133,6 +132,7 @@ struct KeymapTests {
             (press("p", [.command]), .printView),
             (press("m", [.command, .option]), .morningSummary),
             (press("e", [.command, .option]), .endOfDay),
+            (press("p", [.command, .option]), .planMyDay),
             (press("/", [.command]), .cheatSheet)
         ]
         for (chord, action) in expected {

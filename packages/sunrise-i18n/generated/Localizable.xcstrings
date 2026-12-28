@@ -10645,6 +10645,391 @@
         }
       }
     },
+    "apple.plan_day.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to the plan"
+          }
+        }
+      }
+    },
+    "apple.plan_day.add_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add “%1$@” to the plan"
+          }
+        }
+      }
+    },
+    "apple.plan_day.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        }
+      }
+    },
+    "apple.plan_day.breaks_a_limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Against one of its preferences"
+          }
+        }
+      }
+    },
+    "apple.plan_day.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something changed since this was planned. Here is the new plan."
+          }
+        }
+      }
+    },
+    "apple.plan_day.clear_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the Time for Me"
+          }
+        }
+      }
+    },
+    "apple.plan_day.constraint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its limits allow none of the free time"
+          }
+        }
+      }
+    },
+    "apple.plan_day.did_not_fit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Did not fit"
+          }
+        }
+      }
+    },
+    "apple.plan_day.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change"
+          }
+        }
+      }
+    },
+    "apple.plan_day.edit_task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.plan_day.empty_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks planned for today with no time, carried over, or due today are planned here."
+          }
+        }
+      }
+    },
+    "apple.plan_day.empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to plan"
+          }
+        }
+      }
+    },
+    "apple.plan_day.leave_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave Out"
+          }
+        }
+      }
+    },
+    "apple.plan_day.no_room": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No free time long enough"
+          }
+        }
+      }
+    },
+    "apple.plan_day.not_searched": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not reached: the plan was too large"
+          }
+        }
+      }
+    },
+    "apple.plan_day.past_deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No free time before its deadline"
+          }
+        }
+      }
+    },
+    "apple.plan_day.planned_later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already planned for later"
+          }
+        }
+      }
+    },
+    "apple.plan_day.refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task cannot have the time chosen for it."
+          }
+        }
+      }
+    },
+    "apple.plan_day.set_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a Time…"
+          }
+        }
+      }
+    },
+    "apple.plan_day.set_time_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set"
+          }
+        }
+      }
+    },
+    "apple.plan_day.set_time_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a Time"
+          }
+        }
+      }
+    },
+    "apple.plan_day.spread_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spread Over 7 Days"
+          }
+        }
+      }
+    },
+    "apple.plan_day.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan My Day"
+          }
+        }
+      }
+    },
+    "apple.plan_day.truncated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This plan was too large to search in full."
+          }
+        }
+      }
+    },
+    "apple.plan_day.undated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Date"
+          }
+        }
+      }
+    },
+    "apple.plan_day.undated_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No undated tasks"
+          }
+        }
+      }
+    },
+    "apple.plan_day.undated_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks with no date. None is planned unless you add it."
+          }
+        }
+      }
+    },
+    "apple.plan_day.undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "plan the day (%arg task)"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "plan the day (%arg tasks)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.plan_day.undo_spread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "spread %arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "spread %arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.plan_day.waits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waits on a task that has no time ahead"
+          }
+        }
+      }
+    },
+    "apple.plan_day.waits_on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waits on “%1$@”, which has no time ahead"
+          }
+        }
+      }
+    },
     "apple.platform.checklist_done": {
       "extractionState": "manual",
       "localizations": {
@@ -17054,6 +17439,17 @@
         }
       }
     },
+    "apple.tasks.spread_ellipsis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spread Over 7 Days…"
+          }
+        }
+      }
+    },
     "apple.tasks.start_focus": {
       "extractionState": "manual",
       "localizations": {
@@ -17324,7 +17720,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Next Free Day"
+            "value": "Next Free Slot"
           }
         }
       }
@@ -17357,7 +17753,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move to the next free day."
+            "value": "Move to the next free time in the coming days, before its deadline."
           }
         }
       }
@@ -17650,6 +18046,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "More"
+          }
+        }
+      }
+    },
+    "apple.triage.moved_to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moved to %2$@."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Moved %arg tasks, the first to %2$@."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

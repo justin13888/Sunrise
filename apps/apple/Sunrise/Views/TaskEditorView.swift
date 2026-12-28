@@ -205,7 +205,7 @@ struct TaskEditorView: View {
                     Text(fields.estimateMinutes > 0
                         ? shortDuration(secs: UInt64(fields.estimateMinutes * 60))
                         : L10n.TaskEditor.estimateNone)
-                        .foregroundStyle(.muted)
+                        .foregroundStyle(.formMuted)
                 }
             }
 
@@ -250,7 +250,7 @@ struct TaskEditorView: View {
         return Section {
             Toggle(isOn: field(model, \.hasTarget)) {
                 Text(L10n.TaskEditor.hasTarget)
-                Text(L10n.TaskEditor.targetCaption)
+                Text(L10n.TaskEditor.targetCaption).foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("taskEditor.hasTarget")
             if fields.hasTarget {
@@ -269,7 +269,7 @@ struct TaskEditorView: View {
             }
             Toggle(isOn: field(model, \.hasDue)) {
                 Text(L10n.TaskEditor.hasDeadline)
-                Text(L10n.TaskEditor.deadlineCaption)
+                Text(L10n.TaskEditor.deadlineCaption).foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("taskEditor.hasDeadline")
             if fields.hasDue {
@@ -284,6 +284,8 @@ struct TaskEditorView: View {
                 Text(fields.hasTarget || fields.hasDue
                     ? L10n.TaskEditor.neverStaleOverridden
                     : L10n.TaskEditor.neverStaleCaption)
+                    .foregroundStyle(.formMuted)
+                    .accessibilityIdentifier("taskEditor.neverStale.caption")
             }
             .disabled(fields.hasTarget || fields.hasDue)
             .accessibilityIdentifier("taskEditor.neverStale")
@@ -352,10 +354,10 @@ private struct BlockersSection: View {
                     Label {
                         Text(row.title ?? L10n.Blockers.gone)
                             .strikethrough(!row.open)
-                            .foregroundStyle(row.open ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                            .foregroundStyle(row.open ? AnyShapeStyle(.primary) : AnyShapeStyle(.formMuted))
                     } icon: {
                         Image(systemName: row.open ? "pause.circle" : "checkmark.circle")
-                            .foregroundStyle(.muted)
+                            .foregroundStyle(.formMuted)
                     }
                     .accessibilityValue(row.open ? L10n.Blockers.open : L10n.Blockers.closed)
                     Spacer()
@@ -386,7 +388,8 @@ private struct BlockersSection: View {
             Text(L10n.Blockers.section)
         } footer: {
             Text(L10n.Blockers.footer)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
+                .accessibilityIdentifier("taskEditor.blockers.footer")
         }
     }
 }
