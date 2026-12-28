@@ -165,7 +165,7 @@ class ChoosesTheBase(unittest.TestCase):
         self.assert_base(self.c[3], [(self.c[3], "failure", nightly_jobs("success", ["skipped"]))])
 
     def test_a_night_too_large_for_its_time_does_not_hold_the_next(self):
-        """Its shards stopped at their limit, and its report named the rest and went red."""
+        """Its shards stopped at their limit, and its report named the rest and went red, too little being tested."""
         cut_short = nightly_jobs("success", OK, report_job("success", "failure"))
         self.assert_base(self.c[3], [(self.c[3], "failure", cut_short)])
 

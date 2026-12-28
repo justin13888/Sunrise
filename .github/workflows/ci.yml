@@ -1354,8 +1354,8 @@ jobs:
   # weekly pass that tried never once completed. There is no floor. A rate over
   # one day's diff compares with nothing, so the survivors are listed for
   # whoever made the change to read, and none of them fails a job. A shard is red
-  # only when it could not measure, and the report after them is red when any
-  # mutant was left untested.
+  # only when it could not measure, and the report after them only when a shard
+  # was, or left no result, or a night cut short tested almost nothing.
   mutants-core-changed-plan:
     name: Changed core lines
     runs-on: ubuntu-latest
@@ -1398,10 +1398,9 @@ jobs:
       fail-fast: false
       matrix:
         # Fixed rather than counted from the diff, and the report's `--shards`
-        # below repeats the count. Round-robin sharding makes what a day too
-        # large for the limit leaves untested a sample of the whole diff rather
-        # than its last files, and a shard past the end of a small one finishes
-        # at once.
+        # below repeats the count. A day too large for the limit is tested in
+        # part, a sample of the whole diff because `mutants-sample.py` shuffles
+        # it. A shard past the end of a small one finishes at once.
         shard: [0/6, 1/6, 2/6, 3/6, 4/6, 5/6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1448,16 +1447,12 @@ jobs:
         env:
           RESULT: ${{ needs.mutants-core-changed.result }}
         run: .github/scripts/mutants-core-report.py outcomes --shards 6 --result "$RESULT"
-      # Red for one night, not for every night after it: the next base is this
-      # commit all the same.
-      - name: Every mutant was tested
+      # The report's annotations say why. A night that only ran out of time is
+      # a warning there and passes here.
+      - name: The changed lines were measured
         env:
-          COMPLETE: ${{ steps.report.outputs.complete }}
-        run: |
-          if [ "$COMPLETE" != true ]; then
-            echo "::error::Some mutants of changed core lines were not tested. The run's summary names them."
-            exit 1
-          fi
+          MEASURED: ${{ steps.report.outputs.measured }}
+        run: test "$MEASURED" = true
 
   mutants-gate-contract:
     name: Mutation gate contract
@@ -1479,6 +1474,8 @@ jobs:
         run: python3 .github/scripts/test_mutants_core_base.py
       - name: Changed-core report contract
         run: python3 .github/scripts/test_mutants_core_report.py
+      - name: Changed-core sample contract
+        run: python3 .github/scripts/test_mutants_sample.py
       - name: Shard time limit contract
         run: python3 .github/scripts/test_mutants_limit.py
       # Here because these are the nightly's jobs, and this one has no `if:`.

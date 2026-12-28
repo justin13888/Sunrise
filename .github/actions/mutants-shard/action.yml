@@ -35,7 +35,8 @@ inputs:
   time-limit:
     description: >-
       Stop after this long (whole seconds, minutes or hours, e.g. 300m) and
-      succeed with the ones reached, or fail if none was. Only for a run no
+      succeed with the ones reached, or fail if none was. The run id seeds a
+      shuffle of the mutants, so those reached are a sample. Only for a run no
       floor scores: the gate refuses outcomes that stopped early. The caller
       uploads `mutants.json` with the outcomes and reports what is in the one
       and not the other as untested. Empty runs to the end.
@@ -153,9 +154,15 @@ runs:
           diff_args=(--in-diff out/mutants/changed.diff)
         fi
         limited=()
+        part=(--shard "$SHARD" --sharding round-robin --output out/mutants)
         if [ -n "$TIME_LIMIT" ]; then
-          # Not `timeout`: the script's docstring has what it did here.
+          # Not `timeout`: the script's docstring has what it did here. The
+          # second script shuffles, and passes each batch its own `--shard` and
+          # `--output`. The run's id is one seed for every shard, and stays the
+          # same when a run is repeated.
           limited=(.github/scripts/mutants-limit.py "$TIME_LIMIT")
+          limited+=(.github/scripts/mutants-sample.py "$GITHUB_RUN_ID" "$SHARD" out/mutants)
+          part=()
         fi
         rc=0
         # `--all-features` for the reason mise.toml's `mutants` task spells
@@ -169,20 +176,19 @@ runs:
         # something the local task does not is a floor nobody can reproduce.
         "${limited[@]}" cargo mutants -p "$CRATE" \
           --all-features \
-          --jobs 1 --shard "$SHARD" --sharding round-robin \
-          "${diff_args[@]}" \
-          --output out/mutants || rc=$?
+          --jobs 1 \
+          "${diff_args[@]}" "${part[@]}" || rc=$?
         case "$rc" in
           0 | 2 | 3) ;;
           # The limit's own code, so only when one was asked for. A limit that
-          # ran out in the unmutated build and test measured nothing, and the
-          # four files (one line a tested mutant) are then empty or absent.
+          # ran out in the unmutated build and test measured nothing, and
+          # `outcomes.json` then names no mutant or is absent.
           124)
-            if ! grep -qs . out/mutants/mutants.out/{caught,missed,timeout,unviable}.txt; then
+            if ! grep -qs '"Mutant"' out/mutants/mutants.out/outcomes.json; then
               echo "::error::Stopped at the $TIME_LIMIT limit before any mutant was tested."
               exit 1
             fi
-            echo "::warning::Stopped at the $TIME_LIMIT limit with mutants left to test." ;;
+            echo "::warning::Stopped at the $TIME_LIMIT limit, with a sample of this shard's mutants tested." ;;
           *) exit "$rc" ;;
         esac
         if [ -d out/mutants/mutants.out ]; then
