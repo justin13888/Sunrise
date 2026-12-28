@@ -24,11 +24,6 @@ impl Core {
         Ok(self.engine.signing_key_of(&self.db.lock(), device)?)
     }
 
-    /// The key this device signs with.
-    pub(crate) fn own_signing_key(&self) -> [u8; 32] {
-        self.engine.keychain().device_signing_pub()
-    }
-
     /// Queue the reinstatement of `device` once more: the relay had accepted it
     /// and forgot. Returns whether it was, which it is not where one is queued,
     /// or was refused, already.

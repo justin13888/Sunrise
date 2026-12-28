@@ -183,7 +183,9 @@ async fn put_right<T: Transport + ?Sized>(
         if core.standings().map_err(local)?.revoked.get(device) != Some(made) {
             continue;
         }
-        let maker = core.signing_key_of(&made.by).map_err(local)?;
+        let Some(maker_key) = core.signing_key_of(&made.by).map_err(local)? else {
+            continue;
+        };
         let device_key = core.signing_key_of(device).map_err(local)?;
         if device_key.is_none() && answers.get(device) == Some(&DeviceStanding::Unknown) {
             // Neither of them has anything of it to refuse.
@@ -192,9 +194,7 @@ async fn put_right<T: Transport + ?Sized>(
         let told = ToldRevocation {
             device_id: *device,
             device_key,
-            // One whose cert this vault does not hold cannot be named, and could
-            // not be asked to undo it either.
-            revoked_by: maker.unwrap_or_else(|| core.own_signing_key()),
+            revoked_by: maker_key,
             revoked_at_ms: made.at_ms,
             stream_id: META_STREAM,
             maker: made.by,
@@ -207,7 +207,16 @@ async fn put_right<T: Transport + ?Sized>(
                 "the relay served a revoked device, as one restored from a backup does; it has \
                  been told again"
             ),
-            Ok(false) => asked.behind = true,
+            Ok(false) => {
+                asked.behind = true;
+                tracing::warn!(
+                    ev = "sync.device.revoke_behind",
+                    subject_h = hex_short(device),
+                    "the relay serves a revoked device, and has ops of the device that revoked \
+                     it which this one has not read; it is told again when they are, or by that \
+                     device"
+                );
+            }
             Err(e) => failed = Some(e),
         }
     }

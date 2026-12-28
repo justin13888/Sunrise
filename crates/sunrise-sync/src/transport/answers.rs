@@ -108,7 +108,7 @@ pub struct ToldRevocation {
     pub stream_id: [u8; 16],
     /// The device that made it.
     pub maker: [u8; 16],
-    /// The highest `seq` of `maker` in `stream_id` this vault has applied.
+    /// How far this vault has applied the ops of `maker` in `stream_id`, without a gap.
     pub seen_seq: u64,
 }
 

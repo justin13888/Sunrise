@@ -135,6 +135,42 @@ async fn a_device_that_is_behind_undoes_no_withdrawal() {
     assert!(relay.revoked.is_empty());
 }
 
+/// The revoker's later ops arrived and its withdrawal did not. What lies above a
+/// gap is not read as far as the relay is told, and neither is an op this build
+/// keeps and cannot apply.
+#[tokio::test]
+async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
+    let it = revoked(Undone::Withdrawn).await;
+    let withdrawal = meta_head(&it.revoker);
+    let name = |name: &str| sunrise_domain::ContextDraft {
+        name: name.into(),
+        ..Default::default()
+    };
+    let later = Command::CreateContext(name("Errands"));
+    it.revoker.submit(later).await.unwrap();
+    let ops = unsent(&it.revoker, META_STREAM);
+    let above = |op: &&Vec<u8>| sunrise_crypto::decode_envelope(op).unwrap().seq > withdrawal;
+    let above: Vec<_> = ops.iter().filter(above).collect();
+    assert!(!above.is_empty());
+    for op in above {
+        it.core.apply_remote_all(op).await.unwrap();
+    }
+    let seen = |core: &Core| {
+        let standings = core.standings().unwrap();
+        standings.revoked[&it.writer.device_id()].seen_seq
+    };
+    let read = seen(&it.core);
+    assert!(read > 0 && read < withdrawal, "{read} of {withdrawal}");
+
+    let parked = it.core.db().conn().execute(
+        "INSERT INTO parked_ops SELECT op_id, 'unknown_kind', 'future.kind', 0, 1, 0
+           FROM ops WHERE stream_id = ?1 AND device_id = ?2 AND seq = ?3",
+        rusqlite::params![&META_STREAM[..], &it.revoker.device_id()[..], read - 1],
+    );
+    assert_eq!(parked.unwrap(), 1);
+    assert_eq!(seen(&it.core), read - 2);
+}
+
 /// The relay forgot the withdrawal. The device that made it asks for the
 /// reinstatement again, after the op that says so is at the relay.
 #[tokio::test]

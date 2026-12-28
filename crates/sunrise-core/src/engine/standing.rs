@@ -26,8 +26,9 @@ pub(crate) struct Standings {
 pub(crate) struct Made {
     pub(crate) by: [u8; 16],
     pub(crate) at_ms: u64,
-    /// The highest op of `by` this vault has applied in the vault-meta stream,
-    /// below any that waits here for a key: an op past it may withdraw this.
+    /// How far this vault has applied the ops of `by` in the vault-meta stream,
+    /// without one missing, waiting for a key or parked: any past it may
+    /// withdraw this.
     pub(crate) seen_seq: u64,
 }
 
@@ -53,8 +54,13 @@ impl Engine {
                     return Ok(Standings::default());
                 }
                 // No maker is on record of a revocation from before migration
-                // 0017. This device stands in for it.
-                let by = to16(&r.get::<_, Vec<u8>>(1)?).unwrap_or(me);
+                // 0017, and one whose cert is not here cannot be named, nor
+                // asked to undo it. This device stands in for it.
+                let by = to16(&r.get::<_, Vec<u8>>(1)?);
+                let by = match by {
+                    Some(by) if self.signing_key_of(db, &by)?.is_some() => by,
+                    _ => me,
+                };
                 out.revoked.insert(
                     device,
                     Made {
@@ -101,13 +107,15 @@ impl Engine {
 }
 
 fn seen_seq(conn: &Connection, device: &[u8; 16]) -> Result<u64, EngineError> {
-    // A cursor also stands over folded ops, and the log also has ops above a gap.
+    // The cursor ends at the first gap, and counts a parked op, which this build
+    // keeps without having applied it.
     let applied: Option<i64> = conn.query_row(
-        "SELECT MAX(seq) FROM (
+        "SELECT MIN(seq) FROM (
             SELECT last_applied_seq AS seq FROM sync_cursors
              WHERE stream_id = ?1 AND device_id = ?2
             UNION ALL
-            SELECT seq FROM ops WHERE stream_id = ?1 AND device_id = ?2)",
+            SELECT o.seq - 1 FROM ops o JOIN parked_ops p ON p.op_id = o.op_id
+             WHERE o.stream_id = ?1 AND o.device_id = ?2)",
         params![&META_STREAM[..], &device[..]],
         |r| r.get(0),
     )?;
