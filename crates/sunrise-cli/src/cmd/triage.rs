@@ -1,13 +1,15 @@
-//! `triage` — the triage queue and its four actions (ADR-0047 §3–§4, #335).
+//! `triage` — the triage queue and its five actions (ADR-0047 §3–§4, #335).
 //!
 //! `sunrise triage` (or `triage list`) prints the queue the core derives
 //! (`Query::Triage`): a task whose plan breaks a `hard` scheduling constraint
 //! first, flagged `hard_violation`, then hard-late, soft-late and stale,
-//! oldest first. `triage defer|done|drop|keep <id>...` applies one action to the
+//! oldest first. `triage defer|done|drop|keep|never <id>...` applies one action to the
 //! named tasks as one `Command::Triage`: every task is checked before any is
 //! written, and one that cannot take the action refuses them all. A bare
 //! `triage <id>...` still takes tasks out of the Inbox (`MarkTriaged`,
 //! ADR-0046), as it did before the queue existed.
+
+use std::collections::BTreeMap;
 
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when::{self, When};
@@ -15,7 +17,7 @@ use sunrise_core::{Command, Query, QueryResult, TriageRow};
 use sunrise_domain::{DeferTarget, SunriseTime, TriageAction};
 use sunrise_id::EntityRef;
 
-use super::{read_task, split_task_ids, CmdResult, Ctx};
+use super::{files, read_task, split_task_ids, CmdResult, Ctx};
 
 /// `triage ...`.
 pub(super) async fn triage(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -25,8 +27,9 @@ pub(super) async fn triage(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             "list" if tail.is_empty() => list(ctx).await,
             "defer" => defer(ctx, tail).await,
             "done" => done(ctx, tail).await,
-            "drop" => drop_(ctx, tail).await,
+            "drop" => drop_(ctx, tail, DropVerb::Triage).await,
             "keep" => keep(ctx, tail).await,
+            "never" => never(ctx, tail).await,
             // `triage <id>...`: the Inbox triage it always was.
             _ if split_task_ids(rest).1.is_empty() => super::tasks::triage(ctx, rest, true).await,
             _ => Err(strings::triage::usage().into()),
@@ -40,8 +43,10 @@ async fn list(ctx: &Ctx<'_>) -> CmdResult {
         return Err(strings::general::unexpected_result().into());
     };
     let reader = ctx.reader();
+    let counts = files::counts(ctx).await?;
     if ctx.json {
-        let rows: Vec<serde_json::Value> = rows.iter().map(|r| row_json(r, &reader)).collect();
+        let rows: Vec<serde_json::Value> =
+            rows.iter().map(|r| row_json(r, &reader, &counts)).collect();
         sunrise_cli::json::print(&serde_json::Value::Array(rows));
         return Ok(());
     }
@@ -50,7 +55,7 @@ async fn list(ctx: &Ctx<'_>) -> CmdResult {
         return Ok(());
     }
     for r in &rows {
-        println!("{}", row_line(r));
+        println!("{}{}", row_line(r), files::mark(&counts, r.task.id));
     }
     Ok(())
 }
@@ -79,8 +84,12 @@ fn row_line(r: &TriageRow) -> String {
 }
 
 /// A row as JSON: the task, with its `lateness` and `hard_violation`.
-fn row_json(r: &TriageRow, reader: &jiff::tz::TimeZone) -> serde_json::Value {
-    let mut v = sunrise_cli::json::task(&r.task, reader);
+fn row_json(
+    r: &TriageRow,
+    reader: &jiff::tz::TimeZone,
+    counts: &BTreeMap<EntityRef, u32>,
+) -> serde_json::Value {
+    let mut v = sunrise_cli::json::task(&r.task, reader, Some(counts));
     if let serde_json::Value::Object(map) = &mut v {
         map.insert("lateness".into(), sunrise_cli::json::lateness(&r.lateness));
         map.insert("hard_violation".into(), r.hard_violation.into());
@@ -185,13 +194,28 @@ async fn done(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     Ok(())
 }
 
-/// `triage drop <id>... [--reason <text>]`.
-async fn drop_(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
-    let (ids, tail) = ids(rest)?;
+/// Which command a drop was typed as: only the usage it answers with differs.
+#[derive(Clone, Copy)]
+pub(super) enum DropVerb {
+    /// `sunrise drop`.
+    Drop,
+    /// `sunrise triage drop`.
+    Triage,
+}
+
+/// `drop <id>... [--reason <text>]`, and the same under `triage`: cancel the
+/// tasks, saying why. They stay on record, unlike `sunrise delete`'s (#1493).
+pub(super) async fn drop_(ctx: &Ctx<'_>, rest: &[String], verb: DropVerb) -> CmdResult {
+    let usage = match verb {
+        DropVerb::Drop => strings::drop::usage,
+        DropVerb::Triage => strings::triage::usage,
+    };
+    let (ids, tail) = split_task_ids(rest);
     let reason = match tail {
+        _ if ids.is_empty() => return Err(usage().into()),
         [] => None,
         [flag, words @ ..] if flag == "--reason" && !words.is_empty() => Some(words.join(" ")),
-        _ => return Err(strings::triage::usage().into()),
+        _ => return Err(usage().into()),
     };
     submit(
         ctx,
@@ -225,6 +249,26 @@ async fn keep(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     Ok(())
 }
 
+/// `triage never <id>...`: never ask about them for lying untouched again.
+/// The core refuses one with a target or a deadline, which would win over it.
+async fn never(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
+    let (ids, tail) = ids(rest)?;
+    if !tail.is_empty() {
+        return Err(strings::triage::usage().into());
+    }
+    submit(
+        ctx,
+        ids.clone(),
+        TriageAction::NeverStale,
+        strings::undo::triage_never,
+    )
+    .await?;
+    for id in ids {
+        println!("{}", strings::triage::never(&id.to_str()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,7 +298,7 @@ mod tests {
         let line = row_line(&flagged);
         let cols: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(cols[1..4], ["on_track", "hard_violation", "Pay"], "{line}");
-        let json = row_json(&flagged, &jiff::tz::TimeZone::UTC);
+        let json = row_json(&flagged, &jiff::tz::TimeZone::UTC, &BTreeMap::new());
         assert_eq!(json["hard_violation"], true);
         assert_eq!(json["lateness"]["state"], "on_track");
 
@@ -268,7 +312,7 @@ mod tests {
             "the title starts in the same column"
         );
         assert_eq!(
-            row_json(&plain, &jiff::tz::TimeZone::UTC)["hard_violation"],
+            row_json(&plain, &jiff::tz::TimeZone::UTC, &BTreeMap::new())["hard_violation"],
             false
         );
     }

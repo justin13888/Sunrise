@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use proptest::prelude::*;
 use sunrise_domain::capture::{parse, parse_when_time, Capture, NamedRef, Unresolved};
-use sunrise_domain::parse_annotate;
+use sunrise_domain::{parse_annotate, Names};
 use sunrise_id::{EntityKind, EntityRef};
 
 /// How many words a `^` date may span, as `capture` documents it.
@@ -85,11 +85,20 @@ fn named() -> Vec<NamedRef<'static>> {
     ]
 }
 
+/// `refs` as every kind of name an annotate line may use.
+fn names<'a>(refs: &'a [NamedRef<'a>]) -> Names<'a> {
+    Names {
+        streams: refs,
+        contexts: refs,
+        places: refs,
+    }
+}
+
 fn exercise(s: &str) {
     let tz = TimeZone::UTC;
     let refs = named();
     let _ = parse(s, now(), &tz, &refs, &refs);
-    let _ = parse_annotate(s, &refs, &refs, now(), &tz);
+    let _ = parse_annotate(s, &names(&refs), now(), &tz);
     let _ = parse_when_time(s, now(), &tz);
 }
 
@@ -119,6 +128,13 @@ const LINE_WORDS: &[&str] = &[
     "*due:nonsense*",
     "*target:friday*",
     "*target:nonsense*",
+    "only:weekdays",
+    "only:9am-12pm",
+    "only:nonsense",
+    "prefer:-",
+    "blocked:nope",
+    "blocked:-",
+    "stale:never",
 ];
 
 /// A space-separated line, so the parser's multi-word and per-word branches
@@ -191,7 +207,7 @@ fn in_annotate_date(words: &[&str], at: usize) -> bool {
 }
 
 /// The field an annotate token sets, where a later token replaces an earlier
-/// one. Contexts accumulate, so they have none.
+/// one. Contexts, scheduling rules and blockers accumulate, so they have none.
 fn annotate_facet(word: &str) -> Option<&'static str> {
     match word.chars().next() {
         Some('#') => Some("stream"),
@@ -201,6 +217,7 @@ fn annotate_facet(word: &str) -> Option<&'static str> {
         Some('^') => Some("schedule"),
         _ if word.starts_with("target:") => Some("target"),
         _ if word.starts_with("due:") || word.starts_with("*due:") => Some("due"),
+        _ if word.starts_with("stale:") => Some("stale"),
         _ => None,
     }
 }
@@ -337,7 +354,7 @@ proptest! {
     #[test]
     fn annotate_applies_or_reports_every_line(s in any_line()) {
         let refs = named();
-        let edit = parse_annotate(&s, &refs, &refs, now(), &TimeZone::UTC);
+        let edit = parse_annotate(&s, &names(&refs), now(), &TimeZone::UTC);
         let blank = s.split_whitespace().next().is_none();
         prop_assert_eq!(edit.is_empty() && edit.errors.is_empty(), blank, "{:?}", s);
     }
@@ -350,11 +367,11 @@ proptest! {
     fn annotate_applies_or_reports_every_token(s in any_line()) {
         let refs = named();
         let tz = TimeZone::UTC;
-        let edit = parse_annotate(&s, &refs, &refs, now(), &tz);
-        let preview = edit.preview(&refs, &refs, &tz);
+        let edit = parse_annotate(&s, &names(&refs), now(), &tz);
+        let preview = edit.preview(&names(&refs), &tz);
         let parts: Vec<&str> = preview.split(" · ").collect();
         let words: Vec<&str> = s.split_whitespace().collect();
-        let alone = |word: &str| parse_annotate(word, &refs, &refs, now(), &tz);
+        let alone = |word: &str| parse_annotate(word, &names(&refs), now(), &tz);
         let mut unmatched = edit.errors.iter();
         for (at, word) in words.iter().enumerate() {
             if in_annotate_date(&words, at) {
@@ -377,7 +394,7 @@ proptest! {
                 })
             });
             if !solo.is_empty() && !replaced {
-                let applied = solo.preview(&refs, &refs, &tz);
+                let applied = solo.preview(&names(&refs), &tz);
                 prop_assert!(
                     parts.contains(&applied.as_str()),
                     "{:?}: {:?} was not applied, the line previews {:?}",

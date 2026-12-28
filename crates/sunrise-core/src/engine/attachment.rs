@@ -152,6 +152,20 @@ impl Engine {
         }
         Ok(QueryResult::Attachments(out))
     }
+
+    /// How many live attachments each Task has, in one statement.
+    pub(super) fn query_attachment_counts(db: &Db) -> Result<QueryResult, EngineError> {
+        let mut stmt = db.conn().prepare(
+            "SELECT parent_id, COUNT(*) FROM attachments
+             WHERE parent_kind = 'task' AND deleted = 0
+             GROUP BY parent_id",
+        )?;
+        let counts = stmt
+            .query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, u32>(1)?)))?
+            .map(|row| row.map(|(raw, n)| (EntityRef::new(EntityKind::Task, blob16(&raw)), n)))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(QueryResult::AttachmentCounts(counts))
+    }
 }
 
 // ---- table operations ----

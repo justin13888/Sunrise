@@ -20,10 +20,12 @@
 //! The relay can serve a stale bundle. Nothing here can tell, and ADR-0069
 //! §Rollback says what that costs.
 
+use std::time::Duration;
+
 use sunrise_crypto::manifest_covers;
 use sunrise_sync::{KeyBundlePinned, Transport, TransportError};
 
-use crate::blob_transfer::read_record;
+use crate::blob_transfer::{read_record, read_record_within};
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError};
 use crate::engine::{EngineError, KeyBundlePlan, PinnedKeyBundle, META_STREAM};
@@ -57,12 +59,17 @@ pub(crate) fn decide(mine: &[sunrise_crypto::ManifestEntry], pinned: &PinnedKeyB
 
 /// Publish this device's key bundle if the relay's is behind it.
 ///
-/// Failures are logged and left for the next tick, which asks again.
-pub(crate) async fn publish<T: Transport + ?Sized>(core: &Core, transport: &mut T) {
+/// Failures are logged and left for the next tick, which asks again. `patience`
+/// is what the snapshot records of the same pass left of it.
+pub(crate) async fn publish<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    patience: &mut Duration,
+) {
     let Ok(Some(plan)) = core.key_bundle_plan() else {
         return;
     };
-    match publish_plan(core, transport, &plan).await {
+    match publish_plan(core, transport, &plan, patience).await {
         Ok(()) | Err(TransportError::Unsupported) => {}
         Err(e) => tracing::warn!(
             ev = "sync.key_bundle.publish_failed",
@@ -79,6 +86,7 @@ async fn publish_plan<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     plan: &KeyBundlePlan,
+    patience: &mut Duration,
 ) -> Result<(), TransportError> {
     let pinned = transport.key_bundle_latest().await?;
     let replaces = match pinned {
@@ -88,7 +96,7 @@ async fn publish_plan<T: Transport + ?Sized>(
             return Ok(());
         }
         Some(pin) => {
-            let judged = match read_record(transport, &pin.blob_id, None).await? {
+            let judged = match read_record_within(transport, &pin.blob_id, None, patience).await? {
                 Some(bytes) if blob_id_of(&bytes) == pin.blob_id => core
                     .judge_pinned_key_bundle(&bytes)
                     .map_err(|e| TransportError::Protocol(e.to_string()))?,
@@ -119,7 +127,7 @@ async fn publish_plan<T: Transport + ?Sized>(
     let bytes = core
         .seal_key_bundle(plan)
         .map_err(|e| TransportError::Protocol(e.to_string()))?;
-    let blob_id = upload(transport, &META_STREAM, &bytes).await?;
+    let blob_id = upload(transport, &META_STREAM, &bytes, patience).await?;
     match transport
         .key_bundle_pin(&blob_id, &plan.digest, replaces.as_ref())
         .await?

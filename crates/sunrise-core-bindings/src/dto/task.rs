@@ -94,6 +94,9 @@ pub struct TaskItem {
     /// until it is re-planned.
     #[uniffi(default = false)]
     pub hard_constraint_violated: bool,
+    /// Exempt from staleness, while it has no target and no deadline (#1473).
+    #[uniffi(default = false)]
+    pub never_stale: bool,
 }
 
 impl From<&Task> for TaskItem {
@@ -127,6 +130,7 @@ impl From<&Task> for TaskItem {
             triaged_at,
             cancel_reason: _,
             late_acknowledged_at,
+            never_stale,
             archived,
             deleted,
             // Deliberately not exported: see the module docs.
@@ -167,6 +171,7 @@ impl From<&Task> for TaskItem {
             cancel_reason: t.drop_reason().map(str::to_owned),
             late_acknowledged_at: *late_acknowledged_at,
             hard_constraint_violated: *hard_constraint_violated,
+            never_stale: *never_stale,
         }
     }
 }
@@ -320,6 +325,10 @@ pub struct TaskEdit {
     /// Clear the soft deadline.
     #[uniffi(default = false)]
     pub clear_target_at: bool,
+    /// Exempt the task from staleness, or stop exempting it (#1473). A target
+    /// or a deadline overrides it.
+    #[uniffi(default = None)]
+    pub never_stale: Option<bool>,
 }
 
 /// `Some(None)` when `clear`, `Some(Some(v))` when set, `None` when neither.
@@ -368,6 +377,7 @@ impl From<TaskEdit> for sunrise_domain::TaskPatch {
             // Nor what `CoreCommand::Triage` writes: only an undo puts these
             // back.
             late_acknowledged_at: None,
+            never_stale: e.never_stale,
             completed_at: None,
             cancel_reason: None,
         }

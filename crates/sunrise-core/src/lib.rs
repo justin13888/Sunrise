@@ -101,7 +101,7 @@ mod test_support;
 pub mod unlock;
 pub mod vault_lock;
 
-pub use alerts::{DeadlineCandidate, SecurityEvent, SecurityEventKind};
+pub use alerts::{DeadlineCandidate, SecurityEvent, SecurityEventKind, SharedChange};
 pub use attach::{AttachError, AttachPreview, NewAttachment, ThumbnailImage};
 pub use blob_cache::{auto_fetch_policy, AutoFetchPolicy, CacheUsage, NetworkClass};
 pub use blob_sync::AUTO_FETCH_MAX_BYTES;
@@ -146,9 +146,10 @@ pub use feature::{
 };
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};
 pub use queries::{
-    ActionableTask, ContextRow, DeviceRow, FocusPlanRow, FocusSessionRow, ParkedOpCount,
-    PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup, SearchHit, SearchNotice,
-    SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow, Unplanned,
+    ActionableTask, BlockerChoice, BlockerRow, ContextRow, DeviceRow, FocusPlanRow,
+    FocusSessionRow, ParkedOpCount, PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup,
+    SearchHit, SearchNotice, SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow,
+    Unplanned,
 };
 pub use relay_intents::RelayReinstatement;
 /// What [`CoreError::Db`] carries, and the copies of a vault kept beside it

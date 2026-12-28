@@ -208,8 +208,10 @@ remove_confirm_title_unnamed = "Remove this device?"
 # identity-signed, ADR-0058, or rotates the identity, ADR-0056 §4), that the relay
 # is told on the next sync and a withdrawal then asks it to let the device back
 # in, and that re-pairing is the only way back when the relay refuses
-# (ADR-0056 §1, §4, §5).
-remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync."
+# (ADR-0056 §1, §4, §5). Must also keep that a device not connected at that
+# moment goes on showing reminders with task titles, that opening it does not
+# end that, and the two things done on it that do (ADR-0085, Consequences).
+remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
 # The four removal reasons, as confirmation dialog buttons.
 reason_lost = "I lost it"
 reason_stolen = "It was stolen"
@@ -390,10 +392,9 @@ system_permission = "System permission"
 allow = "Allow…"
 # Toggle. {device} is the platform's word for this device.
 remind_on_device = "Remind me on this {device}"
-# Toggle: this device is the one that delivers reminders for the account.
-primary_device = "This is my primary device"
-# Caption under the primary-device toggle.
-primary_caption = "Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once."
+# Caption under that toggle. Must keep that completing or snoozing on one
+# device removes the reminder from the others only after they sync.
+every_device_caption = "Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show."
 # Picker label: how long before a task's time a reminder fires.
 remind_me = "Remind me"
 # Picker choices for that lead time.
@@ -403,7 +404,24 @@ lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}
 lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
-# Under the primary-device caption when the settings could not be read from or
+# Label beside the number of reminders that could not be scheduled, over the
+# captions that say why.
+unplaced = "Could not be scheduled"
+# One caption per reason, under that label. {count} is how many reminders it is
+# true of; {reason} is a sentence fragment from the core.
+unplaced_reason = "{count, plural, one {# reminder} other {# reminders}}: {reason}"
+# In place of nothing being said, when the device's time zone could not be read.
+# Must keep that reminders may ring at the wrong time.
+zone_unknown = "The time zone of this {device} is not known, so reminders may ring at the wrong time. Check it in system settings."
+# When this device was removed from the account. Must keep that no reminders are
+# scheduled here.
+device_removed = "This {device} was removed from your account, so no reminders are scheduled here."
+# Under that caption, until a later one works, when what a notification's
+# button, a task link or a switch in this section asked for was not written to
+# the vault. The notification is already gone by then. Must keep that nothing
+# was saved. {reason} is the error.
+not_saved = "The last change made from a notification or here was not saved: {reason}"
+# Under that caption when the settings could not be read from or
 # written to the vault. {reason} is the error. Must keep that the values shown
 # may not be the ones in effect.
 not_stored = "These settings could not be read or saved, so the ones shown may not be in effect: {reason}"
@@ -1448,9 +1466,14 @@ new_stream = "New stream"
 new_context = "New context"
 # Sidebar context-menu toggle that reveals archived streams and contexts.
 show_archived = "Show archived"
-# Confirmation dialog title for deleting a stream. {name} is the stream's name.
+# The sheet that deletes a stream: its title, where {name} is the stream's
+# name, and the picker that asks which stream takes everything it held.
 delete_stream_title = "Delete “{name}”?"
-delete_stream_message = "This cannot be undone. Archive it instead to keep its tasks reachable."
+delete_stream_into = "Move its tasks to"
+# The picker's first choice.
+delete_stream_into_none = "No stream"
+# Under it: what moves, and what an undo puts back.
+delete_stream_message = "Its tasks, blocks and routines move there, and its sub-streams move to the top level. Undo brings back the stream and puts these back in it, except any you have moved or deleted since. To keep everything in place, archive the stream instead."
 # Confirmation dialog for deleting a context. The @ before {name} is the
 # capture syntax for a context and must stay attached to it.
 delete_context_title = "Delete @{name}?"
@@ -1477,8 +1500,8 @@ routines = "Routines"
 review = "Review"
 # A list's empty state. {name} is a stream or context name; keep the @ that
 # marks a context.
-empty_today = "Nothing is scheduled or due today."
-empty_today_filtered = "Nothing in those contexts is scheduled or due today."
+empty_today = "Nothing is planned or due today."
+empty_today_filtered = "Nothing in those contexts is planned or due today."
 empty_inbox = "Your Inbox is empty."
 empty_stream = "Nothing in {name} yet."
 empty_context = "Nothing carries @{name}."
@@ -1565,9 +1588,10 @@ empty = "Every open task has a date or a deadline."
 
 [apple.tasks]
 # Today's section headings.
-section_scheduled = "Scheduled"
-section_due = "Due today"
-section_overdue = "Overdue"
+section_planned = "Planned"
+section_carried_over = "Carried over"
+section_due_today = "Due today"
+section_late = "Late"
 # Task row swipe action and context-menu items. A shortcut key may be printed
 # after these in the menu.
 tomorrow = "Tomorrow"
@@ -1611,8 +1635,24 @@ energy = "Energy"
 # The estimate field (minutes), and what it reads when empty (lowercase).
 estimate = "Estimate"
 estimate_none = "none"
-has_deadline = "Has a deadline"
+# The two dates a task can be held to, as switches with a line under each
+# saying what missing it means. A target is the user's own aim; a deadline is
+# the outside world's. Keep the two apart in every language.
+dates_section = "Dates"
+has_target = "Target"
+target_caption = "The day you aim for."
+# Under the target's date: the switch that adds a time of day to it.
+target_time = "Set a time"
+target = "Aim for"
+has_deadline = "Deadline"
+deadline_caption = "The day it must be done by."
 due = "Due"
+# The switch that stops Sunrise asking about a task that has lain untouched,
+# and the line under it: what it does, or why it is off while the task has a
+# date.
+never_stale = "Never goes stale"
+never_stale_caption = "Triage does not ask about it, however long it waits."
+never_stale_overridden = "Has no effect while the task has a target or a deadline."
 # The Places section: the places a task requires, any one of which satisfies
 # it, and how strongly. "Required" makes the task "not actionable here" away
 # from them; "Preferred" only ranks it lower. Neither blocks anything.
@@ -1650,6 +1690,53 @@ inspector_empty = "Select a task to see its details here."
 # A pushed or presented task page's navigation title.
 page_title = "Task"
 
+# The rules about when a task may be done, in the task editor and the routine
+# editor.
+[apple.constraints]
+section = "When"
+footer = "Rules about when this may be done. Times count as alternatives, and so do days."
+# The menu that adds a rule, and the kinds it offers.
+add = "Add a Rule"
+time_of_day = "Time of Day"
+weekdays = "Days of the Week"
+dates = "Dates"
+# Under the disabled menu. {count} is the most rules and place requirements a
+# task may have.
+limit = "A task can have up to {count} rules. Remove one to add another."
+# A time-of-day rule's two times.
+from = "From"
+to = "To"
+# A date rule's first day, the switch for a last one, and the last day.
+first_day = "From"
+has_last_day = "Ends"
+last_day = "Until"
+remove = "Remove Rule"
+# Under a rule that cannot be saved as it stands.
+problem_empty = "Pick at least one day. Not saved yet."
+problem_same_times = "The two times are the same. Not saved yet."
+problem_dates_reversed = "It ends before it starts. Not saved yet."
+problem_invalid = "This rule cannot be saved as it is."
+# The task is already planned at a time, or on a day, the rule does not allow.
+problem_outside_plan = "This task is planned outside this rule. Plan it again, or make the rule Preferred. Not saved yet."
+
+# The task editor's list of the tasks this one waits on.
+[apple.blockers]
+section = "Waiting on"
+footer = "Focus and the planner leave this task out until these are done."
+add = "Wait on a Task"
+# Spoken with each task in the list: whether it still holds this one back.
+open = "Still open"
+closed = "Done"
+# In place of the title of a task that was deleted, or that this device does
+# not have.
+gone = "Deleted task"
+# Spoken name of a row's remove button. {title} is the task's title.
+remove = "Stop waiting on {title}"
+# The picker: its title, its search field, and why a task cannot be picked.
+picker_title = "Wait on a Task"
+search_prompt = "Search tasks"
+cycle = "Already waiting on this task"
+
 [apple.task_row]
 # Spoken name of the completion button on a done task, and the first word of a
 # done or cancelled row's spoken state.
@@ -1661,10 +1748,16 @@ priority = "Priority {priority, number}"
 # Tooltip on the icon of a task blocked by another, also read as part of the
 # row's spoken state.
 waiting = "Waiting on another task"
+# Tooltip on the paperclip of a task with files, also read as part of the
+# row's spoken state.
+attachments = "{count, plural, one {# attachment} other {# attachments}}"
 # Spoken state of a row ticked into a multi-selection.
 selected = "Selected"
 # Row chip. {when} is a relative date such as "tomorrow" or "overdue 2d".
 due = "due {when}"
+# The same for a target, the day the user aims for. It must not read as a
+# deadline.
+target = "aim for {when}"
 # Row chip: how many times the task was deferred. Keep it very short.
 deferred = "{count, plural, one {deferred #×} other {deferred #×}}"
 # The actions VoiceOver, Voice Control and Switch Control offer on a task row:
@@ -1676,6 +1769,9 @@ action_reopen = "Reopen"
 action_defer = "Defer to tomorrow"
 action_schedule = "Schedule"
 action_move = "Move to stream"
+# For a task in the Inbox: take it out, leaving it with no stream and no date.
+# Also the context menu's and the swipe's words.
+action_keep_without_stream = "Keep without a stream"
 
 [apple.focus]
 # The Focus screen's title, also its sidebar entry.
@@ -1772,9 +1868,11 @@ hard_violation = "Its plan is outside a hard scheduling window"
 # How many rows are ticked, in the action bar. Zero tells the user what to do.
 selection = "{count, plural, =0 {Select tasks to act on} one {# selected} other {# selected}}"
 select_all = "Select all"
-# The four actions, on the action bar and on each row's context menu. The
-# ellipsis says a sheet asks one more question first.
-defer_action = "Defer"
+# The actions, on the action bar and on each row's context menu. An ellipsis
+# says a sheet asks one more question first. "Defer" alone picks the day.
+defer_to_date = "Defer to…"
+defer_to_date_help = "Move to a day you choose."
+defer_action = "Next Free Day"
 defer_help = "Move to the next free day."
 already_done = "Already done…"
 already_done_help = "Mark done at the time it was really done."
@@ -1782,6 +1880,15 @@ drop = "Drop…"
 drop_help = "Cancel it, with a reason if you like."
 keep = "Keep"
 keep_help = "Leave it as it is until its lateness next changes."
+# Exempts tasks with no date from being asked about for lying untouched.
+never = "Never Ask Again"
+never_help = "Stop asking about it for lying untouched. Only for tasks with no target or deadline."
+# The button that opens the actions that did not fit.
+more = "More"
+# The Defer sheet: its title, its date picker's label, and its button.
+defer_title = "{count, plural, one {Defer # task to when?} other {Defer # tasks to when?}}"
+defer_date = "Day"
+defer_confirm = "Defer"
 # The Already done sheet: its title, its date picker's label, and its button.
 # The button's words are also the Undo menu's ("Undo Mark done").
 done_title = "When was it done?"
@@ -1843,9 +1950,40 @@ arrival_body = "{count, plural, one {# task for here} other {# tasks for here}}"
 [apple.attachments]
 title = "Attachments"
 empty_title = "No attachments"
-# "Attach" names the button beside it.
-empty_message = "Drop a file here, or use Attach."
+# "Attach" names the button beside it. The first is the Mac's, the second the
+# iPhone's and iPad's.
+empty_message = "Drop or paste a file here, or use Attach."
+empty_message_touch = "Use Attach to add files or photos."
 attach = "Attach…"
+# iPhone and iPad: the two entries of the Attach menu. Each opens the system's
+# picker.
+choose_files = "Choose Files…"
+choose_photos = "Choose Photos…"
+# File names. {when} is a date and time in digits, "2026-12-27 14.03.05", with
+# the file's extension after it. For an image pasted with no name of its own,
+# and for a photo the system hands over without one. No characters a file name
+# cannot hold, such as a slash or a colon.
+pasted_image = "Pasted image {when}"
+photo_taken = "Photo {when}"
+# What a pasted file, or the {number}th photo picked, is called in the message
+# below when it could not be read and so has no better name.
+pasted_file = "Pasted file"
+photo_number = "Photo {number, number}"
+# After adding files, when some could not be added: one line for each, then one
+# with those that were. {reason} is a sentence without a full stop, and
+# {filenames} a list such as "a.pdf and b.png".
+not_added = "{filename} was not added: {reason}"
+added = "Added: {filenames}"
+# Above those lines when the task's editor is closed by then. {title} is the
+# task's title.
+adding_to = "Adding files to “{title}”:"
+# The reason above when the other app or the photo library handed over nothing.
+unavailable = "it could not be read"
+# A Live Photo is a still picture and a short video. {filename} is its name.
+live_photo = "{filename} is a Live Photo. Its still picture was added, without its motion."
+# iPhone and iPad, under a task's attachments. "Location" is where a photo was
+# taken, and "Options" the name of the button in Apple's photo picker.
+photo_location = "Photos keep their location. To leave it out, use Options in the photo picker."
 # Icon-only buttons on an attachment row (spoken names). "Open in…" hands the
 # file to another app.
 open = "Open in…"
@@ -1883,7 +2021,7 @@ erased = "This file was erased before the attachment was restored."
 # The spoken name of a row's progress bar. {filename} is the file's name.
 progress = "Transfer of {filename}"
 # Under a task's attachments: when a file that is removed is gone for good.
-erased_later = "A removed file is erased for good 30 days after you delete it or its task. It takes longer while one of your devices is away. Until then, restoring brings the file back."
+erased_later = "A removed file is erased for good 30 days after you delete it or its task. Until it is erased, restoring brings the file back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
 # "Download" names the row's button.
 not_local = "{filename} is not on this device yet. Use Download."
 
@@ -2174,6 +2312,11 @@ delete_task = "delete “{title}”"
 delete_tasks = "{count, plural, one {delete # task} other {delete # tasks}}"
 # A drag that changed the order of a list.
 reorder_tasks = "reorder tasks"
+# An Inbox task kept with no stream and no date. {title} is its title.
+keep_without_stream = "keep “{title}” without a stream"
+# A task made to wait on another, whose title is {title}, or to stop waiting.
+add_blocker = "wait on “{title}”"
+remove_blocker = "stop waiting on a task"
 # After undoing a planned move, when some of what it moved was changed again
 # since and left as it is: how many of its changes were put back.
 restored_some = "Restored {restored, number} of {total, number}; the rest were changed since"
@@ -2186,9 +2329,10 @@ restored_some = "Restored {restored, number} of {total, number}; the rest were c
 # Today and the Inbox are both empty.
 nothing_outstanding = "Nothing outstanding today."
 # The dropdown's count rows: a label on the left, its number on the right.
-overdue = "Overdue"
+late = "Late"
 due_today = "Due today"
-scheduled = "Scheduled"
+planned = "Planned"
+carried_over = "Carried over"
 inbox = "Inbox"
 done_today = "Done today"
 # Dropdown buttons. "Quick capture" opens the floating capture panel.
@@ -2304,7 +2448,7 @@ cellular = "Download attachments on cellular"
 # Under the cellular toggle.
 cellular_hint = "Thumbnails always download. Files you open always download. This decides whether smaller files download on their own over cellular."
 # At the end of the section: when a deleted file is gone for good.
-erased_later = "The files of a deleted task or attachment are erased for good 30 days after deletion. It takes longer while one of your devices is away. Until then, restoring brings them back."
+erased_later = "The files of a deleted task or attachment are erased for good 30 days after deletion. Until they are erased, restoring brings them back. Erasing takes longer while one of your devices is away, but a device not heard from for 60 days is no longer waited for."
 # The button that empties the cache, and the confirming button in its dialog.
 clear = "Clear cache"
 # The confirmation dialog's title. {size} is a size ("120 MB").
@@ -2403,8 +2547,8 @@ left_today = "{count, plural, one {# left today} other {# left today}}"
 # The header's caption beside the big count, which is drawn on its own; agree
 # with that count.
 left_today_label = "{count, plural, one {left today} other {left today}}"
-# Overdue tasks, beside the count; drawn in red.
-overdue = "{count, plural, one {# overdue} other {# overdue}}"
+# Late tasks, beside the count; drawn in red.
+late = "{count, plural, one {# late} other {# late}}"
 # The circular Lock Screen widget: the word under the count.
 circular_today = "today"
 # VoiceOver label of the circular Lock Screen widget.
@@ -2420,9 +2564,10 @@ open_to_show_today = "Open to show Today"
 open_app_to_show_today = "Open Sunrise to show Today"
 # A row's section, read by VoiceOver after the task and shown in capitals
 # above the small widget's task.
-section_overdue = "Overdue"
-section_due = "Due today"
-section_scheduled = "Scheduled"
+section_planned = "Planned"
+section_carried_over = "Carried over"
+section_due_today = "Due today"
+section_late = "Late"
 # Made-up tasks for the widget gallery's preview. Never a user's data; any
 # plausible everyday tasks will do.
 sample_report = "Send the quarterly report"
@@ -2531,7 +2676,7 @@ until_done = "Until it is done"
 [intents.task_list]
 # The two list-reading actions in Shortcuts: titles and descriptions.
 today_title = "Get Today's Tasks"
-today_description = "Returns the Sunrise tasks scheduled, due, or overdue today."
+today_description = "Returns the Sunrise tasks planned, due, or late today."
 inbox_title = "Get Inbox Tasks"
 inbox_description = "Returns the Sunrise tasks still waiting in the Inbox."
 # Said when the list read is empty.
@@ -2592,11 +2737,6 @@ explain_allowed = "Reminders for scheduled tasks and time blocks are delivered b
 explain_provisional = "Reminders arrive quietly, in Notification Centre only, until you allow them properly."
 # {reason} is the system's error, untranslated.
 explain_unavailable = "The system refused the request ({reason}). Reminders are off; the rest of Sunrise is unaffected."
-# A reminder's body line for a calendar time block that is about to begin.
-block_starting = "Time block starting"
-# A reminder's body when quiet hours delayed it. {time} is when it was due.
-quiet_hours_note = "Held for quiet hours"
-due_at = "due {time}"
 # Buttons on a reminder notification, and on the evening view's snooze menu.
 mark_done = "Mark Done"
 snooze_hour = "Defer 1 Hour"
@@ -2617,6 +2757,7 @@ action_open = "Open"
 action_see_tomorrow = "See Tomorrow"
 action_add_five_minutes = "+5 Minutes"
 action_start_break = "Start Break"
+action_end_session = "End Session"
 action_review_times = "Review Times"
 action_keep = "Keep"
 action_start_review = "Start Review"
@@ -2696,6 +2837,8 @@ stream_detail = "{completed, plural, one {# completed} other {# completed}}, {de
 drift_detail = "{missed, plural, one {# of {expected, number} missed} other {# of {expected, number} missed}}"
 # A task row's facet chips. {date} is the due date as the screen shows it.
 due_chip = "due {date}"
+# The same for a target, which must not read as a deadline.
+target_chip = "aim for {date}"
 # Chip on a task that is blocked by another.
 waiting = "waiting"
 # A printed page with no rows.
@@ -2770,7 +2913,11 @@ USAGE:
                                  set or clear the plan, without counting a
                                  deferral
     sunrise done <id>...         complete one or more tasks
-    sunrise drop <id>...         soft-delete one or more tasks
+    sunrise drop <id>... [--reason <text>]
+                                 cancel tasks that will not be done, saying
+                                 why; they stay on record
+    sunrise delete <id>...       delete tasks, as if never captured; `undo`
+                                 or `restore` brings them back
     sunrise move <id>... before|after <id>
     sunrise move <id>... first|last
                                  hand-arrange tasks within their stream; the
@@ -2808,6 +2955,8 @@ USAGE:
                                  drop them, saying why
     sunrise triage keep <id>...  leave them as they are until their lateness
                                  changes
+    sunrise triage never <id>... never ask about them for lying untouched; not
+                                 for a task with a target or a deadline
     sunrise next                 the focus planner's top picks
     sunrise search [--kind <k>] [--all] <query>...
                                  search everything, grouped by kind; the
@@ -2836,6 +2985,9 @@ USAGE:
     sunrise routines create <title>... --rule <RRULE> [--zone <IANA>]
                                  --rule "3 days after completion" repeats
                                  from when it was last done
+                                 [--rules <rules>]
+                                 --rules takes the only: and prefer: tokens of
+                                 EDIT SYNTAX, for each task it makes
     sunrise routines edit <id|title> [--starts <when>] [--ends <when>|-] ...
                                  change its rule, start, end, zone, deadlines
                                  or what its tasks are made of
@@ -3069,8 +3221,18 @@ EDIT SYNTAX:
     #stream  @ctx  @-ctx  !priority  %energy  ~duration  ^when  target:when  due:when
     a trailing `-` clears a field:  !-  %-  ~-  ^-  target:-  due:-  @-
 
+    only:<rule>  prefer:<rule>   when or where it may, or should, be done:
+                                 9am-12pm, weekdays, mon,wed, mon-fri,
+                                 2026-08-01..2026-08-31, today.., at:<place>
+    only:-<rule>  only:-         take one rule away, or every `only:` rule
+    blocked:<id>  blocked:-<id>  wait on another task, or stop waiting on it
+    blocked:-                    wait on nothing
+    stale:never  stale:-         never ask about it for lying untouched, or
+                                 ask again
+
     sunrise edit tsk_01J… '#work !1 ^next friday'
     sunrise edit tsk_01J… tsk_01K… '@errands ~30m'
+    sunrise edit tsk_01J… 'only:weekdays prefer:9am-12pm blocked:tsk_01K…'
 
     Bare words are refused: an edit line is not a title, and the whole
     line is rejected if any token is, so nothing is half-applied.
@@ -3404,11 +3566,14 @@ no_match = "no context matches \"{text}\""
 needs_id = "done needs at least one task id"
 
 [cli.drop]
-needs_id = "drop needs at least one task id"
+usage = "usage: drop <id>... [--reason <text>]; `sunrise delete` deletes instead"
+
+[cli.delete]
+needs_id = "delete needs at least one task id"
 
 [cli.triage]
 needs_id = "triage and untriage need at least one task id"
-usage = "usage: triage [list] | triage defer <id>... <when>|next | triage done <id>... [--on <when>] | triage drop <id>... [--reason <text>] | triage keep <id>... | triage <id>..."
+usage = "usage: triage [list] | triage defer <id>... <when>|next | triage done <id>... [--on <when>] | triage drop <id>... [--reason <text>] | triage keep <id>... | triage never <id>... | triage <id>..."
 # stdout, from `sunrise triage` when the queue is empty.
 empty = "nothing needs a decision"
 # stdout, after each task an action applied to. {id} is its id.
@@ -3416,6 +3581,7 @@ deferred = "{id}  deferred to {when}"
 done = "{id}  done {when}"
 dropped = "{id}  dropped"
 kept = "{id}  kept"
+never = "{id}  never stale"
 # {when} of `deferred` above, for `triage defer <id> next`.
 next_free_slot = "the next free slot"
 
@@ -3472,6 +3638,14 @@ needs_date = "schedule needs a date, e.g. `tomorrow`, `friday 9am`, or `-` to cl
 
 [cli.show]
 usage = "usage: show <task-id>"
+# The value of the `stale` line, for a task never asked about for lying
+# untouched.
+never_stale = "never"
+# Whether a task this one waits on still holds it back.
+blocker_open = "open"
+blocker_closed = "closed"
+# In place of the title of a blocker that was deleted or is not here.
+blocker_gone = "(not on this device, or deleted)"
 
 [cli.today]
 # The headings of Today's groups (ADR-0047, planning-views.md §Today).
@@ -3501,8 +3675,10 @@ needs_target = "name a routine by its id or title; `sunrise routines` lists them
 no_match = "no routine matches \"{text}\""
 ambiguous = "\"{text}\" matches more than one routine; use more of its title or its id"
 unknown_verb = "unknown routines verb `{verb}`; use create, edit, archive, unarchive, pause, resume, delete, skip or unskip"
-create_usage = "usage: routines create <title>... --rule <RRULE> [--stream <s>] [--zone <IANA>] [--starts <when>] [--catchup skip|merge|queue] [--priority <1-5>] [--target <days>[@HH:MM]] [--due <days>[@HH:MM]]"
-edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--starts <when>] [--ends <when>|-] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--scope this|all --at <occurrence>]"
+create_usage = "usage: routines create <title>... --rule <RRULE> [--stream <s>] [--zone <IANA>] [--starts <when>] [--catchup skip|merge|queue] [--priority <1-5>] [--target <days>[@HH:MM]] [--due <days>[@HH:MM]] [--rules <rules>]"
+edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--starts <when>] [--ends <when>|-] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--rules <rules>] [--scope this|all --at <occurrence>]"
+# `--rules` was given a token that is no rule, or none at all.
+rules_only = "--rules takes only: and prefer: tokens, e.g. \"only:weekdays prefer:9am-12pm\""
 # {scope} is what the user typed.
 bad_scope = "unknown edit scope `{scope}`; use this or all"
 scope_needs_at = "an edit of this occurrence names it with --at <occurrence>"
@@ -3586,10 +3762,9 @@ unknown_kind = "unknown notification kind `{kind}`; `sunrise reminders kinds` li
 # {kind} is a security notification's name.
 always_on = "`{kind}` is a security notification and cannot be turned off"
 disabled = "reminders are switched off on this device (notifications.enabled), so nothing is planned"
+removed = "this device was removed from the account, so nothing is planned"
 # A reminder the planner could not place. {entity} is its id; {reason} why.
 unscheduled = "{entity} has a reminder that cannot be placed: {reason}"
-# The wind-down line of `reminders plan`. {sleep} is the sleep time, HH:MM.
-wind_down = "wind down before sleeping at {sleep}"
 
 [cli.views]
 save_usage = "usage: views save <name> <view> [--query <text>] [--contexts a,b] [--stream <s>] [--sort <order>]"
@@ -3633,6 +3808,8 @@ expect_cadence = "a weekday and a time, e.g. MO 09:00"
 expect_window = "a start and an end, e.g. 22:00-07:00"
 expect_day_window = "a wake and a sleep time, e.g. 07:00-23:00 (a sleep at or before the wake is the next morning)"
 expect_day_override = "a wake and a sleep time, e.g. 07:00-23:00, or none"
+# A snoozed notification's entry: which firing was moved, then when it fires.
+expect_snooze = "an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z"
 
 [cli.undo]
 usage = "usage: undo"
@@ -3676,6 +3853,7 @@ move_task = "move “{title}” to another stream"
 triage = "triage “{title}”"
 triage_done = "mark “{title}” already done"
 triage_keep = "keep “{title}”"
+triage_never = "never ask about “{title}”"
 untriage = "return “{title}” to the Inbox"
 retitle = "retitle “{title}”"
 defer = "defer “{title}”"
@@ -3768,6 +3946,8 @@ source_needs_name = "--source needs a name"
 source_needs_text = "--source needs a non-empty name"
 
 [cli.attachments]
+# After a task's title in a list, in parentheses: "(2 attachments)".
+marker = "{count, plural, one {# attachment} other {# attachments}}"
 list_usage = "usage: attachments <task-id>"
 usage = "usage: attachment get <attachment-id> [path] | attachment cancel <id> | attachment add <task-id> <path> | attachment remove <id>"
 add_usage = "usage: attachment add <task-id> <path> [--name <filename>] [--mime <type>]"
@@ -3797,7 +3977,7 @@ cancelled = "download cancelled; marked partial"
 downloading_part = "downloading {filename}: {percent}%"
 uploading_part = "uploading {filename}: {percent}%"
 # stderr, after a file or a task with files was deleted.
-erased_later = "its files are erased for good 30 days after deletion, or later while one of your devices is away; until then `sunrise restore` brings them back"
+erased_later = "its files are erased for good 30 days after deletion, or later while one of your devices is away, though a device not heard from for 60 days is no longer waited for; until they are erased `sunrise restore` brings them back"
 # `sync --once` ran out of time with files still to send or fetch.
 transfers_unfinished = "attachments are still on their way: `sunrise sync --once` goes on with them"
 

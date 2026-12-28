@@ -181,7 +181,7 @@ fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
     let listed = |id: &str| ok(v, &["inbox"]).contains(id);
     ok(v, &["contexts", "create", "errands"]);
 
-    ok(v, &["drop", theirs, ours]);
+    ok(v, &["delete", theirs, ours]);
     ok(v, &["contexts", "edit", "errands", "--name", "chores"]);
     elsewhere(v, &["contexts", "create", "errands"]);
     let undid = ok(v, &["undo"]);
@@ -190,16 +190,16 @@ fn an_undo_says_what_it_left_and_the_older_step_is_still_there() {
     assert!(!undid.contains("undid"), "{undid}");
     assert!(ok(v, &["contexts"]).contains("chores"));
 
-    // Brought back and dropped again there, so that drop is not this step's.
+    // Brought back and deleted again there, so that deletion is not this step's.
     elsewhere(v, &["restore", theirs]);
-    elsewhere(v, &["drop", theirs]);
+    elsewhere(v, &["delete", theirs]);
     let undid = json_of(v, &["undo"]);
     assert_eq!(undid["wrote"], true, "{undid}");
     assert_eq!(undid["left_out"], 1, "{undid}");
     assert!(undid["action"].is_string(), "{undid}");
     assert!(listed(ours) && !listed(theirs));
 
-    elsewhere(v, &["drop", ours]);
+    elsewhere(v, &["delete", ours]);
     let redid = json_of(v, &["redo"]);
     assert_eq!(redid["wrote"], false, "{redid}");
     assert_eq!(redid["left_out"], 1, "{redid}");
@@ -747,7 +747,7 @@ fn the_daily_reports_run_on_a_fresh_vault() {
         .find(|l| l.contains(&soon))
         .unwrap_or_else(|| panic!("the reminder is planned: {plan}"));
     assert!(
-        row.contains("task") && row.contains("Call the bank"),
+        row.contains("task_reminder") && row.contains("Call the bank"),
         "{row}"
     );
     assert!(!plan.contains(&rent), "{plan}");
@@ -755,15 +755,12 @@ fn the_daily_reports_run_on_a_fresh_vault() {
 }
 
 /// Every kind of the catalog is listed with its state; a kind is turned off
-/// and back on; a security kind refuses; the plan shows the catalog kinds
-/// beside the reminders and keeps its ledger beside the vault.
+/// and back on; a security kind refuses; the plan holds every kind and keeps
+/// its ledger beside the vault.
 #[test]
 fn notification_kinds_are_listed_toggled_and_planned() {
     let dir = tempfile::tempdir().unwrap();
     let v = dir.path();
-    // Midday in a zone with no DST, so the evening plan is inside the plan's
-    // 24-hour horizon at any host hour, as in the test above.
-    ok(v, &["tz", "set", &zone_where_it_is_midday()]);
     let kinds = json_of(v, &["reminders", "kinds"]);
     let kinds = kinds.as_array().unwrap();
     assert_eq!(kinds.len(), 18);
@@ -842,6 +839,21 @@ fn a_file_is_attached_and_removed() {
         &["attachment", "add", &task, file.to_str().unwrap()],
     ));
     assert!(ok(v, &["attachments", &task]).contains("lease.txt"));
+    // The row says so in the list, in its JSON and in `show`.
+    let row = |args: &[&str]| {
+        ok(v, args)
+            .lines()
+            .find(|l| l.contains(&task))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        row(&["inbox"]),
+        format!("[ ] {task}  Scan the lease  (1 attachment)")
+    );
+    assert!(row(&["search", "lease"]).ends_with("Scan the lease  (1 attachment)"));
+    assert_eq!(json_of(v, &["inbox"])[0]["attachments"], 1);
+    assert_eq!(field(&ok(v, &["show", &task]), "attached"), "1");
     let copy = v.join("copy.txt");
     ok(v, &["attachment", "get", &att, copy.to_str().unwrap()]);
     assert_eq!(std::fs::read(&copy).unwrap(), b"the lease");
@@ -854,11 +866,29 @@ fn a_file_is_attached_and_removed() {
     };
     assert!(told(&["attachment", "remove", &att]));
     assert!(!ok(v, &["attachments", &task]).contains("lease.txt"));
+    assert_eq!(row(&["inbox"]), format!("[ ] {task}  Scan the lease"));
+    assert_eq!(json_of(v, &["inbox"])[0]["attachments"], 0);
     let other = first_id(&ok(v, &["capture", "Sign the lease"]));
-    assert!(!told(&["drop", &other]));
+    assert!(!told(&["delete", &other]));
     ok(v, &["restore", &other]);
     ok(v, &["attachment", "add", &other, file.to_str().unwrap()]);
-    assert!(told(&["drop", &other]));
+    // A dropped task keeps its files, and its mark. A deleted one is in no
+    // list while its files' 30 days run, and has its mark back when restored.
+    let mark = |args: &[&str]| {
+        ok(v, args)
+            .lines()
+            .find(|l| l.contains(&other))
+            .map(|l| l.ends_with("Sign the lease  (1 attachment)"))
+    };
+    assert!(!told(&["drop", &other]));
+    assert_eq!(field(&ok(v, &["show", &other]), "attached"), "1");
+    assert_eq!(json_of(v, &["show", &other])["state"], "cancelled");
+    assert_eq!(json_of(v, &["show", &other])["attachments"], 1);
+    assert_eq!(mark(&["search", "lease"]), Some(true));
+    assert!(told(&["delete", &other]));
+    assert_eq!(mark(&["search", "lease"]), None);
+    ok(v, &["restore", &other]);
+    assert_eq!(mark(&["search", "lease"]), Some(true));
 }
 
 fn json_of(vault: &Path, args: &[&str]) -> serde_json::Value {
@@ -968,7 +998,7 @@ fn documented_keys(group: &str) -> BTreeSet<String> {
 const TASK: &str = "{id, title, state, stream, contexts, priority, energy, estimate_s, \
                     scheduled_at, due_at, target_at, completed_at, deferred_count, blocked_by, \
                     note, updated_at_ms, sort_order, cancel_reason, late_acknowledged_at_ms, \
-                    routine, hard_constraint_violated}";
+                     never_stale, constraints, routine, hard_constraint_violated, attachments}";
 const TIME: &str = "{kind, value, zone, at_ms}";
 const LATENESS: &str = "{state, since_ms}";
 const BLOCK: &str = "{id, title, stream, starts_at, ends_at, tasks}";
@@ -1034,6 +1064,8 @@ fn vault_for_the_json_table(v: &Path) -> (String, String) {
     );
     ok(v, &["views", "save", "papers", "search", "--query", "bank"]);
     ok(v, &["views", "save", "loose", "inbox"]);
+    let edit = format!("prefer:weekdays blocked:{second}");
+    ok(v, &["edit", &first, &edit]);
     let file = v.join("lease.txt");
     std::fs::write(&file, b"the lease").unwrap();
     ok(v, &["attachment", "add", &first, file.to_str().unwrap()]);
@@ -1051,7 +1083,6 @@ type JsonObject = (
 );
 
 const PLAIN: &[&str] = &[];
-const WITH_LATENESS: &[&str] = &["lateness"];
 const TRIAGE_ROW: &[&str] = &["lateness", "hard_violation"];
 
 const JSON_OBJECTS: &[JsonObject] = &[
@@ -1068,7 +1099,14 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (&["context", "errands"], "/0", TASK, PLAIN),
     (&["views", "apply", "loose"], "/0", TASK, PLAIN),
     (&["move", FIRST, "after", SECOND], "/0", TASK, PLAIN),
-    (&["show", FIRST], "", TASK, WITH_LATENESS),
+    (&["show", FIRST], "", TASK, &["lateness", "blockers"]),
+    (&["show", FIRST], "/blockers/0", "{id, title, open}", PLAIN),
+    (
+        &["show", FIRST],
+        "/constraints/0",
+        "{severity, time_of_day: {start, end}, days, dates: {start, end}, places}",
+        PLAIN,
+    ),
     (&["triage"], "/0", TASK, TRIAGE_ROW),
     (&["triage", "list"], "/0", TASK, TRIAGE_ROW),
     (
@@ -1229,8 +1267,8 @@ const JSON_OBJECTS: &[JsonObject] = &[
     (
         &["reminders", "plan"],
         "",
-        "{enabled, zone_unknown, planned: [{identifier, fire_at_ms, kind, entity, title, \
-             body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], \
+        "{enabled, zone_unknown, device_removed, planned: [{identifier, fire_at_ms, kind, \
+             entity, title, body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], \
              alerts: [notification]}",
         PLAIN,
     ),

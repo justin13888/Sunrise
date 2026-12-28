@@ -105,16 +105,23 @@ value's round-trippable rendering, `zone` a zoned value's own zone (else
 placed). A **task** is `{id, title, state, stream, contexts, priority, energy,
 estimate_s, scheduled_at, due_at, target_at, completed_at, deferred_count,
 blocked_by, note, updated_at_ms, sort_order, cancel_reason,
-late_acknowledged_at_ms, routine, hard_constraint_violated}`, its times as above, `note` as
+late_acknowledged_at_ms, never_stale, constraints, routine,
+hard_constraint_violated, attachments}`, its times as above, `note` as
 Markdown text or `null`, and `sort_order` the task's manual-order key or `null`
 when nobody placed it. `scheduled_at` is the plan (`planned_at`) and `due_at`
 the hard deadline (`hard_due_at`), under the names they always had here;
 `target_at` is the soft deadline (ADR-0047); `cancel_reason` is a dropped
 task's reason (`null` unless it is cancelled with one), and
 `late_acknowledged_at_ms` when it was last kept in the triage queue,
+`never_stale` whether it is exempt from going stale (a deadline overrides it),
+`constraints` when and where it may be done, an array of `{severity,
+time_of_day: {start, end}, days, dates: {start, end}, places}` with a dimension
+it does not restrict `null` or empty,
 `routine` the id of the routine that generated the task (`null` for any other
 task), and `hard_constraint_violated` `true` for a routine occurrence planned
-where it breaks one of its routine's `hard` constraints, else `false`. A **lateness** is `{state,
+where it breaks one of its routine's `hard` constraints, else `false`, and
+`attachments` how many files it has, removed ones not counted (`null` for a task
+of a stream shared with you, whose files are the owner's). A **lateness** is `{state,
 since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 `since_ms` when it began, `null` when on track.
 
@@ -124,7 +131,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `inbox`, `stream`, `context`, `views apply` (task views) | array of tasks; `inbox`, `stream` and `context` in manual order |
 | `move <id>... before\|after <id>`, `move <id>... first\|last` | array of tasks: the stream's list in its new order |
 | `search [--kind <k>] [--all] <query>` | `{canonical, notices: [{code, start, end, detail}], groups: [{kind, total, hits: [{id, opens, title, snippet, task}]}]}`, groups in the core's fixed order; `title` and `snippet` are `{text, ranges}` with each range `[start, end]` in Unicode scalars, `snippet` `null` when the body did not match, and `task` the whole task for a task hit, else `null`. A script reads the tasks as `.groups[] \| select(.kind == "task") \| .hits[].task` |
-| `show <id>` | one task, with its `lateness` |
+| `show <id>` | one task, with its `lateness` and `blockers`, an array of `{id, title, open}`: `open` whether that task still holds this one back, `title` `null` when this device does not hold it |
 | `triage`, `triage list` | array of tasks in the triage queue's order, each with its `lateness` and `hard_violation`: `true` when its plan breaks a `hard` scheduling constraint in the reader's zone now, recomputed on this read, else `false` |
 | `upcoming [7\|14\|30]` | `{today, span_days, days: [{date, start_ms, end_ms, blocks, planned, due, targets}], no_date: [{stream, no_stream, tasks, total}]}`, `blocks` as in `blocks`, `planned`, `due` (hard deadlines), `targets` (soft ones) and `tasks` arrays of tasks |
 | `next` | array of `{task, unblocks}` |
@@ -139,7 +146,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `review` | `{window: {start_ms, end_ms}, totals: {completed, deferred, dropped, created, reopened}, streams: [{id, name, completed, deferred, untouched}], slipped: [task]}` |
 | `review daily` | `{since_ms, inbox, today, blocked}`, each an array of tasks |
 | `brief morning\|evening` | `{brief, headline, sections: [{id, title, tasks}]}` |
-| `reminders plan` | `{enabled, zone_unknown, planned: [{identifier, fire_at_ms, kind, entity, title, body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], alerts: [notification]}`, `wind_down` `{identifier, date, fire_at_ms, sleep_at_ms}` or `null` when this device fires none, `catalog` the notification kinds' scheduled notifications and `alerts` the ones posted now, each notification `{identifier, kind, fire_at_ms, deferred_from_ms, entity, device, subject, count, title, body, link, level, actions}` |
+| `reminders plan` | `{enabled, zone_unknown, device_removed, planned: [{identifier, fire_at_ms, kind, entity, title, body}], unscheduled: [{entity, kind, reason}], wind_down, catalog: [notification], alerts: [notification]}`, `planned` the task, routine and block reminders, `wind_down` the next night's `{identifier, date, fire_at_ms, sleep_at_ms}` or `null` when this device fires none, `catalog` every other scheduled notification, each night's wind-down among them, and `alerts` the ones posted now, each notification `{identifier, kind, fire_at_ms, deferred_from_ms, entity, device, subject, count, title, body, link, level, actions}` |
 | `reminders kinds` | array of `{kind, enabled, always, key, level, delivery, audience, actions}`, `always` `true` for a security kind, which cannot be turned off |
 | `day-schedule [show [<date>]]` | `{date, start_ms, end_ms, window, plannable, wind_down_ms, schedule}`: the planner day holding now (or `<date>`'s), `window` its `{wake, sleep}` as `HH:MM` (`null` when unset), `plannable` `{start_ms, end_ms}` or `null`, `wind_down_ms` that night's wind-down or `null`, and `schedule` `{weekday: {MO: window, …}, month_day: {"1": window, "-1": window, …}, date: {"2026-12-25": window \| "none", …}}` |
 | `views` | array of `{id, name, view, spec, query, contexts, context_ids, streams, sort, sort_order}`: the vault's saved views (#341), `spec` the one-line summary, `query` the filter's free text, `contexts` the contexts' current names (with any name an import could not resolve) and `context_ids` their ids |

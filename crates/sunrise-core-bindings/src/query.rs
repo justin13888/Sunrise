@@ -11,9 +11,8 @@ use crate::conflicts::ConflictItem;
 use crate::dto::{
     hex16, ActionableTaskRow, ActivityRow, AttachmentItem, BlockGridRow, Cascade, ContextItem,
     ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, MorningReport,
-    NotificationSettings, ParkedReasonCount, PlanRow, PreferenceItem, Reminder, RoutineItem,
-    SessionRow, Snapshot, StreamItem, StreamListRow, SyncSnapshot, TaskItem, TrendReport,
-    UnplannedReport, WeeklyReviewReport,
+    ParkedReasonCount, PlanRow, PreferenceItem, RoutineItem, SessionRow, Snapshot, StreamItem,
+    StreamListRow, SyncSnapshot, TaskItem, TrendReport, UnplannedReport, WeeklyReviewReport,
 };
 use crate::search::SearchReport;
 use crate::upcoming::UpcomingReport;
@@ -157,24 +156,15 @@ pub enum CoreQuery {
         /// "Now" (epoch ms).
         now_ms: u64,
     },
-    /// The local notifications to schedule with the OS in this window.
-    ///
-    /// `settings` is the per-device half — global lead time, quiet hours,
-    /// primary-device flag — which is never synced and so is supplied here.
-    ReminderIntents {
-        /// "Now" (epoch ms).
-        now_ms: u64,
-        /// End of the scheduling window (epoch ms).
-        horizon_ms: u64,
-        /// This device's settings.
-        settings: NotificationSettings,
-    },
     /// Live attachments on one task, oldest first. Metadata only: the bytes
     /// come from the blob store and open with each row's `blob_key`.
     TaskAttachments {
         /// The task.
         task: EntityRef,
     },
+    /// How many live attachments each task has: the marker on a list's rows,
+    /// in one read.
+    AttachmentCounts,
     /// The calendar grid for one civil day, in the device's zone. Overlap,
     /// not containment: a block running past midnight is on both days.
     DayBlocks {
@@ -266,6 +256,22 @@ pub enum CoreQuery {
     },
     /// The triage queue (ADR-0047 §3), in its order.
     Triage,
+    /// The open tasks that wait on at least one task still open.
+    Blocked,
+    /// What one task was told to wait on, open blockers first.
+    Blockers {
+        /// The task.
+        task: EntityRef,
+    },
+    /// The open tasks one task could be made to wait on.
+    BlockerChoices {
+        /// The task that would wait.
+        task: EntityRef,
+        /// What was typed; empty lists the tasks touched last.
+        text: String,
+        /// The most to return.
+        limit: u32,
+    },
     /// Every live Place, by name. Holds no presence.
     Places,
     /// Every live context shift, by start (ADR-0073).
@@ -352,16 +358,8 @@ impl CoreQuery {
             },
             Self::MorningSummary { now_ms } => Query::MorningSummary { now_ms },
             Self::EndOfDayPlan { now_ms } => Query::EndOfDayPlan { now_ms },
-            Self::ReminderIntents {
-                now_ms,
-                horizon_ms,
-                settings,
-            } => Query::ReminderIntents {
-                now_ms,
-                horizon_ms,
-                settings: settings.into(),
-            },
             Self::TaskAttachments { task } => Query::TaskAttachments(task),
+            Self::AttachmentCounts => Query::AttachmentCounts,
             Self::DayBlocks { day_ms } => Query::DayBlocks { day_ms },
             Self::WeekBlocks { week_ms } => Query::WeekBlocks { week_ms },
             Self::Search {
@@ -408,6 +406,11 @@ impl CoreQuery {
             Self::TodayView { now_ms, contexts } => Query::TodayView { now_ms, contexts },
             Self::Lateness { ids } => Query::Lateness { ids },
             Self::Triage => Query::Triage,
+            Self::Blocked => Query::Blocked,
+            Self::Blockers { task } => Query::Blockers(task),
+            Self::BlockerChoices { task, text, limit } => {
+                Query::BlockerChoices { task, text, limit }
+            }
             Self::Places => Query::Places,
             Self::Shifts => Query::Shifts,
             Self::ActiveShift => Query::ActiveShift,
@@ -415,6 +418,28 @@ impl CoreQuery {
             Self::Unplanned { limit, contexts } => Query::Unplanned { limit, contexts },
         }
     }
+}
+
+/// One task another waits on.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BlockerItem {
+    /// The blocker.
+    pub task: EntityRef,
+    /// Its title; `None` when it was deleted or is not on this device.
+    pub title: Option<String>,
+    /// Whether it still holds the task back.
+    pub open: bool,
+}
+
+/// One task that can be picked as a blocker.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BlockerChoiceItem {
+    /// The task.
+    pub task: EntityRef,
+    /// Its title.
+    pub title: String,
+    /// Whether picking it would close a cycle, which the core refuses.
+    pub cycles: bool,
 }
 
 /// What a query returned.
@@ -562,15 +587,15 @@ pub enum CoreQueryResult {
         /// The report.
         plan: EveningReport,
     },
-    /// What to schedule with the OS, earliest first.
-    Reminders {
-        /// The intents.
-        reminders: Vec<Reminder>,
-    },
     /// One task's attachment metadata.
     Attachments {
         /// The rows, oldest first.
         attachments: Vec<AttachmentItem>,
+    },
+    /// How many live attachments each task has.
+    AttachmentCounts {
+        /// By task id. A task with none is not in it.
+        counts: std::collections::HashMap<String, u32>,
     },
     /// A rendered export document.
     Export {
@@ -629,6 +654,21 @@ pub enum CoreQueryResult {
     Lateness {
         /// The rows.
         rows: Vec<crate::lateness::TaskLatenessItem>,
+    },
+    /// The tasks that wait on something still open.
+    Blocked {
+        /// The tasks.
+        ids: Vec<EntityRef>,
+    },
+    /// What a task waits on, open blockers first.
+    Blockers {
+        /// The rows.
+        rows: Vec<BlockerItem>,
+    },
+    /// The tasks it could be made to wait on.
+    BlockerChoices {
+        /// The rows.
+        rows: Vec<BlockerChoiceItem>,
     },
     /// The triage queue, in its order.
     Triage {
@@ -750,11 +790,11 @@ impl CoreQueryResult {
             QueryResult::EndOfDayPlan(p) => Self::EndOfDayPlan {
                 plan: EveningReport::from(p.as_ref()),
             },
-            QueryResult::Reminders(r) => Self::Reminders {
-                reminders: r.iter().map(Reminder::from).collect(),
-            },
             QueryResult::Attachments(a) => Self::Attachments {
                 attachments: a.iter().map(AttachmentItem::from).collect(),
+            },
+            QueryResult::AttachmentCounts(c) => Self::AttachmentCounts {
+                counts: c.into_iter().map(|(t, n)| (t.to_str(), n)).collect(),
             },
             QueryResult::Export(body) => Self::Export { body },
             QueryResult::ParkedOps(c) => Self::ParkedOps {
@@ -794,6 +834,27 @@ impl CoreQueryResult {
                 rows: rows
                     .iter()
                     .map(crate::lateness::TaskLatenessItem::from)
+                    .collect(),
+            },
+            QueryResult::Blocked(ids) => Self::Blocked { ids: ids.clone() },
+            QueryResult::Blockers(rows) => Self::Blockers {
+                rows: rows
+                    .iter()
+                    .map(|r| BlockerItem {
+                        task: r.task,
+                        title: r.title.clone(),
+                        open: r.open,
+                    })
+                    .collect(),
+            },
+            QueryResult::BlockerChoices(rows) => Self::BlockerChoices {
+                rows: rows
+                    .iter()
+                    .map(|r| BlockerChoiceItem {
+                        task: r.task,
+                        title: r.title.clone(),
+                        cycles: r.cycles,
+                    })
                     .collect(),
             },
             QueryResult::Triage(rows) => Self::Triage {

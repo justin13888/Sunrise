@@ -26,6 +26,7 @@ pub(super) fn touched(p: &TaskPatch) -> Vec<&'static str> {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     } = p;
@@ -47,6 +48,7 @@ pub(super) fn touched(p: &TaskPatch) -> Vec<&'static str> {
         ("archived", archived.is_some()),
         ("sort_order", sort_order.is_some()),
         ("late_acknowledged_at", late_acknowledged_at.is_some()),
+        ("never_stale", never_stale.is_some()),
         ("state", state.is_some()),
         ("completed_at", completed_at.is_some()),
         ("cancel_reason", cancel_reason.is_some()),
@@ -80,6 +82,7 @@ pub(super) fn apply(t: &Task, p: &TaskPatch) -> Task {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     } = p.clone();
@@ -138,6 +141,9 @@ pub(super) fn apply(t: &Task, p: &TaskPatch) -> Task {
     if let Some(v) = late_acknowledged_at {
         t.late_acknowledged_at = v;
     }
+    if let Some(v) = never_stale {
+        t.never_stale = v;
+    }
     if let Some(v) = completed_at {
         t.completed_at = v;
     }
@@ -189,6 +195,7 @@ fn every_field_held() -> Task {
     t.archived = false;
     t.sort_order = Some("G".into());
     t.late_acknowledged_at = Some(jiff::Timestamp::UNIX_EPOCH);
+    t.never_stale = false;
     t.completed_at = Some(day(4));
     t.cancel_reason = Some("before".into());
     t
@@ -219,15 +226,16 @@ fn every_field_patch() -> TaskPatch {
         late_acknowledged_at: Some(Some(
             jiff::Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_secs(60),
         )),
+        never_stale: Some(true),
         completed_at: Some(Some(day(14))),
         cancel_reason: Some(Some("after".into())),
     }
 }
 
 /// A patch that empties every field a patch can empty: `Some(None)` for
-/// the clearable optionals, an empty list for the lists. The three
-/// fields with nothing to clear to (`title`, `state`, `archived`) are
-/// left out.
+/// the clearable optionals, an empty list for the lists. The four
+/// fields with nothing to clear to (`title`, `state`, `archived`,
+/// `never_stale`) are left out.
 fn every_field_clear() -> TaskPatch {
     TaskPatch {
         title: None,
@@ -248,6 +256,7 @@ fn every_field_clear() -> TaskPatch {
         archived: None,
         sort_order: Some(None),
         late_acknowledged_at: Some(None),
+        never_stale: None,
         completed_at: Some(None),
         cancel_reason: Some(None),
     }
@@ -289,6 +298,7 @@ fn split(p: &TaskPatch) -> Vec<(&'static str, TaskPatch)> {
         archived,
         sort_order,
         late_acknowledged_at,
+        never_stale,
         completed_at,
         cancel_reason,
     );
@@ -320,7 +330,7 @@ fn the_field_table_covers_every_field_a_patch_can_write() {
     let named: BTreeSet<_> = one_field_patches().into_iter().map(|(n, _)| n).collect();
     let every: BTreeSet<_> = touched(&every_field_patch()).into_iter().collect();
     assert_eq!(named, every);
-    assert_eq!(every.len(), 20, "every TaskPatch field");
+    assert_eq!(every.len(), 21, "every TaskPatch field");
 }
 
 /// The fields that say how a task ended, which one inverse restores together:

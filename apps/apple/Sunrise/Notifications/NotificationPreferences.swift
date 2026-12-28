@@ -1,15 +1,14 @@
 import Foundation
 
-/// Everything a reschedule depends on, in one comparable value.
-///
-/// `NotificationSettings` is already `Equatable` across the seam, so a screen
-/// can watch this and reconcile exactly once per real change rather than once
-/// per keystroke in the quiet-hours field.
+/// Every setting here that changes the schedule, in one comparable value, so a
+/// screen can watch it and reconcile once per real change.
 struct ReminderPolicy: Equatable, Sendable {
-    /// Whether the user wants reminders from this Mac at all.
-    var isEnabled: Bool
-    /// The per-device half the core's `ReminderIntents` query takes.
-    var settings: NotificationSettings
+    /// Whether this device reminds at all.
+    var isOn: Bool
+    /// The global lead time, in seconds.
+    var leadS: UInt32
+    /// `nil` for never quiet.
+    var quietHours: QuietWindow?
 }
 
 /// The per-device half of the notification configuration.
@@ -17,8 +16,7 @@ struct ReminderPolicy: Equatable, Sendable {
 /// The core's preferences, read and written through the open vault (#489):
 /// `notifications.enabled`, `notifications.task_reminder.lead_s`,
 /// `notifications.quiet_hours.window` and `.policy`, each written to this
-/// device's overlay, and the account's `notifications.primary_device`
-/// register. ``bind(to:)`` loads them when a vault opens; until then, and in
+/// device's overlay. ``bind(to:)`` loads them when a vault opens; until then, and in
 /// a test that never binds, the values here are the spec's defaults and an
 /// edit stays in memory.
 ///
@@ -28,29 +26,29 @@ struct ReminderPolicy: Equatable, Sendable {
 @MainActor
 @Observable
 final class NotificationPreferences {
-    /// The master switch. Off means nothing is handed to the OS — the same
-    /// end state as a non-primary device, reached from the other direction.
+    /// The core's half of ``isOn``: `notifications.enabled`.
     var isEnabled: Bool {
         didSet { save(.enabled) }
     }
 
-    /// Whether this device is the account's primary reminder device.
+    /// Signed out of the account here, and quiet until someone signs in or
+    /// turns ``isOn`` back on: the vault stays open, and reminding with its
+    /// titles is what a sign-out on a shared device is meant to stop.
     ///
-    /// `docs/08-features/notifications.md` §Multi-device dedup: the primary
-    /// device handles reminders and the others stay silent, and the core
-    /// enforces it — `ReminderIntents` returns an empty list before it reads a
-    /// row. An unset register reads as primary on every device: a fresh
-    /// install is usually somebody's only device, and the other reading would
-    /// ship an app whose reminders silently never fire.
-    ///
-    /// Turning it on claims the register for this device. Turning it off
-    /// writes nothing — the register names a device, never "none", so this
-    /// device stops being primary only when another one claims it — and the
-    /// register is read back, which turns it on again.
-    var isPrimaryDevice: Bool {
-        didSet {
-            guard isPrimaryDevice != oldValue else { return }
-            save(isPrimaryDevice ? .primary : .rereadPrimary)
+    /// Not the core's switch, because signing in again has to undo it without
+    /// turning on what the user had turned off. In `UserDefaults`, so a
+    /// relaunch does not undo it either.
+    var isSilenced: Bool {
+        didSet { defaults.set(isSilenced, forKey: Key.silenced) }
+    }
+
+    /// This device's own switch, as Settings shows it. Off, only security
+    /// alerts come through.
+    var isOn: Bool {
+        get { isEnabled && !isSilenced }
+        set {
+            if newValue { isSilenced = false }
+            isEnabled = newValue
         }
     }
 
@@ -106,7 +104,7 @@ final class NotificationPreferences {
         self.defaults = defaults
         self.directory = directory
         isEnabled = defaults.object(forKey: Key.enabled) as? Bool ?? true
-        isPrimaryDevice = defaults.object(forKey: Key.primary) as? Bool ?? true
+        isSilenced = defaults.bool(forKey: Key.silenced)
         leadMinutes = defaults.object(forKey: Key.leadMinutes) as? Int ?? 0
         quietHoursEnabled = defaults.object(forKey: Key.quietEnabled) as? Bool ?? false
         quietStartMinutes = defaults.object(forKey: Key.quietStart) as? Int ?? (22 * 60)
@@ -114,31 +112,19 @@ final class NotificationPreferences {
         quietPolicyIsDrop = defaults.object(forKey: Key.quietDrop) as? Bool ?? false
     }
 
-    /// What to hand `Query::ReminderIntents`, and what to watch for changes.
+    /// What a screen watches to re-plan.
     var policy: ReminderPolicy {
-        ReminderPolicy(isEnabled: isEnabled, settings: settings)
+        ReminderPolicy(isOn: isOn, leadS: UInt32(clamping: max(0, leadMinutes) * 60), quietHours: quietWindow)
     }
 
-    /// The per-device settings record the seam takes.
-    ///
-    /// A quiet window whose start equals its end silences nothing (the domain
-    /// says so explicitly), so it is sent as "no window" rather than as a
-    /// zero-width one the core would then have to ignore.
-    var settings: NotificationSettings {
-        let window: QuietWindow?
-        if quietHoursEnabled, quietStartMinutes != quietEndMinutes {
-            window = QuietWindow(
-                start: Self.civilTime(minutesPastMidnight: quietStartMinutes),
-                end: Self.civilTime(minutesPastMidnight: quietEndMinutes),
-                policy: quietPolicyIsDrop ? .drop : .queue
-            )
-        } else {
-            window = nil
-        }
-        return NotificationSettings(
-            defaultLeadS: UInt32(clamping: max(0, leadMinutes) * 60),
-            quietHours: window,
-            isPrimaryDevice: isPrimaryDevice
+    /// The quiet window as it is in effect. One whose start equals its end
+    /// silences nothing (the domain says so), so it reads as none.
+    var quietWindow: QuietWindow? {
+        guard quietHoursEnabled, quietStartMinutes != quietEndMinutes else { return nil }
+        return QuietWindow(
+            start: Self.civilTime(minutesPastMidnight: quietStartMinutes),
+            end: Self.civilTime(minutesPastMidnight: quietEndMinutes),
+            policy: quietPolicyIsDrop ? .drop : .queue
         )
     }
 
@@ -192,7 +178,10 @@ final class NotificationPreferences {
     /// ledger's, which stays there.
     enum Key {
         static let enabled = "notify.enabled"
+        /// Which device reminded for the account, before every device did.
+        /// Nothing reads it: it is handed to the migration to be deleted.
         static let primary = "notify.isPrimaryDevice"
+        static let silenced = "notify.signedOut"
         static let leadMinutes = "notify.leadMinutes"
         static let quietEnabled = "notify.quietHours.enabled"
         static let quietStart = "notify.quietHours.startMinutes"
@@ -213,7 +202,7 @@ final class NotificationPreferences {
     }
 
     /// Which setting an edit changed.
-    enum Edit { case enabled, primary, rereadPrimary, lead, quiet }
+    enum Edit { case enabled, lead, quiet }
 
     // MARK: - Through the core
 
@@ -226,17 +215,12 @@ final class NotificationPreferences {
     func bind(to bridge: CoreBridge) async {
         self.bridge = bridge
         errorMessage = nil
-        var claim = true
         do {
-            if let report = try await migrateLegacyValues(into: bridge) {
-                // The old switch said another device is primary: leave the
-                // register to that one rather than claiming it here.
-                claim = report.claimPrimary
-            }
+            try await migrateLegacyValues(into: bridge)
         } catch {
             errorMessage = error.localizedDescription
         }
-        await reload(from: bridge, claimingIfUnset: claim)
+        await reload(from: bridge)
     }
 
     /// Stop writing to the vault: it is closing.
@@ -249,20 +233,14 @@ final class NotificationPreferences {
         await writing?.value
     }
 
-    /// Read the preferences back from `bridge`, claiming the primary register
-    /// when it is unset and reminders are on here — the claim the core's
-    /// `ReminderPolicyItem.claimPrimary` asks for.
+    /// Read the preferences back from `bridge`.
     ///
     /// Records a failure and never clears one: the caller clears
     /// ``errorMessage`` before the work this ends, so a migration refused
     /// just before a read that succeeds is still reported.
-    private func reload(from bridge: CoreBridge, claimingIfUnset claim: Bool) async {
+    private func reload(from bridge: CoreBridge) async {
         do {
-            var read = try await bridge.reminderPolicy()
-            if claim, read.claimPrimary {
-                try await bridge.claimPrimaryReminderDevice()
-                read = try await bridge.reminderPolicy()
-            }
+            let read = try await bridge.notificationPolicy()
             // A vault switched to while this was reading is the one to show.
             guard self.bridge === bridge else { return }
             load(read)
@@ -271,13 +249,12 @@ final class NotificationPreferences {
         }
     }
 
-    private func load(_ read: ReminderPolicyItem) {
+    private func load(_ read: NotificationPolicyItem) {
         loading = true
         defer { loading = false }
         isEnabled = read.enabled
-        isPrimaryDevice = read.settings.isPrimaryDevice
-        leadMinutes = Int(read.settings.defaultLeadS / 60)
-        if let window = read.settings.quietHours {
+        leadMinutes = Int(read.taskLeadS / 60)
+        if let window = read.quietHours {
             quietHoursEnabled = true
             quietStartMinutes = Self.minutes(window.start)
             quietEndMinutes = Self.minutes(window.end)
@@ -294,15 +271,8 @@ final class NotificationPreferences {
         let previous = writing
         writing = _Concurrency.Task { @MainActor [weak self] in
             await previous?.value
-            // Cleared before rather than after: the re-read records its own
-            // failure, which clearing after it would hide.
             self?.errorMessage = nil
             do {
-                switch edit {
-                case .primary: try await bridge.claimPrimaryReminderDevice()
-                case .rereadPrimary: await self?.reload(from: bridge, claimingIfUnset: false)
-                default: break
-                }
                 for command in commands { _ = try await bridge.submit(command) }
             } catch {
                 self?.errorMessage = error.localizedDescription
@@ -319,8 +289,6 @@ final class NotificationPreferences {
         switch edit {
         case .enabled:
             return [.setPreference(key: Preference.enabled, value: .bool(value: isEnabled), target: .device)]
-        case .primary, .rereadPrimary:
-            return []
         case .lead:
             let seconds = UInt64(max(0, leadMinutes)) * 60
             let lead = PreferenceValue.uint(value: seconds)
@@ -356,15 +324,14 @@ final class NotificationPreferences {
     }
 
     /// Hand the old values to the core's `migrate_legacy_defaults`, and delete
-    /// each key it took once it has written them. `nil` when there were none.
-    private func migrateLegacyValues(into bridge: CoreBridge) async throws -> LegacyMigrationReport? {
+    /// each key it took once it has written them.
+    private func migrateLegacyValues(into bridge: CoreBridge) async throws {
         let old = legacyValues()
-        guard !old.isEmpty else { return nil }
+        guard !old.isEmpty else { return }
         let report = try await bridge.migrateLegacyDefaults(old, directory: directory)
         for value in old where !report.unmapped.contains(value.key) {
             defaults.removeObject(forKey: value.key)
         }
-        return report
     }
 
     /// Minutes past midnight of a civil time's `HH:MM[:SS]` text.

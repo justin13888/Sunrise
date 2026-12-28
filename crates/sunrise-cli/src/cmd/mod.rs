@@ -147,10 +147,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "import" => import::import(ctx, rest).await,
         "today" => tasks::today(ctx).await,
         "upcoming" => upcoming::upcoming(ctx, rest).await,
-        "inbox" => {
-            tasks::list(ctx, ctx.core.query(Query::Inbox).await?);
-            Ok(())
-        }
+        "inbox" => tasks::list(ctx, ctx.core.query(Query::Inbox).await?).await,
         "search" => search::search(ctx, rest).await,
         "show" => tasks::show(ctx, rest).await,
         "done" => tasks::done(ctx, rest).await,
@@ -158,7 +155,8 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "retitle" => tasks::retitle(ctx, rest).await,
         "defer" => tasks::defer(ctx, rest).await,
         "schedule" => tasks::schedule(ctx, rest).await,
-        "drop" => tasks::drop_tasks(ctx, rest).await,
+        "drop" => triage::drop_(ctx, rest, triage::DropVerb::Drop).await,
+        "delete" => tasks::delete(ctx, rest).await,
         "triage" => triage::triage(ctx, rest).await,
         "untriage" => tasks::triage(ctx, rest, false).await,
         "move" => order::move_tasks(ctx, rest).await,
@@ -330,6 +328,47 @@ pub(crate) async fn context_names(
         .filter(|c| archived == Archived::Include || !c.archived)
         .map(|c| (c.id, c.name))
         .collect())
+}
+
+/// The live Places as candidates. See [`stream_names`].
+pub(crate) async fn place_names(core: &Core) -> CmdResult<Vec<(EntityRef, String)>> {
+    let QueryResult::Places(rows) = core.query(Query::Places).await? else {
+        return Err(strings::general::unexpected_result().into());
+    };
+    Ok(rows.into_iter().map(|p| (p.id, p.name)).collect())
+}
+
+/// Every live name an annotate line may use, read once for the line.
+pub(crate) struct LiveNames {
+    streams: Vec<(EntityRef, String)>,
+    contexts: Vec<(EntityRef, String)>,
+    places: Vec<(EntityRef, String)>,
+}
+
+impl LiveNames {
+    /// Read them from the open vault.
+    pub(crate) async fn read(ctx: &Ctx<'_>) -> CmdResult<Self> {
+        Ok(Self {
+            streams: stream_names(ctx.core, Archived::Exclude).await?,
+            contexts: context_names(ctx.core, Archived::Exclude).await?,
+            places: place_names(ctx.core).await?,
+        })
+    }
+
+    /// The streams, contexts and places as the parser reads them.
+    pub(crate) fn named(
+        &self,
+    ) -> (
+        Vec<sunrise_domain::NamedRef<'_>>,
+        Vec<sunrise_domain::NamedRef<'_>>,
+        Vec<sunrise_domain::NamedRef<'_>>,
+    ) {
+        (
+            named(&self.streams),
+            named(&self.contexts),
+            named(&self.places),
+        )
+    }
 }
 
 /// Owned candidates as the borrowed rows the resolver reads.

@@ -184,6 +184,9 @@ pub enum PrefType {
     /// A [`Self::DayWindow`], or `{ "none": true }`: a per-date override,
     /// which may say there is no schedule that date.
     DayOverride,
+    /// `{ "of": tstr, "until": int }`: a notification moved to `until`, epoch
+    /// ms (`docs/08-features/notifications.md` §Snooze).
+    Snooze,
 }
 
 /// A typed preference value: what a client sends and is shown.
@@ -223,6 +226,13 @@ pub enum PrefValue {
     },
     /// [`PrefType::DayOverride`]'s `{ "none": true }`: no schedule that date.
     NoSchedule,
+    /// [`PrefType::Snooze`]; see [`crate::Snooze`].
+    Snooze {
+        /// Which firing was moved.
+        of: String,
+        /// When it fires instead, epoch ms.
+        until_ms: i64,
+    },
 }
 
 fn text(s: &str) -> Value {
@@ -279,6 +289,10 @@ impl PrefValue {
                 (text("sleep"), civil_text(*sleep)),
             ]),
             Self::NoSchedule => Value::Map(vec![(text("none"), Value::Bool(true))]),
+            Self::Snooze { of, until_ms } => Value::Map(vec![
+                (text("of"), text(of)),
+                (text("until"), Value::Integer((*until_ms).into())),
+            ]),
         })
     }
 }
@@ -342,6 +356,13 @@ impl PrefType {
                     None => read_day_window(m)?,
                 }
             }
+            Self::Snooze => {
+                let m = v.as_map()?;
+                PrefValue::Snooze {
+                    of: map_get(m, "of")?.as_text()?.to_owned(),
+                    until_ms: i64::try_from(map_get(m, "until")?.as_integer()?).ok()?,
+                }
+            }
         };
         self.fits(&value).then_some(value)
     }
@@ -365,6 +386,9 @@ impl PrefType {
             (Self::TimeWindow, PrefValue::TimeWindow { start, end }) => start != end,
             (Self::DayWindow | Self::DayOverride, PrefValue::DayWindow { wake, sleep }) => {
                 wake != sleep
+            }
+            (Self::Snooze, PrefValue::Snooze { of, until_ms }) => {
+                !of.is_empty() && Timestamp::from_millisecond(*until_ms).is_ok()
             }
             _ => false,
         }
@@ -451,6 +475,8 @@ pub enum PrefEntries {
     MonthDay,
     /// A civil date, `YYYY-MM-DD`.
     Date,
+    /// A notification, [`crate::SnoozeKey`].
+    Notification,
 }
 
 mod keys;
@@ -469,7 +495,9 @@ pub fn pref_spec(key: &str) -> Option<&'static PrefSpec> {
         return Some(s);
     }
     let (prefix, _) = key.rsplit_once('.')?;
-    crate::day_schedule::DayScheduleEntry::parse_key(key)?;
+    if crate::day_schedule::DayScheduleEntry::parse_key(key).is_none() {
+        crate::notify::SnoozeKey::parse_key(key)?;
+    }
     PREFERENCE_KEYS
         .iter()
         .find(|s| s.entries.is_some() && s.key == prefix)
@@ -586,7 +614,8 @@ pub fn resolve(
 /// Every non-bootstrap scalar key, resolved against `overlay` and `vault`, in
 /// table order. Keys either map holds that the table does not are kept by
 /// their stores and not returned, and so are the entries of a map-valued key
-/// (the day schedule), which [`crate::DaySchedule::from_values`] reads.
+/// (the day schedule, the snoozes), which [`crate::DaySchedule::from_values`]
+/// and [`crate::snoozes`] read.
 #[must_use]
 pub fn resolve_all(
     overlay: &BTreeMap<String, CborValue>,

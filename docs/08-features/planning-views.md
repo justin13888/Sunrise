@@ -38,6 +38,10 @@ Composition, in order:
    ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)). Folded by default,
    with a count badge, and a link to **Needs decision**.
 
+A row names a date by its planner day, so at 00:30 with a 01:00 bedtime a task
+under **Due today** still reads "today". It colours a target or deadline late
+once the core calls it missed, which can be earlier the same day.
+
 Above them, the pinned **Unplanned** section (§Unplanned) lists the open
 tasks that carry no date at all.
 
@@ -56,10 +60,9 @@ default*).
 > hard ones, oldest first. The day is bounded by the day schedule
 > ([`../02-domain/day-schedule.md`](../02-domain/day-schedule.md), #338), and
 > is the civil day without one. `sunrise today` prints it. `Query::Today`
-> returns the same set as a flat list, and `sunrise_domain::today_section_in`
-> still classifies it on the plan and the hard deadline into the Scheduled,
-> Due and Overdue sections the shipped Apple client draws, until its Mac pass
-> reads `CoreQuery.todayView`. Blocks in Today are the calendar's.
+> returns the same set as a flat list. The Apple apps, their widget and their
+> menu bar draw the same groups (`CoreQuery.todayView`). Blocks in Today are the
+> calendar's.
 
 ## Upcoming
 

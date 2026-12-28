@@ -116,8 +116,8 @@ struct TaskEntityQuery: EntityStringQuery {
     func suggestedEntities() async throws -> [TaskEntity] {
         guard let bridge = await IntentVault.existing() else { return [] }
         let now = await bridge.nowMs()
-        let result = try await bridge.query(.today(nowMs: now, contexts: []))
-        guard case let .tasks(rows) = result else { return [] }
+        let result = try await bridge.query(.todayView(nowMs: now, contexts: []))
+        guard let rows = result.taskRows else { return [] }
         return Array(TaskListReader.open(from: rows).prefix(Int(Self.limit)))
     }
 }

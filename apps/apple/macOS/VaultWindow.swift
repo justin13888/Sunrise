@@ -85,6 +85,9 @@ struct VaultWindow: View {
                 if let action = undo.errorMessage ?? undo.lastAction {
                     NoteBanner(text: action) { undo.dismissLastAction() }
                 }
+                if let report = models.attachReports.unseen {
+                    NoteBanner(text: report) { models.attachReports.dismissUnseen() }
+                }
                 if let error = daySchedule.errorMessage {
                     NoteBanner(text: error) { daySchedule.dismissError() }
                 }
@@ -204,8 +207,8 @@ struct VaultWindow: View {
         // the window can grant. The one in front takes it.
         .modifier(RunsShellRequests(bridge: bridge, session: session, surfaces: surfaces, run: run))
         // Settings that change what the OS is holding: a new quiet window, a
-        // different lead time, or this Mac ceasing to be the primary device —
-        // which must make it go quiet, not merely stop adding.
+        // different lead time, or this Mac being turned off, which must take
+        // down what is held and not merely stop adding.
         .onChange(of: surfaces.notifications.policy) {
             Task { await surfaces.reminders?.reconcile() }
         }
@@ -225,11 +228,7 @@ struct VaultWindow: View {
         // lacks at any moment, by sync; the gate follows the change feed.
         .task { await models.editGate.follow(bridge) }
         .environment(\.editGate, models.editGate)
-        // The schedule is only correct until the next write. A task created on
-        // the phone and synced here has to reach this Mac's notification
-        // centre without anybody opening a screen — so this follows the change
-        // feed rather than waking on a timer.
-        .task { await surfaces.reminders?.follow() }
+        .environment(\.attachReports, models.attachReports)
         .task { await undo.follow() }
         .task { await savedViews.load() }
         .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard))

@@ -202,7 +202,7 @@ final class CalendarModel {
     /// Move the grid onto the day a block is on, and hand the row back.
     ///
     /// What a `sunrise://entity/<blk_…>` link needs, which is the link every
-    /// block reminder carries (`ReminderPlan/notification(for:timeZone:)`).
+    /// block reminder carries (`docs/08-features/notifications.md` #4).
     /// Opening the calendar on **today** when the block is on Thursday would
     /// land somewhere plausible and wrong.
     ///

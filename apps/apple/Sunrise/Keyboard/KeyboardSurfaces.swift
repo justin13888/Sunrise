@@ -29,7 +29,7 @@ struct KeyboardSurfaces: ViewModifier {
                 TaskEditorView(
                     task: task,
                     bridge: list.bridge,
-                    apply: { await list.apply($0, to: task) },
+                    apply: { await list.apply($0, to: $1) },
                     delete: { await list.delete(task) }
                 )
             }

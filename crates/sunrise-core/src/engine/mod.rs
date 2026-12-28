@@ -59,6 +59,7 @@ use thiserror::Error;
 
 mod attachment;
 mod block;
+mod blockers;
 mod chain;
 mod compaction;
 mod conflicts;
@@ -72,6 +73,7 @@ mod groups;
 mod identity;
 mod identity_chain;
 mod ids;
+mod joined_fork;
 mod key_bundle;
 mod lateness;
 mod lww;
@@ -119,6 +121,7 @@ pub use self::chain::ChainIntegrity;
 pub use self::compaction::{CompactionPolicy, CompactionReport};
 pub(crate) use self::groups::{LogKeys, ShareKeys};
 pub use self::identity_chain::ChainSeeded;
+pub(crate) use self::joined_fork::UNJOINED_STREAMS;
 pub use self::key_bundle::KeyBundleApplied;
 pub(crate) use self::key_bundle::{KeyBundlePlan, PinnedKeyBundle};
 use self::lww::LwwStamp;
@@ -504,6 +507,7 @@ impl Engine {
                 draft,
             } => self.import_task(db, &source, &external_id, draft),
             Command::UpdateTask { id, patch } => self.update_task(db, id, patch),
+            Command::SetBlocker { id, blocker, waits } => self.set_blocker(db, id, blocker, waits),
             Command::CompleteTask(id) => self.complete_task(db, id),
             Command::DeferTaskTo { id, to } => self.defer_task(db, id, to),
             Command::DeleteTask(id) => self.delete_task(db, id),
@@ -677,6 +681,7 @@ impl Engine {
                 now_ms,
             } => self.query_export(db, dataset, format, weeks, now_ms),
             Query::TaskAttachments(task) => Self::query_task_attachments(db, task),
+            Query::AttachmentCounts => Self::query_attachment_counts(db),
             Query::MorningSummary { now_ms } => self.query_morning_summary(db, now_ms),
             Query::EndOfDayPlan { now_ms } => self.query_end_of_day_plan(db, now_ms),
             Query::Upcoming {
@@ -684,11 +689,6 @@ impl Engine {
                 span_days,
                 contexts,
             } => self.query_upcoming(db, now_ms, span_days, &contexts),
-            Query::ReminderIntents {
-                now_ms,
-                horizon_ms,
-                settings,
-            } => self.query_reminder_intents(db, now_ms, horizon_ms, &settings),
             Query::DayBlocks { day_ms } => self.query_day_blocks(db, day_ms),
             Query::WeekBlocks { week_ms } => self.query_week_blocks(db, week_ms),
             Query::Search {
@@ -708,6 +708,11 @@ impl Engine {
             Query::TodayView { now_ms, contexts } => self.query_today_view(db, now_ms, &contexts),
             Query::Lateness { ids } => self.query_lateness(db, &ids),
             Query::Triage => self.query_triage(db),
+            Query::Blocked => Self::query_blocked(db),
+            Query::Blockers(task) => Self::query_blockers(db, task),
+            Query::BlockerChoices { task, text, limit } => {
+                self.query_blocker_choices(db, task, &text, limit)
+            }
             Query::LapsedOccurrences { now_ms } => self.query_lapsed_occurrences(db, now_ms),
             Query::Unplanned { limit, contexts } => Self::query_unplanned(db, limit, &contexts),
             Query::Conflicts {

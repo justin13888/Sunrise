@@ -232,8 +232,8 @@ document's intent, not yet implemented).
   that is an ordinary state (`HotkeyStatus`), not an error — the menu bar item
   still opens capture.
 - **built — Notification Center** for reminders, with action buttons.
-  `docs/08-features/notifications.md` owns quiet hours and primary-device
-  dedup; the app schedules from the intents the core emits. Scheduling
+  `docs/08-features/notifications.md` owns quiet hours and what clears a
+  reminder on the other devices; the core plans every one. Scheduling
   **follows the change feed** (500 ms debounce) rather than polling, and
   reconciles the desired set against `UNUserNotificationCenter`'s pending
   requests, so a re-run adds and cancels rather than duplicating. Snooze
@@ -345,7 +345,8 @@ document's intent, not yet implemented).
   Spotlight today, but through App Intents (above), which surfaces **actions**,
   not task titles. The two are different features and only the second exists.
 - **specified — Continuity Camera** for attaching a scan from an iPhone. **Not
-  implemented** — attachments come from the file importer or a drop.
+  implemented** — attachments come from the file importer, a drop or a paste
+  ([`../02-domain/attachments.md`](../02-domain/attachments.md#ways-in)).
 - **built — Print / PDF export.** ⌘P and File → Export as PDF…, a
   parity-matrix **SHOULD**. The screen is
   turned into a `PrintDocument` — a title, a stamp and a list of sections of

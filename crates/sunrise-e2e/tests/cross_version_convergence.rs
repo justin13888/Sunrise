@@ -17,9 +17,9 @@
 //!
 //! Beside the property, fixed scenarios each run in both modes: the ones that
 //! once broke an older baseline, two devices editing different fields of one
-//! task, a snapshot and a compaction crossing the two builds, and a device of
-//! the baseline reinstated by one of `HEAD`, with and without keys a revoked
-//! device planted.
+//! task, a snapshot and a compaction crossing the two builds, a snoozed
+//! notification crossing a build that has none, and a device of the baseline
+//! reinstated by one of `HEAD`, with and without keys a revoked device planted.
 //!
 //! A violation a known gap explains is an expected failure naming its issue;
 //! the table is `sunrise_e2e::cross_version::gaps::KNOWN_GAPS`. Each gap also
@@ -40,6 +40,9 @@ use sunrise_e2e::cross_version::{
     incomplete_pin_crossing, reinstatement_crossing, run_with_stamp_lead, snapshot_crossing, Mode,
     Planted, Report, Side, Step,
 };
+
+#[path = "cross_version_convergence/snooze.rs"]
+mod snooze;
 
 /// One run at a time in this binary: the `HEAD` cores share one captured log,
 /// and a run reads it as its own.
@@ -258,6 +261,19 @@ fn regressions() -> Vec<(&'static str, Vec<Step>)> {
         (
             "#322: an unknown nested kind is kept",
             opened(vec![future(FutureWrite::NestedKind, Side::A)]),
+        ),
+        (
+            "#1473: a later edit does not erase `never_stale`",
+            opened(vec![
+                future(FutureWrite::NeverStale, Side::B),
+                Step::Settle,
+                Step::SetPriority {
+                    on: Side::A,
+                    task: 0,
+                    priority: Some(2),
+                },
+                Step::Settle,
+            ]),
         ),
         (
             "#324: a later edit does not erase a newer value",

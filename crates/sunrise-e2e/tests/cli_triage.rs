@@ -33,7 +33,7 @@ async fn a_triage_batch_is_all_or_nothing_and_a_drop_reason_syncs() {
     let gone = first_id(&a.ok(&["capture", "Old idea"]).await);
     a.ok(&["edit", &late, "due:2020-01-01"]).await;
     a.ok(&["edit", &later, "due:2020-06-01"]).await;
-    a.ok(&["drop", &gone]).await;
+    a.ok(&["delete", &gone]).await;
     settle(&a, &b).await;
     assert_eq!(queue(&a).await, vec![late.clone(), later.clone()]);
     assert_eq!(

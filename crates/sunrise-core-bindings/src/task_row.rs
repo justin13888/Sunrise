@@ -28,7 +28,7 @@ pub struct TaskRowFacts {
     pub is_done: bool,
     /// 1 is highest.
     pub priority: Option<u8>,
-    /// Waiting on another task.
+    /// Waiting on a task that is still open.
     pub is_blocked: bool,
     /// A `hard` place requirement known unmet here.
     pub not_actionable_here: bool,
@@ -36,6 +36,8 @@ pub struct TaskRowFacts {
     pub stream: Option<String>,
     /// The contexts' names.
     pub contexts: Vec<String>,
+    /// The day it is aimed for, which is not a deadline.
+    pub target: Option<TaskRowDay>,
     /// When it is due.
     pub due: Option<TaskRowDay>,
     /// When it is scheduled.
@@ -48,6 +50,8 @@ pub struct TaskRowFacts {
     pub constraints: Option<String>,
     /// How many times it was pushed out.
     pub deferrals: i64,
+    /// How many files it has.
+    pub attachments: u32,
 }
 
 impl From<TaskRowFacts> for RowFacts {
@@ -63,12 +67,14 @@ impl From<TaskRowFacts> for RowFacts {
             not_actionable_here: f.not_actionable_here,
             stream: f.stream,
             contexts: f.contexts,
+            target: f.target.map(day),
             due: f.due.map(day),
             scheduled: f.scheduled.map(day),
             estimate: f.estimate,
             energy: f.energy,
             constraints: f.constraints,
             deferrals: f.deferrals,
+            attachments: f.attachments,
         }
     }
 }
@@ -88,6 +94,13 @@ pub enum TaskRowChip {
     Context {
         /// Its name.
         name: String,
+    },
+    /// The day it is aimed for.
+    Target {
+        /// The day's words.
+        text: String,
+        /// Drawn late.
+        late: bool,
     },
     /// When it is due.
     Due {
@@ -131,6 +144,7 @@ impl From<RowChip> for TaskRowChip {
             RowChip::NotActionableHere => Self::NotActionableHere,
             RowChip::Stream { name } => Self::Stream { name },
             RowChip::Context { name } => Self::Context { name },
+            RowChip::Target { text, late } => Self::Target { text, late },
             RowChip::Due { text, late } => Self::Due { text, late },
             RowChip::Scheduled { text, late } => Self::Scheduled { text, late },
             RowChip::Estimate { text } => Self::Estimate { text },
@@ -147,6 +161,7 @@ impl From<TaskRowChip> for RowChip {
             TaskRowChip::NotActionableHere => Self::NotActionableHere,
             TaskRowChip::Stream { name } => Self::Stream { name },
             TaskRowChip::Context { name } => Self::Context { name },
+            TaskRowChip::Target { text, late } => Self::Target { text, late },
             TaskRowChip::Due { text, late } => Self::Due { text, late },
             TaskRowChip::Scheduled { text, late } => Self::Scheduled { text, late },
             TaskRowChip::Estimate { text } => Self::Estimate { text },
@@ -172,6 +187,11 @@ pub enum TaskRowSpoken {
     },
     /// Waiting on another task.
     Waiting,
+    /// It has files.
+    Attachments {
+        /// How many.
+        count: u32,
+    },
     /// A chip, as drawn.
     Chip {
         /// The chip.
@@ -186,6 +206,7 @@ impl From<RowSpoken> for TaskRowSpoken {
             RowSpoken::Completed => Self::Completed,
             RowSpoken::Priority { priority } => Self::Priority { priority },
             RowSpoken::Waiting => Self::Waiting,
+            RowSpoken::Attachments { count } => Self::Attachments { count },
             RowSpoken::Chip { chip } => Self::Chip { chip: chip.into() },
         }
     }
@@ -205,6 +226,8 @@ pub enum TaskRowAction {
     Schedule,
     /// Move it to another stream.
     Move,
+    /// Take it out of the Inbox with no stream and no date.
+    KeepWithoutStream,
 }
 
 impl From<RowAction> for TaskRowAction {
@@ -215,6 +238,7 @@ impl From<RowAction> for TaskRowAction {
             RowAction::DeferTomorrow => Self::DeferTomorrow,
             RowAction::Schedule => Self::Schedule,
             RowAction::Move => Self::Move,
+            RowAction::KeepWithoutStream => Self::KeepWithoutStream,
         }
     }
 }
@@ -250,8 +274,8 @@ pub fn task_row_spoken(facts: TaskRowFacts, is_ticked: bool) -> Vec<TaskRowSpoke
 /// gate locks tasks.
 #[uniffi::export]
 #[must_use]
-pub fn task_row_actions(is_done: bool, editable: bool) -> Vec<TaskRowAction> {
-    task_row::row_actions(is_done, editable)
+pub fn task_row_actions(is_done: bool, in_inbox: bool, editable: bool) -> Vec<TaskRowAction> {
+    task_row::row_actions(is_done, in_inbox, editable)
         .into_iter()
         .map(Into::into)
         .collect()
@@ -321,6 +345,7 @@ mod tests {
             stream: None,
             contexts: vec!["errands".into()],
             due: None,
+            target: None,
             scheduled: Some(TaskRowDay {
                 text: "yesterday".into(),
                 is_past: true,
@@ -329,6 +354,7 @@ mod tests {
             energy: None,
             constraints: None,
             deferrals: 2,
+            attachments: 3,
         };
         let chips = task_row_chips(facts.clone());
         assert_eq!(
@@ -350,9 +376,13 @@ mod tests {
         let spoken = task_row_spoken(facts, false);
         assert_eq!(spoken[0], TaskRowSpoken::Completed);
         assert_eq!(spoken[1], TaskRowSpoken::Priority { priority: 2 });
-        assert_eq!(spoken.len(), 6);
-        assert_eq!(task_row_actions(true, true)[0], TaskRowAction::Reopen);
-        assert!(task_row_actions(false, false).is_empty());
+        assert_eq!(spoken[2], TaskRowSpoken::Attachments { count: 3 });
+        assert_eq!(spoken.len(), 7);
+        assert_eq!(
+            task_row_actions(true, false, true)[0],
+            TaskRowAction::Reopen
+        );
+        assert!(task_row_actions(false, true, false).is_empty());
     }
 
     #[test]

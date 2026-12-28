@@ -6,11 +6,11 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One task's attachments: the list, the inline preview, and the two ways in.
+/// One task's attachments: the list, the inline preview, and the ways in
+/// (``AttachButtons``, ``AttachmentIntake``).
 struct AttachmentsView: View {
     @Bindable var model: AttachmentsModel
 
-    @State private var picking = false
     @State private var selection: EntityRef?
     /// The row whose Download is waiting on the cellular size confirmation.
     @State private var confirming: AttachmentRow?
@@ -21,13 +21,12 @@ struct AttachmentsView: View {
             if let error = model.errorMessage {
                 NoteBanner(text: error) { model.dismissError() }
             }
+            if let report = model.attachReport?.text {
+                NoteBanner(text: report) { model.dismissReport() }
+                    .accessibilityIdentifier("attach-report")
+            }
             if model.rows.isEmpty {
-                ContentUnavailableView(
-                    L10n.Attachments.emptyTitle,
-                    systemImage: "paperclip",
-                    description: Text(L10n.Attachments.emptyMessage)
-                )
-                .frame(maxWidth: .infinity, minHeight: 120)
+                empty
             } else {
                 list
                 Text(L10n.Attachments.erasedLater)
@@ -36,23 +35,24 @@ struct AttachmentsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("attachments-erased-later")
             }
+            #if os(iOS)
+            Text(L10n.Attachments.photoLocation)
+                .font(.caption)
+                .foregroundStyle(.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            #endif
             preview
         }
         .padding(12)
-        .macSheetFrame(minWidth: 420, minHeight: 320)
-        .dropDestination(for: URL.self) { urls, _ in
-            for url in urls {
-                Task { await model.attach(contentsOf: url) }
-            }
-            return !urls.isEmpty
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-            guard case let .success(url) = result else { return }
-            Task { await model.attach(contentsOf: url) }
-        }
+        .frame(minHeight: 320)
+        .modifier(AttachmentIntake(model: model))
         .task { await model.refresh() }
         .task { await model.follow() }
-        .onDisappear { model.closePreview() }
+        .onAppear { model.paneOpened() }
+        .onDisappear {
+            model.closePreview()
+            model.paneClosed()
+        }
         .confirmationDialog(
             confirmTitle,
             isPresented: Binding(
@@ -77,10 +77,22 @@ struct AttachmentsView: View {
             Text(L10n.Attachments.title).font(.headline)
             Spacer()
             if model.isBusy { ProgressView().controlSize(.small) }
-            Button(L10n.Attachments.attach, systemImage: "paperclip") { picking = true }
-                .disabledUnlessEditable(.attachment)
-                .accessibilityIdentifier("attach-file")
+            AttachButtons(model: model)
         }
+    }
+
+    private var empty: some View {
+        #if os(macOS)
+        let message = L10n.Attachments.emptyMessage
+        #else
+        let message = L10n.Attachments.emptyMessageTouch
+        #endif
+        return ContentUnavailableView(
+            L10n.Attachments.emptyTitle,
+            systemImage: "paperclip",
+            description: Text(message)
+        )
+        .frame(maxWidth: .infinity, minHeight: 120)
     }
 
     private var list: some View {

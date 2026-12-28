@@ -164,10 +164,8 @@ trigger #301 asks for.
   day's bounds and membership), `Query::MorningSummary` (`since` and
   `today_start` are planner-day starts), `Query::EndOfDayPlan` (the day and
   the seven planner days after it), `DailyReview`'s Today list (it is
-  `Query::Today`), the time-zone change's lateness count, and Today's
-  sections (`sunrise_domain::today_section_in`, and
-  `sunrise_client_core::vocab::today_section_in` for a client holding the
-  schedule).
+  `Query::Today`), the time-zone change's lateness count, and Today's groups
+  (`Query::TodayView`, `sunrise_domain::today_group`).
 - **Still civil midnight, on purpose:** the calendar grid (`DayBlocks`,
   `WeekBlocks`, through `civil_span`), because a grid column is a calendar
   date; the search grammar's date operators (`due:today`), which name
@@ -177,12 +175,9 @@ trigger #301 asks for.
   the civil date after a late night into the night's planner day. Making an
   `all_day` value resolve to its planner day's bounds is a change to every
   `SunriseTime` comparison and is not part of #338.
-- **Wind-down** is planned by `crates/sunrise-client-core/src/reminders/wind_down.rs`
-  beside the reminder schedule (`Schedule::wind_down`), under its own
-  identifier `sunrise.wind_down`, re-planned in the reader's zone on every
-  call, so a zone change replaces it. The seam exports it as
-  `SunriseCore::wind_down_plan`, and the Apple apps' `ReminderScheduler`
-  schedules it.
+- **Wind-down** is planned by `crates/sunrise-client-core/src/reminders/sources.rs`
+  with every other notification, one per date, in the reader's zone on every
+  call, so a zone change replaces it.
 - **The Mac, the iPhone and the iPad** edit it in two places, both through
   `apps/apple/Sunrise/Calendar/DayScheduleModel.swift`, which reads
   `Query::DaySchedule`, writes each entry with `SetPreference` /

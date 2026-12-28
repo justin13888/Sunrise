@@ -97,10 +97,6 @@ pub struct Cell {
     /// When the bucket is full again, in milliseconds. A cell past this is the
     /// same as no cell, which is what lets a store forget it.
     idle_at_ms: u64,
-    /// Whether the last decision on this key was a refusal. Read to report
-    /// only the first refusal of a run, so a flood is one log line rather than
-    /// one per request.
-    refusing: bool,
 }
 
 impl Cell {
@@ -141,9 +137,6 @@ pub struct Outcome {
     pub retry_after_ms: u64,
     /// Whole units left in the bucket after this decision.
     pub remaining: u64,
-    /// A refusal that follows an admission: the start of a run of refusals on
-    /// this key. Always false when allowed.
-    pub first_refusal: bool,
     /// Set when the request was admitted because the store could not decide,
     /// which is the one admission an operator has to know about.
     pub unenforced: Option<Unenforced>,
@@ -157,7 +150,6 @@ impl Outcome {
             allowed: true,
             retry_after_ms: 0,
             remaining: limit,
-            first_refusal: false,
             unenforced: None,
         }
     }
@@ -171,15 +163,13 @@ impl Outcome {
         }
     }
 
-    /// A refusal decided outside a bucket: a full gate, ledger or window.
-    /// `first_refusal` is its caller's to know, since there is no cell.
+    /// A refusal: a spent bucket, or a full gate, ledger or window.
     #[must_use]
-    pub const fn refused(retry_after_ms: u64, first_refusal: bool) -> Self {
+    pub const fn refused(retry_after_ms: u64) -> Self {
         Self {
             allowed: false,
             retry_after_ms,
             remaining: 0,
-            first_refusal,
             unenforced: None,
         }
     }
@@ -195,7 +185,7 @@ impl Outcome {
 /// Decide a request of `cost` units against `quota`, and the key's next state.
 ///
 /// `cost == 0` is a peek: it asks whether one unit would be admitted and
-/// changes nothing but the refusal flag.
+/// changes nothing.
 #[must_use]
 pub fn decide(quota: Quota, cell: Option<Cell>, now_ms: u64, cost: u64) -> (Outcome, Cell) {
     let cell = cell.unwrap_or_default();
@@ -214,34 +204,19 @@ pub fn decide(quota: Quota, cell: Option<Cell>, now_ms: u64, cost: u64) -> (Outc
         let next = Cell {
             tat,
             idle_at_ms: quota.ms_ceil(tat),
-            refusing: false,
         };
         (
             Outcome {
                 allowed: true,
                 retry_after_ms: 0,
                 remaining: u64::try_from(remaining).unwrap_or(u64::MAX),
-                first_refusal: false,
                 unenforced: None,
             },
             next,
         )
     } else {
         let wait = base + need - now - burst;
-        let next = Cell {
-            refusing: true,
-            ..cell
-        };
-        (
-            Outcome {
-                allowed: false,
-                retry_after_ms: quota.ms_ceil(wait),
-                remaining: 0,
-                first_refusal: !cell.refusing,
-                unenforced: None,
-            },
-            next,
-        )
+        (Outcome::refused(quota.ms_ceil(wait)), cell)
     }
 }
 
@@ -365,20 +340,6 @@ mod tests {
         assert!(peek.allowed);
         let (admitted, _) = burst_at(q, Some(cell), T0, 5);
         assert_eq!(admitted, 2, "the peek took nothing from the bucket");
-    }
-
-    /// Only the first refusal of a run says so, and an admission resets it.
-    #[test]
-    fn only_the_first_refusal_of_a_run_is_reported_as_first() {
-        let q = Quota::per_minute(1);
-        let (_, cell) = decide(q, None, T0, 1);
-        let (first, cell) = decide(q, Some(cell), T0, 1);
-        let (second, cell) = decide(q, Some(cell), T0, 1);
-        assert!(first.first_refusal && !second.first_refusal);
-
-        let (_, cell) = decide(q, Some(cell), T0 + 60_000, 1);
-        let (again, _) = decide(q, Some(cell), T0 + 60_000, 1);
-        assert!(again.first_refusal, "a new run starts after an admission");
     }
 
     /// A cell past its idle instant carries nothing, which is what lets a store

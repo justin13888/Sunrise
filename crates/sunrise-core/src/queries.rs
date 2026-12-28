@@ -1,13 +1,14 @@
 //! Read queries.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sunrise_domain::search::{Highlighted, NoticeKind, SearchKind};
 use sunrise_domain::AwaySummary;
 use sunrise_domain::{
     ActivityEvent, Attachment, Block, Context, DailyReview, EffectiveTaskState, EndOfDayPlan,
     Energy, EnergyFit, ExportDataset, ExportFormat, FocusSession, FocusStats, MorningSummary,
-    Place, ReminderIntent, ReminderSettings, ResolvedPref, ReviewSnapshot, RoutineView, SavedView,
-    SessionPlan, Shift, Stream, StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
+    Place, ResolvedPref, ReviewSnapshot, RoutineView, SavedView, SessionPlan, Shift, Stream,
+    StreamColor, Task, Trends, UnblockCascade, WeeklyReview,
 };
 use sunrise_id::EntityRef;
 
@@ -261,26 +262,16 @@ pub enum Query {
         /// filtered.
         contexts: Vec<EntityRef>,
     },
-    /// The local notifications a client should schedule with the OS, between
-    /// `now_ms` and `horizon_ms`.
-    ///
-    /// `settings` carries the per-**device** half of the configuration —
-    /// global lead time, quiet hours, and whether this device is the primary
-    /// one. Those are per-device by specification and never synced, so they
-    /// travel in with the query rather than living on a replicated entity.
-    ReminderIntents {
-        /// "Now" (ms since epoch).
-        now_ms: u64,
-        /// End of the scheduling window (ms since epoch).
-        horizon_ms: u64,
-        /// This device's notification settings.
-        settings: ReminderSettings,
-    },
     /// Live Attachments on one Task, oldest first.
     ///
     /// Metadata only — the bytes are fetched separately from the blob store
     /// and opened with the `blob_key` each row carries.
     TaskAttachments(EntityRef),
+    /// How many live Attachments each Task has, for the marker on its row.
+    ///
+    /// One read for a whole list, however many rows it has. A Task with none
+    /// is not in the answer, and a removed Attachment is not counted.
+    AttachmentCounts,
     /// Search, answered as the tasks it finds, best match first.
     ///
     /// The query language of [`Query::SearchGrouped`]: `text` is parsed by
@@ -397,6 +388,26 @@ pub enum Query {
     /// occurrence; flagged rows come first
     /// (`docs/02-domain/scheduling-constraints.md` §Hard and soft, #1084).
     Triage,
+    /// Every open task that waits on at least one task still open, by id:
+    /// what a list marks as blocked (#1477). A task whose blockers are all
+    /// done, cancelled or deleted is not in it.
+    Blocked,
+    /// Every task the named one was told to wait on, open ones first, each
+    /// with whether it still holds it back.
+    Blockers(EntityRef),
+    /// The open tasks the named one could be made to wait on: what a
+    /// blocker picker lists. The hits of `text`, or with none the tasks
+    /// touched last. One that would close a cycle is listed and says so, so
+    /// the picker can explain why it cannot be chosen.
+    BlockerChoices {
+        /// The task that would wait.
+        task: EntityRef,
+        /// What was typed, read as `Search` reads it, the last word as a
+        /// prefix.
+        text: String,
+        /// The most to return.
+        limit: u32,
+    },
     /// The routine occurrences the catch-up policy lapses now: past, open
     /// and untouched occurrences that Today, the stream and context lists
     /// leave out (`docs/02-domain/routines-and-recurrence.md` §Catch-up for
@@ -486,6 +497,8 @@ pub enum QueryResult {
     Blocks(Vec<BlockRow>),
     /// `TaskAttachments` returns one Task's attachment metadata.
     Attachments(Vec<Attachment>),
+    /// `AttachmentCounts` returns the Tasks that have any, with how many.
+    AttachmentCounts(BTreeMap<EntityRef, u32>),
     /// `MorningSummary` returns the morning view.
     MorningSummary(Box<MorningSummary>),
     /// `EndOfDayPlan` returns the end-of-day view.
@@ -493,8 +506,6 @@ pub enum QueryResult {
     /// `Upcoming` returns the days and the no-date lane. Boxed to keep the
     /// enum small.
     Upcoming(Box<Upcoming>),
-    /// `ReminderIntents` returns what to schedule, earliest first.
-    Reminders(Vec<ReminderIntent>),
     /// `ExportStats` returns the rendered document.
     Export(String),
     /// `ParkedOpsSummary` returns one row per reason with at least one parked
@@ -523,6 +534,12 @@ pub enum QueryResult {
     Lateness(Vec<TaskLateness>),
     /// `Triage` returns the queue, in its order.
     Triage(Vec<TriageRow>),
+    /// `Blocked` returns the ids.
+    Blocked(Vec<EntityRef>),
+    /// `Blockers` returns one row per blocker, open ones first.
+    Blockers(Vec<BlockerRow>),
+    /// `BlockerChoices` returns the tasks that can be picked.
+    BlockerChoices(Vec<BlockerChoice>),
     /// `Places` returns the live places; `EntityById` of a `plc_` id returns
     /// the one place, deleted or not.
     Places(Vec<Place>),
@@ -545,6 +562,30 @@ pub struct Unplanned {
     pub total: u32,
     /// The newest of them, at most the `limit` asked for.
     pub tasks: Vec<Task>,
+}
+
+/// One row of [`Query::Blockers`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockerRow {
+    /// The blocker.
+    pub task: EntityRef,
+    /// Its title, or `None` when it was deleted or this replica does not hold
+    /// it.
+    pub title: Option<String>,
+    /// Whether it still holds the task back. A done, cancelled or deleted
+    /// blocker does not; one this replica does not hold yet does.
+    pub open: bool,
+}
+
+/// One row of [`Query::BlockerChoices`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockerChoice {
+    /// The task that can be waited on.
+    pub task: EntityRef,
+    /// Its title.
+    pub title: String,
+    /// Whether waiting on it would close a cycle, which the core refuses.
+    pub cycles: bool,
 }
 
 /// One row of [`Query::Triage`].

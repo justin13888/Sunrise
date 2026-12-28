@@ -92,6 +92,15 @@ struct TaskRowView: View {
                             .help(L10n.TaskRow.waiting)
                             .accessibilityHidden(TaskRowText.speaksTheRow)
                     }
+                    if facets.attachments > 0 {
+                        let label = L10n.TaskRow.attachments(count: Int(facets.attachments))
+                        Image(systemName: "paperclip")
+                            .foregroundStyle(.muted)
+                            .help(label)
+                            .accessibilityLabel(label)
+                            .accessibilityHidden(TaskRowText.speaksTheRow)
+                            .accessibilityIdentifier("task-row-attachments")
+                    }
                 }
                 facetLine
                     .accessibilityHidden(TaskRowText.speaksTheRow)
@@ -164,6 +173,7 @@ struct TaskRowView: View {
             case .completed: L10n.TaskRow.completed
             case let .priority(priority): L10n.TaskRow.priority(priority: Int(priority))
             case .waiting: L10n.TaskRow.waiting
+            case let .attachments(count): L10n.TaskRow.attachments(count: Int(count))
             case let .chip(chip): Self.chip(chip).text
             }
         }
@@ -182,6 +192,7 @@ struct TaskRowView: View {
         case .notActionableHere: L10n.Places.notActionable
         case let .stream(name): "#\(name)"
         case let .context(name): "@\(name)"
+        case let .target(when, _): L10n.TaskRow.target(when: when)
         case let .due(when, _): L10n.TaskRow.due(when: when)
         case let .scheduled(when, _): when
         case let .estimate(words), let .energy(words), let .constraints(words): words
@@ -200,12 +211,14 @@ struct TaskRowView: View {
             notActionableHere: facets.notActionableHere,
             stream: facets.streamName,
             contexts: facets.contextNames,
+            target: facets.target.map(day),
             due: facets.due.map(day),
             scheduled: facets.scheduled.map(day),
             estimate: facets.estimate,
             energy: facets.energy,
             constraints: facets.constraints,
-            deferrals: facets.deferrals
+            deferrals: facets.deferrals,
+            attachments: facets.attachments
         )
     }
 }
@@ -217,8 +230,8 @@ struct TaskRowView: View {
 extension TaskRowAction {
     /// What a row offers, in the menu's order: none when the vault's edit
     /// gate locks tasks.
-    static func offered(isDone: Bool, editable: Bool) -> [TaskRowAction] {
-        taskRowActions(isDone: isDone, editable: editable)
+    static func offered(isDone: Bool, inInbox: Bool, editable: Bool) -> [TaskRowAction] {
+        taskRowActions(isDone: isDone, inInbox: inInbox, editable: editable)
     }
 
     /// The action's name in the actions rotor.
@@ -229,6 +242,7 @@ extension TaskRowAction {
         case .deferTomorrow: L10n.TaskRow.actionDefer
         case .schedule: L10n.TaskRow.actionSchedule
         case .move: L10n.TaskRow.actionMove
+        case .keepWithoutStream: L10n.TaskRow.actionKeepWithoutStream
         }
     }
 }

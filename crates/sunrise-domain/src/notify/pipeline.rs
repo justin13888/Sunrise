@@ -1,6 +1,7 @@
 //! The reminder pipeline: candidates in, ordered intents out.
 
-use super::policy::{apply_quiet_hours, lead_time_s, ReminderSettings, BLOCK_DEFAULT_LEAD_S};
+use super::policy::{apply_quiet_hours, lead_time_s, ReminderSettings};
+use super::snooze::occurrence_token;
 use crate::time::SunriseTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -36,19 +37,25 @@ pub struct ReminderIntent {
     /// when that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred_from: Option<Timestamp>,
+    /// Which firing of it this is: [`occurrence_token`] of the time it was
+    /// planned from. Changes when that time does, and not with the zone.
+    pub occurrence: String,
+    /// Which occurrence of a recurring Block, by its key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_key: Option<String>,
 }
 
 impl ReminderIntent {
-    /// Which reminder this is: the entity and the rule that produced it
-    /// (one per source today), and never its fire time
+    /// Which reminder this is: the entity, the rule that produced it, and for
+    /// a recurring Block which of its occurrences. Never its fire time
     /// (`docs/11-adr/0066-times-survive-travel.md` §5).
     ///
     /// A zone change moves a floating reminder's `fire_at` and leaves this
     /// alone, so a client keyed on it replaces the pending notification
     /// rather than keeping one at a stale wall clock beside the new one.
     #[must_use]
-    pub const fn identity(&self) -> (EntityRef, ReminderKind) {
-        (self.entity, self.kind)
+    pub fn identity(&self) -> (EntityRef, ReminderKind, Option<&str>) {
+        (self.entity, self.kind, self.occurrence_key.as_deref())
     }
 }
 
@@ -68,24 +75,26 @@ pub struct ReminderCandidate {
     pub own_lead_s: Option<u32>,
     /// Lead time set on the owning Stream; the middle level.
     pub stream_lead_s: Option<u32>,
+    /// Which occurrence of a recurring Block it is.
+    pub occurrence_key: Option<String>,
 }
 
 /// Turn candidates into intents: resolve each one's lead time, subtract it,
-/// drop anything outside `[now, horizon]`, apply quiet hours, and order by
+/// drop anything outside `[since, horizon]`, apply quiet hours, and order by
 /// fire time.
 ///
-/// A non-primary device returns nothing at all — that is the whole of the
-/// spec's multi-device dedup rule, and doing it here rather than in each
-/// client is what keeps the three clients from disagreeing about it.
+/// `since` is "now" for a caller that schedules what comes back as it is, and
+/// earlier for one that may still move it: a reminder already due and held
+/// for focus or snoozed is one of those.
 #[must_use]
 pub fn plan_reminders(
     candidates: &[ReminderCandidate],
-    now: Timestamp,
+    since: Timestamp,
     horizon: Timestamp,
     tz: &TimeZone,
     settings: &ReminderSettings,
 ) -> Vec<ReminderIntent> {
-    plan_reminders_reported(candidates, now, horizon, tz, settings).intents
+    plan_reminders_reported(candidates, since, horizon, tz, settings).intents
 }
 
 /// What [`plan_reminders_reported`] planned, and what it could not.
@@ -119,20 +128,17 @@ pub struct UnscheduledReminder {
 #[must_use]
 pub fn plan_reminders_reported(
     candidates: &[ReminderCandidate],
-    now: Timestamp,
+    since: Timestamp,
     horizon: Timestamp,
     tz: &TimeZone,
     settings: &ReminderSettings,
 ) -> ReminderPlan {
     let mut plan = ReminderPlan::default();
-    if !settings.is_primary_device {
-        return plan;
-    }
     for c in candidates {
         let global = match c.kind {
             // "Block reminders: 15 min before (default)" — a different floor,
             // not a different hierarchy.
-            ReminderKind::Block => BLOCK_DEFAULT_LEAD_S,
+            ReminderKind::Block => settings.block_lead_s,
             ReminderKind::Task | ReminderKind::Routine => settings.default_lead_s,
         };
         let lead = lead_time_s(c.own_lead_s, c.stream_lead_s, global);
@@ -156,7 +162,7 @@ pub fn plan_reminders_reported(
         // The window is on the RAW fire time, before quiet hours: a
         // notification queued past the horizon is still this window's, and
         // dropping it here would lose it entirely.
-        if raw < now || raw > horizon {
+        if raw < since || raw > horizon {
             continue;
         }
         let Some(fire_at) =
@@ -170,6 +176,8 @@ pub fn plan_reminders_reported(
             fire_at,
             title: c.title.clone(),
             deferred_from: (fire_at != raw).then_some(raw),
+            occurrence: occurrence_token(&c.at),
+            occurrence_key: c.occurrence_key.clone(),
         });
     }
     plan.intents.sort_by(|a, b| {
@@ -182,7 +190,7 @@ pub fn plan_reminders_reported(
 
 #[cfg(test)]
 mod tests {
-    use super::super::policy::QuietHoursPolicy;
+    use super::super::policy::{QuietHoursPolicy, BLOCK_DEFAULT_LEAD_S};
     use super::super::test_support::{at_local, quiet, ts, DAY_MS};
     use super::*;
     use sunrise_id::EntityKind;
@@ -197,6 +205,7 @@ mod tests {
             title: format!("thing {n}"),
             own_lead_s: None,
             stream_lead_s: None,
+            occurrence_key: None,
         }
     }
 
@@ -303,23 +312,28 @@ mod tests {
         assert_eq!(out[0].entity, EntityRef::new(EntityKind::Task, [3u8; 16]));
     }
 
-    /// The spec's dedup rule: the primary device handles reminders and the
-    /// others stay silent. Enforced once, here.
+    /// `notifications.block_start.lead_s` is the block's floor (#1484).
     #[test]
-    fn a_non_primary_device_plans_nothing() {
+    fn a_block_reminder_follows_its_own_lead_preference() {
         let at = 1_772_000_000_000;
         let settings = ReminderSettings {
-            is_primary_device: false,
+            block_lead_s: 300,
             ..ReminderSettings::default()
         };
         let out = plan_reminders(
-            &[candidate(1, ReminderKind::Task, at)],
+            &[
+                candidate(1, ReminderKind::Block, at),
+                candidate(2, ReminderKind::Task, at),
+            ],
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
             &settings,
         );
-        assert!(out.is_empty());
+        assert_eq!(
+            out.iter().map(|i| i.fire_at).collect::<Vec<_>>(),
+            [ts(at - 300_000), ts(at)]
+        );
     }
 
     #[test]

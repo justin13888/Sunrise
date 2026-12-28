@@ -7,18 +7,27 @@ import SwiftUI
 /// neither its value nor its expanded state can be set. So the label carries
 /// the press. On the label and not on the group, which would turn every plain
 /// row inside into a button too. iOS gives the group its action already.
-struct FoldingGroup<Content: View>: View {
-    let title: String
+///
+/// A label of more than one view has to combine them into one element, which
+/// then carries the press.
+struct FoldingGroup<Content: View, Title: View>: View {
     @Binding var isExpanded: Bool
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let label: () -> Title
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded, content: content) {
             #if os(macOS)
-            Text(title).accessibilityAction { isExpanded.toggle() }
+            label().accessibilityAction { isExpanded.toggle() }
             #else
-            Text(title)
+            label()
             #endif
         }
+    }
+}
+
+extension FoldingGroup where Title == Text {
+    init(title: String, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
+        self.init(isExpanded: isExpanded, content: content) { Text(title) }
     }
 }

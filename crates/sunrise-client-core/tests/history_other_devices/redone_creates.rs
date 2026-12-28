@@ -314,3 +314,25 @@ async fn first_occurrence(v: &Vault, routine: EntityRef) -> (OccurrenceKey, Enti
     }
     panic!("an occurrence");
 }
+
+/// What marks a task's row follows an attach that is undone and redone: the
+/// redo attaches the file again, and it counts once.
+#[tokio::test]
+async fn a_tasks_attachment_count_follows_undo_and_redo() {
+    let v = Vault::new().await;
+    let task = v.task("File the expenses").await;
+    let count = || async {
+        match v.core.query(Query::AttachmentCounts).await {
+            Ok(QueryResult::AttachmentCounts(counts)) => counts.get(&task).copied(),
+            other => panic!("{other:?}"),
+        }
+    };
+    v.act(scan(task), "attach").await;
+    assert_eq!(count().await, Some(1));
+    v.undo("attach").await;
+    assert_eq!(count().await, None, "undone");
+    v.redo("attach").await;
+    assert_eq!(count().await, Some(1), "redone");
+    v.undo("attach").await;
+    assert_eq!(count().await, None, "undone again");
+}

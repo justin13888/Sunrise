@@ -1,9 +1,6 @@
-//! Notifications: reminders, quiet hours and the morning summary.
+//! Notifications: quiet hours, the morning summary and the evening plan.
 
-use sunrise_domain::{
-    EndOfDayPlan, MorningSummary, QuietHoursPolicy, ReminderIntent, ReminderKind, ReminderSettings,
-};
-use sunrise_id::EntityRef;
+use sunrise_domain::{EndOfDayPlan, MorningSummary, QuietHoursPolicy};
 
 use super::TaskItem;
 
@@ -80,40 +77,6 @@ impl From<&EndOfDayPlan> for EveningReport {
     }
 }
 
-/// See [`sunrise_domain::ReminderIntent`]: one local notification to schedule.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct Reminder {
-    /// What it is about, and what a deep link opens.
-    pub entity: EntityRef,
-    /// Which source produced it.
-    pub kind: ReminderKind,
-    /// When to fire, after lead time and quiet hours.
-    pub fire_at: jiff::Timestamp,
-    /// The title to render — already plaintext, computed on-device.
-    pub title: String,
-    /// What it would have fired at, when quiet hours moved it.
-    pub deferred_from: Option<jiff::Timestamp>,
-}
-
-impl From<&ReminderIntent> for Reminder {
-    fn from(i: &ReminderIntent) -> Self {
-        let ReminderIntent {
-            entity,
-            kind,
-            fire_at,
-            title,
-            deferred_from,
-        } = i;
-        Self {
-            entity: *entity,
-            kind: *kind,
-            fire_at: *fire_at,
-            title: title.clone(),
-            deferred_from: *deferred_from,
-        }
-    }
-}
-
 /// See [`sunrise_domain::QuietHours`]. Times are local wall clock; `end`
 /// earlier than `start` wraps midnight, and `start == end` silences nothing.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -124,31 +87,4 @@ pub struct QuietWindow {
     pub end: jiff::civil::Time,
     /// Queue to the end of the window, or drop.
     pub policy: QuietHoursPolicy,
-}
-
-/// See [`sunrise_domain::ReminderSettings`]: the per-device half, which is
-/// never synced and so arrives with the query.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct NotificationSettings {
-    /// Global lead time in seconds — the floor of the hierarchy.
-    pub default_lead_s: u32,
-    /// Quiet window; absent means never quiet.
-    pub quiet_hours: Option<QuietWindow>,
-    /// Whether this device is the account's primary reminder device. A
-    /// non-primary device is handed nothing to schedule.
-    pub is_primary_device: bool,
-}
-
-impl From<NotificationSettings> for ReminderSettings {
-    fn from(s: NotificationSettings) -> Self {
-        Self {
-            default_lead_s: s.default_lead_s,
-            quiet_hours: s.quiet_hours.map(|q| sunrise_domain::QuietHours {
-                start: q.start,
-                end: q.end,
-                policy: q.policy,
-            }),
-            is_primary_device: s.is_primary_device,
-        }
-    }
 }
