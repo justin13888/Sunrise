@@ -1282,7 +1282,7 @@ fi
 
 # The iPad pass: the tests of what only an iPad draws or takes, each shown to
 # pass there. Not the whole suite, which drives a phone's tab bar, and not all
-# that could run: CI's job has 75 minutes, and the iPhone's pass takes most of it.
+# that could run: CI's job has 90 minutes, and the iPhone's pass takes most of it.
 # `apps/apple/README.md` says what is left out.
 #
 # It runs after a red iPhone pass too, so one run reports both. On a CI runner,
@@ -1293,6 +1293,7 @@ ipad_tests=(
   AccessibilityAuditUITests/testCalendarPassesTheAudit
   AccessibilityAuditUITests/testOnAnIPadUpcomingsGridsPassTheAudit
   PadKeyboardUITests/testAViewKeyWorksRightAfterACapture
+  PadKeyboardUITests/testCommandKOnSearchClearsTheQueryAndFocusesTheField
   PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet
 )
 ipad_bundle="../../out/test-results/ipad.xcresult"

@@ -557,8 +557,9 @@ jobs:
     runs-on: macos-26
     # The build and the iPhone's tests take up to 52 minutes, and the iPad's
     # about ten more; at 60 a slow runner was cancelled in the middle of them
-    # (run 52198841674).
-    timeout-minutes: 75
+    # (run 52198841674). The limit is a guard against a hang, so it is well
+    # clear of that: a green job cut off costs another whole one.
+    timeout-minutes: 90
     needs: apple-xcframework
     # The event condition is repeated here, not inherited: `!cancelled()`
     # replaces the implicit `success()`, so on its own it would run this job
@@ -654,7 +655,7 @@ jobs:
       # neither of these two functions is ever true on a job that succeeded.
       #
       # The `cancelled()` half is load-bearing, not decoration. GitHub
-      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 75`
+      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 90`
       # above — as "the maximum number of minutes to let a job run before
       # GitHub automatically cancels it", so a wedged simulator that eats
       # them ends this job *cancelled* rather than failed, and `if: failure()`
