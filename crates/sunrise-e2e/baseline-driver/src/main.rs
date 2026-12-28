@@ -160,6 +160,10 @@ impl Driver {
             // itself rather than from a second variable that could disagree.
             "version" => Ok(json!({
                 "baseline": option_env!("SUNRISE_BASELINE_REF").unwrap_or("unknown"),
+                // The whole crate as it was compiled, so the harness can refuse
+                // a driver left over from another revision. A new source file
+                // joins this list and `DRIVER_SOURCE` in `baseline.rs`.
+                "source": concat!(include_str!("../Cargo.toml"), include_str!("main.rs")),
             })),
             "init" => self.init(req).await,
             "open" => {
