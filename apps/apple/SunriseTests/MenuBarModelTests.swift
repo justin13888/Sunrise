@@ -144,12 +144,12 @@ struct HotkeyStatusTests {
     /// feature was gone.
     @Test
     func everyInactiveStateStillPointsAtTheMenuBar() {
-        for status in [HotkeyStatus.taken, .unavailable(-50)] {
+        for status in [HotkeyStatus.taken, .unavailable(-50), .off] {
             #expect(!status.isActive)
-            #expect(status.explanation.contains("menu bar"))
+            #expect(status.explanation(.standard).contains("menu bar"))
         }
         #expect(HotkeyStatus.active.isActive)
-        #expect(HotkeyStatus.active.explanation.contains("⌘⇧N"))
+        #expect(HotkeyStatus.active.explanation(.standard).contains("⇧⌘N"))
     }
 }
 #endif

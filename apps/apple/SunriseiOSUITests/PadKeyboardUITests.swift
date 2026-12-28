@@ -95,7 +95,7 @@ final class PadKeyboardUITests: PadKeyboardTestCase {
 
         let field = showSearch()
         enter("ferry", into: field, named: "the search field")
-        app.typeKey(.return, modifierFlags: []) // the field hands the keyboard to the results
+        pressReturn() // the field hands the keyboard to the results
 
         app.typeKey("k", modifierFlags: .command)
 

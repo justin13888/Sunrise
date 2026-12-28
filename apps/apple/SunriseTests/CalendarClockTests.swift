@@ -248,7 +248,7 @@ struct CalendarClockTests {
         stage.close()
 
         let adjusting = SheetSave()
-        await adjusting.run({ await model.moveBlock(row, toStartMs: from, toEndMs: second) }, close: {})
+        await adjusting.run({ await model.moveBlock(row, toStartMs: from, toEndMs: second) }, close: nil)
         #expect(adjusting.refusal == reason)
 
         form.endsAtMs = from + 3 * Self.hour

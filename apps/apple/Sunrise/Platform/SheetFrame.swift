@@ -26,6 +26,18 @@ extension View {
         #endif
     }
 
+    /// A sheet of small, quiet text, on the plain background. An iPad draws a
+    /// sheet as glass otherwise, which lets the page behind it grey the
+    /// surface, and muted text then has no contrast to spare.
+    @ViewBuilder
+    func plainSheetBackground() -> some View {
+        #if os(iOS)
+        presentationBackground(Color(uiColor: .systemBackground))
+        #else
+        self
+        #endif
+    }
+
     /// ``macSheetFrame(width:height:)`` for a sheet that grows past its
     /// smallest size: the minimum applies **on a Mac**, and nothing on a phone.
     @ViewBuilder

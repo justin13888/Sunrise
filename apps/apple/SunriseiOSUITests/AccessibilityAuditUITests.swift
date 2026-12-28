@@ -154,7 +154,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         // One grid's findings do not hide the next grid's.
         continueAfterFailure = true
         // ⌘3 is Upcoming, as on the Mac.
-        app.typeKey("3", modifierFlags: .command)
+        press("3", .command, for: app.buttons["7 days"])
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
         let spans = ["7 days", "14 days", "30 days"]
         for (grid, span) in zip(grids, spans) {
@@ -167,7 +167,88 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         }
     }
 
+    /// The screens of the keyboard, which only an iPad has, each at the
+    /// default text size and at the largest, where a row puts its key under
+    /// its name. A test each: an audit can take a minute.
+    func testOnAnIPadThePalettePassesTheAudit() throws { try auditPalette() }
+    func testOnAnIPadThePaletteAtTheLargestTextSizePassesTheAudit() throws {
+        try auditPalette(at: Self.largest)
+    }
+
+    func testOnAnIPadTheCheatSheetPassesTheAudit() throws { try auditCheatSheet() }
+    func testOnAnIPadTheCheatSheetAtTheLargestTextSizePassesTheAudit() throws {
+        try auditCheatSheet(at: Self.largest)
+    }
+
+    func testOnAnIPadTheShortcutsPassTheAudit() throws { try auditShortcuts() }
+    func testOnAnIPadTheShortcutsAtTheLargestTextSizePassTheAudit() throws {
+        try auditShortcuts(at: Self.largest)
+    }
+
+    func testOnAnIPadTheTaskTrayPassesTheAudit() throws { try auditTaskTray() }
+    func testOnAnIPadTheTaskTrayAtTheLargestTextSizePassesTheAudit() throws {
+        try auditTaskTray(at: Self.largest)
+    }
+
+    private static let largest = "UICTContentSizeCategoryAccessibilityXXXL"
+
+    private func auditPalette(at size: String? = nil) throws {
+        try openOnAnIPad(at: size)
+        press("p", [.command, .shift], for: app.textFields["palette.field"])
+        try audit("The palette", for: Self.sheetTypes)
+    }
+
+    private func auditCheatSheet(at size: String? = nil) throws {
+        try openOnAnIPad(at: size)
+        press("/", .command, for: app.descendants(matching: .any)["cheatsheet"].firstMatch)
+        try audit("The ? sheet", for: Self.sheetTypes)
+    }
+
+    private func auditShortcuts(at size: String? = nil) throws {
+        try openOnAnIPad(at: size)
+        press(",", .command, for: app.navigationBars["Settings"])
+        let customize = app.buttons["account.keys"]
+        reveal(customize, named: "Customize Shortcuts")
+        activate(customize, named: "Customize Shortcuts")
+        XCTAssertTrue(app.buttons["keys.done"].appears(within: 10), "the shortcuts are listed")
+        try audit("The shortcuts", for: Self.sheetTypes)
+    }
+
+    private func auditTaskTray(at size: String? = nil) throws {
+        try openOnAnIPad(at: size)
+        // From the Inbox, so it has no day and is in the tray.
+        press("2", .command, for: app.navigationBars["Inbox"])
+        capture("Renew passport")
+        dismissKeyboard()
+        press("p", [.command, .option], for: app.descendants(matching: .any)["calendar-tray"].firstMatch)
+        try audit("The calendar with its task tray")
+    }
+
+    private func openOnAnIPad(at size: String?) throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad, "a phone has none of these screens"
+        )
+        if let size {
+            relaunch(adding: ["-UIPreferredContentSizeCategoryName", size])
+            let create = app.buttons["onboarding.create"]
+            XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
+            for _ in 0..<6 where !create.isHittable { app.swipeUp() }
+        }
+        createVault()
+        XCTAssertTrue(app.textFields["capture.field"].appears(within: 20), "the vault opened on Today")
+    }
+
     // MARK: - Helpers
+
+    /// Press a key until it puts `element` on screen: the simulator loses one
+    /// now and then.
+    private func press(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags, for element: XCUIElement) {
+        for _ in 0..<4 where !element.exists {
+            app.typeKey(key, modifierFlags: modifiers)
+            _ = element.appears(within: 3)
+        }
+        XCTAssertTrue(element.exists, "\(key) showed its screen")
+    }
 
     /// Select a tab and wait until it is the selection, so the audit reads
     /// the screen the tab opens rather than the one it replaced.
@@ -199,14 +280,23 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     ///
     /// The handler keeps each issue and reports it handled, so the audit
     /// walks the whole screen; the single failure afterwards carries the list.
-    private func audit(_ screen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func audit(
+        _ screen: String,
+        for types: XCUIAccessibilityAuditType = .all,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
         let bar = app.tabBars.firstMatch
         tabBarTop = bar.exists ? bar.frame.minY : nil
         floatingTabTitles = UIDevice.current.userInterfaceIdiom == .pad
             ? Self.titledTabs.filter { tabButton($0).exists }.count
             : 0
-        let issues = try auditScreen()
+        let issues = try auditScreen(for: types)
         if !issues.isEmpty {
+            // What a contrast finding is measured from.
+            let picture = XCTAttachment(screenshot: app.screenshot())
+            picture.name = screen
+            add(picture)
             XCTFail(
                 "\(screen) has \(issues.count) accessibility issue(s):\n"
                     + issues.joined(separator: "\n"),
@@ -228,22 +318,33 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the screen, so what it found is dropped and the iPad counters it spent
     /// are restored before the second run. A second timeout fails the test,
     /// as one did before.
-    private func auditScreen() throws -> [String] {
+    private func auditScreen(for types: XCUIAccessibilityAuditType) throws -> [String] {
         let titles = floatingTabTitles
         let misreads = routinesRowMisreads
         do {
-            return try runAuditor()
+            return try runAuditor(for: types)
         } catch let error as NSError
             where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
             floatingTabTitles = titles
             routinesRowMisreads = misreads
-            return try runAuditor()
+            return try runAuditor(for: types)
         }
     }
 
-    private func runAuditor() throws -> [String] {
+    /// What is audited on an iPad's sheet: everything but contrast and text the
+    /// accessibility API does not know of.
+    ///
+    /// The sheet covers part of the page and part of its own list. The auditor
+    /// reads both all the same: on iPadOS 26.0 it failed the contrast of rows
+    /// below the sheet's edge, black titles on white among them, and it
+    /// reported the text of the page behind, which is hidden from VoiceOver
+    /// while the sheet is up. Neither names an element that says which it was.
+    private static let sheetTypes = XCUIAccessibilityAuditType.all
+        .subtracting([.contrast, .elementDetection])
+
+    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [String] {
         var issues: [String] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
+        try app.performAccessibilityAudit(for: types) { issue in
             if !self.acceptsIssue(issue) {
                 issues.append(Self.describe(issue))
             }
@@ -287,7 +388,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// one element, or on one kind of element the comment names, never a type
     /// across the board. Anything genuinely wrong is fixed in the view.
     private func acceptsIssue(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
-        if isRoutinesRowMisread(issue) { return true }
+        if isRoutinesRowMisread(issue) || isTheSystems(issue) { return true }
         guard let element = issue.element else {
             // Not a defect: the same lazily built list as the Streams and
             // Contexts case below, one step further. With the Unplanned row
@@ -328,7 +429,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // inspector's #fafafa, and the auditor passes the same sentence
             // at the default size and Today's own empty state drawn the same
             // way beside it.
-            if element.label == "Select a task to see its details here." { return true }
+            // The task tray's, in the same column and colours: 4.86:1 as well.
+            if ["Select a task to see its details here.",
+                "Drag one onto the calendar, or place it in the next free slot."]
+                .contains(element.label) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
@@ -339,6 +443,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // (`FocusStatsStrip`), so it is not accepted here.
             return scrollsUnderTheTabBar(element)
         case .dynamicType, .textClipped:
+            // Not a defect: what the palette's empty field says it is for. A
+            // field is one line, and UIKit shrinks the sentence to fit it: at
+            // accessibility5 it is whole on an 11-inch iPad.
+            if element.identifier == "palette.field" { return true }
             // Not a defect: Browse's Streams and Contexts headers and its
             // stream rows, which are set in text styles and do grow with
             // them. The auditor steps the text size up while it watches, and
@@ -381,6 +489,15 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         if let element = issue.element, element.identifier != "sidebar.routines" { return false }
         routinesRowMisreads -= 1
         return true
+    }
+
+    /// Not the app's: a word the software keyboard offers over its keys, and
+    /// the two buttons in a sheet's navigation bar, whose text UIKit stops
+    /// growing as it does the tab bar's.
+    private func isTheSystems(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        if issue.detailedDescription.contains("TUIPredictionViewCell") { return true }
+        guard issue.auditType == .dynamicType, let element = issue.element else { return false }
+        return ["keys.done", "keys.resetAll"].contains(element.identifier)
     }
 
     private func scrollsUnderTheTabBar(_ element: XCUIElement) -> Bool {
