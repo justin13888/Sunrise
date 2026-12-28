@@ -628,7 +628,8 @@ the op log, so they reach back as far as the retention window and no further.
   (`repair/forks.rs`); what a repair that cannot end seals and uploads, across
   restarts (`repair/backoff.rs`); a property that devices writing, reading each
   other with gaps and pinning over each other unread, in any order, end with
-  every task everywhere; and one that nothing a member holds is lost, repairs
+  every task that a device without a gap held or the pin had, and with every
+  task everywhere once one device has no gap left; and one that nothing a member holds is lost, repairs
   settle and uploads stay bounded where a device is revoked, one is copied, pins
   are forged, the relay fails, and devices restart and join
   (`repair/storm.rs`).

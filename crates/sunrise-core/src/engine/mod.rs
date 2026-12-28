@@ -149,6 +149,8 @@ pub(crate) use self::revocation::{adopt_sponsor_read_bounds, read_bounds_for_pai
 pub use self::search::SearchReindex;
 pub use self::share_grant::{EndedShare, ShareEnd, StreamShare};
 pub(crate) use self::shared_replica::ReplicaApply;
+#[cfg(test)]
+pub(crate) use self::snapshot::snapshot_reach;
 pub(crate) use self::snapshot::RevisedBy;
 pub(crate) use self::snapshot::{covers, ForkJoined, PinClaim, PinMemory};
 pub use self::snapshot::{SnapshotApplied, SnapshotRefusal, StreamRecord, SNAPSHOT_FORMAT_V};

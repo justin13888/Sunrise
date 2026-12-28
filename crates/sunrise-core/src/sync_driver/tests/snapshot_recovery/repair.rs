@@ -8,7 +8,9 @@ mod refused;
 mod rollback;
 mod storm;
 
+use self::forks::titles;
 use super::*;
+use std::collections::BTreeSet;
 
 /// #1556: a refused pin that only an unread op of the vault-meta stream keeps in
 /// place is warned about, since nothing here may ever read that op. One that
@@ -489,36 +491,106 @@ enum Step {
     Day,
 }
 
-/// Run `steps` on three devices, and then two weeks in which no op travels but
-/// in a pinned record. Every device then holds every task, and none but the
-/// compactor, which writes a record a day, uploads anything more.
+/// An op of the Inbox, of the device at place `by`, which adds the task `title`.
+struct Written {
+    by: usize,
+    seq: u64,
+    op: Vec<u8>,
+    title: String,
+}
+
+/// What each device holds once pinned records have carried all they can, of the
+/// tasks in `ops`, where a device starts with `held` and the pin with `carried`.
+///
+/// A record says of a writer only how far its ops are held without a gap, so a
+/// device that holds a later one as well can write none (ADR-0084, limits). It
+/// still reads what another pins, and writes again once that closes its gap.
+fn what_records_carry(
+    ops: &[Written],
+    mut held: Vec<BTreeSet<String>>,
+    mut carried: BTreeSet<String>,
+) -> Vec<BTreeSet<String>> {
+    let has_a_gap = |held: &BTreeSet<String>| {
+        ops.iter().any(|lacked| {
+            !held.contains(&lacked.title)
+                && ops.iter().any(|later| {
+                    later.by == lacked.by && later.seq > lacked.seq && held.contains(&later.title)
+                })
+        })
+    };
+    loop {
+        let before = carried.len();
+        for held in &mut held {
+            held.extend(carried.iter().cloned());
+            if !has_a_gap(held) {
+                carried.extend(held.iter().cloned());
+            }
+        }
+        if carried.len() == before {
+            return held;
+        }
+    }
+}
+
+/// Two weeks in which no op travels but in a pinned record, at the end of which
+/// none but the compactor, which writes a record a day, uploads anything.
+async fn two_quiet_weeks(
+    account: &Account,
+    sessions: &mut [Publisher<'_>],
+    relay: &Arc<parking_lot::Mutex<EvictingRelay>>,
+) {
+    let devices = &account.devices;
+    for day in 0..14 {
+        account.pass(DAY);
+        for (d, session) in sessions.iter_mut().enumerate() {
+            devices[d].compact_op_log().unwrap();
+            acknowledged(&devices[d]);
+            session.asked();
+            session.tick(MetaRead::Whole).await;
+            if d != 0 && day >= 10 {
+                assert_eq!(session.asked().2, 0, "device {d} on day {day}");
+            }
+        }
+        for core in devices {
+            let mut transport = EvictingTransport(Arc::clone(relay));
+            crate::snapshot_sync::recover(core, &mut transport, INBOX, &mut TriedPins::new()).await;
+        }
+    }
+}
+
+/// Run `steps` on three devices, and then two quiet weeks. Every device then
+/// holds every task that a device without a gap held or the pin had, and what
+/// that lets the others pass on. Where that leaves one out, because every device
+/// with a missing task has a gap of its own, one device reads the ops it lacks:
+/// two weeks later every device holds every task.
 async fn settles(steps: &[Step]) {
     const N: usize = 3;
     let account = Account::of(3).await;
     let devices = &account.devices;
     let relay = relay_pinning(None);
     let mut sessions: Vec<_> = devices.iter().map(|core| publisher(core, &relay)).collect();
-    let mut ops: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut ops: Vec<Written> = Vec::new();
     let mut unread: Vec<Vec<usize>> = vec![Vec::new(); N];
-    let mut written = 0;
     for step in steps {
         match *step {
-            Step::Write(d) => {
-                written += 1;
-                for op in write(&devices[d], &format!("Task {written}")).await {
-                    for (reader, left) in unread.iter_mut().enumerate() {
-                        if reader != d {
-                            left.push(ops.len());
-                        }
+            Step::Write(by) => {
+                let title = format!("Task {}", ops.len() + 1);
+                let mut sent = write(&devices[by], &title).await;
+                let op = sent.pop().unwrap();
+                assert!(sent.is_empty(), "one op a task");
+                for (reader, left) in unread.iter_mut().enumerate() {
+                    if reader != by {
+                        left.push(ops.len());
                     }
-                    ops.push((d, op));
                 }
+                let seq = sunrise_crypto::decode_envelope(&op).unwrap().seq;
+                ops.push(Written { by, seq, op, title });
             }
             Step::Read(d, which) => {
                 if !unread[d].is_empty() {
                     let at = which % unread[d].len();
                     let op = unread[d].remove(at);
-                    read(&devices[d], std::slice::from_ref(&ops[op].1)).await;
+                    read(&devices[d], std::slice::from_ref(&ops[op].op)).await;
                 }
             }
             Step::PinUnread(d) => {
@@ -532,24 +604,39 @@ async fn settles(steps: &[Step]) {
             Step::Day => account.pass(DAY),
         }
     }
-    for day in 0..14 {
-        account.pass(DAY);
-        for (d, session) in sessions.iter_mut().enumerate() {
-            devices[d].compact_op_log().unwrap();
-            acknowledged(&devices[d]);
-            session.asked();
-            session.tick(MetaRead::Whole).await;
-            if d != 0 && day >= 10 {
-                assert_eq!(session.asked().2, 0, "device {d} on day {day}");
-            }
-        }
-        for core in devices {
-            let mut transport = EvictingTransport(Arc::clone(&relay));
-            crate::snapshot_sync::recover(core, &mut transport, INBOX, &mut TriedPins::new()).await;
-        }
+
+    let all: BTreeSet<String> = ops.iter().map(|op| op.title.clone()).collect();
+    let mut held = Vec::new();
+    for core in devices {
+        held.push(titles(core).await.into_iter().collect());
     }
+    let pinned = relay.lock().pinned.clone();
+    let reach = pinned.and_then(|pin| crate::engine::snapshot_reach(&pin, &INBOX));
+    let reaches = |op: &&Written| {
+        let by = devices[op.by].device_id();
+        let mut floors = reach.iter().flatten();
+        floors.any(|(device, seq)| *device == by && *seq >= op.seq)
+    };
+    let carried = ops.iter().filter(reaches).map(|op| op.title.clone());
+    let expected = what_records_carry(&ops, held, carried.collect());
+    two_quiet_weeks(&account, &mut sessions, &relay).await;
     for (d, core) in devices.iter().enumerate() {
-        assert_eq!(inbox_len(core).await, written, "device {d}");
+        let held: BTreeSet<String> = titles(core).await.into_iter().collect();
+        assert_eq!(held, expected[d], "device {d}, of {all:?}");
+        let alone = expected.iter().any(|other| !held.is_subset(other));
+        let writes = !alone || core.rewrite_snapshot(INBOX).unwrap().is_some();
+        assert_eq!(writes, !alone, "device {d} holds what another lacks");
+    }
+
+    if let Some(behind) = expected.iter().position(|held| *held != all) {
+        for op in &unread[behind] {
+            read(&devices[behind], std::slice::from_ref(&ops[*op].op)).await;
+        }
+        two_quiet_weeks(&account, &mut sessions, &relay).await;
+        for (d, core) in devices.iter().enumerate() {
+            let held: BTreeSet<String> = titles(core).await.into_iter().collect();
+            assert_eq!(held, all, "device {d}, once device {behind} has no gap");
+        }
     }
 }
 
@@ -561,6 +648,16 @@ async fn known_orders_of_pins_and_repairs_settle() {
         &[Write(1), PinUnread(1), Write(0), PinUnread(0)][..],
         &[Write(1), Write(1), Read(2, 1), Write(2), PinUnread(0)],
         &[Write(2), Tick(2), Day, PinUnread(1), Write(1), Tick(0)],
+        // Each writer has the other's second task without the first, so neither
+        // can write a record, and the third device has nothing to write.
+        &[
+            Write(0),
+            Write(1),
+            Write(1),
+            Write(0),
+            Read(0, 1),
+            Read(1, 1),
+        ],
         &[],
     ] {
         settles(steps).await;
