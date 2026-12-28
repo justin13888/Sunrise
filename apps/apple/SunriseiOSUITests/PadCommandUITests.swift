@@ -305,7 +305,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
         )
         let toggle = app.switches["cheatsheet.vim"]
         reveal(toggle, named: "the vim switch")
-        toggle.switches.firstMatch.tap()
+        activate(toggle.switches.firstMatch, named: "the vim switch", file: file, line: line)
         XCTAssertTrue(
             waitUntil(timeout: 5) { toggle.value as? String == "1" }, "vim mode is on", file: file, line: line
         )
