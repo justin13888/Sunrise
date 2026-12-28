@@ -783,8 +783,18 @@ impl tracing::field::Visit for LoggedEvent {
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct EventLog(Arc<parking_lot::Mutex<Vec<LoggedEvent>>>);
+
+impl Default for EventLog {
+    /// The capture pins the interest cache of `tracing` first: without that, a
+    /// callsite another test's thread reached with nobody listening stays cached
+    /// as one that nobody wants, and this log misses its events.
+    fn default() -> Self {
+        let _ = sunrise_log::test_util::events_emitted_by(|| {});
+        Self(Arc::default())
+    }
+}
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EventLog {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {

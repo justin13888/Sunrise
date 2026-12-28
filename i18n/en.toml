@@ -1082,6 +1082,95 @@ read_only_title = "Update Sunrise to edit"
 read_only_all = "This vault uses features a newer version of Sunrise added. You can still read and sync everything here."
 read_only_some = "Some items in this vault use features a newer version of Sunrise added. You can still read and sync them."
 
+[apple.sync_health]
+# Settings › Sync: what this device knows about its data, whatever the
+# connection says. The row's label, then one sentence per finding.
+title = "Changes"
+checking = "Checking…"
+# Shown alone, when there is nothing to report. "Known": a device that has been
+# offline cannot know of more.
+nothing_missing = "Nothing is known to be missing."
+# While changes from other devices are still arriving.
+catching_up = "Changes are still arriving."
+# The relay dropped changes, and it has nothing that holds them.
+unfillable = "The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them."
+# This device has seen changes that name others it does not have.
+missing = "{count, plural, one {# change is missing here. Another device has yet to send it.} other {# changes are missing here. Another device has yet to send them.}}"
+# One device wrote two histories, as after a backup of its data was copied to a
+# second device. {stream} is a stream's name or a phrase from apple.sync. It
+# must not promise that everything from both is on every device.
+forked = "One of your devices has two different histories of {stream}. A few changes may be on some of your devices only."
+# The relay lost changes it had confirmed, as after it was restored from a
+# backup, and this device holds them. By what became of it.
+relay_behind_sending = "The relay lost changes to {stream}. This device is sending them again."
+relay_behind_restored = "The relay had lost changes to {stream}. It has them again."
+relay_behind_stuck = "The relay lost changes to {stream} that this device cannot send again yet. Open Sunrise on your other devices."
+# After a restore from an unreadable vault a device numbers its changes from
+# further on, so that it uses no number twice. Nothing is missing there.
+skipped = "{count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}"
+
+[apple.conflicts]
+# A conflict: two devices changed one field of a task without having seen each
+# other's change. Sunrise shows one value and keeps the other. The section's
+# title on a task's page and in Settings, and what it says there.
+title = "Conflicting Changes"
+footer = "Two devices changed this before they had synced. Sunrise shows one value and kept the other."
+# Settings, with no task in conflict, and before the first answer.
+none = "None"
+checking = "Checking…"
+settings_label = "Tasks with conflicting changes"
+# A task with no title, and one that is deleted. {title} is the task's title.
+untitled = "Untitled task"
+deleted_task = "{title} (deleted)"
+# Before each value. The first is the one Sunrise shows now.
+shown_now = "Shown now"
+other_value = "Other value"
+# The button beside each value: keep this one, on every device. {field} is a
+# field below, {value} the value; the second pair is what is read aloud.
+keep = "Keep This"
+use = "Use This"
+keep_spoken = "Keep {field}: {value}"
+use_spoken = "Use {field}: {value}"
+# The question before one is kept: the other is dropped on every device.
+confirm_title = "Use “{value}”?"
+confirm_message = "The other value is removed on all your devices. This cannot be undone."
+# The value of a field that was left empty, of a deleted flag, and one that
+# this version cannot show.
+value_unset = "Nothing"
+value_deleted = "Deleted"
+value_not_deleted = "Not deleted"
+value_other = "Another value"
+# A stream this device has no name for.
+value_unnamed_stream = "A stream not received yet"
+# Under a deletion that won, when another device had edited the task.
+edited_while_deleted = "Another device changed this task before it knew of the deletion."
+# Under a loop of tasks that wait for each other. {tasks} is a joined list.
+cycle = "These tasks wait for each other, so one of the links is ignored: {tasks}. Remove a link to end this."
+# A task in that list whose title this device does not have.
+cycle_unknown = "a task not received yet"
+
+[apple.conflicts.field]
+# The fields of a task, as the heading of a conflict. Each is named as the
+# task editor names it.
+title = "Title"
+body = "Notes"
+stream = "Stream"
+state = "Status"
+planned = "Planned"
+target = "Target"
+due = "Deadline"
+constraints = "When and Where"
+assignee = "Assigned To"
+deleted = "Deletion"
+blocked_by = "Waiting on"
+
+[apple.conflicts.state]
+# A task's state as a value.
+todo = "To do"
+in_progress = "In progress"
+done = "Done"
+cancelled = "Cancelled"
+
 [apple.platform]
 # iOS checklist tick's accessibility label: whether the item is done.
 checklist_done = "Done"
@@ -4101,8 +4190,26 @@ account_records = "your account's records"
 # The relay runs a version that cannot erase the files of what was deleted.
 relay_keeps_files = "sync: the relay is too old to erase deleted files, and keeps them until it is updated"
 # One line per stream one device wrote two histories in, as after a backup of its
-# data was copied to a second device. {stream} is as above.
-forked = "sync: one of your devices has two different histories of {stream}; both sets of edits are kept"
+# data was copied to a second device. {stream} is as above. It promises no more
+# than what holds each time: tasks and the like from both are kept, and a later
+# change to the same one, or a focus record, can be on some devices only.
+forked = "sync: one of your devices has two different histories of {stream}; a few changes may be on some of your devices only"
+# One line per thing `sunrise sync status` knows about the data, whatever the
+# connection says. {count} is a number of changes, {stream} is as above.
+# The relay says it dropped changes, and it has nothing that holds them.
+unfillable = "sync: the relay dropped changes this device never received; another device may still hold them"
+# This device has seen changes that name others it does not have.
+missing = "sync: {count, plural, one {# change is} other {# changes are}} missing here; another device has yet to send {count, plural, one {it} other {them}}"
+# The relay lost changes it had confirmed, as after it was restored from a
+# backup, and this device holds them. One line per stream, by what became of it.
+relay_behind_sending = "sync: the relay lost changes to {stream}; this device is sending them again"
+relay_behind_restored = "sync: the relay had lost changes to {stream}; it has them again"
+relay_behind_stuck = "sync: the relay lost changes to {stream} that this device cannot send again yet"
+# After a restore from an unreadable vault a device numbers its changes from
+# further on, so that it uses no number twice. Nothing is missing there.
+skipped = "sync: {count, plural, one {a device skipped ahead} other {devices skipped ahead # times}} in numbering changes after a restore; nothing is missing there"
+# When none of the above, and no needs_update or forked line, was printed.
+nothing_missing = "sync: nothing is known to be missing"
 # stderr, from `sync --watch`. {reason} says why the round failed; {seconds}
 # is when the next one runs.
 retrying = "sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}"

@@ -983,15 +983,27 @@ pub(in crate::engine) fn entities_of(doc: &Value) -> Result<BTreeSet<[u8; 16]>, 
         .collect()
 }
 
-/// The entities created by an op of `stream` stamped at or before `at_ms`. No
-/// later op, a deletion included, takes one out of [`dump_stream_state`].
+/// The entities created by an op of `stream` that this replica has held since
+/// `at_ms`, or, where it wrote the op itself, that the relay has had since then.
+/// An op whose row was folded away counts from its stamp. It is what
+/// [`Engine::long_held`] counts of a prefix, so an edit that is old where it was
+/// made and new here is not overdue (#1590). No later op, a deletion included,
+/// takes an entity out of [`dump_stream_state`].
+///
+/// [`Engine::long_held`]: crate::engine::Engine::long_held
 pub(in crate::engine) fn long_held_entities(
     conn: &rusqlite::Connection,
     stream: &[u8; 16],
     at_ms: i64,
 ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
     let mut stmt = conn.prepare(
-        "SELECT entity_id FROM merge_entities WHERE create_stream = ?1 AND create_hlc_ms <= ?2",
+        "SELECT e.entity_id FROM merge_entities e
+           LEFT JOIN ops o ON o.stream_id = e.create_stream
+                          AND o.device_id = e.create_device AND o.seq = e.create_seq
+           LEFT JOIN outbox b ON b.op_id = o.op_id
+         WHERE e.create_stream = ?1 AND e.create_hlc_ms <= ?2
+           AND (o.op_id IS NULL OR o.received_at <= ?2)
+           AND (b.op_id IS NULL OR b.acked_at_ms <= ?2)",
     )?;
     let rows = stmt.query_map(rusqlite::params![&stream[..], at_ms], |r| {
         r.get::<_, Vec<u8>>(0)

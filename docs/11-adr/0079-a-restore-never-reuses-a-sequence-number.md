@@ -71,9 +71,11 @@ file that cannot be read would have shown it.
   That was already true a moment later, when the relay replayed them. To get
   old content back, open the snapshot read-only and copy from it.
 - After an unreadable replacement, positions the relay no longer holds stay a
-  gap in that device's chain. No edit is lost, but peers re-fetch its later ops
-  on every catch-up and compaction waits for it. Removing and pairing the
-  device again clears that. A vault that truly never synced pays the same for
+  gap in that device's chain. No edit is lost, and since
+  [ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §4 the gap is
+  shown as skipped and peers no longer re-fetch its later ops on every catch-up.
+  Compaction still waits for it, and no snapshot record of the stream can be
+  written. Removing and pairing the device again clears that. A vault that truly never synced pays the same for
   an unreadable or missing file, because nothing can tell the two apart.
 - After an unreadable replacement, a Stream key this device minted after the
   copy and never sent is gone, and so is what was written under it.

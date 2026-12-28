@@ -66,17 +66,7 @@ struct AccountView: View {
             vaultSection
             dataSections
 
-            Section(L10n.Account.sectionSync) {
-                TextField(
-                    L10n.Account.relayUrl,
-                    text: $settings.relayURL,
-                    prompt: Text(verbatim: "http://127.0.0.1:8443")
-                )
-                .textInput(.url)
-                .textContentType(.URL)
-                SettingsCaption(hint: L10n.Account.relayHint(device: Platform.deviceName),
-                                refusal: settings.relayURLRefusal)
-            }
+            SyncSettingsSection(settings: settings, bridge: session?.bridge)
 
             Section(L10n.Account.sectionAccount) {
                 LabeledContent(L10n.Account.thisDevice, value: String(deviceID.prefix(16)))

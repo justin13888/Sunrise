@@ -250,8 +250,8 @@ badge, not a gate". The merge state behind that badge is recorded: a register
 keeps every concurrent write that lost (`register_losers`), and
 `Query::Conflicts` reports them
 ([`../05-sync/conflict-resolution.md`](../05-sync/conflict-resolution.md)
-§No merge history). `sunrise conflicts` prints it; no app view reads it today.
-The older
+§No merge history). `sunrise conflicts` prints it, and the Apple apps list it on
+the task's page and in Settings › Sync. The older
 `merge_journal` stays dropped by
 [ADR-0018](../11-adr/0018-storage-baseline-reset.md), and
 `baseline_omits_the_dead_schema` in `crates/sunrise-storage/src/db/tests.rs` fails if
