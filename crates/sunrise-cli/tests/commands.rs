@@ -5,6 +5,9 @@
 //! vault, one process per command, so a command that only works inside one
 //! process — undo is the obvious one — fails here.
 
+#[path = "commands/plan_objects.rs"]
+mod plan_objects;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -1157,26 +1160,6 @@ const JSON_OBJECTS: &[JsonObject] = &[
         "{date, start_ms, end_ms, blocks, planned, due, targets}",
         PLAIN,
     ),
-    (
-        &["plan"],
-        "",
-        "{date, placed: [{id, title, why, places, starts_at, ends_at}], unplaced: [{id, title, \
-             reason, waits_on}], undated, applied}",
-        PLAIN,
-    ),
-    (
-        &["plan"],
-        "/unplaced/0",
-        "{id, title, reason, waits_on}",
-        PLAIN,
-    ),
-    (&["plan"], "/undated/0", TASK, PLAIN),
-    (
-        &["plan", "--skip", FIRST, SECOND],
-        "/placed/0",
-        "{id, title, why, places, starts_at, ends_at}",
-        PLAIN,
-    ),
     (&["upcoming"], "/days/1/blocks/0", BLOCK, PLAIN),
     (&["upcoming"], "/days/1/planned/0", TASK, PLAIN),
     (
@@ -1451,7 +1434,7 @@ fn every_json_object_has_exactly_the_documented_keys() {
     let (first, second) = vault_for_the_json_table(v);
 
     let contract = json_contract();
-    for (args, pointer, group, extra) in JSON_OBJECTS {
+    for (args, pointer, group, extra) in JSON_OBJECTS.iter().chain(plan_objects::OBJECTS) {
         let args: Vec<&str> = args
             .iter()
             .map(|a| match *a {
@@ -1494,6 +1477,7 @@ fn every_json_object_has_exactly_the_documented_keys() {
     let documented = documented_commands(section);
     let pinned: BTreeSet<&Vec<String>> = JSON_OBJECTS
         .iter()
+        .chain(plan_objects::OBJECTS)
         .map(|(args, ..)| {
             page_command_of(args, &documented)
                 .unwrap_or_else(|| panic!("the page does not document `{}`", args.join(" ")))
