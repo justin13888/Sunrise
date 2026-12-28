@@ -964,6 +964,14 @@ enum Undone {
     Unwound,
 }
 
+/// The order `writer` reads `third`'s ops in. Nothing promises one: ops of one
+/// millisecond leave the outbox by their ids, which are random.
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    AsWritten,
+    EnvelopesFirst,
+}
+
 /// A device that has read a revocation, and not yet what takes it back.
 struct Revoked {
     /// The device that is behind. It holds a record of its own.
@@ -976,7 +984,9 @@ struct Revoked {
     revoker: Core,
     third: Core,
     /// The key envelopes behind a revocation that unwound `revoker`'s, for the
-    /// epochs `writer` seals under since.
+    /// epochs `writer` seals under since: `third`'s, and `writer`'s own where it
+    /// minted one. The relay has those too, since a record is published only
+    /// once it has every op of its writer's.
     envelopes: Vec<Vec<u8>>,
     /// The one clock all four read.
     clock: Arc<SetClock>,
@@ -999,6 +1009,12 @@ async fn revoke(by: &Core, whom: &Core) {
 /// `core` has read that `writer` is revoked, and `writer` alone that it is not
 /// any more.
 async fn revoked(undone: Undone) -> Revoked {
+    revoked_in(undone, None).await
+}
+
+/// [`revoked`]. With an `order`, `third` also wrote to the vault-meta stream
+/// before it unwound the revocation, under the epoch that one minted.
+async fn revoked_in(undone: Undone, order: Option<Order>) -> Revoked {
     let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
     let clock = Arc::new(SetClock(T0.into()));
     let cfg = cfg_on(dirs[0].path(), clock.clone());
@@ -1024,6 +1040,13 @@ async fn revoked(undone: Undone) -> Revoked {
     revoke(&revoker, &writer).await;
     read_meta(&revoker, &core).await;
     read_meta(&revoker, &third).await;
+    if order.is_some() {
+        let context = sunrise_domain::ContextDraft {
+            name: "Errands".into(),
+            ..Default::default()
+        };
+        third.submit(Command::CreateContext(context)).await.unwrap();
+    }
     let mut envelopes = Vec::new();
     match undone {
         Undone::Withdrawn => {
@@ -1047,7 +1070,24 @@ async fn revoked(undone: Undone) -> Revoked {
         .apply_key_bundle(&third.seal_key_bundle(&plan).unwrap())
         .unwrap();
     read_meta(&revoker, &writer).await;
+    let before = writer.own_ops("key.envelope").len();
+    if let Some(order) = order {
+        let mut ops = unsent(&third, META_STREAM);
+        if matches!(order, Order::EnvelopesFirst) {
+            let envelopes = third.own_ops("key.envelope");
+            ops.sort_by_key(|op| !envelopes.contains(op));
+        }
+        for op in ops {
+            writer.apply_remote_all(&op).await.unwrap();
+        }
+    }
     read_meta(&third, &writer).await;
+    let minted = writer.own_ops("key.envelope").split_off(before);
+    if let Some(order) = order {
+        let expected = matches!(order, Order::AsWritten);
+        assert_eq!(!minted.is_empty(), expected, "{order:?} decides it");
+    }
+    envelopes.extend(minted);
     Revoked {
         core,
         writer,
@@ -1162,46 +1202,69 @@ async fn a_revoked_writers_pin_is_kept_while_a_vault_meta_op_waits_here() {
 #[tokio::test]
 async fn a_vault_meta_pin_that_carries_its_writers_withdrawal_is_read() {
     for undone in [Undone::Withdrawn, Undone::Unwound] {
-        let it = revoked(undone).await;
-        let (theirs, own) = it.meta_records().await;
-        it.read_the_tail().await;
-        let mut publisher = Publisher::of(&it.core, META_STREAM, Some(theirs.clone()));
-        let learned = publisher.tick(MetaRead::Gapped).await;
-        assert!(learned, "{undone:?}");
-        // Reading it can have this device say something of its own, which the
-        // relay has before a record that covers it is pinned.
-        acknowledged(&it.core);
-        publisher.tick(MetaRead::Whole).await;
-        assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+        Box::pin(its_writers_vault_meta_pin_is_read(undone, None)).await;
+    }
+}
 
-        let it = revoked(undone).await;
-        let (theirs, _) = it.meta_records().await;
-        it.read_the_tail().await;
-        let inbox = it.record(&it.writer).await;
-        let mut tried = TriedPins::new();
+/// #1616: the writer reads that `revoker` is revoked, and who made the epoch
+/// `third` minted for that, in either order. Where the revocation comes first it
+/// may write under no epoch it holds yet, so it mints one, and seals its record
+/// under that (ADR-0041 §Decision 4). The record is read all the same.
+#[tokio::test]
+async fn a_vault_meta_pin_is_read_whoever_minted_the_epoch_it_is_sealed_under() {
+    for order in [Order::EnvelopesFirst, Order::AsWritten] {
+        Box::pin(its_writers_vault_meta_pin_is_read(
+            Undone::Unwound,
+            Some(order),
+        ))
+        .await;
+    }
+}
+
+async fn its_writers_vault_meta_pin_is_read(undone: Undone, order: Option<Order>) {
+    let it = revoked_in(undone, order).await;
+    let (theirs, own) = it.meta_records().await;
+    let mut publisher = Publisher::of(&it.core, META_STREAM, Some(theirs.clone()));
+    if !it.envelopes.is_empty() {
+        assert!(!publisher.tick(MetaRead::Gapped).await, "no key opens it");
+        assert_eq!(publisher.pinned().as_ref(), Some(&theirs), "it is kept");
+    }
+    it.read_the_tail().await;
+    let learned = publisher.tick(MetaRead::Gapped).await;
+    assert!(learned, "{undone:?} {order:?}");
+    // Reading it can have this device say something of its own, which the
+    // relay has before a record that covers it is pinned.
+    acknowledged(&it.core);
+    publisher.tick(MetaRead::Whole).await;
+    assert_covers(publisher.pinned().as_ref(), &[&theirs, &own]);
+
+    let it = revoked_in(undone, order).await;
+    let (theirs, _) = it.meta_records().await;
+    it.read_the_tail().await;
+    let inbox = it.record(&it.writer).await;
+    let mut tried = TriedPins::new();
+    assert_eq!(
+        crate::snapshot_sync::recover(
+            &it.core,
+            &mut serving(inbox.clone(), None),
+            sunrise_domain::INBOX_STREAM_BYTES,
+            &mut tried,
+        )
+        .await,
+        crate::snapshot_sync::Recovery::Deferred("revoked_writer"),
+        "the Inbox's record waits for the vault-meta stream's"
+    );
+    tried.clear();
+    for (stream, record) in [
+        (META_STREAM, theirs),
+        (sunrise_domain::INBOX_STREAM_BYTES, inbox),
+    ] {
+        let mut relay = serving(record, None);
         assert_eq!(
-            crate::snapshot_sync::recover(
-                &it.core,
-                &mut serving(inbox.clone(), None),
-                sunrise_domain::INBOX_STREAM_BYTES,
-                &mut tried,
-            )
-            .await,
-            crate::snapshot_sync::Recovery::Deferred("revoked_writer"),
-            "the Inbox's record waits for the vault-meta stream's"
+            crate::snapshot_sync::recover(&it.core, &mut relay, stream, &mut tried).await,
+            crate::snapshot_sync::Recovery::Applied,
+            "{undone:?}"
         );
-        tried.clear();
-        for (stream, record) in [
-            (META_STREAM, theirs),
-            (sunrise_domain::INBOX_STREAM_BYTES, inbox),
-        ] {
-            let mut relay = serving(record, None);
-            assert_eq!(
-                crate::snapshot_sync::recover(&it.core, &mut relay, stream, &mut tried).await,
-                crate::snapshot_sync::Recovery::Applied,
-                "{undone:?}"
-            );
-        }
     }
 }
 
