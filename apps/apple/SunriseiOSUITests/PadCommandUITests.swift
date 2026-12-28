@@ -38,15 +38,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
     func testColonOpensThePaletteInVimMode() throws {
         openVault()
         capture("Renew passport")
-        XCTAssertTrue(
-            pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .command) }),
-            "⌘/ opened the sheet"
-        )
-        let toggle = app.switches["cheatsheet.vim"]
-        reveal(toggle, named: "the vim switch")
-        toggle.switches.firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { toggle.value as? String == "1" }, "vim mode is on")
-        closeCheatSheet()
+        turnOnVimMode()
 
         let field = app.textFields["palette.field"]
         let opened = pressing(until: { field.exists }, {
@@ -54,6 +46,71 @@ final class PadCommandUITests: PadKeyboardTestCase {
             app.typeKey(";", modifierFlags: .shift)
         })
         XCTAssertTrue(opened, ": opened the palette")
+    }
+
+    /// `?` with vim mode on. Vim's `/` is on the same key of a U.S. keyboard,
+    /// and took the press: it opened Search.
+    func testAQuestionMarkOpensTheSheetInVimMode() throws {
+        openVault()
+        capture("Renew passport")
+        turnOnVimMode()
+
+        let opened = pressing(until: cheatSheetIsOpen, {
+            app.typeKey("1", modifierFlags: .command)
+            app.typeKey("/", modifierFlags: .shift)
+        })
+        XCTAssertTrue(opened, "? opened the sheet")
+    }
+
+    /// A planning key on a block of the calendar: ⌘↓ gives the block the
+    /// keyboard, ⌥↓ plans it, and Return asks which events, for it repeats.
+    func testAPlanningKeyMovesABlock() throws {
+        relaunch(adding: ["-sunrise-ui-test-weekly-block"])
+        app.typeKey(.escape, modifierFlags: [])
+        openVault()
+        showCalendar()
+        let block = label("Studio hours, ")
+        XCTAssertTrue(block.appears(within: 10), "the block is on the grid")
+        let before = block.label
+
+        let plan = app.descendants(matching: .any)["calendar-plan-summary"].firstMatch
+        XCTAssertTrue(
+            pressing(until: { plan.exists }, {
+                app.typeKey(.downArrow, modifierFlags: .command)
+                app.typeKey(.downArrow, modifierFlags: .option)
+            }),
+            "⌥↓ planned the block"
+        )
+        pressReturn()
+        activate(app.buttons["block-reach.thisEvent"].firstMatch, named: "This Event")
+        XCTAssertTrue(waitUntil(timeout: 10) { !plan.exists }, "the plan was written")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { self.label("Studio hours, ").label != before },
+            "it moved from \(before)"
+        )
+    }
+
+    /// The same with `+` for the key, which is Shift with another one. iOS
+    /// reports that press as its `=`, so it is a key command there.
+    func testASymbolGivenToAPlanningKeyMovesABlock() throws {
+        relaunch(adding: ["-sunrise-ui-test-weekly-block"])
+        app.typeKey(.escape, modifierFlags: [])
+        openVault()
+        change("block.planLater")
+        app.typeKey("=", modifierFlags: .shift)
+        let label = app.staticTexts["keys.block.planLater.label"]
+        XCTAssertTrue(waitUntil(timeout: 5) { label.exists && label.label == "+" }, "+ is its key now")
+        closeSettings()
+
+        showCalendar()
+        let plan = app.descendants(matching: .any)["calendar-plan-summary"].firstMatch
+        XCTAssertTrue(
+            pressing(until: { plan.exists }, {
+                app.typeKey(.downArrow, modifierFlags: .command)
+                app.typeKey("=", modifierFlags: .shift)
+            }),
+            "+ planned the block"
+        )
     }
 
     /// ⌘. gives the keyboard from the capture field to the rows, where `?`
@@ -97,29 +154,21 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// refused by name.
     func testAKeyIsChangedInSettings() throws {
         openVault()
-        let customize = app.buttons["account.keys"]
-        XCTAssertTrue(
-            pressing(until: { self.app.buttons["Done"].exists }, {
-                app.typeKey(",", modifierFlags: .command)
-            }),
-            "⌘, opened Settings"
-        )
-        reveal(customize, named: "Customize Shortcuts")
-        activate(customize, named: "Customize Shortcuts")
-        let change = app.buttons["keys.application.inbox.change"]
-        reveal(change, named: "the Inbox's Change button")
-        activate(change, named: "the Inbox's Change button")
+        change("application.inbox")
 
-        app.typeKey("1", modifierFlags: .command)
+        // iOS gives this key a name for its character: UIKeyInputF5.
+        app.typeKey(.F5, modifierFlags: [])
         let refusal = app.descendants(matching: .any)["keys.refusal"].firstMatch
-        XCTAssertTrue(refusal.appears(within: 5), "⌘1 is taken")
+        XCTAssertTrue(refusal.appears(within: 5), "a function key will not do")
+        XCTAssertTrue(refusal.label.contains("not the same on every keyboard"), refusal.label)
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(waitUntil(timeout: 5) { refusal.label.contains("Go to") }, "⌘1 is taken")
         XCTAssertTrue(refusal.label.contains("Go to Today"), "and it says by what: \(refusal.label)")
         app.typeKey("j", modifierFlags: .command)
         let label = app.staticTexts["keys.application.inbox.label"]
         XCTAssertTrue(waitUntil(timeout: 5) { label.exists && label.label == "⌘J" }, "⌘J is its key now")
 
-        activate(app.buttons["keys.done"], named: "the sheet's Done")
-        activate(app.buttons["Done"].firstMatch, named: "Settings' Done")
+        closeSettings()
         let inbox = app.navigationBars["Inbox"]
         XCTAssertTrue(
             pressing(until: { inbox.exists }, { app.typeKey("j", modifierFlags: .command) }),
@@ -199,6 +248,41 @@ final class PadCommandUITests: PadKeyboardTestCase {
 
         XCTAssertTrue(waitUntil(timeout: 10) { !row.exists }, "the drop gave it a time")
         XCTAssertTrue(app.descendants(matching: .any)["calendar-task"].firstMatch.appears(within: 10))
+    }
+
+    /// Settings, with the binding called `slot` waiting for its new key.
+    private func change(_ slot: String) {
+        XCTAssertTrue(
+            pressing(until: { self.app.buttons["Done"].exists }, {
+                app.typeKey(",", modifierFlags: .command)
+            }),
+            "⌘, opened Settings"
+        )
+        let customize = app.buttons["account.keys"]
+        reveal(customize, named: "Customize Shortcuts")
+        activate(customize, named: "Customize Shortcuts")
+        let change = app.buttons["keys.\(slot).change"]
+        for _ in 0..<20 where !(change.exists && change.isHittable) { app.swipeUp() }
+        activate(change, named: "Change of \(slot)")
+    }
+
+    private func closeSettings() {
+        activate(app.buttons["keys.done"], named: "the sheet's Done")
+        activate(app.buttons["Done"].firstMatch, named: "Settings' Done")
+    }
+
+    private func turnOnVimMode(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(
+            pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .command) }),
+            "⌘/ opened the sheet", file: file, line: line
+        )
+        let toggle = app.switches["cheatsheet.vim"]
+        reveal(toggle, named: "the vim switch")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { toggle.value as? String == "1" }, "vim mode is on", file: file, line: line
+        )
+        closeCheatSheet()
     }
 
     /// By its button: Escape does not reach an app in the simulator (#1537).

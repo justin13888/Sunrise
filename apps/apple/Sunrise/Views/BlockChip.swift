@@ -428,7 +428,8 @@ struct PlanningKeys: ViewModifier {
     }
 
     private func press(_ press: KeyPress) -> KeyPress.Result {
-        guard let key = keymap.planKey(for: KeyChord(press)), keys.contains(key) else { return .ignored }
+        guard !press.isMisreportedSymbol, let key = keymap.planKey(for: KeyChord(press)), keys.contains(key)
+        else { return .ignored }
         return handle(key) ? .handled : .ignored
     }
 
@@ -445,6 +446,9 @@ struct PlanningKeys: ViewModifier {
                 .focusable(interactions: .edit)
                 .focused(focus, equals: id)
                 .onKeyPress(phases: .down, action: press)
+                .modifier(SymbolKeyCommands(scopes: [.block], isLive: focus.wrappedValue == id) { action in
+                    if let key = PlanKey(action), keys.contains(key) { _ = handle(key) }
+                })
         } else {
             content
         }

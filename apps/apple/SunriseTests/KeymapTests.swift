@@ -12,6 +12,47 @@ private func press(_ key: Character, _ modifiers: KeyModifiers = []) -> KeyChord
     KeyChord(key, modifiers)
 }
 
+extension Keymap {
+    /// The table with a key for every command that can have one, those that
+    /// ship without one included: what a user can make of it. What holds for
+    /// each bound command must hold for each of these.
+    static let everyCommandKeyed: Keymap = {
+        var overrides: [KeySlot: [KeyChord]] = [:]
+        let free = "abcdefghijklmnopqrstuvwxyz1234567890".flatMap { key in
+            [[.command, .option], [.command, .option, .shift], [.command, .control]].map {
+                KeyChord(key, $0)
+            }
+        }
+        for slot in KeySlot.all where slot.isRebindable && slot.defaults.isEmpty {
+            let keymap = Keymap(overrides: overrides)
+            overrides[slot] = free.first { KeyRules.refusal(of: $0, for: slot, in: keymap) == nil }
+                .map { [$0] }
+        }
+        return Keymap(overrides: overrides)
+    }()
+}
+
+/// The symbols an iPad needs as key commands.
+struct SymbolBindingTests {
+    /// A U.S. keyboard's Shift-`/` is `?` and Shift-`/` alike to iOS, which
+    /// runs the first: with vim's `/` before it, `?` opened Search.
+    @Test
+    func aSymbolThatNeedsShiftComesBeforeTheOneOnItsKey() {
+        let keys = Keymap.standard.symbolBindings(in: [.list, .window], vim: true).map(\.chord)
+        #expect(Set(keys) == [press("?"), press(":"), press("/")])
+        #expect(keys.last == press("/"))
+    }
+
+    /// A planning key given a symbol is one of them.
+    @Test
+    func aPlanningKeysSymbolIsOneToo() throws {
+        let slot = try #require(KeySlot.byID["block.planLater"])
+        let mine = Keymap(overrides: [slot: [press("+")]])
+        #expect(mine.symbolBindings(in: [.block]).map(\.action) == [.planLater])
+        #expect(Keymap.standard.symbolBindings(in: [.block]).isEmpty)
+    }
+}
+
 /// Chord normalisation, which is where a layout-dependent bug would live.
 struct KeyChordTests {
     /// `?` is Shift-`/` here and Shift-`,` in France. The character already

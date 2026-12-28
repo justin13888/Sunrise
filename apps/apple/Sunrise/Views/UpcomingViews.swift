@@ -199,14 +199,13 @@ extension TaskRows {
     /// planning keys, and nothing in any other list.
     var keyIntercept: ((KeyChord) -> Bool)? {
         guard model.kind.isUpcoming else { return nil }
-        return { chord in upcomingKey(chord) }
+        return { chord in keymap.planKey(for: chord).map(upcomingPlan) ?? false }
     }
 
     /// The planning keys on the selection: ⌥← and ⌥→ move it a day, Return
     /// commits the move and Esc drops it. Return and Esc mean what they
     /// always mean in a list while no move is on screen.
-    func upcomingKey(_ chord: KeyChord) -> Bool {
-        guard let key = keymap.planKey(for: chord) else { return false }
+    func upcomingPlan(_ key: PlanKey) -> Bool {
         let planner = model.upcomingPlanner
         switch key {
         case .previousDay, .nextDay:

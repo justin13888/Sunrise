@@ -399,9 +399,12 @@ Commands still waiting when the vault closes go with it.
   [Rule 3](#3-desktop-parity) requires. The row-scoped bindings and the vim
   subset come from `onKeyChord` on the shared `TaskListView`, but for the bare
   symbols, `?` and vim's `:` and `/` among them: iOS reports such a key to
-  `onKeyPress` without its Shift, so on an iPad the rows, the calendar and the
-  triage queue answer each as a key command (`SymbolKeyCommands`), live only while
-  no field there has the keyboard. The `⌘` bindings
+  `onKeyPress` without its Shift, so on an iPad the rows, the calendar with
+  its blocks and tray, and the triage queue answer each as a key command
+  (`SymbolKeyCommands`), live only while no field there has the keyboard. iOS
+  also tries a press as a U.S. keyboard would type it, where `?` and `/` are one
+  key, so the symbols typed with Shift there come first: `?` opens the sheet with
+  vim mode on. The `⌘` bindings
   come from `KeyCommandMenus` (`apps/apple/Sunrise/Keyboard/KeyboardCommands.swift`),
   attached to the iOS scene: SwiftUI turns each into a `UIKeyCommand`, listed in
   the ⌘-hold overlay and the iPadOS menu bar, and each hands its action to the

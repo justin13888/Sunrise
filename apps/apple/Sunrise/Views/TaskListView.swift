@@ -165,7 +165,8 @@ struct TaskRows: View {
             .scrollDismissesKeyboard(.interactively)
             .holdsRowFocus(
                 focus, asList: !model.kind.isUpcoming, vim: preferences.vimMode,
-                perform: { action in _ = runRowKey(action) }
+                planning: model.kind.isUpcoming,
+                perform: { action in _ = PlanKey(action).map(upcomingPlan) ?? runRowKey(action) }
             )
             // Every row-scoped binding in `docs/08-features/keyboard.md`
             // arrives here, and only here: a focused capture field consumes

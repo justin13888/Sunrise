@@ -24,13 +24,24 @@ enum PaneFocus: Hashable, Sendable {
 /// layout in use. With Shift, which a ``KeyChord`` drops from a symbol:
 /// without it a Canadian layout had no `?`.
 extension Keymap {
-    /// The bindings of `scopes` that are bare symbols, each once.
+    /// The bindings of `scopes` that are bare symbols, each once, and the ones
+    /// a U.S. keyboard types with Shift first.
+    ///
+    /// iOS matches a key command against that keyboard too, so Shift with its
+    /// `/` key is both `?` and Shift-`/` there, and runs the first it is given.
+    /// Measured on iPadOS 26.0: with vim's `/` first, `?` opened Search.
     func symbolBindings(in scopes: [KeyScope], vim: Bool = false) -> [KeyBinding] {
         var seen: Set<KeyChord> = []
-        return ((vim ? [.vim] : []) + scopes)
+        let found = ((vim ? [.vim] : []) + scopes)
             .flatMap { bindings(in: $0) }
             .filter { $0.chord.isBareSymbol && seen.insert($0.chord).inserted }
+        return found.filter { Self.shiftedInUS.contains($0.chord.key) }
+            + found.filter { !Self.shiftedInUS.contains($0.chord.key) }
     }
+}
+
+extension Keymap {
+    private static let shiftedInUS: Set<Character> = Set("~!@#$%^&*()_+{}|:\"<>?")
 }
 
 /// Hidden key commands for ``Keymap/symbolBindings(in:vim:)``, on iOS. A Mac
@@ -102,12 +113,14 @@ extension View {
     /// it did, and the row under the cursor is the focus mark.
     ///
     /// The rows' symbols, `?` and vim's `:` among them, are key commands
-    /// there (``SymbolKeyCommands``).
+    /// there (``SymbolKeyCommands``), and so are the planning keys' where the
+    /// rows answer those.
     @ViewBuilder
     func holdsRowFocus(
         _ focus: FocusState<PaneFocus?>.Binding,
         asList: Bool,
         vim: Bool,
+        planning: Bool = false,
         perform: @escaping (AppAction) -> Void
     ) -> some View {
         #if os(iOS)
@@ -120,7 +133,8 @@ extension View {
         }
         .focused(focus, equals: .rows)
         .modifier(SymbolKeyCommands(
-            scopes: [.list, .window], vim: vim, isLive: focus.wrappedValue == .rows, perform: perform
+            scopes: [.list, .window] + (planning ? [.block] : []), vim: vim,
+            isLive: focus.wrappedValue == .rows, perform: perform
         ))
         #else
         focused(focus, equals: .rows)

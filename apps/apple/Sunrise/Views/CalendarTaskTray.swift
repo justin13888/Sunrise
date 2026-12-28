@@ -96,6 +96,9 @@ struct CalendarTaskTray: View {
                         focus: focus, id: Self.focusID(task.id), keys: CalendarModel.placingKeys
                     ) { press($0, on: task) })
                     .onKeyChord(scopes: [.tray], in: keymap) { run($0, on: task) }
+                    .modifier(SymbolKeyCommands(
+                        scopes: [.tray], isLive: focus.wrappedValue == Self.focusID(task.id)
+                    ) { _ = run($0, on: task) })
             }
         }
     }
