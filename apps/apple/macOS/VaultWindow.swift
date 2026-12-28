@@ -85,9 +85,7 @@ struct VaultWindow: View {
                 if let action = undo.errorMessage ?? undo.lastAction {
                     NoteBanner(text: action) { undo.dismissLastAction() }
                 }
-                if let report = models.attachReports.unseen {
-                    NoteBanner(text: report) { models.attachReports.dismissUnseen() }
-                }
+                AttachReportsBanner(reports: surfaces.attachReports, bridge: bridge)
                 if let error = daySchedule.errorMessage {
                     NoteBanner(text: error) { daySchedule.dismissError() }
                 }
@@ -233,7 +231,7 @@ struct VaultWindow: View {
         // lacks at any moment, by sync; the gate follows the change feed.
         .task { await models.editGate.follow(bridge) }
         .environment(\.editGate, models.editGate)
-        .environment(\.attachReports, models.attachReports)
+        .environment(\.attachReports, surfaces.attachReports)
         .task { await undo.follow() }
         .task { await savedViews.load() }
         .following(models.time).modifier(RowKeyboardHost(keyboard: keyboard, keymap: keys.keymap))

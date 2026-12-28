@@ -106,17 +106,14 @@ extension VaultTabs {
                             NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
                                 .background(.bar)
                         }
-                        if let report = models.attachReports.unseen {
-                            NoteBanner(text: report) { models.attachReports.dismissUnseen() }
-                                .background(.bar)
-                        }
+                        AttachReportsBanner(reports: surfaces.attachReports, bridge: bridge)
                         if let error = models.time.schedule.errorMessage {
                             NoteBanner(text: error) { models.time.schedule.dismissError() }
                         }
                     }
                 }
                 .environment(\.editGate, models.editGate)
-                .environment(\.attachReports, models.attachReports)
+                .environment(\.attachReports, surfaces.attachReports)
                 .following(models.time)
                 .task { await models.undo.follow() }
                 .task { await models.savedViews.load() }

@@ -31,8 +31,6 @@ final class VaultModels {
     /// The triage queue, which both shells present as a sheet.
     let triage: TriageModel
     let undo: UndoModel
-    /// Files that could not be added, told after their task's editor closed.
-    let attachReports = AttachReports()
     /// What has access to this account, and the three signals about it that
     /// reached no user before #144.
     let devices: DeviceListModel
