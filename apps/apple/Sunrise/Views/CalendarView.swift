@@ -435,14 +435,16 @@ private struct DayColumn: View {
                 askPlanned(times: times) { scope in
                     Task { await planner.drop(asked.intent.reaching(scope), gesture: asked.gesture) }
                 }
-                return true
+            } else {
+                Task { await planner.drop(asked.intent, gesture: asked.gesture) }
             }
+            return true
         default:
-            break
+            planner.nudge(
+                key, on: placed.row, snapMinutes: model.snapMinutes, timeZone: model.timeZone
+            )
+            return true
         }
-        let (snap, zone) = (model.snapMinutes, model.timeZone)
-        Task { await planner.press(key, on: placed.row, snapMinutes: snap, timeZone: zone) }
-        return true
     }
 
     /// Make `change` now for a block that does not recur, which asks nothing,

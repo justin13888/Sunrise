@@ -81,6 +81,15 @@ final class Stage {
         #endif
     }
 
+    /// How much of the first list's bottom edge something else covers.
+    var roomUnderList: CGFloat {
+        #if os(macOS)
+        all(NSScrollView.self).first?.contentInsets.bottom ?? 0
+        #else
+        all(UIScrollView.self).first?.adjustedContentInset.bottom ?? 0
+        #endif
+    }
+
     /// Put a view that is no part of the list over part of it, as a sidebar is.
     func cover(_ frame: CGRect) {
         guard let root else { return }

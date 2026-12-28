@@ -351,16 +351,32 @@ final class CalendarPlanner {
             cancel()
             return true
         default:
-            var next = nudge.flatMap { $0.block == row.gridKey ? $0 : nil } ?? PlanNudge(block: row.gridKey)
-            next.press(key)
-            guard let intent = made({
-                try Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone)
-            }) else { return true }
-            next.intent = intent
-            nudge = next
-            await preview(intent, gesture: PlanGesture(row: row, mode: next.mode))
+            await nudge(key, on: row, snapMinutes: snapMinutes, timeZone: timeZone).value
             return true
         }
+    }
+
+    /// Add one nudging key to `row`'s nudge now, so that a Return handled before
+    /// the main thread gets to anything else takes it too (#1597), and preview it
+    /// in the task returned.
+    @discardableResult
+    func nudge(
+        _ key: PlanKey, on row: BlockGridRow, snapMinutes: Int, timeZone: String
+    ) -> Task<Void, Never> {
+        var next = nudge.flatMap { $0.block == row.gridKey ? $0 : nil } ?? PlanNudge(block: row.gridKey)
+        next.press(key)
+        guard let intent = made({
+            try Self.intent(for: row, nudge: next, snapMinutes: snapMinutes, timeZone: timeZone)
+        }) else { return Task {} }
+        next.intent = intent
+        nudge = next
+        return Task { await previewNudge(of: row) }
+    }
+
+    /// Preview where the nudge of `row` is now, unless it has ended since.
+    private func previewNudge(of row: BlockGridRow) async {
+        guard let nudge, nudge.block == row.gridKey, let intent = nudge.intent else { return }
+        await preview(intent, gesture: PlanGesture(row: row, mode: nudge.mode))
     }
 
     // MARK: - A task onto the grid

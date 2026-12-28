@@ -249,6 +249,32 @@ struct PlannedRepeatingDragTests {
         await vault.bridge.shutdown()
     }
 
+    /// Two keys and Return handled before the main thread gets to any preview:
+    /// Return still takes both steps, and Esc leaves nothing to preview (#1597).
+    @Test
+    func keysHandledInOneGoAreAllCounted() async throws {
+        let vault = try await TestVault()
+        let model = try await model(vault)
+        let (row, zone) = (try event(model), model.timeZone)
+        let planner = model.planner
+
+        let first = planner.nudge(.later, on: row, snapMinutes: 30, timeZone: zone)
+        let second = planner.nudge(.later, on: row, snapMinutes: 30, timeZone: zone)
+        let asked = planner.returnPlan(on: row)
+        let ten = try CalendarPlanner.intent(for: row, mode: .move, toMs: hour(model, 10), timeZone: zone)
+        #expect(asked?.intent == ten)
+        await first.value
+        await second.value
+        #expect(planner.planIntent == ten, "and that is what is drawn")
+        planner.cancel()
+
+        let third = planner.nudge(.later, on: row, snapMinutes: 30, timeZone: zone)
+        planner.cancel()
+        await third.value
+        #expect(planner.plan == nil && planner.nudge == nil)
+        await vault.bridge.shutdown()
+    }
+
     /// A drag takes over from a nudge nobody answered, so what Return commits
     /// is the plan on screen.
     @Test
