@@ -466,3 +466,47 @@ fn every_plan_error_answers_its_registered_code() {
         .to_string()
         .starts_with(ErrorCode::PlanUnknown.as_str()));
 }
+
+/// A plan is one for the time it was made at. Left open until that has
+/// passed, it is stale: committed as it stands it would be written into the
+/// past, or onto a day that is over.
+#[tokio::test]
+async fn a_plan_left_open_past_its_time_is_stale() {
+    let ms = |civil: jiff::civil::DateTime| {
+        let at = civil.to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+        u64::try_from(at.timestamp().as_millisecond()).unwrap()
+    };
+    let date = jiff::civil::date(2026, 3, 4);
+    let opened = ms(date.at(9, 1, 0, 0));
+    for (later, stale) in [
+        (ms(date.at(9, 14, 0, 0)), false),
+        (ms(date.at(12, 0, 0, 0)), true),
+        (ms(date.at(9, 1, 0, 0).tomorrow().unwrap()), true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock(PLMutex::new(opened)));
+        let config = CoreConfig::with_clock(
+            dir.path().to_path_buf(),
+            "0.1.0+test",
+            clock.clone(),
+            seeded_rng(),
+        );
+        let core = Core::open(config, unlock()).await.unwrap();
+        let task = task_at(&core, 8).await;
+        let diff = core
+            .plan_preview(&PlanIntent::AutoPlace {
+                tasks: vec![task],
+                day: date,
+                not_before: None,
+                pinned: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(diff.moves.len(), 1, "{diff:#?}");
+        *clock.0.lock() = later;
+        let done = core.plan_commit(diff.id);
+        assert_eq!(matches!(done, Err(PlanError::Stale)), stale, "{done:?}");
+        let planned = read_task(&core, task).await.planned_at;
+        assert_eq!(planned == Some(at(8)), stale, "{planned:?}");
+        core.close().await.unwrap();
+    }
+}

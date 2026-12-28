@@ -249,6 +249,12 @@ pub enum CoreQuery {
         /// Narrow to these contexts; empty means all.
         contexts: Vec<EntityRef>,
     },
+    /// What "Plan My Day" plans: today's tasks with no time yet, and the
+    /// undated ones a user may add.
+    DayToPlan {
+        /// "Now" (epoch ms), from [`crate::SunriseCore::now_ms`].
+        now_ms: u64,
+    },
     /// Each named task's lateness for the reader now, in the order asked.
     Lateness {
         /// The tasks.
@@ -282,6 +288,12 @@ pub enum CoreQuery {
     AwaySummary {
         /// The shift.
         id: EntityRef,
+    },
+    /// The routine occurrences the catch-up policy lapses now, which every
+    /// other list leaves out, as `Tasks`.
+    LapsedOccurrences {
+        /// "Now", in milliseconds since the Unix epoch.
+        now_ms: u64,
     },
     /// The Unplanned lane (#1386): open tasks with no plan and no deadline,
     /// newest first, with their total.
@@ -404,6 +416,7 @@ impl CoreQuery {
             Self::SavedViews => Query::SavedViews,
             Self::SavedView { id } => Query::SavedView(id),
             Self::TodayView { now_ms, contexts } => Query::TodayView { now_ms, contexts },
+            Self::DayToPlan { now_ms } => Query::DayToPlan { now_ms },
             Self::Lateness { ids } => Query::Lateness { ids },
             Self::Triage => Query::Triage,
             Self::Blocked => Query::Blocked,
@@ -415,6 +428,7 @@ impl CoreQuery {
             Self::Shifts => Query::Shifts,
             Self::ActiveShift => Query::ActiveShift,
             Self::AwaySummary { id } => Query::AwaySummary(id),
+            Self::LapsedOccurrences { now_ms } => Query::LapsedOccurrences { now_ms },
             Self::Unplanned { limit, contexts } => Query::Unplanned { limit, contexts },
         }
     }
@@ -650,6 +664,11 @@ pub enum CoreQueryResult {
         /// The rows.
         rows: Vec<crate::lateness::TodayRowItem>,
     },
+    /// The day "Plan My Day" plans.
+    DayToPlan {
+        /// The day and its tasks.
+        day: crate::plan_day::DayToPlanItem,
+    },
     /// One row per task asked for, in that order.
     Lateness {
         /// The rows.
@@ -829,6 +848,9 @@ impl CoreQueryResult {
                     .iter()
                     .map(crate::lateness::TodayRowItem::from)
                     .collect(),
+            },
+            QueryResult::DayToPlan(day) => Self::DayToPlan {
+                day: day.as_ref().into(),
             },
             QueryResult::Lateness(rows) => Self::Lateness {
                 rows: rows

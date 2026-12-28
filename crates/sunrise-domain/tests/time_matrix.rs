@@ -522,6 +522,7 @@ fn travelling_moves_the_floating_reminder_and_not_the_zoned_one() {
             now,
             horizon,
             &tz(zone),
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         )
     };
@@ -559,6 +560,7 @@ fn a_reminder_with_no_instant_is_reported_not_scheduled() {
         at("2026-06-01T00:00:00Z"),
         at("2026-06-04T00:00:00Z"),
         &TimeZone::UTC,
+        &DaySchedule::default(),
         &ReminderSettings::default(),
     );
     assert_eq!(plan.intents.len(), 1);

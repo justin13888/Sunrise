@@ -238,8 +238,16 @@ struct TriageModelTests {
 
         let deferred = try await task(late, in: vault)
         #expect(deferred.deferredCount == 1)
-        #expect(deferred.scheduledAt != nil)
+        let plan = try #require(deferred.scheduledAt)
         #expect(model.errorMessage == nil)
+        // It was written with no question, so what was chosen is said.
+        let start = Date(
+            timeIntervalSince1970: Double(timeValueMs(value: plan, tz: TimeZone.current.identifier)) / 1000
+        )
+        let time = start.formatted(date: .abbreviated, time: .shortened)
+        #expect(model.note == L10n.Triage.movedTo(count: 1, time: time))
+        await model.keep([late])
+        #expect(model.note == nil)
         await vault.bridge.shutdown()
     }
 

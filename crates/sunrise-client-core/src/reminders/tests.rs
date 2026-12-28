@@ -116,6 +116,7 @@ impl Case {
             self.now - SignedDuration::from_hours(7 * 24),
             self.horizon(),
             &tz,
+            &self.schedule,
             &due,
         );
         candidates(
@@ -538,6 +539,27 @@ fn a_hard_deadline_fires_its_lead_before_or_at_the_brief_of_its_date() {
     assert_eq!(c.fresh()[1].fire_at_ms, ms("2026-03-02T21:50Z"));
     c.prefs.push(off("notifications.deadline.enabled"));
     assert!(c.kinds().is_empty());
+}
+
+/// A plan with no time of day has the morning a deadline that day has, set by
+/// the same preference, and no lead time moves it.
+#[test]
+fn a_whole_day_plan_fires_when_a_deadline_that_day_does() {
+    let mut c = Case::bare();
+    let day = SunriseTime::all_day(civil::date(2026, 3, 2));
+    c.deadlines = vec![deadline(3, day.clone())];
+    c.reminders = vec![
+        candidate(ReminderKind::Task, task(1), day.clone()),
+        candidate(ReminderKind::Routine, task(2), day),
+    ];
+    c.reminders[0].own_lead_s = Some(3600);
+    let at = |c: &Case| -> Vec<i64> { c.kinds().into_iter().map(|(_, at)| at).collect() };
+    assert_eq!(at(&c), [ms("2026-03-02T12:15Z"); 3]);
+    c.prefs.push(set(
+        "notifications.morning_brief.offset_s",
+        PrefValue::Int(1800),
+    ));
+    assert_eq!(at(&c), [ms("2026-03-02T12:30Z"); 3]);
 }
 
 /// The window is closed at both ends.

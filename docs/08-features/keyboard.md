@@ -175,7 +175,7 @@ ask again, which has none because only the task's editor takes it back later.
 | Calendar: previous / next day or week | `Cmd+←` / `Cmd+→` | `Ctrl+←` / `Ctrl+→` | [Calendar](#calendar) |
 | Calendar: day / week | `Cmd+Opt+1` / `Cmd+Opt+2` | `Ctrl+Alt+1` / `Ctrl+Alt+2` | [Calendar](#calendar) |
 | Triage: up / down a row | `↑` / `↓` | same | [`planning-views.md`](./planning-views.md) |
-| Triage: Defer to the next free day | `D` | same | [`planning-views.md`](./planning-views.md) |
+| Triage: Defer to the next free slot | `D` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Defer to a chosen day | `Shift+D` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Already done, now | `X` | same | [`planning-views.md`](./planning-views.md) |
 | Triage: Already done at… | `Shift+X` | same | [`planning-views.md`](./planning-views.md) |

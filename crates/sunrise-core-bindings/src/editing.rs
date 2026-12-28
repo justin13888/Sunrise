@@ -19,14 +19,14 @@ use sunrise_client_core::civil::{self, CivilError, TimeKind};
 use sunrise_client_core::editor::{self, EditorError};
 use sunrise_client_core::schedule;
 use sunrise_domain::{
-    BlockPatch, Energy, RRule, RoutineCatchupPolicy, RoutinePatch, SnoozeSpan, SunriseTime,
-    TaskPatch, TaskTemplate,
+    BlockPatch, CivilOffset, Energy, RRule, RoutineCatchupPolicy, RoutinePatch, ShiftPolicy,
+    SnoozeSpan, SunriseTime, TaskPatch, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 
 use crate::dto::{
-    BlockEdit, BlockItem, Recurrence, RoutineEdit, RoutineItem, TaskEdit, TaskItem, Template,
-    TimeValue,
+    BlockEdit, BlockItem, DeadlineOffset, Recurrence, RoutineEdit, RoutineItem, TaskEdit, TaskItem,
+    Template, TimeValue,
 };
 use crate::BindingError;
 
@@ -132,6 +132,19 @@ pub struct RoutineEditorForm {
     /// `ends_at` when set.
     #[uniffi(default = None)]
     pub ends_at_time: Option<TimeValue>,
+    /// The anchor, from [`routine_anchor`]; a `zoned` one is pinned to
+    /// `timezone`. Unset leaves the routine's.
+    #[uniffi(default = None)]
+    pub starts_at_time: Option<TimeValue>,
+    /// What it does while a context shift is in force; unset leaves it.
+    #[uniffi(default = None)]
+    pub shift_policy: Option<ShiftPolicy>,
+    /// How long after its plan each task is aimed at.
+    #[uniffi(default = None)]
+    pub target_offset: Option<DeadlineOffset>,
+    /// How long after its plan each task must be done.
+    #[uniffi(default = None)]
+    pub hard_due_offset: Option<DeadlineOffset>,
 }
 
 /// The task editor's form for `task`, seeded from what is stored.
@@ -288,7 +301,58 @@ pub fn routine_editor_form(routine: RoutineItem) -> RoutineEditorForm {
         ends_at_time: form.ends_at.as_ref().map(TimeValue::from),
         timezone: form.timezone,
         catchup_policy: form.catchup_policy,
+        starts_at_time: Some(TimeValue::from(&form.starts_at)),
+        shift_policy: Some(form.shift_policy),
+        target_offset: form.target_offset.as_ref().map(DeadlineOffset::from),
+        hard_due_offset: form.hard_due_offset.as_ref().map(DeadlineOffset::from),
     }
+}
+
+/// Where a routine starts, from what an editor shows: the day and the time of
+/// `ms` on the clock of `reader`, as every day's whole or, with a time, where
+/// the reader is or `pinned` to the zone named there. A new routine in Tokyo
+/// is so made at Tokyo's nine o'clock from a nine picked in New York.
+#[uniffi::export]
+pub fn routine_anchor(
+    ms: i64,
+    all_day: bool,
+    pinned: Option<String>,
+    reader: String,
+) -> Result<TimeValue, BindingError> {
+    let civil = civil::instant(ms)
+        .map_err(civil_error)?
+        .to_zoned(zone(&reader)?)
+        .datetime();
+    Ok(TimeValue::from(&match pinned {
+        _ if all_day => SunriseTime::all_day(civil.date()),
+        Some(tz) => {
+            zone(&tz)?;
+            SunriseTime::zoned(civil, tz)
+        }
+        None => SunriseTime::floating(civil),
+    }))
+}
+
+/// The moment a picker on the clock of `reader` shows the wall clock `anchor`
+/// names at: [`routine_anchor`]'s other half. None for a kind this build does
+/// not know.
+#[uniffi::export]
+pub fn routine_anchor_ms(anchor: TimeValue, reader: String) -> Result<Option<i64>, BindingError> {
+    let reader = zone(&reader)?;
+    let shown = match SunriseTime::from(anchor) {
+        SunriseTime::Zoned { civil, .. } => SunriseTime::floating(civil),
+        other => other,
+    };
+    Ok(shown.resolve_in(&reader).map(Timestamp::as_millisecond))
+}
+
+/// Whether `offset` is a target or deadline a routine starting at `anchor`
+/// would be refused: over before the task it belongs to starts. An editor says
+/// so where the deadline is set, before a save.
+#[uniffi::export]
+#[must_use]
+pub fn routine_offset_is_early(offset: DeadlineOffset, anchor: TimeValue) -> bool {
+    CivilOffset::from(offset).is_early_for(&SunriseTime::from(anchor))
 }
 
 /// The edit the routine editor's `form` makes to `routine`. The template is
@@ -345,13 +409,18 @@ fn routine_form_in(form: RoutineEditorForm, stored: &editor::RoutineFields) -> e
         priority: form.priority,
         energy: form.energy,
         estimated_duration_s: form.estimated_duration_s,
-        // The form shows no deadlines, so the stored ones stay.
-        target_offset: stored.template.target_offset.clone(),
-        hard_due_offset: stored.template.hard_due_offset.clone(),
+        target_offset: form.target_offset.map(CivilOffset::from),
+        hard_due_offset: form.hard_due_offset.map(CivilOffset::from),
         rrule: RRule::from(form.rrule),
         timezone: form.timezone,
         catchup_policy: form.catchup_policy,
         ends_at,
+        starts_at: form
+            .starts_at_time
+            .map_or_else(|| stored.starts_at.clone(), SunriseTime::from),
+        shift_policy: form
+            .shift_policy
+            .unwrap_or_else(|| stored.shift_policy.clone()),
     }
 }
 
@@ -478,6 +547,10 @@ fn routine_fields(routine: RoutineItem) -> editor::RoutineFields {
             .ends_at_time
             .map(SunriseTime::from)
             .or_else(|| routine.ends_at.map(Into::into)),
+        starts_at: routine
+            .starts_at_time
+            .map_or_else(|| routine.starts_at.into(), SunriseTime::from),
+        shift_policy: routine.shift_policy.unwrap_or(ShiftPolicy::Pause),
     }
 }
 
@@ -543,6 +616,8 @@ fn routine_edit(patch: RoutinePatch) -> RoutineEdit {
             .map(|e| e.instant_or_last(&jiff::tz::TimeZone::UTC)),
         set_ends_at_time: set_ends_at.as_ref().map(TimeValue::from),
         clear_ends_at,
+        set_starts_at_time: patch.starts_at.as_ref().map(TimeValue::from),
+        shift_policy: patch.shift_policy,
         ..RoutineEdit::default()
     }
 }

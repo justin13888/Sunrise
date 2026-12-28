@@ -1082,6 +1082,95 @@ read_only_title = "Update Sunrise to edit"
 read_only_all = "This vault uses features a newer version of Sunrise added. You can still read and sync everything here."
 read_only_some = "Some items in this vault use features a newer version of Sunrise added. You can still read and sync them."
 
+[apple.sync_health]
+# Settings › Sync: what this device knows about its data, whatever the
+# connection says. The row's label, then one sentence per finding.
+title = "Changes"
+checking = "Checking…"
+# Shown alone, when there is nothing to report. "Known": a device that has been
+# offline cannot know of more.
+nothing_missing = "Nothing is known to be missing."
+# While changes from other devices are still arriving.
+catching_up = "Changes are still arriving."
+# The relay dropped changes, and it has nothing that holds them.
+unfillable = "The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them."
+# This device has seen changes that name others it does not have.
+missing = "{count, plural, one {# change is missing here. Another device has yet to send it.} other {# changes are missing here. Another device has yet to send them.}}"
+# One device wrote two histories, as after a backup of its data was copied to a
+# second device. {stream} is a stream's name or a phrase from apple.sync. It
+# must not promise that everything from both is on every device.
+forked = "One of your devices has two different histories of {stream}. A few changes may be on some of your devices only."
+# The relay lost changes it had confirmed, as after it was restored from a
+# backup, and this device holds them. By what became of it.
+relay_behind_sending = "The relay lost changes to {stream}. This device is sending them again."
+relay_behind_restored = "The relay had lost changes to {stream}. It has them again."
+relay_behind_stuck = "The relay lost changes to {stream} that this device cannot send again yet. Open Sunrise on your other devices."
+# After a restore from an unreadable vault a device numbers its changes from
+# further on, so that it uses no number twice. Nothing is missing there.
+skipped = "{count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}"
+
+[apple.conflicts]
+# A conflict: two devices changed one field of a task without having seen each
+# other's change. Sunrise shows one value and keeps the other. The section's
+# title on a task's page and in Settings, and what it says there.
+title = "Conflicting Changes"
+footer = "Two devices changed this before they had synced. Sunrise shows one value and kept the other."
+# Settings, with no task in conflict, and before the first answer.
+none = "None"
+checking = "Checking…"
+settings_label = "Tasks with conflicting changes"
+# A task with no title, and one that is deleted. {title} is the task's title.
+untitled = "Untitled task"
+deleted_task = "{title} (deleted)"
+# Before each value. The first is the one Sunrise shows now.
+shown_now = "Shown now"
+other_value = "Other value"
+# The button beside each value: keep this one, on every device. {field} is a
+# field below, {value} the value; the second pair is what is read aloud.
+keep = "Keep This"
+use = "Use This"
+keep_spoken = "Keep {field}: {value}"
+use_spoken = "Use {field}: {value}"
+# The question before one is kept: the other is dropped on every device.
+confirm_title = "Use “{value}”?"
+confirm_message = "The other value is removed on all your devices. This cannot be undone."
+# The value of a field that was left empty, of a deleted flag, and one that
+# this version cannot show.
+value_unset = "Nothing"
+value_deleted = "Deleted"
+value_not_deleted = "Not deleted"
+value_other = "Another value"
+# A stream this device has no name for.
+value_unnamed_stream = "A stream not received yet"
+# Under a deletion that won, when another device had edited the task.
+edited_while_deleted = "Another device changed this task before it knew of the deletion."
+# Under a loop of tasks that wait for each other. {tasks} is a joined list.
+cycle = "These tasks wait for each other, so one of the links is ignored: {tasks}. Remove a link to end this."
+# A task in that list whose title this device does not have.
+cycle_unknown = "a task not received yet"
+
+[apple.conflicts.field]
+# The fields of a task, as the heading of a conflict. Each is named as the
+# task editor names it.
+title = "Title"
+body = "Notes"
+stream = "Stream"
+state = "Status"
+planned = "Planned"
+target = "Target"
+due = "Deadline"
+constraints = "When and Where"
+assignee = "Assigned To"
+deleted = "Deletion"
+blocked_by = "Waiting on"
+
+[apple.conflicts.state]
+# A task's state as a value.
+todo = "To do"
+in_progress = "In progress"
+done = "Done"
+cancelled = "Cancelled"
+
 [apple.platform]
 # iOS checklist tick's accessibility label: whether the item is done.
 checklist_done = "Done"
@@ -1346,6 +1435,23 @@ delete_confirm_title = "Delete “{title}”?"
 delete_confirm_message = "Generation stops, and the tasks ahead that you have not touched go with it. Pause it instead to stop generation and keep it."
 # A routine's context menu. The ellipses say a sheet or confirmation follows.
 edit_ellipsis = "Edit…"
+# Asked when a routine is edited: only its next occurrence, or every one. The
+# question, the line under it, and the two answers. {title} is the routine's
+# title; {occurrence} is a date, with a time when the routine has one.
+edit_which = "Edit “{title}”"
+edit_which_message = "A change to one occurrence leaves the others as they are."
+edit_occurrence = "Only {occurrence}"
+edit_routine = "The routine"
+# The section of occurrences that passed and were let go, folded until opened,
+# with how many there are, and what it is for.
+lapsed = "Missed"
+lapsed_caption = "These passed while they were not done. No other list shows them."
+# On a missed occurrence: it was done after all, or it never will be. {title}
+# is its title, for the spoken name of its button.
+lapsed_done = "Mark as done"
+lapsed_done_named = "Mark “{title}” as done"
+lapsed_drop = "Drop"
+lapsed_drop_all = "Drop all"
 skip_next = "Skip next occurrence"
 # A submenu naming the dates of the skipped occurrences ahead.
 unskip = "Give back a skipped occurrence"
@@ -1373,6 +1479,9 @@ undo_unarchive = "unarchive “{title}”"
 undo_delete = "delete “{title}”"
 undo_skip = "skip {occurrence} of “{title}”"
 undo_unskip = "give back {occurrence} of “{title}”"
+undo_done = "complete “{title}”"
+undo_drop = "drop “{title}”"
+undo_drop_lapsed = "{count, plural, one {drop # missed occurrence} other {drop # missed occurrences}}"
 undo_materialize = "materialize routines"
 
 [apple.routine_editor]
@@ -1383,8 +1492,25 @@ title_prompt = "Water the plants"
 cadence = "Cadence"
 # The field where the cadence is typed in the app's English recurrence grammar.
 repeats = "Repeats"
-# Picker of the time zone the routine runs in.
-timezone = "Timezone"
+# Under that field: two examples in that grammar, which stays English.
+repeats_hint = "For example “every 2 weeks on tue” or “3 days after completion”."
+# Section holding the day the routine starts, its time of day and its end.
+when = "When"
+# Toggle: its tasks are for a day, with no time of day.
+all_day = "All day"
+# Picker of the first day, with the time of day of every occurrence.
+starts = "Starts"
+# Picker of the time zone the routine's time is in, and its first choice: the
+# time follows the reader from zone to zone.
+timezone = "Time zone"
+floating = "Wherever I am"
+# Picker: what the routine does during a context shift, such as a trip, and its
+# choices. "Use local time" moves the routine to the trip's time zone.
+shift_policy = "During a context shift"
+shift_pause = "Pause"
+shift_tz = "Use local time"
+shift_skip = "Skip"
+shift_unchanged = "Carry on"
 # Picker: what happens to occurrences that passed while the app was closed.
 missed = "Missed occurrences"
 catchup_skip = "Skip"
@@ -1395,6 +1521,33 @@ unknown = "Unknown"
 # Toggle, and the date picker it reveals, for a routine that ends.
 stops_on_date = "Stops on a date"
 until = "Until"
+until_caption = "That day is included."
+# Under the end of a routine that stops at a time on its last day. {time} is
+# that time.
+until_time = "It stops at {time} that day. Choosing another day includes all of it."
+end_before_start = "It ends before it starts."
+# Under a target or a deadline that is set earlier on the same day than the
+# routine's own time, which is {time}. The routine cannot be saved until it is
+# changed.
+early_deadline = "This is before the task starts, at {time}. Pick a later time or a later day."
+# At the top of the editor when the routine has no coming task to edit alone.
+only_routine = "This changes the whole routine. You can change a single task once it is made."
+# In the editor when saving was refused, because {count} of the person's other
+# devices run a version of Sunrise that would show the routine wrongly. {names}
+# lists those devices.
+update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}"
+# In that list, the devices whose names are not known.
+unnamed_devices = "{count, plural, one {another device} other {# other devices}}"
+# Section holding how long each task has after the occurrence it is for.
+deadlines = "Target and deadline of each task"
+# How many days after the occurrence.
+same_day = "The same day"
+days_later = "{count, plural, one {# day later} other {# days later}}"
+# Spoken names of a deadline's controls. {name} is "Target" or "Deadline".
+offset_days = "{name}: days later"
+offset_time = "{name}: set a time"
+# Picker of the time of day it is due by.
+offset_by = "By"
 # Section of the fields every generated task gets.
 each_task = "Each task"
 stream = "Stream"
@@ -1619,6 +1772,9 @@ complete = "Complete"
 edit_ellipsis = "Edit…"
 defer_tomorrow = "Defer to tomorrow"
 defer_week = "Defer a week"
+# Gives the selected tasks times in the free time of the next 7 days, shown
+# first and written only if the user agrees.
+spread_ellipsis = "Spread Over 7 Days…"
 schedule_ellipsis = "Schedule…"
 move_to_stream_ellipsis = "Move to stream…"
 start_focus = "Start focus session"
@@ -1862,6 +2018,54 @@ move_confirm = "{count, plural, one {Move # open task to tomorrow?} other {Move 
 move_them = "Move them"
 move_message = "Each task's deferral count goes up. That is the point: it is how a task that keeps slipping becomes visible."
 
+[apple.plan_day]
+# The title of the sheet that shows a plan before it is written: for today, and
+# for a selection spread over the coming days.
+title = "Plan My Day"
+spread_title = "Spread Over 7 Days"
+# Writes the plan on screen.
+apply = "Apply"
+# The plan has no tasks.
+empty_title = "Nothing to plan"
+empty_message = "Tasks planned for today with no time, carried over, or due today are planned here."
+# The heading over tasks the plan found no time for. Each says why, in one of
+# the lines below.
+did_not_fit = "Did not fit"
+no_room = "No free time long enough"
+past_deadline = "No free time before its deadline"
+constraint = "Its limits allow none of the free time"
+planned_later = "Already planned for later"
+not_searched = "Not reached: the plan was too large"
+# {title} is the task it waits on. The second is for one not on this device.
+waits_on = "Waits on “{title}”, which has no time ahead"
+waits = "Waits on a task that has no time ahead"
+# Under a time that goes against one of the task's own preferences.
+breaks_a_limit = "Against one of its preferences"
+# Under the plan, when the planner stopped at its limit.
+truncated = "This plan was too large to search in full."
+# In place of Apply writing, after something changed while the plan was open.
+changed = "Something changed since this was planned. Here is the new plan."
+# A time the user chose is one that task cannot have.
+refused = "A task cannot have the time chosen for it."
+# The menu on each row, and its items. {title} is a task's title.
+edit = "Change"
+edit_task = "Change “{title}”"
+set_time = "Set a Time…"
+clear_time = "Choose the Time for Me"
+leave_out = "Leave Out"
+# The sheet Set a Time… opens, and its button.
+set_time_title = "Set a Time"
+set_time_confirm = "Set"
+# The panel of tasks with no date, closed at first; its button and its title.
+undated = "No Date"
+undated_help = "Tasks with no date. None is planned unless you add it."
+undated_empty = "No undated tasks"
+add = "Add to the plan"
+add_task = "Add “{title}” to the plan"
+# What the Undo menu calls each: it follows the word Undo.
+undo = "{count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}"
+undo_spread = "{count, plural, one {spread # task} other {spread # tasks}}"
+
 [apple.triage]
 # The triage queue's title: its sheet's navigation title, the Mac toolbar
 # button and the iOS overflow menu item that open it.
@@ -1891,8 +2095,11 @@ select_all = "Select all"
 # says a sheet asks one more question first. "Defer" alone picks the day.
 defer_to_date = "Defer to…"
 defer_to_date_help = "Move to a day you choose."
-defer_action = "Next Free Day"
-defer_help = "Move to the next free day."
+defer_action = "Next Free Slot"
+defer_help = "Move to the next free time in the coming days, before its deadline."
+# Above the queue, after Next Free Slot moved tasks there: {time} is a day and a
+# time, the earliest when there are several.
+moved_to = "{count, plural, one {Moved to {time}.} other {Moved # tasks, the first to {time}.}}"
 already_done = "Already done…"
 already_done_help = "Mark done at the time it was really done."
 drop = "Drop…"
@@ -2198,7 +2405,7 @@ inbox = "Go to Inbox"
 triage = "Triage"
 calendar = "Go to Calendar"
 unplanned = "Go to Unplanned"
-# Opens today on the calendar with the tasks that still need a time beside it.
+# Shows a plan for today, to apply or cancel. Also the button's name.
 plan_my_day = "Plan My Day"
 focus_screen = "Go to Focus"
 routines = "Go to Routines"
@@ -3011,6 +3218,10 @@ USAGE:
                                  give one task a new title
     sunrise defer <id>... <when> push tasks out, counting the deferral; a day
                                  keeps the plan's time and kind
+    sunrise defer <id>... spread [--yes]
+                                 push tasks into the free time of the next 7
+                                 days, none past its deadline; shows where each
+                                 goes and what did not fit, and asks first
     sunrise schedule <id>... <when>|-
                                  set or clear the plan, without counting a
                                  deferral
@@ -3038,6 +3249,13 @@ USAGE:
     sunrise show <id>            one task's fields, each time with its kind
     sunrise undo | redo          reverse or replay this vault's last write
     sunrise today                list today's tasks
+    sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]
+                 [--yes]         give today's tasks times in its free time:
+                                 those planned for today with no time, carried
+                                 over, or due today, and any <id> named. Shows
+                                 the plan, then asks before it writes; `undo`
+                                 takes it all back. --undated lists the tasks
+                                 with no date, which are not planned
     sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then
                                  the undated tasks of each stream
     sunrise inbox                list the Inbox: open tasks with no stream,
@@ -3085,6 +3303,7 @@ USAGE:
                                  change the context list
     sunrise routines             list routines with cadence and streak
     sunrise routines create <title>... --rule <RRULE> [--zone <IANA>]
+                                 [--starts <when>] [--all-day] [--ends <when>]
                                  --rule "3 days after completion" repeats
                                  from when it was last done
                                  [--rules <rules>]
@@ -3092,11 +3311,14 @@ USAGE:
                                  EDIT SYNTAX, for each task it makes
     sunrise routines edit <id|title> [--starts <when>] [--ends <when>|-] ...
                                  change its rule, start, end, zone, deadlines
-                                 or what its tasks are made of
+                                 or what its tasks are made of; --all-day
+                                 gives up the time of day, and an end on a day
+                                 includes that day
     sunrise routines archive|unarchive|pause|resume|delete <id|title>
     sunrise routines skip|unskip <id|title> [--at <occurrence>]
                                  skip the next occurrence, or a named one, or
                                  give one back
+    sunrise routines lapsed      list the missed occurrences the lists leave out
     sunrise shift start <name>... [--zone <IANA>] [--place <plc_id>]
                                  start a context shift, such as a trip; each
                                  routine follows its shift policy until the
@@ -3684,8 +3906,6 @@ done = "{id}  done {when}"
 dropped = "{id}  dropped"
 kept = "{id}  kept"
 never = "{id}  never stale"
-# {when} of `deferred` above, for `triage defer <id> next`.
-next_free_slot = "the next free slot"
 
 [cli.reorder]
 usage = "usage: move <id>... before|after <id> | move <id>... first|last"
@@ -3722,9 +3942,41 @@ one_task = "retitle takes one task: a title is what tells two tasks apart, so on
 bad_title = "that title will not do: {error}"
 
 [cli.defer]
-usage = "usage: defer <id>... <when>; see `sunrise help`"
+usage = "usage: defer <id>... <when>|spread [--yes]; see `sunrise help`"
 needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
+
+[cli.plan]
+usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]"
+# {time} is what followed --at <id>.
+needs_time = "`{time}` is not a time of day; give one such as `3pm` or `15:30`"
+# stdout, above the plan. {date} is the day, e.g. 2026-03-04.
+heading = "Plan for {date}"
+nothing = "nothing to plan for {date}"
+# stderr, after the plan. Only y and yes are read as a yes, in every language.
+confirm = "Apply this plan? [y/N]"
+applied = "applied; `sunrise undo` takes it back"
+not_applied = "nothing was changed"
+# stderr, when a task changed or time passed while the question was open.
+changed = "something changed since this was planned; here is the new plan"
+# stdout, above the tasks the plan found no time for, each followed by one of
+# the reasons below in brackets.
+did_not_fit = "Did not fit"
+no_room = "no free time long enough"
+past_deadline = "no free time before its deadline"
+constraint = "its limits allow none of the free time"
+# {title} is the task it waits on.
+waits_on = "waits on “{title}”, which has no time ahead"
+planned_later = "already planned for later"
+not_searched = "not reached: the plan was too large"
+# stdout, when the planner stopped at its limit.
+truncated = "the plan was too large to search in full"
+# In brackets after a task. {place} is the places it can be done at.
+at_place = "at {place}"
+breaks_a_limit = "against one of its preferences"
+# stdout, above or in place of the tasks with no date.
+undated = "Not planned, no date"
+undated_count = "{count, plural, one {# task has no date and is not planned; --undated lists it} other {# tasks have no date and are not planned; --undated lists them}}"
 
 [cli.focus]
 nothing_actionable = "nothing actionable — everything is blocked, done, or unscheduled"
@@ -3776,9 +4028,9 @@ needs_target = "name a routine by its id or title; `sunrise routines` lists them
 # {text} is what the user typed.
 no_match = "no routine matches \"{text}\""
 ambiguous = "\"{text}\" matches more than one routine; use more of its title or its id"
-unknown_verb = "unknown routines verb `{verb}`; use create, edit, archive, unarchive, pause, resume, delete, skip or unskip"
-create_usage = "usage: routines create <title>... --rule <RRULE> [--stream <s>] [--zone <IANA>] [--starts <when>] [--catchup skip|merge|queue] [--priority <1-5>] [--target <days>[@HH:MM]] [--due <days>[@HH:MM]] [--rules <rules>]"
-edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--starts <when>] [--ends <when>|-] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--rules <rules>] [--scope this|all --at <occurrence>]"
+unknown_verb = "unknown routines verb `{verb}`; use create, edit, archive, unarchive, pause, resume, delete, skip, unskip or lapsed"
+create_usage = "usage: routines create <title>... --rule <RRULE> [--stream <s>] [--zone <IANA>] [--starts <when>] [--all-day] [--ends <when>] [--catchup skip|merge|queue] [--priority <1-5>] [--target <days>[@HH:MM]] [--due <days>[@HH:MM]] [--rules <rules>]"
+edit_usage = "usage: routines edit <id|title>... [--title <t>] [--rule <RRULE>] [--zone <IANA>] [--floating] [--all-day] [--starts <when>] [--ends <when>|-] [--stream <s>] [--priority <1-5>|-] [--catchup <policy>] [--target <days>[@HH:MM]|-] [--due <days>[@HH:MM]|-] [--rules <rules>] [--scope this|all --at <occurrence>]"
 # `--rules` was given a token that is no rule, or none at all.
 rules_only = "--rules takes only: and prefer: tokens, e.g. \"only:weekdays prefer:9am-12pm\""
 # {scope} is what the user typed.
@@ -3789,6 +4041,7 @@ bad_offset = "unreadable deadline `{offset}`; use a number of days after the occ
 # {error} says what is wrong with the rule.
 bad_rule = "that recurrence rule will not do: {error}"
 bad_catchup = "unknown catch-up policy `{policy}`; use skip, merge or queue"
+all_day_alone = "--all-day makes each occurrence a day, wherever you are; leave out --zone and any time in --starts"
 needs_zone = "the reader's zone has no IANA name; pass --zone <IANA> for this routine"
 no_next = "this routine has no upcoming occurrence to skip; name one with --at <occurrence>"
 none_skipped = "this routine has no skipped occurrence ahead; name one with --at <occurrence>"
@@ -3946,6 +4199,7 @@ unchanged = "{action} changed nothing, so there is nothing to undo for it"
 # Step names, inserted as {action} above. {title} is a task's title, {name}
 # a stream's, context's or routine's name or an id.
 capture = "capture “{title}”"
+plan_day = "{count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}"
 complete = "complete “{title}”"
 edit = "edit “{name}”"
 # {occurrence} names an occurrence, e.g. 2026-03-04T09:00 or #7.
@@ -4101,8 +4355,26 @@ account_records = "your account's records"
 # The relay runs a version that cannot erase the files of what was deleted.
 relay_keeps_files = "sync: the relay is too old to erase deleted files, and keeps them until it is updated"
 # One line per stream one device wrote two histories in, as after a backup of its
-# data was copied to a second device. {stream} is as above.
-forked = "sync: one of your devices has two different histories of {stream}; both sets of edits are kept"
+# data was copied to a second device. {stream} is as above. It promises no more
+# than what holds each time: tasks and the like from both are kept, and a later
+# change to the same one, or a focus record, can be on some devices only.
+forked = "sync: one of your devices has two different histories of {stream}; a few changes may be on some of your devices only"
+# One line per thing `sunrise sync status` knows about the data, whatever the
+# connection says. {count} is a number of changes, {stream} is as above.
+# The relay says it dropped changes, and it has nothing that holds them.
+unfillable = "sync: the relay dropped changes this device never received; another device may still hold them"
+# This device has seen changes that name others it does not have.
+missing = "sync: {count, plural, one {# change is} other {# changes are}} missing here; another device has yet to send {count, plural, one {it} other {them}}"
+# The relay lost changes it had confirmed, as after it was restored from a
+# backup, and this device holds them. One line per stream, by what became of it.
+relay_behind_sending = "sync: the relay lost changes to {stream}; this device is sending them again"
+relay_behind_restored = "sync: the relay had lost changes to {stream}; it has them again"
+relay_behind_stuck = "sync: the relay lost changes to {stream} that this device cannot send again yet"
+# After a restore from an unreadable vault a device numbers its changes from
+# further on, so that it uses no number twice. Nothing is missing there.
+skipped = "sync: {count, plural, one {a device skipped ahead} other {devices skipped ahead # times}} in numbering changes after a restore; nothing is missing there"
+# When none of the above, and no needs_update or forked line, was printed.
+nothing_missing = "sync: nothing is known to be missing"
 # stderr, from `sync --watch`. {reason} says why the round failed; {seconds}
 # is when the next one runs.
 retrying = "sync: {reason}; retrying in {seconds, plural, one {#s} other {#s}}"

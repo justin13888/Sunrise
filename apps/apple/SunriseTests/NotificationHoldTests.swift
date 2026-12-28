@@ -197,6 +197,50 @@ struct NotificationHoldTests: ShellTesting {
         await vault.bridge.shutdown()
     }
 
+    /// Plan My Day on the morning brief the core planned, pressed with no
+    /// window and no vault open: the preview is asked for, a window is raised
+    /// to show it in, and it waits for the vault. The brief itself opens the
+    /// morning summary.
+    @Test
+    func planMyDayOnTheMorningBriefOpensThePreview() async throws {
+        let vault = try await TestVault()
+        let (defaults, other) = SystemSurfaceFixture.scratchDefaults()
+        defer { SystemSurfaceFixture.discard(other) }
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: defaults),
+            center: center
+        )
+        await scheduler.start()
+        scheduler.stopObservingTimeChanges()
+        let brief = try #require(scheduler.scheduled.first { $0.link == .morningSummary })
+        let request = SystemNotificationCenter.request(for: brief, now: Date())
+        let pressed = try #require(ReminderResponse.link(
+            actionIdentifier: NotificationAction.planMyDay.identifier,
+            identifier: request.identifier,
+            payload: request.content.userInfo
+        ))
+        #expect(pressed == .planMyDay)
+
+        let (surfaces, name) = surfaces()
+        defer { SystemSurfaceFixture.discard(name) }
+        #if os(macOS)
+        var raised = 0
+        surfaces.windows.openAnother = { raised += 1 }
+        #endif
+        await surfaces.followNotification(pressed, in: nil)
+        #if os(macOS)
+        #expect(raised == 1)
+        #endif
+        #expect(surfaces.requests.heldLinks == [.planMyDay])
+
+        surfaces.attach(bridge: vault.bridge)
+        #expect(surfaces.requests.heldLinks.isEmpty)
+        #expect(surfaces.requests.waiting == [.sheet(.planMyDay)])
+        surfaces.detach()
+        await vault.bridge.shutdown()
+    }
+
     /// Closing a vault takes its titles off the Lock Screen, and the vault
     /// opened next schedules only its own.
     @Test

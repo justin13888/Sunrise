@@ -64,7 +64,8 @@ pub struct SyncStatus {
     #[serde(default)]
     pub relay_keeps_files: bool,
     /// Streams in which a device of the account wrote two histories, as the
-    /// snapshot the relay pinned has shown (ADR-0084 §3). Each holds the edits
+    /// snapshot the relay pinned (ADR-0084 §3), or an op or a digest that arrived
+    /// here (ADR-0043 §3, §6), has shown. Each holds the edits
     /// of both here. An op of either that is not one of the stream's items, such
     /// as a focus record, is only on the devices that received it.
     ///
@@ -72,6 +73,45 @@ pub struct SyncStatus {
     /// [`crate::Core::sync_status`] broadcasts.
     #[serde(default)]
     pub forked: Vec<ForkedStream>,
+    /// Streams the relay had lost ops of, as one restored from a backup has, and
+    /// what became of each since this process started (ADR-0086).
+    #[serde(default)]
+    pub relay_behind: Vec<RelayBehind>,
+    /// Ops this vault knows exist and does not hold:
+    /// [`crate::ChainIntegrity::wanted`]. Each is named by an op or a digest it
+    /// does hold.
+    ///
+    /// [`crate::Query::SyncStatus`] answers it, as it does [`Self::skipped`].
+    /// Both are zero in what [`crate::Core::sync_status`] broadcasts.
+    #[serde(default)]
+    pub missing_ops: u64,
+    /// Places where a device skipped ahead after a restore
+    /// ([`crate::ChainIntegrity::skipped`]). Nothing is missing there.
+    #[serde(default)]
+    pub skipped: u64,
+}
+
+/// A stream the relay had lost ops of ([`SyncStatus::relay_behind`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayBehind {
+    /// The stream.
+    pub stream_id: [u8; 16],
+    /// Its name here, as [`ForkedStream::name`] is.
+    pub name: Option<String>,
+    /// How far this device is with putting them back.
+    pub repair: RelayRepair,
+}
+
+/// What became of the ops a relay lost ([`RelayBehind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelayRepair {
+    /// This device is sending them again, or a snapshot record that holds them.
+    Sending,
+    /// The relay has back everything this device holds.
+    Restored,
+    /// This device holds some it cannot put back yet, and says no more than
+    /// that: another device has to send them, or a gap here has to close first.
+    Stuck,
 }
 
 /// A stream a device wrote two histories in ([`SyncStatus::forked`]).

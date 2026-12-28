@@ -136,20 +136,20 @@ pub use engine::{
     PLAN_UNDO_HISTORY, SNAPSHOT_FORMAT_V,
 };
 pub use events::{
-    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, ForkedStream, StreamNeedsUpdate,
-    SyncStatus,
+    AttachmentFetchOutcome, AttachmentFetchState, DomainEvent, ForkedStream, RelayBehind,
+    RelayRepair, StreamNeedsUpdate, SyncStatus,
 };
 pub use feature::{
     FeatureScope, MissingFeature, FIELD_OPS_FEATURE, PLACE_FEATURE,
-    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_DEADLINES_FEATURE, ROUTINE_SHIFT_POLICY_FEATURE,
-    SHIFT_FEATURE,
+    ROUTINE_AFTER_COMPLETION_FEATURE, ROUTINE_ALL_DAY_FEATURE, ROUTINE_DEADLINES_FEATURE,
+    ROUTINE_SHIFT_POLICY_FEATURE, SHIFT_FEATURE,
 };
 pub use keychain::{IdentitySigningKey, KeySource, Keychain, KeychainError, SuccessorPublics};
 pub use queries::{
-    ActionableTask, BlockerChoice, BlockerRow, ContextRow, DeviceRow, FocusPlanRow,
+    ActionableTask, BlockerChoice, BlockerRow, ContextRow, DayToPlan, DeviceRow, FocusPlanRow,
     FocusSessionRow, ParkedOpCount, PlannerDay, Query, QueryResult, SavedViewResult, SearchGroup,
-    SearchHit, SearchNotice, SearchResults, StreamRow, TaskLateness, TodayRow, TriageRow,
-    Unplanned,
+    SearchHit, SearchNotice, SearchResults, StreamRow, TaskLateness, TaskToPlan, TodayRow,
+    TriageRow, Unplanned,
 };
 pub use relay_intents::RelayReinstatement;
 /// What [`CoreError::Db`] carries, and the copies of a vault kept beside it

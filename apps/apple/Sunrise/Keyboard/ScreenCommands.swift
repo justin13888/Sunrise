@@ -26,9 +26,7 @@ struct ScreenCommands {
         case .triage: present(.triage)
         case .places: present(.places)
         case .settings: present(.settings)
-        case .planMyDay:
-            show(.calendar)
-            calendar.planToday()
+        case .planMyDay: present(.planMyDay)
         default:
             guard let destination = action.destination else { return false }
             show(destination)

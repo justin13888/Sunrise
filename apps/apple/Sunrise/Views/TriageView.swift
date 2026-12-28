@@ -23,6 +23,11 @@ struct TriageView: View {
             if let errorMessage = model.errorMessage {
                 NoteBanner(text: errorMessage) { model.dismissError() }
             }
+            if let note = model.note {
+                NoteBanner(text: note) { model.dismissNote() }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("triage.note")
+            }
             Divider()
             if model.rows.isEmpty {
                 ContentUnavailableView(

@@ -106,7 +106,8 @@ extension CalendarModel {
         guard let day = placingDay else { return }
         // Its own answer: a nudge's preview may still be on its way.
         guard let plan = await planner.answer(
-            to: .autoPlace(tasks: [task.id], day: day.date, notBefore: nil), gesture: PlanGesture(task: task)
+            to: .autoPlace(tasks: [task.id], day: day.date, notBefore: nil, pinned: []),
+            gesture: PlanGesture(task: task)
         ) else { return }
         guard case let .slot(start, _)? = plan.moves.first(where: { $0.item == task.id })?.after else {
             planner.cancel()

@@ -1230,6 +1230,138 @@ enum L10n {
         static var readOnlySome: String { L10n.tr("apple.sync.read_only_some") }
     }
 
+    enum SyncHealth {
+        /// Changes
+        static var title: String { L10n.tr("apple.sync_health.title") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.sync_health.checking") }
+        /// Nothing is known to be missing.
+        static var nothingMissing: String { L10n.tr("apple.sync_health.nothing_missing") }
+        /// Changes are still arriving.
+        static var catchingUp: String { L10n.tr("apple.sync_health.catching_up") }
+        /// The relay dropped changes this device never received. Open Sunrise on your other devices: one of them may still have them.
+        static var unfillable: String { L10n.tr("apple.sync_health.unfillable") }
+        /// {count, plural, one {# change is missing here. Another device has yet to send it.} other {# changes are missing here. Another device has yet to send them.}}
+        static func missing(count: Int) -> String {
+            L10n.tr("apple.sync_health.missing", count)
+        }
+        /// One of your devices has two different histories of {stream}. A few changes may be on some of your devices only.
+        static func forked(stream: String) -> String {
+            L10n.tr("apple.sync_health.forked", stream)
+        }
+        /// The relay lost changes to {stream}. This device is sending them again.
+        static func relayBehindSending(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_sending", stream)
+        }
+        /// The relay had lost changes to {stream}. It has them again.
+        static func relayBehindRestored(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_restored", stream)
+        }
+        /// The relay lost changes to {stream} that this device cannot send again yet. Open Sunrise on your other devices.
+        static func relayBehindStuck(stream: String) -> String {
+            L10n.tr("apple.sync_health.relay_behind_stuck", stream)
+        }
+        /// {count, plural, one {A device skipped ahead in numbering its changes after a restore. Nothing is missing there.} other {Devices skipped ahead in numbering their changes after a restore, # times. Nothing is missing there.}}
+        static func skipped(count: Int) -> String {
+            L10n.tr("apple.sync_health.skipped", count)
+        }
+    }
+
+    enum Conflicts {
+        /// Conflicting Changes
+        static var title: String { L10n.tr("apple.conflicts.title") }
+        /// Two devices changed this before they had synced. Sunrise shows one value and kept the other.
+        static var footer: String { L10n.tr("apple.conflicts.footer") }
+        /// None
+        static var none: String { L10n.tr("apple.conflicts.none") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.conflicts.checking") }
+        /// Tasks with conflicting changes
+        static var settingsLabel: String { L10n.tr("apple.conflicts.settings_label") }
+        /// Untitled task
+        static var untitled: String { L10n.tr("apple.conflicts.untitled") }
+        /// {title} (deleted)
+        static func deletedTask(title: String) -> String {
+            L10n.tr("apple.conflicts.deleted_task", title)
+        }
+        /// Shown now
+        static var shownNow: String { L10n.tr("apple.conflicts.shown_now") }
+        /// Other value
+        static var otherValue: String { L10n.tr("apple.conflicts.other_value") }
+        /// Keep This
+        static var keep: String { L10n.tr("apple.conflicts.keep") }
+        /// Use This
+        static var use: String { L10n.tr("apple.conflicts.use") }
+        /// Keep {field}: {value}
+        static func keepSpoken(field: String, value: String) -> String {
+            L10n.tr("apple.conflicts.keep_spoken", field, value)
+        }
+        /// Use {field}: {value}
+        static func useSpoken(field: String, value: String) -> String {
+            L10n.tr("apple.conflicts.use_spoken", field, value)
+        }
+        /// Use “{value}”?
+        static func confirmTitle(value: String) -> String {
+            L10n.tr("apple.conflicts.confirm_title", value)
+        }
+        /// The other value is removed on all your devices. This cannot be undone.
+        static var confirmMessage: String { L10n.tr("apple.conflicts.confirm_message") }
+        /// Nothing
+        static var valueUnset: String { L10n.tr("apple.conflicts.value_unset") }
+        /// Deleted
+        static var valueDeleted: String { L10n.tr("apple.conflicts.value_deleted") }
+        /// Not deleted
+        static var valueNotDeleted: String { L10n.tr("apple.conflicts.value_not_deleted") }
+        /// Another value
+        static var valueOther: String { L10n.tr("apple.conflicts.value_other") }
+        /// A stream not received yet
+        static var valueUnnamedStream: String { L10n.tr("apple.conflicts.value_unnamed_stream") }
+        /// Another device changed this task before it knew of the deletion.
+        static var editedWhileDeleted: String { L10n.tr("apple.conflicts.edited_while_deleted") }
+        /// These tasks wait for each other, so one of the links is ignored: {tasks}. Remove a link to end this.
+        static func cycle(tasks: String) -> String {
+            L10n.tr("apple.conflicts.cycle", tasks)
+        }
+        /// a task not received yet
+        static var cycleUnknown: String { L10n.tr("apple.conflicts.cycle_unknown") }
+
+        enum Field {
+            /// Title
+            static var title: String { L10n.tr("apple.conflicts.field.title") }
+            /// Notes
+            static var body: String { L10n.tr("apple.conflicts.field.body") }
+            /// Stream
+            static var stream: String { L10n.tr("apple.conflicts.field.stream") }
+            /// Status
+            static var state: String { L10n.tr("apple.conflicts.field.state") }
+            /// Planned
+            static var planned: String { L10n.tr("apple.conflicts.field.planned") }
+            /// Target
+            static var target: String { L10n.tr("apple.conflicts.field.target") }
+            /// Deadline
+            static var due: String { L10n.tr("apple.conflicts.field.due") }
+            /// When and Where
+            static var constraints: String { L10n.tr("apple.conflicts.field.constraints") }
+            /// Assigned To
+            static var assignee: String { L10n.tr("apple.conflicts.field.assignee") }
+            /// Deletion
+            static var deleted: String { L10n.tr("apple.conflicts.field.deleted") }
+            /// Waiting on
+            static var blockedBy: String { L10n.tr("apple.conflicts.field.blocked_by") }
+        }
+
+        enum State {
+            /// To do
+            static var todo: String { L10n.tr("apple.conflicts.state.todo") }
+            /// In progress
+            static var inProgress: String { L10n.tr("apple.conflicts.state.in_progress") }
+            /// Done
+            static var done: String { L10n.tr("apple.conflicts.state.done") }
+            /// Cancelled
+            static var cancelled: String { L10n.tr("apple.conflicts.state.cancelled") }
+        }
+    }
+
     enum Platform {
         /// Done
         static var checklistDone: String { L10n.tr("apple.platform.checklist_done") }
@@ -1598,6 +1730,32 @@ enum L10n {
         static var deleteConfirmMessage: String { L10n.tr("apple.routines.delete_confirm_message") }
         /// Edit…
         static var editEllipsis: String { L10n.tr("apple.routines.edit_ellipsis") }
+        /// Edit “{title}”
+        static func editWhich(title: String) -> String {
+            L10n.tr("apple.routines.edit_which", title)
+        }
+        /// A change to one occurrence leaves the others as they are.
+        static var editWhichMessage: String { L10n.tr("apple.routines.edit_which_message") }
+        /// Only {occurrence}
+        static func editOccurrence(occurrence: String) -> String {
+            L10n.tr("apple.routines.edit_occurrence", occurrence)
+        }
+        /// The routine
+        static var editRoutine: String { L10n.tr("apple.routines.edit_routine") }
+        /// Missed
+        static var lapsed: String { L10n.tr("apple.routines.lapsed") }
+        /// These passed while they were not done. No other list shows them.
+        static var lapsedCaption: String { L10n.tr("apple.routines.lapsed_caption") }
+        /// Mark as done
+        static var lapsedDone: String { L10n.tr("apple.routines.lapsed_done") }
+        /// Mark “{title}” as done
+        static func lapsedDoneNamed(title: String) -> String {
+            L10n.tr("apple.routines.lapsed_done_named", title)
+        }
+        /// Drop
+        static var lapsedDrop: String { L10n.tr("apple.routines.lapsed_drop") }
+        /// Drop all
+        static var lapsedDropAll: String { L10n.tr("apple.routines.lapsed_drop_all") }
         /// Skip next occurrence
         static var skipNext: String { L10n.tr("apple.routines.skip_next") }
         /// Give back a skipped occurrence
@@ -1658,6 +1816,18 @@ enum L10n {
         static func undoUnskip(occurrence: String, title: String) -> String {
             L10n.tr("apple.routines.undo_unskip", occurrence, title)
         }
+        /// complete “{title}”
+        static func undoDone(title: String) -> String {
+            L10n.tr("apple.routines.undo_done", title)
+        }
+        /// drop “{title}”
+        static func undoDrop(title: String) -> String {
+            L10n.tr("apple.routines.undo_drop", title)
+        }
+        /// {count, plural, one {drop # missed occurrence} other {drop # missed occurrences}}
+        static func undoDropLapsed(count: Int) -> String {
+            L10n.tr("apple.routines.undo_drop_lapsed", count)
+        }
         /// materialize routines
         static var undoMaterialize: String { L10n.tr("apple.routines.undo_materialize") }
     }
@@ -1671,8 +1841,28 @@ enum L10n {
         static var cadence: String { L10n.tr("apple.routine_editor.cadence") }
         /// Repeats
         static var repeats: String { L10n.tr("apple.routine_editor.repeats") }
-        /// Timezone
+        /// For example “every 2 weeks on tue” or “3 days after completion”.
+        static var repeatsHint: String { L10n.tr("apple.routine_editor.repeats_hint") }
+        /// When
+        static var when: String { L10n.tr("apple.routine_editor.when") }
+        /// All day
+        static var allDay: String { L10n.tr("apple.routine_editor.all_day") }
+        /// Starts
+        static var starts: String { L10n.tr("apple.routine_editor.starts") }
+        /// Time zone
         static var timezone: String { L10n.tr("apple.routine_editor.timezone") }
+        /// Wherever I am
+        static var floating: String { L10n.tr("apple.routine_editor.floating") }
+        /// During a context shift
+        static var shiftPolicy: String { L10n.tr("apple.routine_editor.shift_policy") }
+        /// Pause
+        static var shiftPause: String { L10n.tr("apple.routine_editor.shift_pause") }
+        /// Use local time
+        static var shiftTz: String { L10n.tr("apple.routine_editor.shift_tz") }
+        /// Skip
+        static var shiftSkip: String { L10n.tr("apple.routine_editor.shift_skip") }
+        /// Carry on
+        static var shiftUnchanged: String { L10n.tr("apple.routine_editor.shift_unchanged") }
         /// Missed occurrences
         static var missed: String { L10n.tr("apple.routine_editor.missed") }
         /// Skip
@@ -1687,6 +1877,46 @@ enum L10n {
         static var stopsOnDate: String { L10n.tr("apple.routine_editor.stops_on_date") }
         /// Until
         static var until: String { L10n.tr("apple.routine_editor.until") }
+        /// That day is included.
+        static var untilCaption: String { L10n.tr("apple.routine_editor.until_caption") }
+        /// It stops at {time} that day. Choosing another day includes all of it.
+        static func untilTime(time: String) -> String {
+            L10n.tr("apple.routine_editor.until_time", time)
+        }
+        /// It ends before it starts.
+        static var endBeforeStart: String { L10n.tr("apple.routine_editor.end_before_start") }
+        /// This is before the task starts, at {time}. Pick a later time or a later day.
+        static func earlyDeadline(time: String) -> String {
+            L10n.tr("apple.routine_editor.early_deadline", time)
+        }
+        /// This changes the whole routine. You can change a single task once it is made.
+        static var onlyRoutine: String { L10n.tr("apple.routine_editor.only_routine") }
+        /// {count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}
+        static func updateDevices(count: Int, names: String) -> String {
+            L10n.tr("apple.routine_editor.update_devices", count, names)
+        }
+        /// {count, plural, one {another device} other {# other devices}}
+        static func unnamedDevices(count: Int) -> String {
+            L10n.tr("apple.routine_editor.unnamed_devices", count)
+        }
+        /// Target and deadline of each task
+        static var deadlines: String { L10n.tr("apple.routine_editor.deadlines") }
+        /// The same day
+        static var sameDay: String { L10n.tr("apple.routine_editor.same_day") }
+        /// {count, plural, one {# day later} other {# days later}}
+        static func daysLater(count: Int) -> String {
+            L10n.tr("apple.routine_editor.days_later", count)
+        }
+        /// {name}: days later
+        static func offsetDays(name: String) -> String {
+            L10n.tr("apple.routine_editor.offset_days", name)
+        }
+        /// {name}: set a time
+        static func offsetTime(name: String) -> String {
+            L10n.tr("apple.routine_editor.offset_time", name)
+        }
+        /// By
+        static var offsetBy: String { L10n.tr("apple.routine_editor.offset_by") }
         /// Each task
         static var eachTask: String { L10n.tr("apple.routine_editor.each_task") }
         /// Stream
@@ -2014,6 +2244,8 @@ enum L10n {
         static var deferTomorrow: String { L10n.tr("apple.tasks.defer_tomorrow") }
         /// Defer a week
         static var deferWeek: String { L10n.tr("apple.tasks.defer_week") }
+        /// Spread Over 7 Days…
+        static var spreadEllipsis: String { L10n.tr("apple.tasks.spread_ellipsis") }
         /// Schedule…
         static var scheduleEllipsis: String { L10n.tr("apple.tasks.schedule_ellipsis") }
         /// Move to stream…
@@ -2351,6 +2583,81 @@ enum L10n {
         static var moveMessage: String { L10n.tr("apple.brief.move_message") }
     }
 
+    enum PlanDay {
+        /// Plan My Day
+        static var title: String { L10n.tr("apple.plan_day.title") }
+        /// Spread Over 7 Days
+        static var spreadTitle: String { L10n.tr("apple.plan_day.spread_title") }
+        /// Apply
+        static var apply: String { L10n.tr("apple.plan_day.apply") }
+        /// Nothing to plan
+        static var emptyTitle: String { L10n.tr("apple.plan_day.empty_title") }
+        /// Tasks planned for today with no time, carried over, or due today are planned here.
+        static var emptyMessage: String { L10n.tr("apple.plan_day.empty_message") }
+        /// Did not fit
+        static var didNotFit: String { L10n.tr("apple.plan_day.did_not_fit") }
+        /// No free time long enough
+        static var noRoom: String { L10n.tr("apple.plan_day.no_room") }
+        /// No free time before its deadline
+        static var pastDeadline: String { L10n.tr("apple.plan_day.past_deadline") }
+        /// Its limits allow none of the free time
+        static var constraint: String { L10n.tr("apple.plan_day.constraint") }
+        /// Already planned for later
+        static var plannedLater: String { L10n.tr("apple.plan_day.planned_later") }
+        /// Not reached: the plan was too large
+        static var notSearched: String { L10n.tr("apple.plan_day.not_searched") }
+        /// Waits on “{title}”, which has no time ahead
+        static func waitsOn(title: String) -> String {
+            L10n.tr("apple.plan_day.waits_on", title)
+        }
+        /// Waits on a task that has no time ahead
+        static var waits: String { L10n.tr("apple.plan_day.waits") }
+        /// Against one of its preferences
+        static var breaksALimit: String { L10n.tr("apple.plan_day.breaks_a_limit") }
+        /// This plan was too large to search in full.
+        static var truncated: String { L10n.tr("apple.plan_day.truncated") }
+        /// Something changed since this was planned. Here is the new plan.
+        static var changed: String { L10n.tr("apple.plan_day.changed") }
+        /// A task cannot have the time chosen for it.
+        static var refused: String { L10n.tr("apple.plan_day.refused") }
+        /// Change
+        static var edit: String { L10n.tr("apple.plan_day.edit") }
+        /// Change “{title}”
+        static func editTask(title: String) -> String {
+            L10n.tr("apple.plan_day.edit_task", title)
+        }
+        /// Set a Time…
+        static var setTime: String { L10n.tr("apple.plan_day.set_time") }
+        /// Choose the Time for Me
+        static var clearTime: String { L10n.tr("apple.plan_day.clear_time") }
+        /// Leave Out
+        static var leaveOut: String { L10n.tr("apple.plan_day.leave_out") }
+        /// Set a Time
+        static var setTimeTitle: String { L10n.tr("apple.plan_day.set_time_title") }
+        /// Set
+        static var setTimeConfirm: String { L10n.tr("apple.plan_day.set_time_confirm") }
+        /// No Date
+        static var undated: String { L10n.tr("apple.plan_day.undated") }
+        /// Tasks with no date. None is planned unless you add it.
+        static var undatedHelp: String { L10n.tr("apple.plan_day.undated_help") }
+        /// No undated tasks
+        static var undatedEmpty: String { L10n.tr("apple.plan_day.undated_empty") }
+        /// Add to the plan
+        static var add: String { L10n.tr("apple.plan_day.add") }
+        /// Add “{title}” to the plan
+        static func addTask(title: String) -> String {
+            L10n.tr("apple.plan_day.add_task", title)
+        }
+        /// {count, plural, one {plan the day (# task)} other {plan the day (# tasks)}}
+        static func undo(count: Int) -> String {
+            L10n.tr("apple.plan_day.undo", count)
+        }
+        /// {count, plural, one {spread # task} other {spread # tasks}}
+        static func undoSpread(count: Int) -> String {
+            L10n.tr("apple.plan_day.undo_spread", count)
+        }
+    }
+
     enum Triage {
         /// Triage
         static var title: String { L10n.tr("apple.triage.title") }
@@ -2388,10 +2695,14 @@ enum L10n {
         static var deferToDate: String { L10n.tr("apple.triage.defer_to_date") }
         /// Move to a day you choose.
         static var deferToDateHelp: String { L10n.tr("apple.triage.defer_to_date_help") }
-        /// Next Free Day
+        /// Next Free Slot
         static var deferAction: String { L10n.tr("apple.triage.defer_action") }
-        /// Move to the next free day.
+        /// Move to the next free time in the coming days, before its deadline.
         static var deferHelp: String { L10n.tr("apple.triage.defer_help") }
+        /// {count, plural, one {Moved to {time}.} other {Moved # tasks, the first to {time}.}}
+        static func movedTo(count: Int, time: String) -> String {
+            L10n.tr("apple.triage.moved_to", count, time)
+        }
         /// Already done…
         static var alreadyDone: String { L10n.tr("apple.triage.already_done") }
         /// Mark done at the time it was really done.

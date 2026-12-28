@@ -21,8 +21,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use sunrise_domain::planner::{carried, edited_event, EndPick, SeriesPick};
 use sunrise_domain::{
-    Block, BlockException, BlockPatch, CivilOffset, Energy, RRule, Routine, RoutineCatchupPolicy,
-    RoutinePatch, SunriseTime, Task, TaskPatch, TaskTemplate,
+    end_of_series, Block, BlockException, BlockPatch, CivilOffset, Energy, RRule, Routine,
+    RoutineCatchupPolicy, RoutinePatch, ShiftPolicy, SunriseTime, Task, TaskPatch, TaskTemplate,
 };
 use sunrise_id::EntityRef;
 use thiserror::Error;
@@ -565,6 +565,10 @@ pub struct RoutineFields {
     pub catchup_policy: RoutineCatchupPolicy,
     /// Series end (`floating` or `all_day`).
     pub ends_at: Option<SunriseTime>,
+    /// The anchor: the first day, and the time of day or `all_day`.
+    pub starts_at: SunriseTime,
+    /// What it does while a context shift is in force.
+    pub shift_policy: ShiftPolicy,
 }
 
 impl From<&Routine> for RoutineFields {
@@ -575,6 +579,8 @@ impl From<&Routine> for RoutineFields {
             timezone: r.timezone.clone(),
             catchup_policy: r.catchup_policy.clone(),
             ends_at: r.ends_at.clone(),
+            starts_at: r.starts_at.clone(),
+            shift_policy: r.shift_policy.clone(),
         }
     }
 }
@@ -604,6 +610,11 @@ pub struct RoutineForm {
     pub catchup_policy: RoutineCatchupPolicy,
     /// Series end, or `None` when the routine does not stop.
     pub ends_at: Option<SunriseTime>,
+    /// The anchor. A `zoned` one is pinned to [`Self::timezone`], whatever
+    /// zone it names.
+    pub starts_at: SunriseTime,
+    /// Shift policy.
+    pub shift_policy: ShiftPolicy,
 }
 
 /// The routine editor's form, seeded from `stored`.
@@ -621,6 +632,8 @@ pub fn routine_form(stored: &RoutineFields) -> RoutineForm {
         timezone: stored.timezone.clone(),
         catchup_policy: stored.catchup_policy.clone(),
         ends_at: stored.ends_at.clone(),
+        starts_at: stored.starts_at.clone(),
+        shift_policy: stored.shift_policy.clone(),
     }
 }
 
@@ -670,19 +683,23 @@ pub fn routine_form_onto(
             stored.catchup_policy,
         ),
         ends_at: pick(form.ends_at, &opened.ends_at, stored.ends_at),
+        starts_at: pick(form.starts_at, &opened.starts_at, stored.starts_at),
+        shift_policy: pick(form.shift_policy, &opened.shift_policy, stored.shift_policy),
     }
 }
 
 /// The patch the routine editor's `form` makes to `stored`.
 ///
 /// The template is one field in the patch and replaces the whole template,
-/// so it is sent only when one of the five fields the form shows changed,
-/// and it is the stored template with those five replaced: contexts, body
+/// so it is sent only when one of the fields the form shows changed,
+/// and it is the stored template with those replaced: contexts, body
 /// and the fields a newer build wrote go back as they arrived (ADR-0045 §6).
 /// The Apple editor sent the template, the rule, the zone, the policy and the
 /// end on every save. `ends_at` is a `SunriseTime` and is compared as the
 /// value it is, kind included, so an end the form did not touch keeps its
-/// kind.
+/// kind, unless the routine is all day: an end at a time then becomes that
+/// whole day ([`end_of_series`]). An anchor pinned to the routine's zone moves
+/// with it, so a zone change alone sends no anchor.
 ///
 /// # Errors
 /// [`EditorError::EmptyTitle`] for a blank title.
@@ -704,13 +721,24 @@ pub fn routine_patch(
         hard_due_offset: form.hard_due_offset.clone(),
         ..stored.template.clone()
     };
+    let pinned = |anchor: &SunriseTime| match anchor {
+        SunriseTime::Zoned { civil, .. } => SunriseTime::zoned(*civil, form.timezone.clone()),
+        other => other.clone(),
+    };
+    let starts_at = pinned(&form.starts_at);
+    let ends_at = form
+        .ends_at
+        .clone()
+        .map(|end| end_of_series(&starts_at, end, &form.timezone));
     Ok(RoutinePatch {
+        starts_at: (starts_at != pinned(&stored.starts_at)).then_some(starts_at),
+        shift_policy: (form.shift_policy != stored.shift_policy).then(|| form.shift_policy.clone()),
         template: (template != stored.template).then_some(template),
         rrule: (form.rrule != stored.rrule).then(|| form.rrule.clone()),
         timezone: (form.timezone != stored.timezone).then(|| form.timezone.clone()),
         catchup_policy: (form.catchup_policy != stored.catchup_policy)
             .then(|| form.catchup_policy.clone()),
-        ends_at: changed(stored.ends_at.as_ref(), form.ends_at.clone()),
+        ends_at: changed(stored.ends_at.as_ref(), ends_at),
         ..RoutinePatch::default()
     })
 }
@@ -721,6 +749,8 @@ fn changed<T: PartialEq>(stored: Option<&T>, next: Option<T>) -> Option<Option<T
     (stored != next.as_ref()).then_some(next)
 }
 
+#[cfg(test)]
+mod routine_tests;
 #[cfg(test)]
 mod series_tests;
 #[cfg(test)]

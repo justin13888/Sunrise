@@ -13,6 +13,7 @@
 
 use super::ids::{ms_to_ts, require_kind};
 use super::lateness::LatenessReader;
+use super::planner::FreeSlots;
 use super::review::read_live_tasks;
 use super::stream::read_stream;
 use super::task::{breaks_hard_constraint, read_task, TaskWrite};
@@ -20,6 +21,7 @@ use super::{Engine, EngineError};
 use crate::commands::CommandResult;
 use crate::queries::{QueryResult, TriageRow};
 use std::collections::{BTreeMap, BTreeSet};
+use sunrise_domain::planner::{UnplacedReason, SPREAD_DAYS};
 use sunrise_domain::{
     can_exempt, cancel_reason, check_completion, in_triage, starts_at, triage_order, DeferTarget,
     Stream, SunriseTime, Task, TaskPatch, TaskState, TriageAction,
@@ -114,22 +116,51 @@ impl Engine {
             TriageAction::Drop { reason } => cancel_reason(reason.as_deref())?,
             _ => None,
         };
+        let slots = self.slots_for(db, ids, action, now_ms)?;
+        // Every task with no slot is named at once, not only the first.
+        if let Some(why) = no_slot(db.conn(), &slots)? {
+            return Err(EngineError::Invalid(why));
+        }
         let mut writes = Vec::with_capacity(ids.len());
         for id in ids {
             let reason = reason.as_deref();
-            writes.push(self.plan_triage(db.conn(), *id, action, reason, &reader, now_ms)?);
+            writes.push(self.plan_triage(
+                db.conn(),
+                *id,
+                action,
+                (reason, &slots),
+                &reader,
+                now_ms,
+            )?);
         }
         self.commit_task_writes(db, writes, now_ms)
     }
 
+    /// The slot a "next free slot" finds each of `ids`; none for another
+    /// action.
+    fn slots_for(
+        &self,
+        db: &Db,
+        ids: &[EntityRef],
+        action: &TriageAction,
+        now_ms: u64,
+    ) -> Result<FreeSlots, EngineError> {
+        match action {
+            TriageAction::Defer {
+                to: DeferTarget::NextFreeSlot,
+            } => self.next_free_slots(db, ids, now_ms),
+            _ => Ok(FreeSlots::new()),
+        }
+    }
+
     /// The write `action` makes of one task, not yet logged. `reason` is a
-    /// drop's, already checked.
+    /// drop's, already checked, and `slots` holds a next free slot's.
     fn plan_triage(
         &self,
         conn: &rusqlite::Connection,
         id: EntityRef,
         action: &TriageAction,
-        reason: Option<&str>,
+        (reason, slots): (Option<&str>, &FreeSlots),
         reader: &LatenessReader,
         now_ms: u64,
     ) -> Result<TaskWrite, EngineError> {
@@ -142,7 +173,10 @@ impl Engine {
             TriageAction::Defer { to } => {
                 let to = match to {
                     DeferTarget::At(t) => t.clone(),
-                    DeferTarget::NextFreeSlot => next_free_slot(reader)?,
+                    DeferTarget::NextFreeSlot => match slots.get(&id) {
+                        Some(Ok(slot)) => slot.clone(),
+                        _ => return Err(EngineError::Invalid(format!("{id} has no free slot"))),
+                    },
                 };
                 self.plan_defer(conn, id, to, now_ms)?
             }
@@ -189,7 +223,8 @@ impl Engine {
     ) -> Result<Vec<EntityRef>, EngineError> {
         let now_ms = self.clock.now_ms();
         let reader = self.lateness_reader(db, now_ms)?;
-        let plan = |id| self.plan_triage(db.conn(), id, action, None, &reader, now_ms);
+        let slots = self.slots_for(db, ids, action, now_ms)?;
+        let plan = |id| self.plan_triage(db.conn(), id, action, (None, &slots), &reader, now_ms);
         super::replay::refused(ids.iter().map(|id| (*id, plan(*id))))
     }
 
@@ -230,13 +265,41 @@ fn stream_paused(stream: &Stream, reader: &LatenessReader) -> bool {
         })
 }
 
-/// The next free slot until the planner (#343) lands: the next planner day,
-/// as an all-day value of its date, which starts at that day's start
-/// (ADR-0047 §4, clarification C10).
-fn next_free_slot(reader: &LatenessReader) -> Result<SunriseTime, EngineError> {
-    reader
-        .today
-        .tomorrow()
-        .map(SunriseTime::all_day)
-        .map_err(|e| EngineError::Invalid(format!("next planner day: {e}")))
+/// Why a "next free slot" is refused, naming each task that has none and what
+/// is in its way; `None` when every task has one.
+pub(super) fn no_slot(
+    conn: &rusqlite::Connection,
+    slots: &FreeSlots,
+) -> Result<Option<String>, EngineError> {
+    let mut why = Vec::new();
+    for (id, slot) in slots {
+        let Err(reason) = slot else { continue };
+        let title = |id: &EntityRef| -> Result<String, EngineError> {
+            Ok(read_task(conn, id.bytes())?.map_or_else(|| id.to_string(), |t| t.title))
+        };
+        let task = title(id)?;
+        let days = SPREAD_DAYS;
+        why.push(match reason {
+            UnplacedReason::NoRoom => {
+                format!("\u{201c}{task}\u{201d} has no free time in the next {days} days")
+            }
+            UnplacedReason::PlannedLater => {
+                format!("\u{201c}{task}\u{201d} is already planned for later")
+            }
+            UnplacedReason::NotSearched => format!(
+                "\u{201c}{task}\u{201d} was not reached by the search for free time: defer fewer tasks at once"
+            ),
+            UnplacedReason::PastDeadline => {
+                format!("\u{201c}{task}\u{201d} has no free time before its deadline")
+            }
+            UnplacedReason::Constraint => format!(
+                "\u{201c}{task}\u{201d} has no free time in the next {days} days that its limits allow"
+            ),
+            UnplacedReason::WaitsOn(on) => format!(
+                "\u{201c}{task}\u{201d} waits on \u{201c}{}\u{201d}, which has no time ahead",
+                title(on)?
+            ),
+        });
+    }
+    Ok((!why.is_empty()).then(|| why.join("; ")))
 }

@@ -34,6 +34,7 @@ struct DeepLinkTests {
             ("sunrise://morning", .morningSummary),
             ("sunrise://evening", .endOfDayPlan),
             ("sunrise://triage", .triage),
+            ("sunrise://plan", .planMyDay),
             ("sunrise://upcoming", .upcoming),
             ("sunrise://sync", .sync),
             ("sunrise://devices", .devices),
@@ -60,6 +61,7 @@ struct DeepLinkTests {
         }
         #expect(DeepLink.triage.destination == nil)
         #expect(DeepLink.triage.sheet == .triage)
+        #expect(DeepLink.planMyDay.sheet == .planMyDay)
         #expect(DeepLink.morningSummary.sheet == nil)
         #expect(DeepLink.upcoming.sheet == nil)
     }

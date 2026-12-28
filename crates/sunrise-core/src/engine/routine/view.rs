@@ -7,6 +7,7 @@
 //! (`docs/02-domain/routines-and-recurrence.md` §Catch-up). One the user
 //! touched is theirs, and is shown as it is.
 
+use super::super::day_schedule::schedule_in;
 use super::super::ids::{blob16, ms_to_ts};
 use super::super::merge::UNTOUCHED;
 use super::super::shift::keyed_shifts;
@@ -21,8 +22,8 @@ use jiff::Timestamp;
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::{
-    catchup_title, catchup_view, CatchupView, Occurrence, OccurrenceKey, Routine, RoutineView,
-    Shift, ShiftEffect, ShiftPolicy, Task,
+    catchup_title, catchup_view, deadline_at, CatchupView, DaySchedule, Occurrence, OccurrenceKey,
+    Routine, RoutineView, Shift, ShiftEffect, ShiftPolicy, Task,
 };
 use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
@@ -95,7 +96,8 @@ impl Engine {
 
     /// How the routines show the untouched occurrences they have, at
     /// `now_ms`, for a reader in this device's zone. An occurrence is past
-    /// once its plan plus the routine's grace window is before now; one the
+    /// once its plan plus the routine's grace window is before now, or, for a
+    /// whole day, once its planner day has ended; one the
     /// user edits, starts, completes or drops leaves the view by the same
     /// predicate, and one with a hard deadline is never lapsed or merged,
     /// unless it came due while the routine was paused.
@@ -135,22 +137,26 @@ impl Engine {
                 .push(ref_of(EntityKind::Task, &task));
         }
         let mut view = OccurrenceView::default();
+        if by_routine.is_empty() {
+            return Ok(view);
+        }
+        let days = schedule_in(conn)?;
         for (rid, ids) in by_routine {
             if let Some(routine) = read_routine(conn, &rid)? {
-                self.show_occurrences(conn, &routine, &ids, &shifts, now_ms, &mut view)?;
+                self.show_occurrences(conn, &routine, &ids, (&shifts, &days), now_ms, &mut view)?;
             }
         }
         Ok(view)
     }
 
     /// Add to `view` how `routine` shows its untouched open occurrences
-    /// `ids`.
+    /// `ids`, under the vault's `shifts` and planner `days`.
     fn show_occurrences(
         &self,
         conn: &rusqlite::Connection,
         routine: &Routine,
         ids: &[EntityRef],
-        shifts: &[(EntityRef, Shift)],
+        (shifts, days): (&[(EntityRef, Shift)], &DaySchedule),
         now_ms: u64,
         view: &mut OccurrenceView,
     ) -> Result<(), EngineError> {
@@ -204,10 +210,18 @@ impl Engine {
             if late || places.contains(&t.id) {
                 continue;
             }
-            let Some(at) = t.planned_at.as_ref().and_then(|p| p.resolve_in(&reader)) else {
+            let Some(plan) = &t.planned_at else {
                 continue;
             };
-            if at.checked_add(grace).is_ok_and(|end| end < now) {
+            let Some(at) = plan.resolve_in(&reader) else {
+                continue;
+            };
+            let over = if plan.is_all_day() {
+                deadline_at(days, plan, &reader).is_some_and(|end| end <= now)
+            } else {
+                at.checked_add(grace).is_ok_and(|end| end < now)
+            };
+            if over {
                 past.push((at, t.id));
             }
         }

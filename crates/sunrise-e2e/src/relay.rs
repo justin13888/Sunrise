@@ -275,6 +275,13 @@ impl Transport for RefusesFirstUpload {
         self.inner.reinstate_device(device_id).await
     }
 
+    async fn relay_heads(
+        &mut self,
+        streams: &[[u8; 16]],
+    ) -> Result<sunrise_sync::RelayHeads, TransportError> {
+        self.inner.relay_heads(streams).await
+    }
+
     async fn blob_init(
         &mut self,
         stream_id: &[u8; 16],
