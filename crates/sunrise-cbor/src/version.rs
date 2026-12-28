@@ -371,10 +371,8 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// `routine.all_day` refuses the write while a current device lacks it; no
 /// floor.
 ///
-/// `41` adds `after` to `KeyEnvelope` (#1600), absent when empty: the revocations
-/// whoever sends a key knew of. A device that lacks one does not answer a
-/// certificate with the key. A v40 build ignores the field and answers it, as it
-/// did: no feature or floor.
+/// `41` adds `KeyEnvelope.after` (#1600), the revocations a key's sender knew of,
+/// absent when empty. A v40 build ignores it: no feature or floor.
 pub const DOC_SCHEMA_V: u16 = 41;
 
 mod fingerprint;
@@ -797,9 +795,8 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
 /// longer read. No projection moves.
 ///
-/// `69` is migration `0069_stream_key_revocations.sql` (#1600, ADR-0041
-/// §Decision 4): `stream_key_revocations`, the revocations each Stream key is
-/// said to come after, which starts empty. No projection moves.
+/// `69` is migration `0069_stream_key_revocations.sql` (#1600): the revocations
+/// each Stream key is said to come after. No projection moves.
 pub const STORAGE_V: u16 = 69;
 
 #[cfg(test)]
