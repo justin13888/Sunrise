@@ -2,14 +2,17 @@ import SwiftUI
 import UIKit
 
 /// What every tab's content needs from the shell: the accent, which the bar
-/// around it darkens, and the user's text size, which the bar does not follow.
+/// around it darkens, and the user's text size, which the bar and the sidebar it
+/// expands into do not follow.
 ///
 /// An iPad's floating tab bar has three heights, one for each range of text
 /// sizes. When one changes while the app runs, `-[_UIFloatingTabBar
 /// layoutSubviews]` finds the selected tab off the bar's middle and asks for
 /// layout again from inside layout, until the tab has moved. In 4 of 60
 /// accessibility audits of Browse it never did, and the app hung (#1585). So
-/// the bar keeps the text size it appeared with, and its height.
+/// the bar keeps the text size it appeared with, and its height. The size is
+/// held on the tab bar controller, so the sidebar keeps it too, until the next
+/// launch.
 struct TabContent: ViewModifier {
     /// Only the iPad's bar grows with the text.
     var holdsBar = UIDevice.current.userInterfaceIdiom == .pad
