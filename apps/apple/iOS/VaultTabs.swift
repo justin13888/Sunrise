@@ -53,7 +53,7 @@ struct VaultTabs: View {
             .sheet(isPresented: $showingSettings) { settingsSheet }
             .modifier(library)
             .modifier(Routing(
-                bridge: bridge, session: session, surfaces: surfaces, triage: models.triage,
+                bridge: bridge, session: session, surfaces: surfaces, models: models,
                 show: show, reveal: reveal, perform: perform, showSettings: { showingSettings = true }
             ))
             .modifier(Lifecycle(
@@ -296,7 +296,8 @@ struct VaultTabs: View {
         case .review:
             ReviewView(model: models.review).navigationTitle(L10n.Tabs.review)
         case .morning:
-            MorningSummaryView(model: models.morning).navigationTitle(L10n.Tabs.morning)
+            MorningSummaryView(model: models.morning) { surfaces.open(.planMyDay) }
+                .navigationTitle(L10n.Tabs.morning)
         case .evening:
             EndOfDayPlanView(model: models.evening).navigationTitle(L10n.Tabs.evening)
         case .search:

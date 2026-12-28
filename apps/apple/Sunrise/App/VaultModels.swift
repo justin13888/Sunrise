@@ -32,6 +32,8 @@ final class VaultModels {
     let triage: TriageModel
     /// Time away: the context shift in force.
     let shifts: ShiftModel
+    /// "Plan My Day", which both shells present as a sheet.
+    let planDay: PlanDayModel
     let undo: UndoModel
     /// Files that could not be added, told after their task's editor closed.
     let attachReports = AttachReports()
@@ -77,6 +79,7 @@ final class VaultModels {
         evening = EndOfDayPlanModel(bridge: bridge)
         triage = TriageModel(bridge: bridge)
         shifts = ShiftModel(bridge: bridge)
+        planDay = PlanDayModel(bridge: bridge)
         undo = UndoModel(bridge: bridge)
         devices = DeviceListModel(bridge: bridge)
         storage = AttachmentCacheModel(bridge: bridge)

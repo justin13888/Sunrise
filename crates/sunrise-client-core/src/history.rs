@@ -42,10 +42,11 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use sunrise_core::{
-    BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, Query,
-    QueryResult, Submitted,
+    BulkTaskAction, BulkTaskItem, Command, CommandResult, Core, CoreError, Facet, PlanCommitResult,
+    PlanError, Query, QueryResult, Submitted,
 };
-use sunrise_domain::TaskPatch;
+use sunrise_domain::planner::{PlanDiff, PlanPosition};
+use sunrise_domain::{DeferTarget, SunriseTime, Task, TaskPatch, TriageAction};
 use sunrise_id::{EntityKind, EntityRef};
 
 mod occurrence;
@@ -317,6 +318,35 @@ impl UndoHistory {
         Ok((res, not_undoable))
     }
 
+    /// Commit the previewed plan `diff`, which moves tasks only, and record it
+    /// as one step. Its undo puts back the plan each task had, as the undo of
+    /// any other edit does, and a deferral it counted stays counted.
+    ///
+    /// The planner's own undo ([`Core::plan_undo`]) is a session's; this is
+    /// for a client whose undo is this history, across processes.
+    ///
+    /// # Errors
+    /// As [`Core::plan_commit`]; nothing is recorded then.
+    pub async fn commit_plan(
+        &self,
+        core: &Core,
+        diff: &PlanDiff,
+        label: String,
+    ) -> Result<(PlanCommitResult, Option<NotUndoable>), PlanError> {
+        // Read before write, as every edit is.
+        let recorded = record(core, label, vec![moved_tasks(diff)]).await;
+        let done = core.plan_commit(diff.id)?;
+        let not_undoable = match recorded {
+            _ if done.moved == 0 => None,
+            Ok(entry) => {
+                self.lock().push(entry);
+                None
+            }
+            Err(refusal) => Some(refusal),
+        };
+        Ok((done, not_undoable))
+    }
+
     /// Submit `cmd`, with the marks of what it writes before and after it.
     /// Of the older steps' it changed, only a routine's occurrences stay theirs,
     /// as when deleting the routine takes back the one a step gave back.
@@ -474,8 +504,21 @@ async fn entry_of_changes(
     done: &Submitted,
 ) -> Result<UndoEntry, NotUndoable> {
     for cmd in &mut entry.forward {
-        if let Command::MoveTasks { ids, .. } = cmd {
-            *cmd = keys_of(core, ids)
+        let written: fn(&Task) -> TaskPatch = match cmd {
+            Command::MoveTasks { .. } => key_of,
+            // A redo puts the plans it found back; looking again would find
+            // other ones, or none.
+            Command::Triage {
+                action:
+                    TriageAction::Defer {
+                        to: DeferTarget::NextFreeSlot,
+                    },
+                ..
+            } => plan_of,
+            _ => continue,
+        };
+        if let Command::MoveTasks { ids, .. } | Command::Triage { ids, .. } = cmd {
+            *cmd = holding(core, ids, written)
                 .await
                 .map_err(|_| NotUndoable::Unsupported)?;
         }
@@ -511,23 +554,61 @@ async fn entry_of_changes(
     entry_of(entry.label, kept, held).ok_or(NotUndoable::Unsupported)
 }
 
-/// The manual-order keys `ids` hold, as the command that writes them: what
-/// redoes a move. Moving the tasks again would compute keys for whichever of
-/// them are left in the step, and put them out of order with the rest.
-async fn keys_of(core: &Core, ids: &[EntityRef]) -> Result<Command, CoreError> {
+/// The manual-order key `task` holds: what redoes a move. Moving the tasks
+/// again would compute keys for whichever of them are left in the step, and
+/// put them out of order with the rest.
+fn key_of(task: &Task) -> TaskPatch {
+    TaskPatch {
+        sort_order: Some(task.sort_order.clone()),
+        ..TaskPatch::default()
+    }
+}
+
+/// The plan `task` holds.
+fn plan_of(task: &Task) -> TaskPatch {
+    TaskPatch {
+        planned_at: Some(task.planned_at.clone()),
+        ..TaskPatch::default()
+    }
+}
+
+/// What `ids` hold now of what `written` reads, as the command that writes it.
+async fn holding(
+    core: &Core,
+    ids: &[EntityRef],
+    written: fn(&Task) -> TaskPatch,
+) -> Result<Command, CoreError> {
     let mut items = Vec::with_capacity(ids.len());
     for id in ids {
         if let QueryResult::Task(t) = core.query(Query::EntityById(*id)).await? {
             items.push(BulkTaskItem {
                 id: *id,
-                action: BulkTaskAction::Update(Box::new(TaskPatch {
-                    sort_order: Some(t.sort_order),
-                    ..TaskPatch::default()
-                })),
+                action: BulkTaskAction::Update(Box::new(written(&t))),
             });
         }
     }
     Ok(Command::BulkTasks(items))
+}
+
+/// Each task `diff` moves, given the plan the diff gives it.
+fn moved_tasks(diff: &PlanDiff) -> Command {
+    let moves = diff.moves.iter().map(|m| (m.item, m.after.clone()));
+    let lanes = diff
+        .unscheduled
+        .iter()
+        .map(|u| (u.item, PlanPosition::Day(u.day)));
+    let items = moves.chain(lanes).map(|(id, after)| BulkTaskItem {
+        id,
+        action: BulkTaskAction::Update(Box::new(TaskPatch {
+            planned_at: Some(match after {
+                PlanPosition::Slot { start, .. } => Some(start),
+                PlanPosition::Day(date) => Some(SunriseTime::all_day(date)),
+                PlanPosition::Unplanned => None,
+            }),
+            ..TaskPatch::default()
+        })),
+    });
+    Command::BulkTasks(items.collect())
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ mod clock_properties;
 mod constraints;
 mod crowded;
 mod occurrences;
+mod placing;
 mod properties;
 
 const NY: &str = "America/New_York";
@@ -83,6 +84,7 @@ fn ptask(n: u8, start: Option<SunriseTime>, minutes: u64) -> PlanTask {
         blocked_by: Vec::new(),
         constraints: Vec::new(),
         in_progress: false,
+        closed: false,
         bound: false,
     }
 }
@@ -444,6 +446,7 @@ fn a_dst_day_places_across_the_gap_in_wall_clock_terms() {
             tasks: vec![tid(1)],
             day: dst,
             not_before: Some(at(dst, 1, 30)),
+            pinned: Vec::new(),
         },
     )
     .unwrap();
@@ -531,7 +534,7 @@ fn bulk_defer_and_unschedule_write_days_and_clear_plans() {
 }
 
 #[test]
-fn auto_place_fills_the_first_free_slots_in_order_and_unschedules_the_rest() {
+fn auto_place_fills_the_first_free_slots_in_order_and_leaves_the_rest_as_they_are() {
     let mut i = inputs(ts(D, 6, 0), vec![plan_day(D, 9, 11)]);
     i.events.push(PlanEvent {
         id: eid(1),
@@ -548,6 +551,7 @@ fn auto_place_fills_the_first_free_slots_in_order_and_unschedules_the_rest() {
             tasks: vec![tid(2), tid(1), tid(3)],
             day: D,
             not_before: None,
+            pinned: Vec::new(),
         },
     )
     .unwrap();
@@ -561,8 +565,15 @@ fn auto_place_fills_the_first_free_slots_in_order_and_unschedules_the_rest() {
         slot_of(&mv(&diff, tid(1)).unwrap().after),
         (ts(D, 9, 0), ts(D, 9, 30))
     );
-    assert_eq!(diff.unscheduled.len(), 1);
-    assert_eq!(diff.unscheduled[0].item, tid(3));
+    assert!(diff.unscheduled.is_empty());
+    assert!(mv(&diff, tid(3)).is_none());
+    assert_eq!(
+        diff.unplaced,
+        vec![PlanUnplaced {
+            item: tid(3),
+            reason: UnplacedReason::NoRoom
+        }]
+    );
 }
 
 #[test]

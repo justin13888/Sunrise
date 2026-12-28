@@ -91,7 +91,7 @@ kind missing from one shipping client and present on its counterpart is a defect
 | 2 | Deadline | **built** (Mark Done; Defer… opens the task; Snooze 1 h posts it again) | **built** (same) | not delivered | no client | no client | no client |
 | 3 | Routine due | **built** (Mark Done, Skip, Snooze 1 h; Skip is the Routines screen's skip, undo included; an occurrence somebody already worked on stays) | **built** (same) | not delivered | no client | no client | no client |
 | 4 | Block start | **built** (Start Focus starts a session on the block's first open task and opens Focus; Snooze 5 min) | **built** (same) | not delivered | no client | no client | no client |
-| 5 | Morning brief | **built** (Plan My Day opens the morning summary; Open Triage when the nudge is folded in) | **built** (same) | not delivered | no client | no client | no client |
+| 5 | Morning brief | **built** (Plan My Day opens the day's plan as a preview; Open Triage when the nudge is folded in) | **built** (same) | not delivered | no client | no client | no client |
 | 6 | Triage nudge | **built** (Open Triage opens the triage queue, a sheet over the window with the queue's actions) | **built** (same) | not delivered | no client | no client | no client |
 | 7 | Evening plan | **built** (Move Open Tasks to Tomorrow and Open open the end-of-day plan, where the move is) | **built** (same) | not delivered | no client | no client | no client |
 | 8 | Wind-down | **built** (`.timeSensitive`, with the Time Sensitive entitlement on the Mac's Release build and both iOS builds; a Mac Debug build lacks it, so the system delivers it as active. See Tomorrow opens the end-of-day plan; Snooze 15 min posts it again) | **built** (same) | not delivered | no client | no client | no client |

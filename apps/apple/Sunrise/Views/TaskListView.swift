@@ -454,6 +454,9 @@ struct TaskRows: View {
         Group {
             Button(labelled(L10n.Tasks.deferTomorrow, .deferTask)) { perform(.deferTomorrow, on: task) }
             Button(L10n.Tasks.deferWeek) { Task { await model.defer_(task, byDays: 7) } }
+            Button(L10n.Tasks.spreadEllipsis) {
+                sheets.spreading = SpreadRequest(selected(with: task), bridge: model.bridge)
+            }
             Button(labelled(L10n.Tasks.scheduleEllipsis, .schedule)) { perform(.schedule, on: task) }
             Button(labelled(L10n.Tasks.moveToStreamEllipsis, .moveToStream)) { perform(.move, on: task) }
             if model.kind == .inbox, task.state != .done, task.state != .cancelled {
@@ -473,6 +476,12 @@ struct TaskRows: View {
         Divider()
         Button(L10n.Action.delete, role: .destructive) { Task { await model.delete(task) } }
             .disabledUnlessEditable(.task)
+    }
+
+    /// The selection, when `task` is in it; otherwise `task` alone.
+    private func selected(with task: TaskItem) -> [TaskItem] {
+        let targets = selection.targets
+        return targets.contains(task.id) ? model.rows(for: targets) : [task]
     }
 
     /// What a `rowMenu` entry and the row's accessibility action of the same

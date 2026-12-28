@@ -193,17 +193,14 @@ final class PadCommandUITests: PadKeyboardTestCase {
         XCTAssertEqual(field.value as? String, "x?")
     }
 
-    /// Plan My Day opens the tray beside today. Return places the first task
-    /// in a free slot, a planning key moves it, Return writes it.
+    /// ⇧⌘T opens the tray beside the grid. Return places the first task in a
+    /// free slot, a planning key moves it, Return writes it.
     func testATaskIsPlacedFromTheTrayByKeyboard() throws {
         openVault()
         // From the Inbox, so it has no day and is in the tray whatever is shown.
         showInbox()
         capture("Renew passport")
-        XCTAssertTrue(
-            pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
-            "⌥⌘P opened the calendar with its tray"
-        )
+        openTray()
         // Tomorrow, whose every slot is still free.
         app.typeKey(.rightArrow, modifierFlags: .command)
         let row = trayRow("Renew passport")
@@ -234,10 +231,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
         // From the Inbox, so it has no day and is in the tray whatever is shown.
         showInbox()
         capture("Renew passport")
-        XCTAssertTrue(
-            pressing(until: { self.tray.exists }, { app.typeKey("p", modifierFlags: [.command, .option]) }),
-            "⌥⌘P opened the calendar with its tray"
-        )
+        openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
         let row = trayRow("Renew passport")
         XCTAssertTrue(row.appears(within: 10), "the task is in the tray")
@@ -311,6 +305,14 @@ final class PadCommandUITests: PadKeyboardTestCase {
         let bar = app.navigationBars["Calendar"]
         let shown = pressing(until: { bar.exists }, { app.typeKey("5", modifierFlags: .command) })
         XCTAssertTrue(shown, "⌘5 showed the calendar", file: file, line: line)
+    }
+
+    private func openTray(file: StaticString = #filePath, line: UInt = #line) {
+        showCalendar(file: file, line: line)
+        let opened = pressing(until: { self.tray.exists }, {
+            app.typeKey("t", modifierFlags: [.command, .shift])
+        })
+        XCTAssertTrue(opened, "⇧⌘T opened the tray", file: file, line: line)
     }
 
     private func openPalette(file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {

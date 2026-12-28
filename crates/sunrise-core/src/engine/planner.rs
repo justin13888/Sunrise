@@ -6,7 +6,10 @@
 //! Nothing here decides a position. [`sunrise_domain::planner::solve`] does,
 //! and this module only reads rows into its inputs and writes its answer.
 
+mod day;
 mod split;
+
+pub(super) use self::day::FreeSlots;
 
 use self::split::{join_split, place_move, split_rows, Placed};
 use super::block::{move_anchor, read_block, SeriesSplit};
@@ -20,9 +23,9 @@ use jiff::civil::Date;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_domain::planner::{
-    carried, plan_base, solve, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay, PlanDiff,
-    PlanInputs, PlanIntent, PlanOccurrence, PlanPosition, PlanTask, SlotTarget, DEFAULT_SNAP_S,
-    DEFAULT_TASK_DURATION_S, SEARCH_BUDGET,
+    carried, plan_base, solve, spread_days, OccurrenceScope, PlanBlock, PlanBlocker, PlanDay,
+    PlanDiff, PlanInputs, PlanIntent, PlanOccurrence, PlanPosition, PlanTask, SlotTarget,
+    DEFAULT_SNAP_S, DEFAULT_TASK_DURATION_S, SEARCH_BUDGET,
 };
 use sunrise_domain::time::PREFILTER_SLACK_MS;
 use sunrise_domain::{
@@ -323,7 +326,7 @@ impl Engine {
     }
 
     /// The write that puts task `item` at `after`, not yet logged: a deferral
-    /// for a [`PlanIntent::BulkDefer`], else an edit of its plan.
+    /// for an intent that [`defers`], else an edit of its plan.
     fn plan_task_write(
         &self,
         conn: &rusqlite::Connection,
@@ -333,7 +336,7 @@ impl Engine {
         now_ms: u64,
     ) -> Result<TaskWrite, EngineError> {
         let planned = planned_value(after);
-        if let (PlanIntent::BulkDefer { .. }, Some(to)) = (intent, &planned) {
+        if let (true, Some(to)) = (defers(intent), &planned) {
             return self.plan_defer(conn, item, to.clone(), now_ms);
         }
         let patch = TaskPatch {
@@ -343,11 +346,11 @@ impl Engine {
         self.plan_update(conn, item, patch, now_ms)
     }
 
-    /// Write `diff`, previewed at `now_ms`, exactly: `planned_at` for each
+    /// Write `diff` at `now_ms` exactly: `planned_at` for each
     /// task, `starts_at` and `ends_at` for each block, and for a
-    /// [`PlanIntent::BulkDefer`] one more `deferred_count` on each task it
-    /// names, as one group (ADR-0065 §6). A drag of one event of a recurring
-    /// block writes that occurrence's exception instead; a drag of every
+    /// [`PlanIntent::BulkDefer`] or a [`PlanIntent::Spread`] one more
+    /// `deferred_count` on each task it moves, as one group (ADR-0065 §6). A
+    /// drag of one event of a recurring block writes that occurrence's exception instead; a drag of every
     /// event moves the anchor by as much as the event moved, and that write,
     /// like any move of an anchor, re-keys the block's `exceptions` and
     /// `occurrence_tasks` to the occurrences they named, as an edit of the
@@ -363,11 +366,14 @@ impl Engine {
     /// write left. [`Self::plan_undo`] restores from it. Only the newest
     /// [`PLAN_UNDO_HISTORY`] commits are kept.
     ///
-    /// It never re-solves. The inputs are gathered again and digested; any
-    /// difference from the diff's base refuses with nothing written.
+    /// It never re-solves. The inputs are gathered again as they stand at
+    /// `now_ms` and digested; any difference from the diff's base refuses with
+    /// nothing written. The time is one of them, to the snap: a plan is for
+    /// the time it was made at.
     ///
     /// # Errors
-    /// [`PlanError::Stale`] when an input changed; [`PlanError::NotCommittable`]
+    /// [`PlanError::Stale`] when an input changed, an item it names was
+    /// deleted, or the time moved on; [`PlanError::NotCommittable`]
     /// for a diff with a Blocking violation; [`PlanError::Invalid`] for a
     /// block move that would leave a recurring block's exception applying to
     /// nothing, which [`Self::plan_preview`] flags unless the block changed
@@ -387,12 +393,18 @@ impl Engine {
         if !diff.committable {
             return Err(PlanError::NotCommittable);
         }
-        let inputs = self.plan_inputs(db, &diff.intent, now_ms)?;
+        // What the preview could read and this cannot has changed since.
+        let inputs = self
+            .plan_inputs(db, &diff.intent, now_ms)
+            .map_err(|e| match e {
+                PlanError::Invalid(_) => PlanError::Stale,
+                e => e,
+            })?;
         if plan_base(&inputs) != diff.base {
             return Err(PlanError::Stale);
         }
         let write_ms = self.clock.now_ms();
-        let defers = matches!(diff.intent, PlanIntent::BulkDefer { .. });
+        let defers = defers(&diff.intent);
         let mut tasks: Vec<TaskWrite> = Vec::new();
         let mut blocks = Vec::new();
         let mut priors: Vec<Prior> = Vec::new();
@@ -829,7 +841,13 @@ impl Engine {
         }
         // The planner days: each subject's own, and each the intent targets.
         let mut dates: BTreeSet<Date> = BTreeSet::new();
-        for at in &subjects {
+        // Placing in free time reads the days it fills and no other: where a
+        // carried-over task was is not one of them, however long ago.
+        let places = matches!(
+            intent,
+            PlanIntent::AutoPlace { .. } | PlanIntent::Spread { .. }
+        );
+        for at in subjects.iter().filter(|_| !places) {
             if let Some(d) = at.as_ref().and_then(|v| planner_day_of(&schedule, v, &tz)) {
                 dates.insert(d);
             }
@@ -847,6 +865,10 @@ impl Engine {
             }
             | PlanIntent::BulkDefer { to: d, .. }
             | PlanIntent::AutoPlace { day: d, .. } => Some(*d),
+            PlanIntent::Spread { from, .. } => {
+                dates.extend(spread_days(*from));
+                None
+            }
             PlanIntent::Unschedule { .. } => None,
         };
         dates.extend(target);
@@ -988,7 +1010,7 @@ impl Engine {
             if blocker.deleted || !is_open(&blocker) {
                 continue;
             }
-            let end = blocker.planned_at.as_ref().and_then(|p| match p {
+            let planned_end = blocker.planned_at.as_ref().and_then(|p| match p {
                 SunriseTime::AllDay { .. } => None,
                 _ => p.resolve_in(&tz).and_then(|s| {
                     let est = blocker
@@ -1001,6 +1023,10 @@ impl Engine {
                     .ok()
                 }),
             });
+            let end = match planned_end {
+                Some(end) => Some(end),
+                None => day::block_end(conn, &blocker, &tz)?,
+            };
             blocked_by.push(PlanBlocker { task: *b, end });
         }
         Ok(PlanTask {
@@ -1018,6 +1044,7 @@ impl Engine {
             blocked_by,
             constraints: task.scheduling_constraints.clone(),
             in_progress: task.state == TaskState::InProgress,
+            closed: !task.is_open(),
             bound: !task.blocks.is_empty(),
         })
     }
@@ -1579,6 +1606,14 @@ fn read_live_task(conn: &rusqlite::Connection, id: EntityRef) -> Result<Task, Pl
         .ok_or_else(|| PlanError::Invalid(format!("no task {id}")))
 }
 
+/// Whether committing `intent` counts a deferral on each task it moves.
+const fn defers(intent: &PlanIntent) -> bool {
+    matches!(
+        intent,
+        PlanIntent::BulkDefer { .. } | PlanIntent::Spread { .. }
+    )
+}
+
 fn is_open(task: &Task) -> bool {
     !matches!(task.state, TaskState::Done | TaskState::Cancelled)
 }
@@ -1590,9 +1625,9 @@ fn named(intent: &PlanIntent) -> BTreeSet<EntityRef> {
         PlanIntent::MoveBlock { block, .. } | PlanIntent::ResizeBlock { block, .. } => {
             [*block].into()
         }
-        PlanIntent::BulkDefer { tasks, .. } | PlanIntent::AutoPlace { tasks, .. } => {
-            tasks.iter().copied().collect()
-        }
+        PlanIntent::BulkDefer { tasks, .. }
+        | PlanIntent::AutoPlace { tasks, .. }
+        | PlanIntent::Spread { tasks, .. } => tasks.iter().copied().collect(),
         PlanIntent::Unschedule { items, .. } => items.iter().copied().collect(),
     }
 }
