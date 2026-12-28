@@ -71,12 +71,33 @@ records. It reads no frontier (ADR-0068 §2).
 A digest states the frontier its author holds, and `peer_frontiers` keeps it. A
 device asks for the pin of a stream only where the compactor has not
 acknowledged an op held here for `repair_after_ms`, or where this device knows
-of a fork (§3), since no frontier says then what the record holds. Digests
-themselves do not count, since a device does not acknowledge another's digest
-until there is an edit to say more about. An account whose devices are all in
-touch, or idle, asks nothing.
+of a fork (§3), since no frontier says then what the record holds. An account
+whose devices are all in touch asks nothing.
 
-It asks at most once per `CompactionPolicy::repair_every_ms`, a day by default,
+**A digest counts less.** A device does not acknowledge another's digest until
+there is an edit to say more about, so an idle account is left with digests that
+the compactor has not acknowledged. It cannot be left at that. A compactor that
+lacks a digest and holds a later op of its author is above a gap, and writes no
+record. It has acknowledged every edit all the same, so nobody else wrote one
+either, and once the relay had dropped the edits a device that joined never got
+them ([#1607](https://github.com/justin13888/Sunrise/issues/1607)).
+
+So a device also asks where only a digest is not acknowledged, but the wait
+between two such looks doubles: a week after the digest came, two weeks after,
+and then every two weeks. An edit is in a pin within three weeks that way, and
+the relay keeps it for thirty days. An idle account asks for each stream's pin
+twice in three weeks. The other members take turns at this, in the order of
+their ids and a day apart, so the first that can write the record does, and the
+next finds it there. One that is away, that holds a gap of its own, that has no
+key it may write under, or that is of `core-v0.2.0` is passed over by the next.
+The compactor catches up from that record as from any other, and writes its own
+again.
+
+Rejected: letting a record leave a digest out. The chain root of a place above
+the gap cannot be computed without the op, so the record would need a new form,
+which older builds refuse, or a root taken from a peer on trust.
+
+For anything but a digest it asks at most once per `CompactionPolicy::repair_every_ms`, a day by default,
 for each such stream, and a process does not fetch a pinned record it has already
 compared. A pin that was kept is looked at again sooner once something it may
 wait for has arrived.
@@ -189,12 +210,17 @@ a relay restored from a backup, calls that.
   with its own daily record until it has caught up, and it catches up from the
   pin only at the start of a session. Whichever record is pinned then decides, so
   the account converges once a session of it starts after a repair and before its
-  next record. Updating it ends this.
+  next record. Updating it ends this. As a compactor above a gap it writes no
+  record, as every build does, and catches up from the one another member pins.
 - **What a device acknowledged and lost is not noticed.** `peer_frontiers` never
   falls. A compactor put back to an older copy of its vault is believed to hold
   what its digests once said.
-- **A missing digest alone is not noticed.** A device that lacks only another's
-  digest is `Degraded` with every edit in place, until that device writes again.
+- **A missing digest alone is noticed late.** A device that lacks only another's
+  digest is `Degraded` with every edit in place. The compactor's next record
+  brings it, or where it is the compactor that lacks it, the record another
+  member writes in its place (§2), a week later at the earliest and three at the
+  latest. Where no other member can write one, as where all of them are of
+  `core-v0.2.0`, it waits until one can.
 - **A member is believed.** A record signed by a device that is not revoked
   counts for as far as it says it reaches, so one that lies about it is taken for
   complete until its writer is revoked.

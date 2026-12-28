@@ -303,6 +303,51 @@ pub struct CompactionReport {
     pub versions_pruned: u64,
 }
 
+/// What the record the relay pins for a stream may lack, as far as this vault
+/// can tell ([`Engine::pin_may_lack_ops`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinMayLack {
+    /// Nothing, or this replica is the compactor and writes the record itself.
+    Nothing,
+    /// An op that is not a digest, or a side of a fork.
+    Ops,
+    /// Whatever the compactor cannot write: it has not acknowledged a digest
+    /// held here, and one it lacks below an op it holds stops its records
+    /// (#1607).
+    Digest {
+        /// Since when that digest is held here.
+        since_ms: u64,
+        /// How many known devices write the record before this one does.
+        turn: u64,
+    },
+}
+
+impl PinMayLack {
+    /// Whether to look at the pin now, where `looked_ms` is when that was last
+    /// done.
+    ///
+    /// A digest nobody has acknowledged is what an idle account is left with as
+    /// well, so for one the wait doubles, from the week after which any op is
+    /// overdue to two. The pin then takes up what it lacks within three weeks of
+    /// when it was written, and the relay keeps it for thirty days. The members
+    /// take turns, a day apart: the first that can write a record does, and the
+    /// others find it.
+    pub(crate) fn is_due(self, policy: &CompactionPolicy, looked_ms: u64, now_ms: u64) -> bool {
+        let Self::Digest { since_ms, turn } = self else {
+            return self == Self::Ops;
+        };
+        let after = policy.repair_after_ms;
+        let turn_ms = turn.saturating_mul(policy.repair_every_ms).min(after);
+        let first_ms = since_ms.saturating_add(after).saturating_add(turn_ms);
+        // A look that is still to come was stamped by a clock put back since.
+        if looked_ms < first_ms || looked_ms > now_ms {
+            return now_ms >= first_ms;
+        }
+        let wait_ms = (looked_ms - since_ms).min(after.saturating_mul(2));
+        now_ms - looked_ms >= wait_ms
+    }
+}
+
 /// How far something reaches in one stream: by device, the last seq of its
 /// prefix.
 pub(crate) type Reach = BTreeMap<[u8; 16], u64>;
@@ -340,6 +385,30 @@ pub(super) fn last_heard(conn: &Connection, device: &[u8; 16]) -> rusqlite::Resu
         |r| r.get(0),
     )?;
     Ok(v.and_then(|v| u64::try_from(v).ok()))
+}
+
+/// Since when this replica holds an op of `device` in `stream_id` above `from`
+/// and up to `to`, by [`Engine::long_held`]'s count.
+fn held_since(
+    conn: &Connection,
+    stream_id: &[u8; 16],
+    device: &[u8; 16],
+    from: u64,
+    to: u64,
+) -> rusqlite::Result<u64> {
+    let since: Option<i64> = conn.query_row(
+        "SELECT MIN(at_ms) FROM (
+            SELECT MAX(o.received_at, COALESCE(b.acked_at_ms, 0)) AS at_ms FROM ops o
+              LEFT JOIN outbox b ON b.op_id = o.op_id
+             WHERE o.stream_id = ?1 AND o.device_id = ?2 AND o.seq > ?3 AND o.seq <= ?4
+            UNION ALL
+            SELECT hlc_ms FROM compaction_floor
+             WHERE stream_id = ?1 AND device_id = ?2 AND seq > ?3
+         )",
+        params![&stream_id[..], &device[..], i64_of(from), i64_of(to)],
+        |r| r.get(0),
+    )?;
+    Ok(since.map_or(0, u64_of))
 }
 
 impl Engine {
@@ -647,8 +716,9 @@ impl Engine {
     /// alone (ADR-0084 §2): another device is the stream's compactor, and has
     /// acknowledged less than this replica has held for that long, or a device
     /// has two chains ([`Self::known_forks`]), and then no frontier says what the
-    /// record holds. Digests are left out, since no device acknowledges one
-    /// until there is an edit to acknowledge with it.
+    /// record holds. A digest the compactor has not acknowledged is told apart:
+    /// no device acknowledges one until there is an edit to acknowledge with it,
+    /// so that alone says little.
     ///
     /// # Errors
     /// Storage failures.
@@ -657,18 +727,19 @@ impl Engine {
         db: &mut Db,
         stream_id: &[u8; 16],
         policy: &CompactionPolicy,
-    ) -> Result<bool, EngineError> {
+    ) -> Result<PinMayLack, EngineError> {
         let now_ms = self.clock.now_ms();
         let known = db.with_tx(|tx| {
             self.known_devices(tx, stream_id, now_ms, policy.known_device_window_ms)
         })?;
-        let Some(compactor) = known.first().filter(|d| **d != self.keychain.device_id()) else {
-            return Ok(false);
+        let me = self.keychain.device_id();
+        let Some(compactor) = known.first().filter(|d| **d != me) else {
+            return Ok(PinMayLack::Nothing);
         };
         if !Self::known_forks(db, stream_id)?.is_empty()
             || !PinMemory::of(db, stream_id)?.forked.is_empty()
         {
-            return Ok(true);
+            return Ok(PinMayLack::Ops);
         }
         let mut acked: Reach = {
             let mut stmt = db.conn().prepare(
@@ -688,10 +759,25 @@ impl Engine {
         }
         // It holds what it wrote itself.
         acked.insert(*compactor, u64::MAX);
-        Ok(!reaches(
-            &acked,
-            &self.long_held(db, stream_id, policy, false)?,
-        ))
+        if !reaches(&acked, &self.long_held(db, stream_id, policy, false)?) {
+            return Ok(PinMayLack::Ops);
+        }
+        let mut since_ms = None;
+        for (device, seq) in self.long_held(db, stream_id, policy, true)? {
+            let from = acked.get(&device).copied().unwrap_or(0);
+            if from < seq {
+                let held = held_since(db.conn(), stream_id, &device, from, seq)?;
+                since_ms = Some(since_ms.map_or(held, |at: u64| at.min(held)));
+            }
+        }
+        let before = known.iter().take_while(|d| **d != me).count();
+        Ok(
+            since_ms.map_or(PinMayLack::Nothing, |since_ms| PinMayLack::Digest {
+                since_ms,
+                // The compactor's is not a turn.
+                turn: u64::try_from(before.saturating_sub(1)).unwrap_or(u64::MAX),
+            }),
+        )
     }
 
     /// Whether this replica's stored snapshot of `stream_id` is missing or
