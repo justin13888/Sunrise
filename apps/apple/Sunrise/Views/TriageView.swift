@@ -11,11 +11,6 @@ import SwiftUI
 struct TriageView: View {
     @Bindable var model: TriageModel
 
-    @State private var prompt: Prompt?
-    @State private var doneAt = Date()
-    @State private var deferDate = Date()
-    @State private var deferHasTime = false
-    @State private var reason = ""
     @Environment(\.keymap) private var keymap
     @Environment(\.editGate) private var gate
     /// Whether the queue has the keyboard. It is given it as the sheet opens
@@ -44,9 +39,10 @@ struct TriageView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("triage.queue")
-        .sheet(item: $prompt) { promptSheet($0) }
+        .sheet(item: $model.prompt) { promptSheet($0) }
         .modifier(SymbolKeyCommands(
-            scopes: [.triage, .window], isLive: prompt == nil && !model.showsKeys, perform: { _ = run($0) }
+            scopes: [.triage, .window], isLive: model.prompt == nil && !model.showsKeys,
+            perform: { _ = run($0) }
         ))
         .task { await model.refresh() }
         .task { await model.follow() }
@@ -73,8 +69,8 @@ struct TriageView: View {
                 if now.count == 1, let row = now.first { scroll.scrollTo(row) }
             }
         }
-        .task(id: prompt == nil && !model.showsKeys) {
-            guard prompt == nil, !model.showsKeys else { return }
+        .task(id: model.prompt == nil && !model.showsKeys) {
+            guard model.prompt == nil, !model.showsKeys else { return }
             // Refused until the sheet has settled, and nothing says when.
             for _ in 0..<20 where !hasKeyboard {
                 hasKeyboard = true
@@ -158,7 +154,7 @@ struct TriageView: View {
         let title = inMenu ? keymap.rowTitle(action.title, for: action.command) : action.title
         let role: ButtonRole? = action.command.isDestructive ? .destructive : nil
         return Button(title, systemImage: action.symbol, role: role) {
-            take(action, on: ids)
+            model.take(action, on: ids)
         }
         .help(keymap.help(action.help, for: action.command))
         .accessibilityIdentifier("triage.\(action.rawValue)")
@@ -166,56 +162,8 @@ struct TriageView: View {
         .disabled(action == .never && !model.canExempt(ids))
     }
 
-    /// A key pressed on the queue. The actions take the ticked rows, as
-    /// the bar does, and nothing when none is.
     private func run(_ command: AppAction) -> Bool {
-        switch command {
-        case .cheatSheet: model.showsKeys = true
-        case .moveUp: model.moveSelection(by: -1)
-        case .moveDown: model.moveSelection(by: 1)
-        default: return act(command)
-        }
-        return true
-    }
-
-    private func act(_ command: AppAction) -> Bool {
-        let ids = model.selected
-        guard !ids.isEmpty, gate?.allows(.task) ?? true else { return false }
-        if command == .triageDone {
-            Task { await model.markDoneNow(ids) }
-            return true
-        }
-        guard let action = Action.allCases.first(where: { $0.command == command }),
-              action != .never || model.canExempt(ids) else { return false }
-        take(action, on: ids)
-        return true
-    }
-
-    private func take(_ action: Action, on ids: [EntityRef]) {
-        switch action {
-        case .deferToNextFreeSlot:
-            Task { await model.deferToNextFreeSlot(ids) }
-        case .deferToDate:
-            // Tomorrow, the day a deferral is most often to.
-            Task {
-                let now = await model.openDatePicker()
-                deferDate = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
-                deferHasTime = false
-                prompt = .deferTo(ids)
-            }
-        case .keep:
-            Task { await model.keep(ids) }
-        case .never:
-            Task { await model.exempt(ids) }
-        case .alreadyDone:
-            Task {
-                doneAt = await model.openDatePicker()
-                prompt = .alreadyDone(ids)
-            }
-        case .drop:
-            reason = ""
-            prompt = .drop(ids)
-        }
+        model.run(command, canEdit: gate?.allows(.task) ?? true)
     }
 
     @ViewBuilder
@@ -225,110 +173,34 @@ struct TriageView: View {
             PromptSheet(title: L10n.Triage.deferTitle(count: ids.count), confirm: L10n.Triage.deferConfirm) {
                 DatePicker(
                     L10n.Triage.deferDate,
-                    selection: $deferDate,
+                    selection: $model.deferDate,
                     in: model.now...,
-                    displayedComponents: deferHasTime ? [.date, .hourAndMinute] : [.date]
+                    displayedComponents: model.deferHasTime ? [.date, .hourAndMinute] : [.date]
                 )
-                Toggle(L10n.Tasks.scheduleTime, isOn: $deferHasTime)
+                Toggle(L10n.Tasks.scheduleTime, isOn: $model.deferHasTime)
             } onConfirm: {
-                let (date, hasTime) = (deferDate, deferHasTime)
+                let (date, hasTime) = (model.deferDate, model.deferHasTime)
                 Task { await model.deferTo(ids, date: date, hasTime: hasTime) }
             }
         case let .alreadyDone(ids):
             PromptSheet(title: L10n.Triage.doneTitle, confirm: L10n.Triage.doneConfirm) {
                 DatePicker(
                     L10n.Triage.doneAt,
-                    selection: $doneAt,
+                    selection: $model.doneAt,
                     in: ...model.now,
                     displayedComponents: [.date, .hourAndMinute]
                 )
             } onConfirm: {
-                let date = doneAt
+                let date = model.doneAt
                 Task { await model.markDone(ids, at: date) }
             }
         case let .drop(ids):
             PromptSheet(title: L10n.Triage.dropTitle(count: ids.count), confirm: L10n.Triage.dropConfirm) {
-                TextField(L10n.Triage.dropReason, text: $reason, axis: .vertical)
+                TextField(L10n.Triage.dropReason, text: $model.reason, axis: .vertical)
                     .lineLimit(1...4)
             } onConfirm: {
-                let text = reason
+                let text = model.reason
                 Task { await model.drop(ids, reason: text) }
-            }
-        }
-    }
-}
-
-extension TriageView {
-    /// The actions, in the order ADR-0047 §4 lists them.
-    enum Action: String, CaseIterable, Identifiable {
-        case deferToDate = "deferTo"
-        case deferToNextFreeSlot = "defer"
-        case alreadyDone = "done"
-        case drop
-        case keep
-        case never
-
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .deferToDate: L10n.Triage.deferToDate
-            case .deferToNextFreeSlot: L10n.Triage.deferAction
-            case .alreadyDone: L10n.Triage.alreadyDone
-            case .drop: L10n.Triage.drop
-            case .keep: L10n.Triage.keep
-            case .never: L10n.Triage.never
-            }
-        }
-
-        var help: String {
-            switch self {
-            case .deferToDate: L10n.Triage.deferToDateHelp
-            case .deferToNextFreeSlot: L10n.Triage.deferHelp
-            case .alreadyDone: L10n.Triage.alreadyDoneHelp
-            case .drop: L10n.Triage.dropHelp
-            case .keep: L10n.Triage.keepHelp
-            case .never: L10n.Triage.neverHelp
-            }
-        }
-
-        /// The command whose key does this.
-        var command: AppAction {
-            switch self {
-            case .deferToDate: .triageDeferTo
-            case .deferToNextFreeSlot: .triageDefer
-            case .alreadyDone: .triageDoneAt
-            case .drop: .triageDrop
-            case .keep: .triageKeep
-            case .never: .triageNever
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .deferToDate: "calendar.badge.clock"
-            case .deferToNextFreeSlot: "arrow.turn.up.right"
-            case .alreadyDone: "checkmark.circle"
-            case .drop: "xmark.circle"
-            case .keep: "hand.raised"
-            case .never: "bell.slash"
-            }
-        }
-    }
-
-    /// The question an action asks before it is taken, and the tasks it will
-    /// be taken on — captured when the sheet opens, so a row that leaves the
-    /// queue meanwhile is still the row the user chose.
-    enum Prompt: Identifiable {
-        case deferTo([EntityRef])
-        case alreadyDone([EntityRef])
-        case drop([EntityRef])
-
-        var id: String {
-            switch self {
-            case let .deferTo(ids): "defer:" + ids.joined(separator: ",")
-            case let .alreadyDone(ids): "done:" + ids.joined(separator: ",")
-            case let .drop(ids): "drop:" + ids.joined(separator: ",")
             }
         }
     }

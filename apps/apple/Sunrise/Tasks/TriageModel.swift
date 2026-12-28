@@ -33,6 +33,13 @@ final class TriageModel {
     /// Whether that `?` sheet is up.
     var showsKeys = false
 
+    /// The question on screen, and what its sheet has been told so far.
+    var prompt: TriageView.Prompt?
+    var doneAt = Date()
+    var deferDate = Date()
+    var deferHasTime = false
+    var reason = ""
+
     private let bridge: CoreBridge
 
     init(bridge: CoreBridge) {

@@ -248,6 +248,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Tasks/TaskFacets.swift": SEAM,
     "apps/apple/Sunrise/Tasks/TaskListModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/ThumbnailRenderer.swift": PLATFORM,
+    "apps/apple/Sunrise/Tasks/TriageKeys.swift": SHELL,
     "apps/apple/Sunrise/Tasks/TriageModel.swift": SEAM,
     "apps/apple/Sunrise/Tasks/UnplannedLane.swift": SEAM,
     # The grids' layout (#1387) extends `UpcomingLayout`, split out of
