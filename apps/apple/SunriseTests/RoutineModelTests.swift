@@ -229,7 +229,8 @@ struct RoutineModelTests {
         // the policy that let go of it no longer decides.
         var states: [TaskState] = []
         for task in missed {
-            guard case let .task(now) = try await vault.bridge.query(.entityById(id: task.id)) else { continue }
+            guard case let .task(now) = try await vault.bridge.query(.entityById(id: task.id))
+            else { continue }
             states.append(now.state)
         }
         let given = Array(repeating: TaskState.todo, count: missed.count - 2)
