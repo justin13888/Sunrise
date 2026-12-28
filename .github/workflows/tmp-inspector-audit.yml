@@ -83,7 +83,7 @@ jobs:
           -destination 'platform=macOS,arch=arm64' -quiet
           SUNRISE_FFI_PREBUILT=1
       # The runner's 1024x768 display is smaller than the window's default
-      # size. Audit on the largest display it offers, and on a Retina one.
+      # size. Audit on it and on the largest it offers; it has no Retina mode.
       - name: Audit on larger displays
         working-directory: apps/apple
         timeout-minutes: 25
@@ -101,14 +101,17 @@ jobs:
               print("DISPLAY none for", CommandLine.arguments[1])
               exit(1)
           }
-          let result = CGDisplaySetDisplayMode(display, best, nil)
+          var config: CGDisplayConfigRef?
+          CGBeginDisplayConfiguration(&config)
+          CGConfigureDisplayWithDisplayMode(config, display, best, nil)
+          let result = CGCompleteDisplayConfiguration(config, .permanently)
           print("DISPLAY", best.width, best.height, best.pixelWidth, "result", result.rawValue)
           exit(result == .success ? 0 : 1)
           SWIFT
           sed -i '' 's/^import CoreGraphics/import CoreGraphics; import Darwin/' "$RUNNER_TEMP/display/main.swift"
           swiftc -o "$RUNNER_TEMP/display/set" "$RUNNER_TEMP/display/main.swift"
-          for kind in plain retina; do
-            "$RUNNER_TEMP/display/set" $kind || continue
+          for kind in small plain; do
+            [ $kind = small ] || "$RUNNER_TEMP/display/set" $kind || continue
             for look in Light Dark; do
               dark=false; class=AccessibilityAuditLightUITests
               if [ $look = Dark ]; then dark=true; class=AccessibilityAuditUITests; fi
