@@ -3,6 +3,7 @@
 mod backoff;
 mod forks;
 mod forks_and_files;
+mod gaps;
 mod refused;
 mod rollback;
 mod storm;
@@ -93,6 +94,13 @@ impl Account {
         }
         let founder = made[0].0.device_id();
         made.sort_by_key(|(core, _)| core.device_id());
+        // The compactor acknowledges those digests, as with the next edit, so
+        // what is left of joining is not what a test counts requests for.
+        made[0].0.publish_digest(META_STREAM);
+        for (to, _) in &made[1..] {
+            read_meta(&made[0].0, to).await;
+        }
+        acknowledged(&made[0].0);
         let founder = made.iter().position(|(c, _)| c.device_id() == founder);
         let (devices, dirs) = made.into_iter().unzip();
         Self {

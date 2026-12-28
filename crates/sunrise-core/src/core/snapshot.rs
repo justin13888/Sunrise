@@ -257,6 +257,12 @@ impl Core {
         Ok(self.seal_snapshot(stream)?.ok())
     }
 
+    /// Write a digest of `stream`, due or not.
+    pub(crate) fn publish_digest(&self, stream: [u8; 16]) {
+        let mut db = self.db.lock();
+        assert!(self.engine.publish_stream_digest(&mut db, &stream).unwrap());
+    }
+
     /// Whether this device is `stream`'s compactor now.
     pub(crate) fn compacts(&self, stream: [u8; 16]) -> bool {
         let policy = *self.compaction_policy.lock();

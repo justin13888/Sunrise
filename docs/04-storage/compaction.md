@@ -469,10 +469,14 @@ published:
 1. It compares what it has held for that long with what the compactor has
    acknowledged (`peer_frontiers`, and the compactor's own record where that was
    applied here). An op counts from when it arrived, or from when the relay had
-   it if this device wrote it. Digests do not count. Where the compactor has
-   acknowledged all of it, and this device knows of no fork, nothing is asked of
-   the relay. Nor is it where this device could publish no record: it holds an op
-   of the stream above a gap, or one of its own that the relay has not
+   it if this device wrote it. Where the compactor has acknowledged all of it,
+   and this device knows of no fork, nothing is asked of the relay. A digest
+   that alone is not acknowledged is what an idle account is left with, and also
+   what a compactor above a gap looks like, which can write no record. For that
+   the other members look in turn, a day apart, and each after twice the time it
+   waited before, up to two weeks (`crates/sunrise-core/src/engine/compaction.rs#is_due`).
+   Nothing is asked either where this device could publish no record: it holds an
+   op of the stream above a gap, or one of its own that the relay has not
    acknowledged. Both are seen before a record is written.
 2. Otherwise it reads the pin, at most once per `repair_every_ms` for each stream,
    and compares the record's frontier. A record it wrote or applied, or that this
