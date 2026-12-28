@@ -7,7 +7,10 @@
 //! nudge do. A security alert is posted once per event and device; a stall
 //! is raised once and cleared silently; the zone notice compares with the
 //! zone this device last observed; the nudge fires at most once a day and
-//! only when the queue changed since it last fired.
+//! only when the queue changed since it last fired; a shared stream's changes
+//! are named once. So does what a focus session holds: when it ends early,
+//! or reaches this device late, nothing else tells a held reminder from one
+//! that already rang.
 //!
 //! # The caller keeps it
 //!
@@ -27,9 +30,13 @@
 //! since; one that just paired holds no events yet
 //! ([`sunrise_core::Core::security_events`] starts at its own certificate).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+
+use super::sources::Candidate;
+use super::PlannedNotification;
 
 /// The version of the written form. Another version reads as fresh.
 pub const LEDGER_VERSION: u32 = 1;
@@ -44,6 +51,32 @@ pub struct NudgeRecord {
     /// When it fires, epoch ms.
     pub fire_at_ms: i64,
 }
+
+/// A notification a focus session holds, or held until it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldForFocus {
+    /// Which firing of it is held.
+    pub occurrence: String,
+    /// When it fires, epoch ms: after the session's planned end, or after the
+    /// end it really had. `None` when the planned end is too far off to wait
+    /// for, so it fires only if the session ends early.
+    pub fires_at_ms: Option<i64>,
+    /// Whether the session has ended and let it go.
+    pub released: bool,
+}
+
+/// A scheduled notification handed to the OS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedOver {
+    /// Which firing of it.
+    pub occurrence: String,
+    /// When it fires, or fired, epoch ms.
+    pub fires_at_ms: i64,
+}
+
+/// How long a notification that rang is remembered: past the longest wait a
+/// session that reaches this device late could put on it.
+const RUNG_KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// What this device has shown. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +102,18 @@ pub struct NotificationLedger {
     /// The last nudge that came due.
     #[serde(default)]
     pub nudged: Option<NudgeRecord>,
+    /// The notifications a focus session holds, by identifier.
+    #[serde(default)]
+    pub held: BTreeMap<String, HeldForFocus>,
+    /// The notifications the last plan handed to the OS, and those of earlier
+    /// ones that have rung since, by identifier.
+    #[serde(default)]
+    pub handed: BTreeMap<String, HandedOver>,
+    /// When the newest change of a shared stream shown here reached this
+    /// device, epoch ms. `None` before the first plan, which adopts what the
+    /// streams already hold.
+    #[serde(default)]
+    pub shared_seen_ms: Option<u64>,
 }
 
 impl Default for NotificationLedger {
@@ -81,6 +126,9 @@ impl Default for NotificationLedger {
             last_zone: None,
             nudge_planned: None,
             nudged: None,
+            held: BTreeMap::new(),
+            handed: BTreeMap::new(),
+            shared_seen_ms: None,
         }
     }
 }
@@ -105,6 +153,52 @@ impl NotificationLedger {
     pub fn to_json(&self) -> String {
         // A struct of strings, sets and plain integers always serializes.
         serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Which of `candidates` have rung here: due, and handed to the OS for an
+    /// instant that has passed. One due again, as a 09:00 that rang in Tokyo is
+    /// after a flight to Toronto, has not.
+    pub(super) fn rung(
+        &self,
+        candidates: &[(Candidate, bool)],
+        now: Timestamp,
+    ) -> BTreeSet<String> {
+        candidates
+            .iter()
+            .map(|(c, _)| c)
+            .filter(|c| {
+                self.handed.get(&c.identifier).is_some_and(|h| {
+                    h.occurrence == c.occurrence
+                        && (c.due.as_millisecond()..now.as_millisecond()).contains(&h.fires_at_ms)
+                })
+            })
+            .map(|c| c.identifier.clone())
+            .collect()
+    }
+
+    /// Record that the OS now holds `planned`, and keep what has rung.
+    pub(super) fn hand_over(&mut self, planned: &[PlannedNotification], now: Timestamp) {
+        let now = now.as_millisecond();
+        self.handed
+            .retain(|_, h| h.fires_at_ms < now && h.fires_at_ms >= now - RUNG_KEPT_MS);
+        for n in planned {
+            self.handed.insert(
+                n.identifier.clone(),
+                HandedOver {
+                    occurrence: n.occurrence.clone(),
+                    fires_at_ms: n.fire_at_ms,
+                },
+            );
+        }
+    }
+
+    /// Everything this device held has been taken down at `now_ms`, and what
+    /// a shared stream changes from here on is not told in one burst later.
+    pub(super) fn quieted(&mut self, now_ms: u64) {
+        self.nudge_planned = None;
+        self.held.clear();
+        self.handed.clear();
+        self.shared_seen_ms = self.shared_seen_ms.map(|_| now_ms);
     }
 
     /// Move a planned nudge that has come due to [`Self::nudged`]: the OS

@@ -177,7 +177,7 @@ The graded MUSTs live in three columns: macOS, the CLI and iOS.
 | Keyboard navigation | met | every binding in [keyboard.md](../08-features/keyboard.md)'s macOS column, as data in `Keymap.swift`, plus the palette and the cheat sheet; `NoLiteralChordTests` and `KeymapReachTests` hold it there |
 | Drag-and-drop | met | all eight cells of [interaction-patterns.md](./interaction-patterns.md#drag-and-drop-matrix)'s matrix |
 | Quick capture (hotkey / menu bar) | met | Carbon `RegisterEventHotKey` ⌘⇧N + `MenuBarExtra`; both via `previewCapture` |
-| Reminders / local notifications | met *(four kinds unbuilt, [#1485](https://github.com/justin13888/Sunrise/issues/1485); defects in [#1484](https://github.com/justin13888/Sunrise/issues/1484))* | `ReminderScheduler` follows the change feed, reconciles against pending requests |
+| Reminders / local notifications | met | Every kind but the calendar reconnect, which nothing sends yet. `ReminderScheduler` follows the change feed and applies the core's plan |
 | Multi-account | met | Settings → vault picker → `SessionModel.switchTo`, teardown before reopen |
 | Pairing — scan QR | met | `PairingView` → **Scan the code** → `QRScannerView` (AVCapture + Vision) → `RelayPairing.accept`; **Enter code** and paste beside it; with no relay, the copy-and-paste legs over `DevicePairing` |
 | Pairing — show QR | met | `QRCode.image` on the code leg, with the relay's six-digit code and copyable text |

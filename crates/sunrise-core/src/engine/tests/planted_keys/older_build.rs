@@ -3,6 +3,7 @@
 //! it and nobody else. The sender cannot tell, so it sends every device what
 //! that one can be trusted with. Each case runs against both builds.
 
+use super::unheard::holds;
 use super::*;
 
 /// B, taken back by A once `set_up` has run, on each build. The keys of both
@@ -39,25 +40,67 @@ fn plant_in_both(n: &mut [Node], above: u32) -> Planted {
     planted
 }
 
-/// A task and a vault-meta op R wrote, under its own keys. R stands in for a
-/// device that was handed them and had not heard.
+/// A task and a vault-meta op the founder wrote under R's keys, as a device
+/// that was sent them and had not heard.
 struct Written {
     task: EntityRef,
     meta: Vec<u8>,
 }
 
-fn write_in_both(n: &mut [Node]) -> Written {
-    let task = n[R].write("under R's key");
-    let (r, a) = two(n, R, A);
+fn write_in_both(n: &mut [Node], planted: &Planted) -> Written {
+    let r = n[R].id();
+    let (founder, a) = two(n, FOUNDER, A);
+    let (e, rng) = (&founder.e, founder.e.rng.as_ref());
     let op = InnerOp::DeviceFeatures(crate::control_op::DeviceFeaturesPayload {
-        features: Vec::new(),
+        features: e.features.iter().map(|f| f.id.to_owned()).collect(),
         unknown: std::collections::BTreeMap::default(),
     });
-    r.db.with_tx(|tx| r.e.emit_control_op(tx, &op, T0, None))
+    let bound = "device_read_bounds WHERE device_id = ?";
+    let heard_at: i64 = founder
+        .db
+        .conn()
+        .query_row(
+            &format!("SELECT first_bound_at_ms FROM {bound}"),
+            [&r[..]],
+            |row| row.get(0),
+        )
         .unwrap();
-    let meta = last_meta_op(r);
-    deliver(&r.e, &r.db, &a.e, &mut a.db, false);
+    founder
+        .db
+        .conn()
+        .execute(&format!("DELETE FROM {bound}"), [&r[..]])
+        .unwrap();
+    founder
+        .db
+        .with_tx(|tx| {
+            for (stream, epoch, key) in planted {
+                let source = KeySource::Envelope { sender: r };
+                e.keychain
+                    .absorb_stream_key(tx, stream, *epoch, key, source, rng, T0)?;
+                // A modified client says that it can be relied on.
+                let (id, own) = (stream_key_id(key), [KeyHolder { device_id: r }]);
+                e.keychain
+                    .record_key_holders(tx, stream, *epoch, id, &own, &r)?;
+            }
+            e.emit_control_op(tx, &op, T0, None)
+        })
+        .unwrap();
+    let meta = last_meta_op(founder);
+    let task = founder.write("under R's key");
+    founder
+        .db
+        .conn()
+        .execute(
+            "INSERT INTO device_read_bounds (device_id, first_bound_at_ms) VALUES (?, ?)",
+            params![&r[..], heard_at],
+        )
+        .unwrap();
+    deliver(&founder.e, &founder.db, &a.e, &mut a.db, false);
     assert!(a.reads(task) && all_envs(&a.db).contains(&meta));
+    let under = |env: &[u8], key| {
+        sunrise_crypto::open_envelope_unverified(&decode_envelope(env).unwrap(), key).is_ok()
+    };
+    assert!(under(&meta, &planted[1].2));
     Written { task, meta }
 }
 
@@ -96,20 +139,29 @@ fn a_planted_key_above_the_live_one_is_not_sent() {
 }
 
 /// **Where something was written under the key, it is sent with a newer epoch
-/// above it.** B reads what was written and writes above it, on both builds.
+/// above it.** B reads what was written and writes above it, on both builds. On
+/// the vault-meta stream that holds beside the account's own key too, though a
+/// build that ignores `held_by` can fall back to a lower epoch there: whoever
+/// sends the key sends one above it in the same breath.
 #[test]
 fn a_planted_key_something_was_written_under_is_sent_once_superseded() {
-    each_build(
-        |n| (plant_in_both(n, 3), write_in_both(n)),
-        |n, (planted, written)| {
-            assert!(n[B].reads(written.task));
-            assert!(all_envs(&n[B].db).contains(&written.meta));
-            for (stream, epoch, key) in planted {
-                assert_eq!(n[B].e.keychain.stream_keys_at(&stream, epoch), [key]);
-                writes_above(n, stream, epoch);
-            }
-        },
-    );
+    for above in [0, 3] {
+        each_build(
+            |n| {
+                let planted = plant_in_both(n, above);
+                let written = write_in_both(n, &planted);
+                (planted, written)
+            },
+            |n, (planted, written)| {
+                assert!(n[B].reads(written.task));
+                assert!(all_envs(&n[B].db).contains(&written.meta));
+                for (stream, epoch, key) in planted {
+                    assert!(holds(&n[B], stream, &(epoch, key)));
+                    writes_above(n, stream, epoch);
+                }
+            },
+        );
+    }
 }
 
 /// B and A both write at the epoch after `epoch`, under one key R does not
@@ -119,32 +171,6 @@ fn writes_above(n: &mut [Node], stream: [u8; 16], epoch: u32) {
     assert_eq!(at, epoch + 1);
     assert_eq!(writes_under(&mut n[A], stream), (at, live.clone()));
     assert!(!n[R].e.keychain.stream_keys_at(&stream, at).contains(&live));
-}
-
-/// **On the vault-meta stream a key beside a sound one is never sent**, because
-/// a build that ignores `held_by` could fall back on its epoch. What was written
-/// under it stays unread on B, as it did before #1550. On an ordinary Stream,
-/// where nothing falls back, B reads it.
-#[test]
-fn a_vault_meta_key_beside_a_sound_one_is_never_sent() {
-    each_build(
-        |n| (plant_in_both(n, 0), write_in_both(n)),
-        |n, (planted, written)| {
-            let (_, private, _) = planted[0];
-            let (_, meta, _) = planted[1];
-            assert!(n[B].reads(written.task));
-            writes_above(n, PRIVATE_DOMAIN_BYTES, private);
-
-            assert!(!all_envs(&n[B].db).contains(&written.meta));
-            let honest = writes_under(&mut n[A], META_STREAM);
-            assert_eq!(honest.0, meta, "nothing was minted for it");
-            assert_eq!(writes_under(&mut n[B], META_STREAM), honest);
-            assert_eq!(
-                n[B].e.keychain.stream_keys_at(&META_STREAM, meta),
-                [honest.1]
-            );
-        },
-    );
 }
 
 /// **A pairing gives an older joiner nothing of R's to write under**, in the

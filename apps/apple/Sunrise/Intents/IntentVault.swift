@@ -19,17 +19,8 @@ import Foundation
 /// ## 1. The app hands one over (``adopt(_:)``)
 ///
 /// When the window is open the app already holds the lock, and the only
-/// workable answer is to use *its* `CoreBridge`. The app publishes it here
-/// when a vault attaches and withdraws it when one detaches.
-///
-/// > Important: **The publishing call does not exist yet.** It belongs in
-/// > `SunriseApp.swift`, which this change does not own — `AppSurfaces.attach`
-/// > would call `IntentVault.adopt(bridge)` and `AppSurfaces.releaseVault`
-/// > would call `IntentVault.adopt(nil)`, both one line, both already on the
-/// > exact code path that knows. Until it lands, an intent invoked while
-/// > Sunrise has its vault open falls through to case 2, fails to take the
-/// > lock, and says so — see ``IntentError/vaultHeldByThisApp``. It reports;
-/// > it does not quietly do nothing.
+/// workable answer is to use *its* `CoreBridge`. `AppSurfaces` publishes it
+/// here when a vault attaches and withdraws it when one closes.
 ///
 /// ## 2. The intent opens one itself, briefly (``withVault(_:)``)
 ///
@@ -42,26 +33,26 @@ import Foundation
 /// Closing is not tidiness. The process survives the intent — a `MenuBarExtra`
 /// app does not exit — and a vault left open by an intent would refuse the
 /// window the user opens five minutes later, on this same lock, for as long as
-/// the app ran. Leases are counted so two intents in one Shortcut share one
-/// open and close it once.
+/// the app ran.
+///
+/// Either way the visit ends on a re-plan of this device's reminders, which
+/// ``VaultVisits`` does for every one of them.
 ///
 /// It never *creates* a vault. `SessionModel.createVault` is the one operation
 /// that can make existing data unreadable, and an automation must not be the
 /// thing that decides to run it.
 @MainActor
 enum IntentVault {
-    // MARK: - The app's vault
-
-    /// The vault the app has open, when it has one.
-    private static var adopted: CoreBridge?
+    /// The visits of every intent in this process.
+    static let visits = VaultVisits { try await openOurOwn() }
 
     /// Publish — or withdraw — the app's open vault.
     ///
     /// Idempotent and order-independent: the app may attach a new vault
     /// without detaching the old one (see `AppSurfaces.attach`), and passing
-    /// the new bridge simply replaces the old.
-    static func adopt(_ bridge: CoreBridge?) {
-        adopted = bridge
+    /// the new one simply replaces the old.
+    static func adopt(_ vault: OpenVault?) {
+        visits.adopted = vault
     }
 
     /// The vault, only if one is already open. Never opens anything, never
@@ -75,29 +66,20 @@ enum IntentVault {
         #if DEBUG
         if let override { return override }
         #endif
-        return adopted ?? owned
+        return visits.existing
     }
 
     #if DEBUG
     /// Test seam: a scratch vault to run intents against, in place of the
     /// app's. Mirrors `UITestHarness.scratchVault()` — a test must not touch
-    /// the developer's vault or their login Keychain. Leases are skipped for
-    /// it, because the test owns its lifetime.
+    /// the developer's vault or their login Keychain. Neither closed nor
+    /// re-planned from here: the test owns its lifetime, and the schedule would
+    /// go to the machine's own notification service.
     static var override: CoreBridge?
     #endif
 
-    // MARK: - Leases
-
-    /// The vault this type opened itself, if any.
-    private static var owned: CoreBridge?
-    /// How many in-flight intents are using ``owned``.
-    private static var leases = 0
-    /// An open already in progress, so two intents starting together share it
-    /// rather than racing each other for the lock.
-    private static var opening: Task<CoreBridge, any Error>?
-
-    /// Run `body` against an open vault, releasing it afterwards if this type
-    /// was what opened it.
+    /// Run `body` against an open vault, re-planning this device's reminders
+    /// afterwards; see ``VaultVisits/visit(_:)``.
     ///
     /// Throws rather than handing back `nil`: every caller is an intent, and
     /// an intent that reported success having done nothing is the defect this
@@ -108,43 +90,7 @@ enum IntentVault {
         #if DEBUG
         if let override { return try await body(override) }
         #endif
-        if let adopted { return try await body(adopted) }
-
-        let bridge = try await lease()
-        do {
-            let value = try await body(bridge)
-            await release()
-            return value
-        } catch {
-            await release()
-            throw error
-        }
-    }
-
-    private static func lease() async throws -> CoreBridge {
-        if let owned {
-            leases += 1
-            return owned
-        }
-        if let opening {
-            let bridge = try await opening.value
-            leases += 1
-            return bridge
-        }
-        let task = Task { try await openOurOwn() }
-        opening = task
-        defer { opening = nil }
-        let bridge = try await task.value
-        owned = bridge
-        leases += 1
-        return bridge
-    }
-
-    private static func release() async {
-        leases = max(0, leases - 1)
-        guard leases == 0, let bridge = owned else { return }
-        owned = nil
-        await bridge.shutdown()
+        return try await visits.visit(body)
     }
 
     /// Open the vault the way the window would.
@@ -185,5 +131,117 @@ enum IntentVault {
         message.contains("vault locked by pid")
             ? .vaultHeldByThisApp
             : .vaultFailed(message)
+    }
+}
+
+/// An open vault, with the schedule its reminders are kept in.
+///
+/// Together, so that whoever is handed the one cannot be without the other.
+struct OpenVault {
+    let bridge: CoreBridge
+    let reminders: ReminderScheduler
+}
+
+/// Visits to the vault by code with no window of its own: an App Intent, a
+/// Focus filter.
+///
+/// **Every visit ends on a re-plan**, before the vault is let go of and
+/// whatever became of the work. Nothing else will do it: the process is
+/// suspended or gone a moment later, and a task captured or completed by a
+/// shortcut would keep, or never get, its reminder until the app is next
+/// opened. It is here rather than in the intents so that a new one cannot
+/// leave it out; ``VaultPathTests`` holds that no other code opens a vault.
+///
+/// A visit uses the vault the app has open when there is one, and otherwise
+/// opens it and closes it again. Visits that overlap share one open, and its
+/// one scheduler: two would each post an alert.
+@MainActor
+final class VaultVisits {
+    /// The vault the app has open, when it has one.
+    var adopted: OpenVault?
+    /// The app's own session, to tell a vault nobody has opened yet from one
+    /// the user locked.
+    weak var session: SessionModel?
+
+    /// The vault opened for the visits in progress, if any.
+    private var owned: OpenVault?
+    /// How many visits are using ``owned``.
+    private var leases = 0
+    /// An open already in progress, so two visits starting together share it
+    /// rather than racing each other for the lock.
+    private var opening: Task<OpenVault, any Error>?
+    private let open: @MainActor () async throws -> CoreBridge
+    private let schedule: @MainActor (CoreBridge) async -> ReminderScheduler
+
+    init(
+        open: @escaping @MainActor () async throws -> CoreBridge,
+        schedule: @escaping @MainActor (CoreBridge) async -> ReminderScheduler = VaultVisits.schedule(for:)
+    ) {
+        self.open = open
+        self.schedule = schedule
+    }
+
+    /// The vault, only if one is already open.
+    var existing: CoreBridge? { (adopted ?? owned)?.bridge }
+
+    /// Run `body` against the vault, re-plan, and close the vault again if
+    /// this opened it.
+    func visit<T: Sendable>(_ body: @Sendable (CoreBridge) async throws -> T) async throws -> T {
+        if let adopted {
+            let result = await Self.result(of: body, in: adopted.bridge)
+            await adopted.reminders.reconcile()
+            return try result.get()
+        }
+        let vault = try await lease()
+        let result = await Self.result(of: body, in: vault.bridge)
+        // A vault the user locked took its titles off the Lock Screen, and a
+        // shortcut that reaches it anyway does not put them back.
+        if session?.phase != .locked(.lockedByUser) { await vault.reminders.reconcile() }
+        await release()
+        return try result.get()
+    }
+
+    private static func result<T: Sendable>(
+        of body: @Sendable (CoreBridge) async throws -> T,
+        in bridge: CoreBridge
+    ) async -> Result<T, any Error> {
+        do { return .success(try await body(bridge)) } catch { return .failure(error) }
+    }
+
+    private func lease() async throws -> OpenVault {
+        if let owned {
+            leases += 1
+            return owned
+        }
+        if let opening {
+            let vault = try await opening.value
+            leases += 1
+            return vault
+        }
+        let task = Task { [open, schedule] in
+            let bridge = try await open()
+            return OpenVault(bridge: bridge, reminders: await schedule(bridge))
+        }
+        opening = task
+        defer { opening = nil }
+        let vault = try await task.value
+        owned = vault
+        leases += 1
+        return vault
+    }
+
+    private func release() async {
+        leases = max(0, leases - 1)
+        guard leases == 0, let vault = owned else { return }
+        owned = nil
+        await vault.bridge.shutdown()
+    }
+
+    /// The schedule of a vault opened here, with this device's preferences
+    /// read from it: unbound, they are the defaults.
+    private static func schedule(for bridge: CoreBridge) async -> ReminderScheduler {
+        let preferences = NotificationPreferences()
+        await preferences.bind(to: bridge)
+        return ReminderScheduler(bridge: bridge, preferences: preferences)
     }
 }

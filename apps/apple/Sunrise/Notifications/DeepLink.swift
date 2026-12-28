@@ -46,6 +46,15 @@ enum DeepLink: Equatable, Sendable {
     /// `sunrise://here` — "Here now", the open tasks whose place requirement
     /// is satisfied, which `place_arrival`'s Open "Here now" opens.
     case hereNow
+    /// `sunrise://review` — the review screen, from the weekly review.
+    case review
+    /// `sunrise://shared` — what others share with this account, from a
+    /// shared change.
+    case sharedStreams
+    /// A button pressed on a notification. Not a URL and never parsed from
+    /// one: it is a case here so that it waits for a vault, in turn and once,
+    /// with the links that do (``AppSurfaces/open(_:raisingAWindow:)``).
+    case press(NotificationPress)
 
     /// The scheme, lowercase. Registered in `apps/apple/project.yml`.
     static let scheme = "sunrise"
@@ -114,10 +123,13 @@ enum DeepLink: Equatable, Sendable {
         "upcoming": .upcoming,
         "sync": .sync,
         "devices": .devices,
-        "here": .hereNow
+        "here": .hereNow,
+        "review": .review,
+        "shared": .sharedStreams
     ]
 
-    /// The link itself, for a notification's payload.
+    /// The link itself, for a notification's payload. `nil` for a
+    /// ``press(_:)``, which is none.
     var url: URL? {
         var parts = URLComponents()
         parts.scheme = Self.scheme
@@ -155,14 +167,20 @@ enum DeepLink: Equatable, Sendable {
             parts.path = "/\(token)"
         case .hereNow:
             parts.host = "here"
+        case .review:
+            parts.host = "review"
+        case .sharedStreams:
+            parts.host = "shared"
+        case .press:
+            return nil
         }
         return parts.url
     }
 
     /// A surface a link opens *over* the window rather than as a screen in it.
     enum Sheet: Equatable, Sendable {
-        /// Settings, where sync status, the device list and the recovery
-        /// code live.
+        /// Settings, where sync status, the device list, the recovery code
+        /// and the shared streams live.
         case settings
         /// The triage queue. A sheet rather than a sidebar screen because it
         /// is a decision to take and then leave, from wherever the user was.
@@ -175,7 +193,7 @@ enum DeepLink: Equatable, Sendable {
     /// ``destination``: the screen underneath stays where it was.
     var sheet: Sheet? {
         switch self {
-        case .sync, .devices, .security: .settings
+        case .sync, .devices, .security, .sharedStreams: .settings
         case .triage: .triage
         case .hereNow: .places
         default: nil
@@ -195,7 +213,10 @@ enum DeepLink: Equatable, Sendable {
         case .morningSummary: .morning
         case .endOfDayPlan: .evening
         case .upcoming: .calendar
-        case .capture, .triage, .sync, .devices, .security, .share, .hereNow: nil
+        case .review: .review
+        case .capture, .triage, .sync, .devices, .security, .share, .hereNow, .sharedStreams: nil
+        // Start Focus lands where the session it started is.
+        case let .press(press): press.action == .startFocus ? .focus : nil
         case let .entity(id): Self.home(of: id)
         case let .task(_, action): action == .open ? .list(.todayAll) : nil
         case .focus: .focus
@@ -210,24 +231,27 @@ enum DeepLink: Equatable, Sendable {
     /// the calendar on *today* — so an alert about Thursday's block landed on
     /// a grid the block was not on, which is a failure a user cannot see.
     ///
-    /// `nil` for ``focus``: the session that link starts is what the Focus
-    /// screen shows, so there is nothing left for a reveal to do.
+    /// `nil` for ``focus`` and for a session: the one running is what the
+    /// Focus screen shows, so there is nothing left for a reveal to do.
     var reveal: EntityRef? {
         switch self {
-        case let .entity(id): id
+        case let .entity(id): Self.home(of: id) == .focus ? nil : id
         case let .task(id, action): action == .open ? id : nil
-        case .morningSummary, .endOfDayPlan, .capture, .focus,
-             .triage, .upcoming, .sync, .devices, .security, .share, .hereNow: nil
+        default: nil
         }
     }
 
     /// The screen an entity lives on.
     ///
     /// Where the link *lands*; ``reveal`` is what it then shows there. A
-    /// block belongs to the calendar grid and a task to Today, and those are
-    /// the two kinds a reminder can be about.
+    /// block belongs to the calendar grid, a session to Focus and a task to
+    /// Today, and those are what a notification can be about.
     private static func home(of id: EntityRef) -> Destination {
-        id.hasPrefix("blk_") ? .calendar : .list(.todayAll)
+        switch id.prefix(4) {
+        case "blk_": .calendar
+        case "fcs_": .focus
+        default: .list(.todayAll)
+        }
     }
 
     /// `text` and `stream`, recombined into one capture line.

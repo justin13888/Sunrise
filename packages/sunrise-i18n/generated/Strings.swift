@@ -34,7 +34,7 @@ enum L10n {
         }
         /// Remove this device?
         static var removeConfirmTitleUnnamed: String { L10n.tr("apple.devices.remove_confirm_title_unnamed") }
-        /// Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync.
+        /// Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it.
         static var removeConfirmMessage: String { L10n.tr("apple.devices.remove_confirm_message") }
         /// I lost it
         static var reasonLost: String { L10n.tr("apple.devices.reason_lost") }
@@ -267,10 +267,8 @@ enum L10n {
             static func remindOnDevice(device: String) -> String {
                 L10n.tr("apple.account.notifications.remind_on_device", device)
             }
-            /// This is my primary device
-            static var primaryDevice: String { L10n.tr("apple.account.notifications.primary_device") }
-            /// Only the primary device delivers reminders — the core hands the others nothing to schedule, so an account with four devices still rings once.
-            static var primaryCaption: String { L10n.tr("apple.account.notifications.primary_caption") }
+            /// Every device with this on reminds you. Completing or snoozing on one clears the reminder on the others once they sync. Security alerts always show.
+            static var everyDeviceCaption: String { L10n.tr("apple.account.notifications.every_device_caption") }
             /// Remind me
             static var remindMe: String { L10n.tr("apple.account.notifications.remind_me") }
             /// At the scheduled time
@@ -283,6 +281,24 @@ enum L10n {
             static var leadCaption: String { L10n.tr("apple.account.notifications.lead_caption") }
             /// Scheduled now
             static var scheduledNow: String { L10n.tr("apple.account.notifications.scheduled_now") }
+            /// Could not be scheduled
+            static var unplaced: String { L10n.tr("apple.account.notifications.unplaced") }
+            /// {count, plural, one {# reminder} other {# reminders}}: {reason}
+            static func unplacedReason(count: Int, reason: String) -> String {
+                L10n.tr("apple.account.notifications.unplaced_reason", count, reason)
+            }
+            /// The time zone of this {device} is not known, so reminders may ring at the wrong time. Check it in system settings.
+            static func zoneUnknown(device: String) -> String {
+                L10n.tr("apple.account.notifications.zone_unknown", device)
+            }
+            /// This {device} was removed from your account, so no reminders are scheduled here.
+            static func deviceRemoved(device: String) -> String {
+                L10n.tr("apple.account.notifications.device_removed", device)
+            }
+            /// The last change made from a notification or here was not saved: {reason}
+            static func notSaved(reason: String) -> String {
+                L10n.tr("apple.account.notifications.not_saved", reason)
+            }
             /// These settings could not be read or saved, so the ones shown may not be in effect: {reason}
             static func notStored(reason: String) -> String {
                 L10n.tr("apple.account.notifications.not_stored", reason)
@@ -3651,14 +3667,6 @@ enum L10n {
         static func explainUnavailable(reason: String) -> String {
             L10n.tr("apple.notifications.explain_unavailable", reason)
         }
-        /// Time block starting
-        static var blockStarting: String { L10n.tr("apple.notifications.block_starting") }
-        /// Held for quiet hours
-        static var quietHoursNote: String { L10n.tr("apple.notifications.quiet_hours_note") }
-        /// due {time}
-        static func dueAt(time: String) -> String {
-            L10n.tr("apple.notifications.due_at", time)
-        }
         /// Mark Done
         static var markDone: String { L10n.tr("apple.notifications.mark_done") }
         /// Defer 1 Hour
@@ -3691,6 +3699,8 @@ enum L10n {
         static var actionAddFiveMinutes: String { L10n.tr("apple.notifications.action_add_five_minutes") }
         /// Start Break
         static var actionStartBreak: String { L10n.tr("apple.notifications.action_start_break") }
+        /// End Session
+        static var actionEndSession: String { L10n.tr("apple.notifications.action_end_session") }
         /// Review Times
         static var actionReviewTimes: String { L10n.tr("apple.notifications.action_review_times") }
         /// Keep

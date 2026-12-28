@@ -1062,6 +1062,10 @@ async fn session(
                     // The digests that are due ride the same tick (ADR-0043
                     // §5): the cadence is a day or 256 ops, so checking it
                     // every interval is what makes either bound hold.
+                    let meta = meta_read(shared, &caught_up, &recovery);
+                    if meta != crate::core::MetaRead::Behind {
+                        core.mint_for_resting_streams();
+                    }
                     core.sync_publish_due_digests();
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
@@ -1670,6 +1674,9 @@ async fn maybe_live<T: Transport + ?Sized>(
         if !recovery.generated {
             recovery.generated = true;
             core.generate_after_sync(true);
+            // A Stream left without a key to write under is given one now, for
+            // the records and the bundle below to carry (ADR-0041 §4).
+            core.mint_for_resting_streams();
             if core.sync_pending().unwrap_or(0) > 0 {
                 return;
             }

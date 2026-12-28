@@ -160,7 +160,7 @@ Types use the CDDL names from [`overview.md`](./overview.md) and
 ### Notifications
 
 Every notification key, including the lead-time floor, quiet hours and the
-primary device, is defined in
+snoozes, is defined in
 [`../08-features/notifications.md`](../08-features/notifications.md)
 §Preference keys, under the one prefix `notifications.`. That table is the list
 of record for their types, defaults and scopes, and this page does not repeat
@@ -250,19 +250,10 @@ Not built yet:
   keeps `keyboard_tips` in the client settings file, moving the old
   `keyboard.tips` value there the first time it is built. Each old key is
   deleted once its value is written.
-- **The notification keys reach the client core's planner, not the Apple
-  client's.** `schedule` (`crates/sunrise-client-core/src/reminders/schedule.rs`)
-  hands `core.reminder_plan` the settings `reminder_policy`
-  (`crates/sunrise-client-core/src/reminders/policy.rs`) builds from
-  `notifications.task_reminder.lead_s`, `notifications.quiet_hours.*` and
-  `notifications.primary_device`, and only plans when
-  `notifications.enabled` is on. `catalog_policy` (`reminders/catalog.rs`) reads
-  the catalog's toggles, leads and offsets. Two things wait on
-  [#347](https://github.com/justin13888/Sunrise/issues/347): the Apple client
-  does not call `schedule_notifications` and plans from
-  `NotificationPreferences`, and `notifications.block_start.lead_s` has no
-  reader, so the block lead is still `BLOCK_DEFAULT_LEAD_S`
-  (`crates/sunrise-domain/src/notify/policy.rs`). One key
+- **The notification keys reach every client through one planner.**
+  `notification_policy` (`crates/sunrise-client-core/src/reminders/policy.rs`)
+  reads the switches, leads, offsets and quiet hours, and `schedule`
+  (`reminders/schedule.rs`) plans from them and from the snoozes. One key
   has an engine reader: `notifications.timezone_changed.enabled`, read
   when a zone change is assessed
   (`crates/sunrise-core/src/engine/query.rs#time_zone_impact`). The

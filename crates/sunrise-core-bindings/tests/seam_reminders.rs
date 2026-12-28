@@ -1,61 +1,9 @@
-//! Reminder scheduling, the briefs and the daily glance, against a real vault
-//! through the seam.
+//! The briefs and the daily glance, against a real vault through the seam.
 
-use sunrise_core_bindings::dto::TimeValue;
-use sunrise_core_bindings::reminders::{ClockStyle, PendingReminder};
 use sunrise_core_bindings::CoreCommand;
 
 mod support;
 use support::{draft, open_core};
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_schedule_reconciles_to_nothing_the_second_time() {
-    let (_dir, core) = open_core().await;
-    let now = core.now_ms();
-    let mut d = draft("Renew passport");
-    d.scheduled_at = Some(TimeValue::Instant {
-        at: jiff::Timestamp::from_millisecond(i64::try_from(now).unwrap() + 600_000).unwrap(),
-    });
-    core.submit(CoreCommand::CreateTask { draft: d })
-        .await
-        .unwrap();
-
-    let first = core
-        .schedule_reminders(now, true, vec![], vec![], ClockStyle::H24)
-        .await
-        .unwrap();
-    assert_eq!(first.desired.len(), 1);
-    assert_eq!(first.changes.add.len(), 1);
-    assert!(first.policy.enabled && first.policy.claim_primary);
-
-    let held = first
-        .desired
-        .iter()
-        .map(|n| PendingReminder {
-            identifier: n.identifier.clone(),
-            revision: Some(n.revision.clone()),
-        })
-        .collect();
-    let second = core
-        .schedule_reminders(now, true, vec![], held, ClockStyle::H24)
-        .await
-        .unwrap();
-    assert!(second.changes.add.is_empty());
-    assert!(second.changes.replace.is_empty());
-    assert!(second.changes.cancel.is_empty());
-    assert_eq!(second.changes.kept.len(), 1);
-
-    let plan = core
-        .reminder_plan(now, now + 86_400_000, first.policy.settings.clone())
-        .unwrap();
-    assert_eq!(plan.reminders.len(), 1);
-    assert!(plan.unscheduled.is_empty());
-
-    core.claim_primary_reminder_device().await.unwrap();
-    let policy = core.reminder_policy().await.unwrap();
-    assert!(policy.settings.is_primary_device && !policy.claim_primary);
-    core.shutdown().await;
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_briefs_and_the_glance_answer_in_the_readers_zone() {

@@ -274,24 +274,24 @@ fn a_self_refused_revoke_still_advances_the_cursor() {
 /// cursor counts the op anyway.**
 ///
 /// This is the delivery half of the gate at
-/// `crates/sunrise-core/src/engine/sync.rs:889#try_control_op`. The two
+/// `crates/sunrise-core/src/engine/sync.rs:827#try_control_op`. The two
 /// units that reach that gate today —
-/// `a_revoked_devices_third_party_envelope_claim_is_not_recorded` and
-/// `an_unwound_devices_third_party_envelope_claim_is_not_recorded` — call
+/// `a_revoked_devices_third_party_envelope_claim_is_not_believed` and
+/// `an_unwound_devices_third_party_envelope_claim_is_not_believed` — call
 /// `apply_control_op` directly inside a test transaction, so there is no
 /// envelope, no op row and no cursor, and the only thing either can observe is
-/// the absent hint row.
+/// that no row is believed.
 ///
 /// `upsert_sync_cursor`'s doc names this site in its enumeration of the
 /// refusals that survive, and what it claims there is exactly the half a
-/// direct call cannot see: this refusal declines a `key_envelope_recipients`
-/// hint row and nothing else. The op row went in at the idempotence gate
+/// direct call cannot see: this refusal declines to believe a
+/// `stream_key_holders` row and nothing else. The op row went in at the idempotence gate
 /// before the control op was dispatched, so it stands, and `upsert_sync_cursor`
 /// runs afterwards at step g and counts it. The delivery is seq 1, so the
 /// contiguous prefix is that one op and the stored number becomes 1.
 ///
 /// All three are asserted, because no two of them constrain the third. An
-/// absent hint row is also what a delivery that never arrived looks like; a
+/// unbelieved claim is also what a delivery that never arrived looks like; a
 /// cursor at 1 is also what an *accepted* claim writes. The refusal's own log
 /// line is observed rather than assumed, for the reason
 /// `a_self_refused_revoke_still_advances_the_cursor` gives: asserting only the
@@ -359,14 +359,15 @@ fn a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_o
     let filed = |db: &Db| -> i64 {
         db.conn()
             .query_row(
-                "SELECT count(*) FROM key_envelope_recipients
-                 WHERE stream_id = ? AND epoch = ? AND recipient = ?",
+                "SELECT count(*) FROM stream_key_holders
+                 WHERE stream_id = ? AND epoch = ? AND holder_device_id = ?
+                   AND named_by NOT IN (SELECT device_id FROM device_read_bounds)",
                 params![&META_STREAM[..], 1u32, &victim[..]],
                 |r| r.get(0),
             )
             .unwrap()
     };
-    assert_eq!(filed(&dbb), 0, "nothing has filed a hint row yet");
+    assert_eq!(filed(&dbb), 0, "nothing has filed a claim yet");
 
     let mut delivered = None;
     let logged = events_emitted_by(|| {
@@ -385,7 +386,7 @@ fn a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_o
          {logged:?}"
     );
 
-    // What the refusal took: the hint row, and only the hint row.
+    // What the refusal took: belief in the claim, and only that.
     assert_eq!(
         filed(&dbb),
         0,
@@ -398,7 +399,7 @@ fn a_read_bounded_senders_recipient_claim_is_refused_and_the_cursor_counts_the_o
     assert_eq!(
         ops_at(dbb.conn(), &META_STREAM, &a_id, seq),
         1,
-        "the refusal is the hint table's, not the delivery's: the op row is in"
+        "the refusal is of the claim, not of the delivery: the op row is in"
     );
 
     // And the cursor counted it, which is the claim
@@ -729,14 +730,14 @@ fn a_failed_backfill_is_logged_and_the_cert_delivery_still_applies() {
         .with_tx(|tx| ea.ensure_stream_epoch(tx, &META_STREAM, T0))
         .expect("A's live vault-meta epoch");
 
-    // The fault. `record_envelope_recipient` is the last statement of each
+    // The fault. `record_key_recipient` is the last statement of each
     // backfill iteration, so the loop gets as far as sealing and emitting and
     // then fails on storage — the shape the log event exists for.
     dba.conn()
         .execute_batch(
             "CREATE TEMP TRIGGER no_recipient_rows
-               BEFORE INSERT ON main.key_envelope_recipients
-               BEGIN SELECT RAISE(ABORT, 'key_envelope_recipients is unavailable'); END;",
+               BEFORE INSERT ON main.stream_key_holders
+               BEGIN SELECT RAISE(ABORT, 'stream_key_holders is unavailable'); END;",
         )
         .expect("install the storage fault");
 
