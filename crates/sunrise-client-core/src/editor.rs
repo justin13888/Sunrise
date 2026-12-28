@@ -43,7 +43,7 @@ pub enum EditorError {
     EndNotAfterStart,
     /// The times picked cannot be stored, and what would be is what the block
     /// already has: an end in the second pass of a repeated hour (#1601).
-    #[error("the time picked is in an hour that happens twice that night and cannot be kept, so the block would stay as it is")]
+    #[error("the end picked is in an hour that happens twice that night and cannot be kept, so nothing was saved")]
     CannotKeepTimes,
     /// A time could not be read or written.
     #[error(transparent)]

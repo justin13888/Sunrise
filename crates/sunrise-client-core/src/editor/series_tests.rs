@@ -308,6 +308,9 @@ fn an_end_that_cannot_be_kept_is_not_dropped_in_silence() {
             assert_eq!(told.starts_at, from.parse().unwrap(), "{zone}");
             assert_eq!(told.ends_at, to.parse().unwrap(), "{zone}");
             let refused = Some(EditorError::CannotKeepTimes);
+            // True of a new name typed with it as well.
+            let said = EditorError::CannotKeepTimes.to_string();
+            assert!(said.ends_with("so nothing was saved"), "{said}");
             for first in [&event, &anchor] {
                 let patch = series_patch(&event, first, &form, &tz);
                 assert_eq!(patch.err(), refused, "{zone}");
