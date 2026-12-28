@@ -796,7 +796,11 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// holds a Stream key, with who made it. It is filled from
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
 /// longer read. No projection moves.
-pub const STORAGE_V: u16 = 68;
+///
+/// `69` is migration `0069_stream_key_revocations.sql` (#1600, ADR-0041
+/// §Decision 4): `stream_key_revocations`, the revocations each Stream key is
+/// said to come after, which starts empty. No projection moves.
+pub const STORAGE_V: u16 = 69;
 
 #[cfg(test)]
 mod tests;
