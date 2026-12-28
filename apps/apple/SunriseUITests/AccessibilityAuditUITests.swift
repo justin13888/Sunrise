@@ -16,11 +16,8 @@ import XCTest
 ///
 /// Every test runs twice, once in each appearance: this class forces dark and
 /// ``AccessibilityAuditLightUITests`` inherits every test and forces light.
-/// The appearance is asked for by launch arguments in the app's argument
-/// domain, so nothing in the app changes for it. Light holds on any Mac. Dark
-/// holds only on a Mac set to dark: AppKit ignores the argument on one set to
-/// light (measured on a hosted runner, #1547), where every test of this class
-/// fails saying the window is not drawn dark. Set the Mac to dark to run it.
+/// Launch arguments ask for it. Dark holds only on a Mac set to dark: AppKit
+/// ignores the argument on one set to light (#1547), and the tests say so.
 @MainActor
 class AccessibilityAuditUITests: SunriseUITestCase {
     enum Appearance {
@@ -437,9 +434,8 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         }
     }
 
-    /// The inspector's captions the auditor misreads once they wrap.
     private static let inspectorCaptions: Set = [
-        "taskEditor.neverStale.caption", "taskEditor.blockers.footer", "constraints.footer",
+        "taskEditor.neverStale.caption", "taskEditor.blockers.footer", "constraints.footer"
     ]
 
     /// The contrast issues ``acceptsIssue(_:)`` accepts, apart so each kind
@@ -478,11 +474,8 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // light (#1357), each reads 4.73:1, muted #6e6e73 on the grouped
         // background's #f7f7f7.
         if element.identifier == "settings.caption" { return true }
-        // Not a defect: three captions of the task inspector, where they wrap.
-        // Measured from the rendered pixels on #1547's runs, they read 6.2:1
-        // or better in light and 6.8:1 in dark. Drawn in the text colour
-        // itself they failed the same way, and the one-line captions drawn
-        // identically beside them pass.
+        // Not a defect: three inspector captions, where they wrap. They read
+        // 6.2:1 or better, and failed in the text colour too (#1547).
         if Self.inspectorCaptions.contains(element.identifier), element.frame.height > 20 { return true }
         // Not a defect: the calendar's first hour label, "12am", in light
         // mode. Measured from the rendered pixels on the first light run,
