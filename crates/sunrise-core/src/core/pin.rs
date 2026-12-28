@@ -169,7 +169,7 @@ impl Core {
             if waits && !again {
                 continue;
             }
-            let looked_ms = memory.next_look_ms.saturating_sub(policy.repair_every_ms);
+            let looked_ms = memory.looked_ms(policy.repair_every_ms);
             let lacks = self.engine.pin_may_lack_ops(&mut db, &stream, &policy)?;
             let due =
                 lacks.is_due(&policy, looked_ms, now_ms) || (again && lacks != PinMayLack::Nothing);
@@ -214,10 +214,7 @@ impl Core {
             every_ms
         };
         let at_ms = self.now_ms().saturating_add(wait_ms);
-        self.remember_pin(&stream, |it| {
-            it.next_look_ms = at_ms;
-            (it.failures, it.retry_at_ms) = (0, 0);
-        });
+        self.remember_pin(&stream, |it| it.note_look(at_ms, doubted));
     }
 
     /// Remember that `stream`'s pin was reached, so that the next failure counts
@@ -236,8 +233,7 @@ impl Core {
         self.remember_pin(&stream, |it| {
             let doubled = 1_u64.checked_shl(it.failures.min(32)).unwrap_or(u64::MAX);
             let wait_ms = FIRST_RETRY_MS.saturating_mul(doubled).min(most_ms);
-            it.failures = it.failures.saturating_add(1);
-            it.retry_at_ms = now_ms.saturating_add(wait_ms);
+            it.note_failure(now_ms.saturating_add(wait_ms));
         });
     }
 

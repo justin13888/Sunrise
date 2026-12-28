@@ -2,6 +2,7 @@
 //! gap, and the other members take turns at writing it (#1607).
 
 use super::forks::titles;
+use super::refused::strangers_record;
 use super::*;
 use crate::core::NoSeal;
 use crate::engine::PinMayLack;
@@ -97,37 +98,83 @@ async fn the_members_take_turns_at_the_record_a_compactor_cannot_write() {
     }
 }
 
-/// #1607: the members of an idle account never acknowledge each other's last
-/// digests, which is what a compactor with a gap looks like from outside. Each
-/// asks for the pin twice in three weeks, and not once a day, and uploads
-/// nothing.
-#[tokio::test]
-async fn an_idle_account_asks_for_a_pin_less_and_less() {
+/// An account of three in which every device has the last edit and the others'
+/// digests of it, which nobody acknowledges.
+async fn idle_account() -> Account {
     let account = Account::of(3).await;
     let [compactor, one, two] = &account.devices[..] else {
         unreachable!()
     };
-    let all = [compactor, one, two];
     let task = write(compactor, "The last edit").await;
     for core in [one, two] {
         read(core, &task).await;
     }
-    for core in all {
+    for core in &account.devices {
         core.sync_publish_due_digests();
         let ops = unsent(core, INBOX);
         acknowledged(core);
-        for other in all
+        for other in account
+            .devices
             .iter()
             .filter(|other| other.device_id() != core.device_id())
         {
             read(other, &ops).await;
         }
     }
-    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
-    let mut sessions = [publisher(one, &relay), publisher(two, &relay)];
+    account
+}
+
+/// #1607: the members of an idle account never acknowledge each other's last
+/// digests, which is what a compactor with a gap looks like from outside. Each
+/// asks for the pin twice in three weeks, and not once a day, and uploads
+/// nothing.
+#[tokio::test]
+async fn an_idle_account_asks_for_a_pin_less_and_less() {
+    let account = idle_account().await;
+    let relay = relay_pinning(Some(record_of(&account.devices[0], INBOX)));
+    let mut sessions = [
+        publisher(&account.devices[1], &relay),
+        publisher(&account.devices[2], &relay),
+    ];
     let (asked, uploaded) = idle(&account, &mut sessions, 21).await;
     assert_eq!(asked, [vec![7, 14], vec![8, 16]]);
     assert_eq!(uploaded, [[0; 0]; 2]);
+}
+
+/// ADR-0084 §2: a look for a digest that ends in a doubt counts for an hour,
+/// however long after its time it was made, and also where the next attempt does
+/// not reach the relay. The session after it looks twice, and replaces the pin.
+#[tokio::test]
+async fn a_doubted_look_for_a_digest_counts_for_an_hour() {
+    for down in [false, true] {
+        let mut account = idle_account().await;
+        let theirs = strangers_record().await;
+        let relay = relay_pinning(Some(theirs.clone()));
+        let stands = || relay.lock().pinned.as_ref() == Some(&theirs);
+        // The look was due two days ago. The session ends before a second one.
+        account.pass(9 * DAY);
+        let mut it = publisher(&account.devices[1], &relay);
+        it.tick(MetaRead::Whole).await;
+        assert!(it.asked().0 > 0 && stands(), "it asks, and is in doubt");
+
+        account.restart(1).await;
+        let mut it = publisher(&account.devices[1], &relay);
+        account.pass(HOUR / 2);
+        it.tick(MetaRead::Whole).await;
+        assert_eq!(it.asked().0, 0, "within the hour");
+        account.pass(HOUR / 2);
+        if down {
+            relay.lock().fails_after = Some(0);
+            it.tick(MetaRead::Whole).await;
+            relay.lock().fails_after = None;
+            assert!(stands());
+            account.pass(HOUR / 2);
+        }
+        it.tick(MetaRead::Whole).await;
+        assert!(stands(), "down {down}: one look");
+        it.tick(MetaRead::Whole).await;
+        assert!(!stands(), "down {down}: two");
+    }
 }
 
 /// The wait for a digest doubles from a week to two, each turn is a day later

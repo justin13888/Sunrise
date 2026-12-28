@@ -424,6 +424,10 @@ pub(super) fn holds_above_prefix(
     )
 }
 
+/// The [`PinMemory::retry_at_ms`] of a stream whose last look ended in a doubt.
+/// No wait ends there, and none is waited out for it.
+const AFTER_DOUBT: u64 = 1;
+
 /// What this device remembers of a stream's pin, across restarts
 /// (`pin_repairs`, migration 0065).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -431,7 +435,8 @@ pub(crate) struct PinMemory {
     /// When the pin may be looked at again.
     pub(crate) next_look_ms: u64,
     /// How often in a row it could not be read or replaced, and until when it is
-    /// left alone for that.
+    /// left alone for that. [`AFTER_DOUBT`], with no failure, where the last look
+    /// ended in a doubt.
     pub(crate) failures: u32,
     pub(crate) retry_at_ms: u64,
     /// The devices a pinned record had another chain of.
@@ -452,6 +457,38 @@ fn blob(ids: &BTreeSet<[u8; 16]>) -> Vec<u8> {
 }
 
 impl PinMemory {
+    /// Remember a look, and that the next one is due at `next_look_ms`, which
+    /// `doubted` says is owed because this one settled nothing.
+    pub(crate) fn note_look(&mut self, next_look_ms: u64, doubted: bool) {
+        self.next_look_ms = next_look_ms;
+        self.failures = 0;
+        self.retry_at_ms = if doubted { AFTER_DOUBT } else { 0 };
+    }
+
+    /// Remember a failure, after which nothing is tried before `retry_at_ms`. A
+    /// look that is owed after a doubt stays owed.
+    pub(crate) fn note_failure(&mut self, retry_at_ms: u64) {
+        if self.owes_a_look() {
+            self.next_look_ms = 0;
+        }
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at_ms = retry_at_ms;
+    }
+
+    /// When the pin was last looked at to an end, where a look keeps it from the
+    /// next for `every_ms`. Zero where none was, or the last ended in a doubt.
+    pub(crate) fn looked_ms(&self, every_ms: u64) -> u64 {
+        if self.owes_a_look() {
+            0
+        } else {
+            self.next_look_ms.saturating_sub(every_ms)
+        }
+    }
+
+    fn owes_a_look(&self) -> bool {
+        self.failures == 0 && self.retry_at_ms == AFTER_DOUBT
+    }
+
     /// What is remembered of `stream_id`'s pin.
     ///
     /// # Errors
