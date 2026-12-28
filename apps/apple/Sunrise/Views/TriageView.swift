@@ -155,8 +155,7 @@ struct TriageView: View {
     }
 
     private func actionButton(_ action: Action, on ids: [EntityRef], inMenu: Bool = false) -> some View {
-        let title = inMenu && KeyboardClass.isDesktopClass
-            ? keymap.menuTitle(action.title, for: action.command) : action.title
+        let title = inMenu ? keymap.rowTitle(action.title, for: action.command) : action.title
         let role: ButtonRole? = action.command.isDestructive ? .destructive : nil
         return Button(title, systemImage: action.symbol, role: role) {
             take(action, on: ids)

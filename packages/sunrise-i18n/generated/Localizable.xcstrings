@@ -249,7 +249,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this %1$@ only, never synced."
+            "value": "h j k l, gg, G, u, ⌃R, / and : in any list. They add to your other shortcuts, which all keep working. Stored on this %1$@ only, never synced."
           }
         }
       }

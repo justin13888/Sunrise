@@ -293,9 +293,9 @@ title = "Keyboard"
 # Toggle that turns on vi-style keyboard motions.
 vim_mode = "Vim-style motions"
 # Caption under that toggle. The keys and symbols (h j k l, gg, G, u, ⌃R, /,
-# :, ⌘N, X) are literal keys and must stay exactly as written. {device} is the
+# :) are literal keys and must stay exactly as written. {device} is the
 # platform's word for this device.
-vim_mode_caption = "h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this {device} only, never synced."
+vim_mode_caption = "h j k l, gg, G, u, ⌃R, / and : in any list. They add to your other shortcuts, which all keep working. Stored on this {device} only, never synced."
 # Label and button that open the list of keyboard shortcuts to change them.
 shortcuts = "Shortcuts"
 customize = "Customize…"

@@ -33,7 +33,7 @@ One helper renders a hint from the keymap, in the platform's notation (`⇧⌘N`
 Apple platforms, modifiers in the order a Mac menu prints them, ⌃⌥⇧⌘;
 `Ctrl+Shift+N` elsewhere). No surface formats a chord by hand. On Apple that is
 `Keymap.shortcutLabel(for:)`, placed by `Keymap.help` (a tooltip),
-`Keymap.menuTitle` (a context-menu row) and `Keymap.pressHint` (an empty state).
+`Keymap.menuTitle` (a context-menu row, and a row of the iPad's More menu) and `Keymap.pressHint` (an empty state).
 
 The rule binds a desktop-class client: the Mac, and an iPad. A phone shows no
 empty-state hint, because it almost never has a key to press it with.

@@ -239,6 +239,31 @@ enum KeyboardClass {
     }
 }
 
+extension Keymap {
+    /// A row of a menu that is no menu command: with its key on a device held
+    /// to the keyboard set, and the bare title on a phone.
+    @MainActor
+    func rowTitle(_ title: String, for action: AppAction) -> String {
+        KeyboardClass.isDesktopClass ? menuTitle(title, for: action) : title
+    }
+
+    /// The same for a row that goes to a screen.
+    @MainActor
+    func rowTitle(to destination: Destination) -> String {
+        guard let action = AppAction.allCases.first(where: { $0.destination == destination })
+        else { return destination.title }
+        return rowTitle(destination.title, for: action)
+    }
+
+    /// A row that runs a command.
+    @MainActor
+    func menuRow(
+        _ title: String, _ symbol: String, _ action: AppAction, run: @escaping () -> Void
+    ) -> some View {
+        Button(rowTitle(title, for: action), systemImage: symbol, action: run)
+    }
+}
+
 /// The iPad's application-scope keys, as `UIKeyCommand`-backed menu commands.
 ///
 /// `docs/08-features/keyboard.md` Rule 3 holds a tablet with a hardware

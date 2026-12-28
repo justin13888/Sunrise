@@ -207,8 +207,10 @@ struct VaultTabs: View {
                 Section(L10n.Ios.sectionToday) {
                     menuLink(to: .morning)
                     menuLink(to: .evening)
-                    Button(L10n.Triage.title, systemImage: "tray.full") { surfaces.open(.triage) }
-                    Button(L10n.Places.title, systemImage: "mappin.and.ellipse") { surfaces.open(.hereNow) }
+                    keys.keymap.menuRow(L10n.Triage.title, "tray.full", .triage) { surfaces.open(.triage) }
+                    keys.keymap.menuRow(L10n.Places.title, "mappin.and.ellipse", .places) {
+                        surfaces.open(.hereNow)
+                    }
                 }
                 Section {
                     menuLink(to: .routines)
@@ -221,7 +223,7 @@ struct VaultTabs: View {
                 // the report both produce is `IcalSurfaces`, hung on the shell
                 // exactly as the Mac hangs it on its window.
                 Section(L10n.Ios.sectionCalendar) {
-                    Button(L10n.Ios.importCalendar, systemImage: "square.and.arrow.down") {
+                    keys.keymap.menuRow(L10n.Ios.importCalendar, "square.and.arrow.down", .importCalendar) {
                         importingIcal = true
                     }
                     .disabled(surfaces.ical == nil)
@@ -237,11 +239,11 @@ struct VaultTabs: View {
                     .accessibilityIdentifier("ical.export")
                 }
                 Section {
-                    Button(models.undo.undoTitle, systemImage: "arrow.uturn.backward") {
+                    keys.keymap.menuRow(models.undo.undoTitle, "arrow.uturn.backward", .undo) {
                         Task { await models.undo.undo() }
                     }
                     .disabled(!models.undo.canUndo)
-                    Button(L10n.Ios.settings, systemImage: "gearshape") { showingSettings = true }
+                    keys.keymap.menuRow(L10n.Ios.settings, "gearshape", .settings) { showingSettings = true }
                 }
             }
             .accessibilityIdentifier("more")
@@ -256,9 +258,7 @@ struct VaultTabs: View {
     /// route uses, which is what keeps a menu tap and a deep link landing in
     /// the same place.
     private func menuLink(to destination: Destination) -> some View {
-        Button(destination.title, systemImage: destination.symbol) {
-            show(destination)
-        }
+        Button(keys.keymap.rowTitle(to: destination), systemImage: destination.symbol) { show(destination) }
     }
 
     /// One screen, pushed. The same views the Mac puts in its detail pane —

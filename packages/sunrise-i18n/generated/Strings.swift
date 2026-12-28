@@ -246,7 +246,7 @@ enum L10n {
             static var title: String { L10n.tr("apple.account.keyboard.title") }
             /// Vim-style motions
             static var vimMode: String { L10n.tr("apple.account.keyboard.vim_mode") }
-            /// h j k l, gg, G, u, ⌃R, / and : in any list. Additive — ⌘N, X and the rest keep working. Stored on this {device} only, never synced.
+            /// h j k l, gg, G, u, ⌃R, / and : in any list. They add to your other shortcuts, which all keep working. Stored on this {device} only, never synced.
             static func vimModeCaption(device: String) -> String {
                 L10n.tr("apple.account.keyboard.vim_mode_caption", device)
             }
