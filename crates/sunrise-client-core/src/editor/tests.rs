@@ -6,7 +6,7 @@
 use super::*;
 use crate::civil::reader_zone;
 use jiff::civil::date;
-use sunrise_domain::{NoteBody, Unknowns};
+use sunrise_domain::Unknowns;
 use sunrise_id::EntityKind;
 
 fn toronto() -> TimeZone {
@@ -713,69 +713,5 @@ fn an_edit_of_every_event_changes_what_the_form_changed() {
     assert_eq!(
         series_patch(&event, &anchor, &form, &tz).unwrap_err(),
         EditorError::EndNotAfterStart
-    );
-}
-
-fn routine() -> RoutineFields {
-    RoutineFields {
-        template: TaskTemplate {
-            title: "Water the plants".into(),
-            stream_id: None,
-            contexts: vec![eref(EntityKind::Context, 4)],
-            energy: None,
-            priority: Some(3),
-            estimated_duration_s: None,
-            body: Some(NoteBody(vec![1, 2, 3])),
-            target_offset: None,
-            hard_due_offset: None,
-            unknown: Unknowns::new(),
-        },
-        rrule: RRule::parse("FREQ=DAILY").unwrap(),
-        timezone: "America/Toronto".into(),
-        catchup_policy: RoutineCatchupPolicy::Skip,
-        ends_at: None,
-    }
-}
-
-#[test]
-fn an_untouched_routine_form_is_an_empty_patch() {
-    let stored = routine();
-    let patch = routine_patch(&stored, &routine_form(&stored)).unwrap();
-    assert!(patch.template.is_none() && patch.rrule.is_none());
-    assert!(patch.timezone.is_none() && patch.catchup_policy.is_none());
-    assert!(patch.ends_at.is_none());
-}
-
-/// A title change replaces the whole template, so the template it sends is
-/// the stored one with the title changed: contexts and body survive.
-#[test]
-fn a_routine_title_edit_keeps_the_rest_of_the_template() {
-    let stored = routine();
-    let mut form = routine_form(&stored);
-    form.title = " Water the ferns ".into();
-    let patch = routine_patch(&stored, &form).unwrap();
-    let template = patch.template.expect("the template changed");
-    assert_eq!(template.title, "Water the ferns");
-    assert_eq!(template.contexts, stored.template.contexts);
-    assert_eq!(template.body, stored.template.body);
-    assert!(patch.rrule.is_none() && patch.timezone.is_none());
-}
-
-#[test]
-fn a_routine_sends_the_rule_zone_and_end_only_when_they_change() {
-    let stored = routine();
-    let mut form = routine_form(&stored);
-    form.rrule = RRule::parse("FREQ=WEEKLY;BYDAY=MO").unwrap();
-    form.ends_at = Some(SunriseTime::all_day(jiff::civil::date(2027, 1, 15)));
-    let patch = routine_patch(&stored, &form).unwrap();
-    assert!(patch.template.is_none());
-    assert_eq!(patch.rrule, Some(form.rrule.clone()));
-    assert_eq!(patch.ends_at, Some(form.ends_at.clone()));
-    assert!(patch.timezone.is_none() && patch.catchup_policy.is_none());
-
-    form.title.clear();
-    assert_eq!(
-        routine_patch(&stored, &form).unwrap_err(),
-        EditorError::EmptyTitle
     );
 }

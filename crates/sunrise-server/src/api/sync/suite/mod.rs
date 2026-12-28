@@ -1,6 +1,6 @@
 //! The ported WebSocket suite, a unit test of the whole sync surface.
 //!
-//! It drives all five operations over HTTP through `crate::api::testing`, which
+//! It drives all six operations over HTTP through `crate::api::testing`, which
 //! is `#[cfg(test)] pub(crate)` and therefore reachable only from inside the
 //! crate — so this is a unit test in its own directory rather than anything
 //! under `tests/`. It covers every half of this module at once, which is why it
@@ -27,6 +27,7 @@ mod extension;
 mod fanout;
 mod grants;
 mod handshake;
+mod heads;
 mod invariants;
 mod push_wake;
 mod token_expiry;

@@ -242,7 +242,8 @@ impl Core {
     }
 
     /// Remember that this device pinned a record of `stream`, with its side of
-    /// `forks` and of every other fork it knows of. `repairs` is whether it did
+    /// `forks` and of every other fork it knows of, those it learned of from a
+    /// record it read earlier too. `repairs` is whether it did
     /// so for a pin that is not its own to keep.
     pub(crate) fn note_fork_added(
         &self,
@@ -252,10 +253,31 @@ impl Core {
     ) {
         let known = Engine::known_forks(&self.db.lock(), &stream).unwrap_or_default();
         self.remember_pin(&stream, |it| {
-            it.forked.extend(known.iter());
-            it.added.extend(forks.union(&known));
+            it.forked.extend(forks.union(&known));
+            // The record has this vault's side of every fork there is, one a
+            // join told of included (#1588).
+            it.added.extend(it.forked.iter());
             it.adds += u32::from(repairs && !it.forked.is_empty());
         });
+    }
+
+    /// What the record pinned for `stream` as `blob_id` claims, where this vault
+    /// has read it: in this process, or because it wrote or applied that one.
+    pub(super) fn claim_of(
+        &self,
+        db: &mut sunrise_storage::Db,
+        stream: [u8; 16],
+        blob_id: [u8; 16],
+    ) -> Result<Option<PinClaim>, CoreError> {
+        let read = self.pin_looks.lock().claims.get(&stream).cloned();
+        if let Some((_, claim)) = read.filter(|(id, _)| *id == blob_id) {
+            return Ok(Some(claim));
+        }
+        let held = self.engine.stream_snapshot(db, &stream)?;
+        match held.filter(|r| blob_id_of(r) == blob_id) {
+            Some(record) => Ok(Some(self.engine.pin_claim(db, &stream, &record)?)),
+            None => Ok(None),
+        }
     }
 
     /// Whether the pinned record of `stream` is one a device of this account
@@ -282,16 +304,8 @@ impl Core {
     ) -> Result<Option<bool>, CoreError> {
         let policy = *self.compaction_policy.lock();
         let mut db = self.db.lock();
-        let read = self.pin_looks.lock().claims.get(&stream).cloned();
-        let claim = if let Some((_, claim)) = read.filter(|(id, _)| *id == blob_id) {
-            claim
-        } else {
-            // The one this vault wrote or applied itself.
-            let held = self.engine.stream_snapshot(&db, &stream)?;
-            match held.filter(|r| blob_id_of(r) == blob_id) {
-                Some(record) => self.engine.pin_claim(&mut db, &stream, &record)?,
-                None => return Ok(None),
-            }
+        let Some(claim) = self.claim_of(&mut db, stream, blob_id)? else {
+            return Ok(None);
         };
         if !self.engine.claim_stands(&db, &claim)? {
             return Ok(Some(false));
@@ -346,11 +360,16 @@ impl Core {
             .holds_all_of(&mut self.db.lock(), &stream, record)?)
     }
 
-    /// Join the state of `record`, pinned for `stream`, if another member wrote
-    /// it: a device that added its side of a fork pins edits its frontier does
-    /// not state ([`Engine::join_fork`]).
-    /// Returns what it brought, or `None` for a record that is this vault's own
-    /// or that it cannot read.
+    /// Join the state of `record`, pinned for `stream`, unless this vault knows
+    /// all that is in it: a device that added its side of a fork pins edits its
+    /// frontier does not state ([`Engine::join_fork`]).
+    ///
+    /// This vault knows a record it has stored, since it wrote or applied that
+    /// one, and one this process pinned. That this device signed it says less: a
+    /// second copy of the vault signs with the same id, and so did this one
+    /// before it was restored (#1589).
+    /// Returns what it brought, or `None` for a record that is known or that
+    /// this vault cannot read.
     ///
     /// # Errors
     /// Storage failures.
@@ -359,10 +378,18 @@ impl Core {
         stream: [u8; 16],
         record: &[u8],
     ) -> Result<Option<ForkJoined>, CoreError> {
+        let blob_id = blob_id_of(record);
+        if self.published_snapshots.lock().get(&stream) == Some(&blob_id) {
+            return Ok(None);
+        }
         {
             let mut db = self.db.lock();
+            let stored = self.engine.stream_snapshot(&db, &stream)?;
+            if stored.is_some_and(|own| blob_id_of(&own) == blob_id) {
+                return Ok(None);
+            }
             let claim = self.engine.pin_claim(&mut db, &stream, record)?;
-            if claim.is_by(&self.device_id()) || !self.engine.claim_stands(&db, &claim)? {
+            if !self.engine.claim_stands(&db, &claim)? {
                 return Ok(None);
             }
         }

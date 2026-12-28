@@ -424,9 +424,9 @@ impl Routine {
     /// - `skip`: moved to [`ShiftGeneration::skipped`];
     /// - `unchanged`: generated as is;
     /// - `shift_tz`: generated at its key's wall clock in the zone of the
-    ///   shift that, re-anchored, covers it. A floating routine already
-    ///   follows the reader (ADR-0066 §1) and is generated as is, and so is
-    ///   one whose shift names no zone.
+    ///   shift that, re-anchored, covers it. A floating or
+    ///   all-day routine already follows the reader (ADR-0066 §1) and is
+    ///   generated as is, and so is one whose shift names no zone.
     ///
     /// # Errors
     ///
@@ -439,7 +439,7 @@ impl Routine {
         policy: &ShiftPolicy,
     ) -> Result<ShiftGeneration, ExpandError> {
         let policy = policy.effective();
-        let reanchors = policy == ShiftPolicy::ShiftTz && !self.is_floating();
+        let reanchors = policy == ShiftPolicy::ShiftTz && !self.follows_reader();
         // A re-anchored key can move into the window from up to a zone gap
         // outside it, so widen the expansion and filter on the final instant.
         let expanded = if reanchors {
@@ -481,7 +481,7 @@ impl Routine {
         policy: &ShiftPolicy,
     ) -> ShiftEffect {
         let policy = policy.effective();
-        if policy == ShiftPolicy::ShiftTz && !self.is_floating() {
+        if policy == ShiftPolicy::ShiftTz && !self.follows_reader() {
             // Only a shift naming a zone this build knows decides where an
             // occurrence fires: one with none (a conference inside a trip)
             // leaves the enclosing shift's zone in force for the days it

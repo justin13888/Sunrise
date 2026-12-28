@@ -161,6 +161,7 @@ mod optional_stream;
 
 /// A task's three times and its lateness (ADR-0047, #334).
 mod lateness;
+mod leap;
 
 /// The triage queue and its four actions (ADR-0047, #335).
 mod triage;
@@ -175,6 +176,9 @@ mod series;
 
 /// Which occurrences are live after an edit of the routine (#1465).
 mod occurrences;
+
+/// Routines whose occurrences are whole days (#1480).
+mod routine_all_day;
 
 /// Occurrences across a merge: touched, taken back and missed (#1465).
 mod routine_merge;
@@ -205,6 +209,7 @@ mod security_events;
 mod tasks;
 
 /// The undo history's marks, and a replay the vault's present state stops.
+mod relay_lag;
 mod replay;
 
 /// Streams: their commands, order, counts and the fields they carry.

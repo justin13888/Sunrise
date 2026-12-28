@@ -1,18 +1,20 @@
 //! The conflicts of ADR-0065 §4 across the seam: what `CoreQuery::Conflicts`
 //! returns, one [`ConflictItem`] per conflicted field.
 //!
-//! A value crosses as its canonical CBOR, opaque to the client, as `extra`
-//! does (ADR-0045 §6): a client shows the field the way it shows the field
-//! anyway, and hands a value back to `CoreCommand::ResolveConflict` as the
-//! bytes it received. The class and the origin are strings, so a newer
+//! A write's value crosses as its canonical CBOR, opaque to the client, as
+//! `extra` does (ADR-0045 §6). [`ConflictItem::choices`] is what a screen draws:
+//! the values read into a type, each with the command that keeps it. The class and the origin are strings, so a newer
 //! build's class reaches an older client as a name it can show rather than a
 //! case its `switch` lacks.
 
+use sunrise_client_core::conflicts::{self, ConflictValue};
 use sunrise_core::conflicts::{ConflictClass, ConflictWrite, DeletedEdit, EntityConflict};
-use sunrise_core::WriteOrigin;
+use sunrise_core::{Command, WriteOrigin};
+use sunrise_domain::TaskState;
 use sunrise_id::EntityRef;
 
-use crate::dto::hex16;
+use crate::command::CoreCommand;
+use crate::dto::{hex16, Constraint, TimeValue};
 
 /// One write to a conflicted field: the winner, or a loser.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -44,7 +46,7 @@ pub struct ConflictEditItem {
 }
 
 /// One conflicted field of one entity.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct ConflictItem {
     /// The entity.
     pub entity: EntityRef,
@@ -65,6 +67,10 @@ pub struct ConflictItem {
     /// own write, the one no read shows (ADR-0065 §5). Empty otherwise.
     #[uniffi(default = [])]
     pub cycle: Vec<EntityRef>,
+    /// The values to pick between, ready to draw, the one shown now first.
+    /// Empty for `dependency_cycle`.
+    #[uniffi(default = [])]
+    pub choices: Vec<ConflictChoice>,
 }
 
 const fn class_name(c: ConflictClass) -> &'static str {
@@ -122,8 +128,109 @@ impl From<&EntityConflict> for ConflictItem {
                 .map(ConflictEditItem::from)
                 .collect(),
             cycle: c.cycle.clone(),
+            choices: choices_of(c),
         }
     }
+}
+
+/// A written value as something to draw. See
+/// [`sunrise_client_core::conflicts::ConflictValue`].
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum ConflictValueItem {
+    /// The write left the field empty.
+    Unset,
+    /// Text: a title, or a note's words without their formatting.
+    Text {
+        /// The text.
+        text: String,
+    },
+    /// A time.
+    Time {
+        /// The time, of the kind it was written in.
+        at: TimeValue,
+    },
+    /// A task's state.
+    State {
+        /// The state.
+        state: TaskState,
+    },
+    /// `deleted`.
+    Deleted {
+        /// Whether that write deletes.
+        deleted: bool,
+    },
+    /// Another entity, such as the stream a task is in.
+    Entity {
+        /// The entity.
+        id: EntityRef,
+    },
+    /// The rules about when and where it may be done, worded by
+    /// [`crate::place_editing::constraint_phrase`]. Never empty.
+    Rules {
+        /// The whole list.
+        rules: Vec<Constraint>,
+    },
+    /// A value this build cannot draw.
+    Other,
+}
+
+/// One value of a conflict to pick, with the command that keeps it. See
+/// [`sunrise_client_core::conflicts::Choice`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConflictChoice {
+    /// Tells the choices of one conflict apart.
+    pub id: String,
+    /// The value.
+    pub value: ConflictValueItem,
+    /// Whether it is the one shown now.
+    pub is_shown: bool,
+    /// What to submit to keep it on every device.
+    pub keep: CoreCommand,
+}
+
+impl From<ConflictValue> for ConflictValueItem {
+    fn from(v: ConflictValue) -> Self {
+        match v {
+            ConflictValue::Unset => Self::Unset,
+            ConflictValue::Text(text) => Self::Text { text },
+            ConflictValue::Time(at) => Self::Time { at: (&at).into() },
+            ConflictValue::State(state) => Self::State { state },
+            ConflictValue::Deleted(deleted) => Self::Deleted { deleted },
+            ConflictValue::Entity(id) => Self::Entity { id },
+            ConflictValue::Rules(rules) => Self::Rules {
+                rules: rules.iter().map(Constraint::from).collect(),
+            },
+            ConflictValue::Other => Self::Other,
+        }
+    }
+}
+
+fn choices_of(c: &EntityConflict) -> Vec<ConflictChoice> {
+    conflicts::choices(c)
+        .into_iter()
+        .filter_map(|choice| {
+            let keep = match choice.keep {
+                Command::ResolveConflict {
+                    entity,
+                    field,
+                    value,
+                } => CoreCommand::ResolveConflict {
+                    entity,
+                    field,
+                    value: sunrise_cbor::encode_canonical(&value).ok()?,
+                },
+                Command::Restore(id) => CoreCommand::Restore { id },
+                // A choice is one of the two.
+                _ => return None,
+            };
+            Some(ConflictChoice {
+                id: choice.id,
+                value: choice.value.into(),
+                is_shown: choice.is_shown,
+                keep,
+            })
+        })
+        .collect()
 }
 
 /// The value bytes a client hands to `CoreCommand::ResolveConflict`, read
@@ -177,5 +284,19 @@ mod tests {
             core.losers[0].value.clone().unwrap()
         );
         assert!(value_in(&[0xff]).is_err());
+
+        let [shown, other] = &item.choices[..] else {
+            panic!("two values to pick between: {:?}", item.choices)
+        };
+        assert!(shown.is_shown && !other.is_shown);
+        assert!(matches!(&other.value, ConflictValueItem::Text { text } if text == "a"));
+        let keep = other.keep.clone().into_core().unwrap();
+        let sunrise_core::Command::ResolveConflict { field, value, .. } = keep else {
+            panic!("{keep:?}")
+        };
+        assert_eq!(
+            (field.as_str(), Some(value)),
+            ("title", core.losers[0].value.clone())
+        );
     }
 }

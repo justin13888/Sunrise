@@ -139,7 +139,7 @@ pub struct KeyEnvelopePayload {
     /// certificate, which can be the revoked device's own (#1600, ADR-0041
     /// §Decision 4). It reads with the key and writes under it all the same.
     ///
-    /// Absent when empty. A build before `DOC_SCHEMA_V` 40 writes none and
+    /// Absent when empty. A build before `DOC_SCHEMA_V` 41 writes none and
     /// ignores it, so an envelope without it says nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<KnownRevocation>,

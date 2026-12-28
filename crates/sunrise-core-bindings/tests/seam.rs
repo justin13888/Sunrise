@@ -936,6 +936,7 @@ async fn a_routine_round_trips_its_recurrence_through_the_seam() {
                 catchup_policy: sunrise_domain::RoutineCatchupPolicy::Skip,
                 anchor: None,
                 ends_at_time: None,
+                shift_policy: None,
             },
         })
         .await
@@ -1125,6 +1126,7 @@ async fn a_routine_keeps_the_nested_fields_its_client_handed_back() {
                 catchup_policy: sunrise_domain::RoutineCatchupPolicy::Skip,
                 anchor: None,
                 ends_at_time: None,
+                shift_policy: None,
             },
         })
         .await

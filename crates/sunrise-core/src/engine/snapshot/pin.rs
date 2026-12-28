@@ -48,11 +48,6 @@ impl PinClaim {
         self.entities.is_some()
     }
 
-    /// Whether `device` signed it.
-    pub(crate) fn is_by(&self, device: &[u8; 16]) -> bool {
-        self.signed_by.as_ref() == Some(device)
-    }
-
     /// Whether it says it reaches everything `held` does.
     pub(crate) fn reaches(&self, held: &Reach) -> bool {
         held.iter().all(|(device, seq)| {
@@ -517,14 +512,19 @@ impl PinMemory {
         Ok(())
     }
 
-    /// Every stream whose pin had another history than this replica's.
+    /// Every stream a device has two histories of: its pin had another than this
+    /// replica's, or an op or a digest that arrived here did.
     ///
     /// # Errors
     /// Storage failures.
     pub(crate) fn forked_streams(db: &Db) -> rusqlite::Result<Vec<[u8; 16]>> {
-        let mut stmt = db.conn().prepare(
-            "SELECT stream_id FROM pin_repairs WHERE length(forked) > 0 ORDER BY stream_id",
-        )?;
+        let mut stmt = db.conn().prepare(&format!(
+            "SELECT stream_id FROM pin_repairs WHERE length(forked) > 0
+             UNION SELECT stream_id FROM fork_evidence
+             UNION SELECT stream_id FROM chain_divergence WHERE {}
+             ORDER BY 1",
+            is_peer("peer_device_id")
+        ))?;
         let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
         rows.filter_map(|r| {
             r.map(|v| <[u8; 16]>::try_from(v.as_slice()).ok())

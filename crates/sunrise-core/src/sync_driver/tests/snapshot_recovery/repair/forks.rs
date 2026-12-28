@@ -127,6 +127,52 @@ async fn the_compactor_keeps_what_a_repair_added() {
     assert_eq!(titles(&fresh).await, all);
 }
 
+/// #1589: a pin signed by this device is not always this vault's. A second copy
+/// of the vault, or this one before it was restored, can have pinned a record
+/// that holds the other side of a fork under a frontier this vault covers. It is
+/// joined like any member's, or that side would leave the relay unread.
+#[tokio::test]
+async fn a_pin_a_copy_of_this_vault_wrote_is_joined_before_it_is_replaced() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let (copy, _copy_dir) = account.fork(0).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    let one = write(forked, "One side").await;
+    read(compactor, &one).await;
+    read(&copy, &one).await;
+    read(holder, &write(&twin, "The other").await).await;
+    copy.join_fork(&record_of(holder, INBOX)).unwrap();
+    let theirs = record_of(&copy, INBOX);
+    account.pass(DAY);
+    compactor.compact_op_log().unwrap();
+    acknowledged(compactor);
+    let all = ["One side", "The other"];
+    assert_eq!(titles(&copy).await, all);
+    assert!(crate::engine::covers(&record_of(compactor, INBOX), &theirs));
+    let relay = relay_pinning(Some(theirs));
+    let mut it = publisher(compactor, &relay);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+    assert_eq!(titles(compactor).await, all);
+    let fresh = tempfile::tempdir().unwrap();
+    let founder = &account.devices[account.founder];
+    let fresh = behind_as(9, founder, repair_cfg(&account.clock, fresh.path())).await;
+    read_meta(compactor, &fresh).await;
+    fresh.apply_stream_snapshot(&it.pinned().unwrap()).unwrap();
+    assert_eq!(titles(&fresh).await, all);
+
+    // Its own record of the day after is replaced without being read again: this
+    // process pinned it, so this vault has all of it.
+    account.pass(DAY);
+    write(compactor, "The day after").await;
+    compactor.compact_op_log().unwrap();
+    acknowledged(compactor);
+    it.tick(MetaRead::Whole).await;
+    assert_eq!(it.asked().2, 1);
+}
+
 /// #1538: a compactor of an older build refuses the other history and puts its
 /// own record back every day. What that takes out is added again, and since the
 /// two would go on for good, the device that repairs stops after eight times.
@@ -157,4 +203,94 @@ async fn a_repair_stops_answering_a_build_that_drops_the_other_side() {
     };
     let forked: Vec<_> = status.forked.iter().map(|s| s.stream_id).collect();
     assert_eq!(forked, [INBOX]);
+}
+
+/// `it` ticks each day for `days` days. Returns how many records it uploaded.
+async fn uploads_over(account: &Account, it: &mut Publisher<'_>, days: u32) -> usize {
+    it.asked();
+    let mut uploads = 0;
+    for _ in 0..days {
+        account.pass(DAY);
+        it.tick(MetaRead::Whole).await;
+        uploads += it.asked().2;
+    }
+    uploads
+}
+
+/// #1588: a fork this vault learned of while it caught up from a record, and
+/// that nothing it holds shows. The record it pins next has its side, so the
+/// repair is done with that and does not start over each day.
+#[tokio::test]
+async fn a_fork_learned_while_catching_up_is_added_once() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(holder, &write(&twin, "The other").await).await;
+    read(compactor, &write(forked, "One side").await).await;
+    write(compactor, "Lacking").await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut transport = EvictingTransport(Arc::clone(&relay));
+    assert_eq!(
+        crate::snapshot_sync::recover(holder, &mut transport, INBOX, &mut TriedPins::new()).await,
+        crate::snapshot_sync::Recovery::Applied
+    );
+    // The other side goes on, so its place in the next record is past the one
+    // here and says nothing of the difference.
+    read(compactor, &write(forked, "One more").await).await;
+    relay.lock().pinned = Some(record_of(compactor, INBOX));
+    let mut it = publisher(holder, &relay);
+    assert_eq!(uploads_over(&account, &mut it, 16).await, 1);
+    let all = ["Lacking", "One more", "One side", "The other"];
+    assert_eq!(titles(holder).await, all);
+    compactor.join_fork(&it.pinned().unwrap()).unwrap();
+    assert_eq!(titles(compactor).await, all);
+}
+
+/// #1588: the relay pinned the record that adds this side of a fork, and the
+/// answer was lost. The pin is then this vault's own, which shows no fork. One
+/// more record is pinned for it, and not one a day.
+#[tokio::test]
+async fn a_fork_whose_pin_was_not_answered_is_added_once_more() {
+    let mut account = Account::of(3).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(holder, &relay);
+    account.pass(8 * DAY);
+    relay.lock().fails_after = Some(7);
+    it.tick(MetaRead::Whole).await;
+    {
+        let mut relay = relay.lock();
+        assert_eq!(relay.fails_after.take(), Some(0), "all but the pin");
+        relay.pinned = relay.uploads.last().cloned();
+    }
+    assert_eq!(uploads_over(&account, &mut it, 12).await, 1);
+}
+
+/// #1590: a device back from an absence hands in an edit older than a week. In
+/// a stream with a fork, too, it counts as held from when it arrived here: a
+/// repair for it now would be one of the eight, and the compactor has had no
+/// time to pin it.
+#[tokio::test]
+async fn an_old_edit_that_just_arrived_in_a_forked_stream_is_not_overdue() {
+    let mut account = Account::of(4).await;
+    let (twin, _dir) = account.fork(1).await;
+    let [compactor, forked, holder, away] = &account.devices[..] else {
+        unreachable!()
+    };
+    read(compactor, &write(forked, "One side").await).await;
+    read(holder, &write(&twin, "The other").await).await;
+    let old = write(away, "Written offline").await;
+    let relay = relay_pinning(Some(record_of(compactor, INBOX)));
+    let mut it = publisher(holder, &relay);
+    assert_eq!(uploads_over(&account, &mut it, 10).await, 1, "the fork's");
+    read(holder, &old).await;
+    assert_eq!(uploads_over(&account, &mut it, 6).await, 0);
+    assert_eq!(uploads_over(&account, &mut it, 6).await, 1, "overdue now");
 }

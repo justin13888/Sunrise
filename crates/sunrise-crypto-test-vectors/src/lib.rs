@@ -365,7 +365,10 @@ pub const ENVELOPE_INNER: &[u8] = b"inner-op-canonical-cbor";
 /// The 38 → 39 re-freeze (#1473, `Task.never_stale`) moved the same three
 /// regions and nothing else.
 ///
-/// The 39 → 40 re-freeze (#1600, `after` on a key envelope) moved the same three
+/// The 39 → 40 re-freeze (#1480, an `all_day` routine anchor) moved the same
+/// three regions and nothing else.
+///
+/// The 40 → 41 re-freeze (#1600, `after` on a key envelope) moved the same three
 /// regions and nothing else.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 7,
@@ -385,10 +388,10 @@ pub mod signed_only_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040705821b0000018bcfe56800000600",
         "070108000958180000000000000000000000000000000000000000000000",
-        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b5840ee",
-        "c5201a7ca29dad0c2febd6c3ada7ef46b5429ff99be155a797d6f6734f08",
-        "46d45c8875d6805b2302584022351a642b27649bfae81882932cf6472d80",
-        "2f0c080c18280d48c95489e3950a26bf",
+        "000a57696e6e65722d6f702d63616e6f6e6963616c2d63626f720b58402b",
+        "71cbc667abdbabe05b11941f5b832bece38f1b0deff74f0019e6e0101fe8",
+        "6cb28c4741b2f8c4b77e4b004fbacd797770ab5904dd8754dd2c68fd05ec",
+        "e4ba000c18290d48d3787456f4d73daa",
     ));
 }
 
@@ -514,7 +517,10 @@ pub mod signed_only_envelope {
 /// The 38 → 39 re-freeze (#1473, `Task.never_stale`) moved the same four
 /// regions; the ciphertext at `[94..117]` is again untouched.
 ///
-/// The 39 → 40 re-freeze (#1600, `after` on a key envelope) moved the same four
+/// The 39 → 40 re-freeze (#1480, an `all_day` routine anchor) moved the same
+/// four regions; the ciphertext at `[94..117]` is again untouched.
+///
+/// The 40 → 41 re-freeze (#1600, `after` on a key envelope) moved the same four
 /// regions; the ciphertext at `[94..117]` is again untouched.
 ///
 /// `encode_envelope(ENVELOPE_INNER, STREAM_ID, DEVICE_ID, seq = 9,
@@ -536,11 +542,11 @@ pub mod sealed_envelope {
         "5352020003ad010302502222222222222222222222222222222203503333",
         "3333333333333333333333333333040905821b0000018bcfe56801000601",
         "070108030958185555555555555555555555555555555555555555555555",
-        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb82c5fd0",
-        "5edf3975769078f7d940f6baee0b584055bd57e3330a5415218d7183befa",
-        "eb3f8793f6c0c9582a43291fe3cd5354d18d3fdcfb65193e016305580cf1",
-        "cf1c27f34f2535e9358cf2fe5b28f7b947aac5090c18280d48c95489e395",
-        "0a26bf",
+        "550a58276416c4bb3e46b71d10c45af51e2462649e7331f6d5bbb8adfd67",
+        "0324bd979919f001ee806789230b5840b1728e5cc273c2548a7fbb707961",
+        "cb4121cfd4a55364740fab86b887662f8cbeaf1b62857bfcbca44e37015e",
+        "de88ec9f939e3614a5d5ca4563f2b4a98f72560c0c18290d48d3787456f4",
+        "d73daa",
     ));
 }
 

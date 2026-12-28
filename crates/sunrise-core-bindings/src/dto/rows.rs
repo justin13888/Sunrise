@@ -256,6 +256,13 @@ pub struct SyncSnapshot {
     /// Whether the relay is too old to erase the files of deleted tasks.
     #[uniffi(default = false)]
     pub relay_keeps_files: bool,
+    /// What the vault knows is missing, forked or skipped, the most serious
+    /// first (ADR-0086).
+    #[uniffi(default = [])]
+    pub findings: Vec<crate::sync_health::SyncFindingItem>,
+    /// Whether a client may say that nothing is known to be missing or forked.
+    #[uniffi(default = false)]
+    pub nothing_known_missing: bool,
 }
 
 /// A stream whose snapshot a newer build wrote, so this build cannot read it.
@@ -299,9 +306,11 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             needs_update,
             other_gaps,
             relay_keeps_files,
-            // Not carried yet: the apps have no place that shows it, and
-            // `sunrise sync status` does.
+            // Read by `sync_health::findings` below.
             forked: _,
+            relay_behind: _,
+            missing_ops: _,
+            skipped: _,
         } = s;
         Self {
             state: *state,
@@ -311,6 +320,11 @@ impl From<&sunrise_core::SyncStatus> for SyncSnapshot {
             needs_update: needs_update.iter().map(Into::into).collect(),
             other_gaps: *other_gaps,
             relay_keeps_files: *relay_keeps_files,
+            findings: sunrise_client_core::sync_health::findings(s)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            nothing_known_missing: sunrise_client_core::sync_health::nothing_known_missing(s),
         }
     }
 }

@@ -240,6 +240,7 @@ pub(super) fn routine_draft(
         ends_at: None,
         scheduling_constraints: constraints,
         catchup_policy: policy,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     }
 }
 

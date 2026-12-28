@@ -509,7 +509,7 @@ relay does not bring that about, since it keeps the order ops reached it in. One
 that holds the revocation back does, and needs no key for it.
 
 So every `key_envelope` names the revocations its sender knew of
-(`KeyEnvelopePayload::after`, `DOC_SCHEMA_V` 40). For each device the sender has
+(`KeyEnvelopePayload::after`, `DOC_SCHEMA_V` 41). For each device the sender has
 read-bounded it names that device, who revoked it and the revocation's own time,
 once for each device whose revocation of it stands. To those it adds the ones it was
 told of with the key and lacks itself, so they travel with the key.
@@ -718,7 +718,7 @@ an epoch more than 64 above its highest.
   revoked device opens it where the new vault-meta epoch was held back as well.
   That device then reads what was written under the epoch, until the next one.
   Updating every device before one is removed avoids it. A build at `DOC_SCHEMA_V` 38
-  or 39 differs in one thing: it leaves a key to its maker where the maker's own log
+  to 40 differs in one thing: it leaves a key to its maker where the maker's own log
   has a hole.
 - It does not share what *it* wrote under a planted key, so that stays closed to
   every device it did not pass the key on to. Where that was an op on the

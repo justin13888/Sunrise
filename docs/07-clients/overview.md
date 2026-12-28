@@ -138,6 +138,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `streams` | array of `{id, name, color, open_tasks, archived, paused, sort_order}` |
 | `contexts` | array of `{id, name, description, tasks, archived}` |
 | `routines` | array of `{id, title, rule, starts_at, ends_at, next_ms, next_key, skipped, target, due, paused, streak}`; `skipped` holds `{key, at_ms, by_shift}` for each skipped occurrence ahead, `next_key` and `key` are what `--at` takes, `target` and `due` read as `--target` and `--due` do, and `starts_at` and `ends_at` (`null` for none) are times as above |
+| `routines lapsed` | array of tasks: the missed occurrences the other lists leave out |
 | `shift status` | `{shift, away}`: `shift` the context shift in force ([ADR-0073](../11-adr/0073-context-shift.md)), `{id, name, starts_ms, ends_ms, zone, place, primary_streams, primary_contexts}` with `ends_ms`, `zone` and `place` `null` when unset and the focus lists arrays of stream and context ids, or `null` when none is in force; `away` what it has gathered so far (ADR-0073 §6), `{window: {start_ms, end_ms}, missed: [{routine, key, at_ms}], deadlines_passed, captured}` with `deadlines_passed` and `captured` arrays of task ids, or `null` with no shift |
 | `blocks [day\|week]` | array of `{id, title, stream, starts_at, ends_at, tasks}` |
 | `devices` | array of `{id, nickname, platform, this_device, revoked, read_bounded, current, admitted_after_revocation, revoked_by_authority, withdrawable}` |
@@ -152,7 +153,7 @@ since_ms}`: `state` one of `late_hard`, `late_soft`, `stale`, `on_track`, and
 | `views` | array of `{id, name, view, spec, query, contexts, context_ids, streams, sort, sort_order}`: the vault's saved views (#341), `spec` the one-line summary, `query` the filter's free text, `contexts` the contexts' current names (with any name an import could not resolve) and `context_ids` their ids |
 | `prefs`, `prefs get <key>` | array of / one `{key, value, source, scope}`, `value` in the spelling `prefs set` reads |
 | `tz` | `{zone, source, zone_unknown}` |
-| `sync status` | `{badge, pending, known_incomplete, needs_update, relay_keeps_files, forked}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `update_needed`, `stopped` (the client layer's `sync_status::status_badge`); `needs_update` lists the streams whose changes a newer version wrote, each `{stream, name, shared}`; `relay_keeps_files` is whether the relay is too old to erase deleted files; `forked` lists the streams in which one device wrote two histories, each `{stream, name}` |
+| `sync status` | `{badge, pending, known_incomplete, needs_update, relay_keeps_files, forked, relay_behind, other_gaps, missing, skipped}`, `badge` one of `synced`, `sending`, `catching_up`, `offline`, `changes_missing`, `update_needed`, `stopped` (the client layer's `sync_status::status_badge`); `needs_update` lists the streams whose changes a newer version wrote, each `{stream, name, shared}`; `relay_keeps_files` is whether the relay is too old to erase deleted files; `forked` lists the streams in which one device wrote two histories, each `{stream, name}`; `relay_behind` lists the streams the relay had lost changes of, each `{stream, name, repair}`, `repair` one of `sending`, `restored`, `stuck`; `other_gaps` is whether the relay dropped changes nothing brings back; `missing` counts the changes this vault knows of and lacks, and `skipped` the places a device passed over after a restore, where nothing is missing ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)) |
 | `conflicts [list] [<id>] [--all]` | array of `{entity, field, class, winner, losers, edited_while_deleted, cycle}`: `class` one of `tracked`, `state`, `tombstone`, `dependency_cycle`, and with `--all` `quiet` or `merge`; for `dependency_cycle` (a `blocked_by` edge or a `parent_id` the cycle rule sets aside), `winner` is that edge's own write and `cycle` the loop it would close, as ids from `entity` back to `entity`, empty for every other class; `winner` and each of `losers` a write `{version, device, origin, at_ms, value}`, `origin` `user` or `generated`, `value` the written value as JSON (`null` for a write that left the field unset); `edited_while_deleted` an array of `{version, device, fields}`. Empty when nothing is in conflict |
 
 `pair join` and `pair add` wait on the other device, so with `--json` each
@@ -464,7 +465,8 @@ sleep and stop so it is unit-tested without a relay or a signal. A failed round
 names the client layer's sync badge (`offline`, `stopped`, `changes_missing`…),
 because those call for different things: offline retries on its own, the
 other two do not. `sync status` prints that badge and the outbox depth, offline
-or not. `SUNRISE_SYNC_URL` is checked by the client layer's relay-URL rule
+or not, and a line for each thing the vault knows is missing or forked, or one
+that says it knows of nothing. `SUNRISE_SYNC_URL` is checked by the client layer's relay-URL rule
 (`relay_url::parse_relay_url`: `https://`, or `http://` to this machine, and
 nothing past the port) before `sync`, `bootstrap` or `recover` dial it. Attachments
 on their way get a bound of their own, five minutes: what is left goes on in the

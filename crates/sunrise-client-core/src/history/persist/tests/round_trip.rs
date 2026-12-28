@@ -448,6 +448,7 @@ fn routine_draft() -> impl Strategy<Value = RoutineDraft> {
                     ends_at,
                     scheduling_constraints,
                     catchup_policy,
+                    shift_policy: sunrise_domain::ShiftPolicy::Pause,
                 }
             },
         )

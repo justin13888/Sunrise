@@ -138,6 +138,7 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "/api/v1/sync/session"
             | "/api/v1/sync/session/refresh"
             | "/api/v1/sync/subscribe"
+            | "/api/v1/sync/heads"
             | "/api/v1/sync/ops",
         )
         | ("GET", "/api/v1/sync/events") => Sync,
@@ -169,7 +170,7 @@ pub fn failed_auth_quota(limits: &LimitsConfig) -> Quota {
 /// authentication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Budget {
-    /// Requests on the five sync routes, per device.
+    /// Requests on the six sync routes, per device.
     SyncRequests,
     /// Ops on `POST /sync/ops`, per device.
     Ops,
