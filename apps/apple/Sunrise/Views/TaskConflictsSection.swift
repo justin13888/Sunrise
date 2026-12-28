@@ -37,7 +37,7 @@ struct TaskConflictsSection: View {
             } header: {
                 Text(L10n.Conflicts.title)
             } footer: {
-                Text(L10n.Conflicts.footer).foregroundStyle(.muted)
+                Text(L10n.Conflicts.footer).foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("task.conflicts")
             .confirmationDialog(
@@ -60,7 +60,7 @@ struct TaskConflictsSection: View {
                     L10n.Conflicts.settingsLabel,
                     value: model.groups == nil ? L10n.Conflicts.checking : L10n.Conflicts.none
                 )
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
             }
             .accessibilityIdentifier("task.conflicts")
         }
@@ -70,7 +70,7 @@ struct TaskConflictsSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(field.label).font(.subheadline.weight(.semibold))
             if let note = field.note {
-                Text(note).font(.callout).foregroundStyle(.muted)
+                Text(note).font(.callout).foregroundStyle(.formMuted)
             }
             ForEach(field.choices) { choice in
                 // Side by side where both fit, and the button under the value
@@ -95,7 +95,7 @@ struct TaskConflictsSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(choice.isShown ? L10n.Conflicts.shownNow : L10n.Conflicts.otherValue)
                 .font(.caption)
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
             Text(choice.text).lineLimit(8)
         }
         .accessibilityElement(children: .combine)

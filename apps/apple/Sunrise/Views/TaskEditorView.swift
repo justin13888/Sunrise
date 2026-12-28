@@ -295,19 +295,6 @@ struct TaskEditorView: View {
     }
 }
 
-extension ShapeStyle where Self == ThemedColor {
-    /// Secondary text in the inspector's form. A Mac draws a form's rows on
-    /// a grey fill, #ececec in light, where ``muted`` reads 4.29:1; this is
-    /// muted a quarter of the way to the text colour, and holds AA there.
-    static var formMuted: ThemedColor {
-        let light = SunrisePalette.resolved(for: .light)
-        return ThemedColor(
-            light: light.muted.mix(with: light.fg, by: 0.25),
-            dark: SunrisePalette.resolved(for: .dark).muted
-        )
-    }
-}
-
 /// The task editor's four panes: segments where they fit, a menu where they
 /// do not.
 ///
