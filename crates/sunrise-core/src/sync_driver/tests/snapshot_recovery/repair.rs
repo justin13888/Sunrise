@@ -10,6 +10,7 @@ mod storm;
 
 use self::forks::titles;
 use super::*;
+use crate::engine::Reach;
 use std::collections::BTreeSet;
 
 /// #1556: a refused pin that only an unread op of the vault-meta stream keeps in
@@ -532,6 +533,17 @@ fn what_records_carry(
     }
 }
 
+/// The tasks each of `devices` holds, and how far the relay's pin reaches.
+async fn holdings(devices: &[Arc<Core>], relay: &Relay) -> (Vec<BTreeSet<String>>, Reach) {
+    let mut held = Vec::new();
+    for core in devices {
+        held.push(titles(core).await.into_iter().collect());
+    }
+    let pinned = relay.lock().pinned.clone();
+    let reach = pinned.and_then(|pin| crate::engine::snapshot_reach(&pin, &INBOX));
+    (held, reach.unwrap_or_default())
+}
+
 /// Two weeks in which no op travels but in a pinned record, at the end of which
 /// none but the compactor, which writes a record a day, uploads anything.
 async fn two_quiet_weeks(
@@ -558,7 +570,8 @@ async fn two_quiet_weeks(
     }
 }
 
-/// Run `steps` on three devices, and then two quiet weeks. Every device then
+/// Run `steps` on three devices, of which none that reads or ticks takes a task
+/// from a device or from the pin, and then two quiet weeks. Every device then
 /// holds every task that a device without a gap held or the pin had, and what
 /// that lets the others pass on. Where that leaves one out, because every device
 /// with a missing task has a gap of its own, one device reads the ops it lacks:
@@ -571,6 +584,7 @@ async fn settles(steps: &[Step]) {
     let mut sessions: Vec<_> = devices.iter().map(|core| publisher(core, &relay)).collect();
     let mut ops: Vec<Written> = Vec::new();
     let mut unread: Vec<Vec<usize>> = vec![Vec::new(); N];
+    let (mut held, mut reach) = holdings(devices, &relay).await;
     for step in steps {
         match *step {
             Step::Write(by) => {
@@ -603,19 +617,22 @@ async fn settles(steps: &[Step]) {
             }
             Step::Day => account.pass(DAY),
         }
+        let after = holdings(devices, &relay).await;
+        // Another build's pin is the one thing that may take from what is there.
+        if matches!(step, Step::Read(..) | Step::Tick(_)) {
+            for (d, (before, after)) in held.iter().zip(&after.0).enumerate() {
+                assert!(before.is_subset(after), "{step:?} took from device {d}");
+            }
+            let kept = |(by, seq): (_, &u64)| after.1.get(by).is_some_and(|now| now >= seq);
+            assert!(reach.iter().all(kept), "{step:?} took from the pin");
+        }
+        (held, reach) = after;
     }
 
     let all: BTreeSet<String> = ops.iter().map(|op| op.title.clone()).collect();
-    let mut held = Vec::new();
-    for core in devices {
-        held.push(titles(core).await.into_iter().collect());
-    }
-    let pinned = relay.lock().pinned.clone();
-    let reach = pinned.and_then(|pin| crate::engine::snapshot_reach(&pin, &INBOX));
     let reaches = |op: &&Written| {
-        let by = devices[op.by].device_id();
-        let mut floors = reach.iter().flatten();
-        floors.any(|(device, seq)| *device == by && *seq >= op.seq)
+        let floor = reach.get(&devices[op.by].device_id());
+        floor.is_some_and(|seq| *seq >= op.seq)
     };
     let carried = ops.iter().filter(reaches).map(|op| op.title.clone());
     let expected = what_records_carry(&ops, held, carried.collect());
@@ -648,6 +665,8 @@ async fn known_orders_of_pins_and_repairs_settle() {
         &[Write(1), PinUnread(1), Write(0), PinUnread(0)][..],
         &[Write(1), Write(1), Read(2, 1), Write(2), PinUnread(0)],
         &[Write(2), Tick(2), Day, PinUnread(1), Write(1), Tick(0)],
+        // The compactor reads the pin over its own before it replaces it.
+        &[Write(0), PinUnread(0), Write(1), PinUnread(1), Tick(0)],
         // Each writer has the other's second task without the first, so neither
         // can write a record, and the third device has nothing to write.
         &[
