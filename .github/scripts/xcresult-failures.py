@@ -44,6 +44,15 @@ Exit codes, because they are three different pieces of news
 The caller still decides the build's fate. This script never makes a red run
 green: the tasks that call it exit with `xcodebuild`'s own status.
 
+`--passed`: whether the tests asked for ran
+-------------------------------------------
+
+`-only-testing` says nothing about a name that matches no test, so a renamed
+test leaves a green run that no longer runs it. `xcresult-failures.py BUNDLE
+--passed NAME...` takes the same names, `Class/testMethod` or a whole `Class`,
+and exits 1 naming each that did not run, or did not pass, as a skipped one
+does not. It exits 0 when all passed and 2 as above.
+
 Schema
 ------
 
@@ -124,9 +133,45 @@ def detail(node: dict) -> list[str]:
     return [line for line in lines if line]
 
 
+def results(node: dict) -> dict[str, str]:
+    """Each `Test Case`'s result, by the name `-only-testing` takes for it."""
+    found = {}
+    if node.get("nodeType") == CASE:
+        name = node.get("nodeIdentifier", "").removesuffix("()")
+        found[name] = node.get("result", "unknown")
+    for child in node.get("children", node.get("testNodes", [])):
+        found.update(results(child))
+    return found
+
+
+def not_passed(report: dict, names: list[str]) -> list[str]:
+    """What is wrong with each of `names` that did not run and pass."""
+    ran = results(report)
+    wrong = []
+    for name in names:
+        cases = {
+            case: result
+            for case, result in ran.items()
+            if case == name or case.startswith(f"{name}/")
+        }
+        if not cases:
+            wrong.append(f"{name}: did not run; is it still the test's name?")
+        wrong.extend(
+            f"{case}: {result}" for case, result in cases.items() if result != "Passed"
+        )
+    return wrong
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) > 3 and argv[2] == "--passed":
+        wrong = not_passed(load(argv[1]), argv[3:])
+        for line in wrong:
+            sys.stderr.write(f"asked for, and not passed: {line}\n")
+        return 1 if wrong else 0
     if len(argv) != 2:
-        sys.stderr.write("usage: xcresult-failures.py <path/to/bundle.xcresult>\n")
+        sys.stderr.write(
+            "usage: xcresult-failures.py <path/to/bundle.xcresult> [--passed NAME...]\n"
+        )
         return 2
     bundle = argv[1]
     report = load(bundle)

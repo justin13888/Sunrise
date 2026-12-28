@@ -1283,7 +1283,10 @@ fi
 # The iPad pass: the tests of what only an iPad draws or takes, each shown to
 # pass there. Not the whole suite, which drives a phone's tab bar, and not all
 # that could run: CI's job has 90 minutes, and the iPhone's pass takes most of it.
-# `apps/apple/README.md` says what is left out.
+# `apps/apple/README.md` says what is left out. Two of those tests are off only
+# because of #1599, and belong back on this list once it is fixed:
+# PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet and
+# PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList.
 #
 # It runs after a red iPhone pass too, so one run reports both. On a CI runner,
 # whose memory is small, the iPhone is shut down first; on a laptop it may be
@@ -1315,6 +1318,9 @@ echo "the $ipad_sim pass took $((SECONDS - ipad_started))s, its boot included"
 if [ "$ipad_status" -ne 0 ]; then
   echo "--- assertions on $ipad_sim, from $ipad_bundle ---" >&2
   ../../.github/scripts/xcresult-failures.py "$ipad_bundle" >&2 || true
+else
+  # `-only-testing` is silent about a name that matches no test.
+  ../../.github/scripts/xcresult-failures.py "$ipad_bundle" --passed "${ipad_tests[@]}" || ipad_status=$?
 fi
 [ "$status" -ne 0 ] || status=$ipad_status
 exit "$status"
@@ -1809,6 +1815,12 @@ for platform in macos ios; do
     --path "out/shots/$platform.xcresult" \\
     --output-path "out/shots/$platform" >/dev/null
   .github/scripts/name-shots.py "out/shots/$platform"
+  # `-only-testing` is silent about a name that matches no test.
+  case "$failed" in
+    *"$platform"*) ;;
+    *) .github/scripts/xcresult-failures.py "out/shots/$platform.xcresult" --passed ScreenshotWalkTests ||
+      failed="$failed $platform" ;;
+  esac
 done
 echo "out/shots/macos/*.png and out/shots/ios/*.png"
 if [ -n "$failed" ]; then

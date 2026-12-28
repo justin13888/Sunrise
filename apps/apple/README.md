@@ -64,7 +64,8 @@ the job room these are left out:
 - The span chips of Upcoming's grids. The grids' audit presses the same chips.
 - The other seven of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time.
   On iPadOS 27 the rows often do not take the keyboard (#1599), so the tests that press `?` or a row's key
-  fail there too. No other pass runs any of these, so run them on an iPad after a change to its keys or to
+  fail there too. Two of them, `testQuestionMarkInAListOpensTheCheatSheet` and
+  `testRowKeysWorkAfterSwitchingToAnotherList`, are off for that alone: put them back once it is fixed. No other pass runs any of these, so run them on an iPad after a change to its keys or to
   who has the keyboard (`docs/08-features/keyboard.md`).
 
 The rest of the UI suite drives the phone's tab bar, so it does not run on an iPad at all.
