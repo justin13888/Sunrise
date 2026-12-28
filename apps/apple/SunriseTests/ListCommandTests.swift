@@ -467,6 +467,10 @@ extension ListCommandTests {
         #expect(inbox.tasks.isEmpty)
         await scene.list.refresh()
         #expect(scene.list.tasks.count == 3)
+
+        _ = try await vault.bridge.undo()
+        await inbox.refresh()
+        #expect(inbox.tasks.count == 3, "one undo puts every row back")
         await vault.bridge.shutdown()
     }
 }

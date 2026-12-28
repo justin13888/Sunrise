@@ -1,6 +1,6 @@
 import Foundation
 
-/// Finding one row among those the grid holds.
+/// Finding one row among those the grid holds, and the planning keys on it.
 extension CalendarModel {
     /// The row for an id, for a Resolve menu that has a conflict and needs its
     /// two blocks.
@@ -18,5 +18,37 @@ extension CalendarModel {
             let end = timeValueMs(value: row.block.endsAt, tz: timeZone)
             return start < conflict.toMs && end > conflict.fromMs
         }
+    }
+
+    /// A planning key pressed on `row`'s block. `false` for one with nothing
+    /// to do there: Return and Esc while no plan is on screen.
+    ///
+    /// Return on one event of a repeating block has `ask` find out how far the
+    /// change reaches: it is handed what every event's times would become,
+    /// and what to run with the answer.
+    func press(
+        _ key: PlanKey, on row: BlockGridRow, ask: (String?, @escaping (OccurrenceScope) -> Void) -> Void
+    ) -> Bool {
+        let planner = planner
+        switch key {
+        case .cancel:
+            guard planner.plan != nil || planner.nudge != nil else { return false }
+            planner.cancel()
+            return true
+        case .commit:
+            guard planner.plan != nil else { return false }
+            // A changed plan waiting on Return already carries its answer.
+            if let asked = planner.occurrencePlan, !planner.awaitingDecision {
+                ask(row.seriesTimes(after: asked.intent, timeZone: timeZone)) { scope in
+                    Task { await planner.drop(asked.intent.reaching(scope), gesture: asked.gesture) }
+                }
+                return true
+            }
+        default:
+            break
+        }
+        let (snap, zone) = (snapMinutes, timeZone)
+        Task { await planner.press(key, on: row, snapMinutes: snap, timeZone: zone) }
+        return true
     }
 }

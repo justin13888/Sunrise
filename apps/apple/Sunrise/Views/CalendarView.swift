@@ -437,30 +437,12 @@ private struct DayColumn: View {
     /// A planning key pressed on a block with focus.
     /// Esc during a drag also cancels the drag's drop.
     private func planKey(_ key: PlanKey, on placed: PlacedBlock) -> Bool {
-        let planner = model.planner
-        switch key {
-        case .cancel:
-            guard dragSnapped != nil || planner.plan != nil || planner.nudge != nil else { return false }
-            dragCancelled = dragSnapped != nil
-            planner.cancel()
+        if key == .cancel, dragSnapped != nil {
+            dragCancelled = true
+            model.planner.cancel()
             return true
-        case .commit:
-            guard planner.plan != nil else { return false }
-            // A nudge of one event asks how far it reaches before it commits;
-            // a changed plan waiting on Return already carries its answer.
-            if let asked = planner.occurrencePlan, !planner.awaitingDecision {
-                let times = placed.row.seriesTimes(after: asked.intent, timeZone: model.timeZone)
-                askPlanned(times: times) { scope in
-                    Task { await planner.drop(asked.intent.reaching(scope), gesture: asked.gesture) }
-                }
-                return true
-            }
-        default:
-            break
         }
-        let (snap, zone) = (model.snapMinutes, model.timeZone)
-        Task { await planner.press(key, on: placed.row, snapMinutes: snap, timeZone: zone) }
-        return true
+        return model.press(key, on: placed.row, ask: askPlanned)
     }
 
     /// Make `change` now for a block that does not recur, which asks nothing,

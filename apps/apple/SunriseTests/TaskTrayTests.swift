@@ -81,6 +81,11 @@ struct TaskTrayTests {
         #expect(timeValueMs(value: placed, tz: model.timeZone) == first + 900_000)
         #expect(model.aim(of: task.id) == nil)
         #expect(model.tray.tasks.isEmpty, "it has a time now")
+
+        _ = try await vault.bridge.undo()
+        await model.refresh()
+        #expect(model.tray.undated.map(\.id) == [task.id], "one undo takes the whole placement back")
+        #expect(model.tasks.isEmpty)
         await finish(model, vault)
     }
 
