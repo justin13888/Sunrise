@@ -1165,7 +1165,7 @@ echo "testing on $ios_sim ($udid) and $ipad_sim ($ipad_udid), iOS Simulator SDK 
 #
 # `bootstatus` has no timeout of its own, so the wait below has one: a boot
 # that wedges fails the task in ten minutes, naming the device, instead of
-# eating the job's sixty and leaving no result bundle behind. The trap stops
+# eating the job's time and leaving no result bundle behind. The trap stops
 # the boot when anything earlier — lint, the build — ends the task first.
 boot_limit=600
 start_boot() {
@@ -1184,16 +1184,7 @@ finish_boot() {
   wait "$boot_pid"
 }
 start_boot "$udid"
-# On a CI runner the iPad boots once now too, and is shut down before the
-# tests. A new device's first boot and the settling after it cost near five
-# minutes in front of the first iPad test (runs 52140941713 and 52177547050);
-# its second boot has that behind it.
-warm_pid=
-if [ -n "${CI:-}" ]; then
-  xcrun simctl bootstatus "$ipad_udid" -b >/dev/null &
-  warm_pid=$!
-fi
-trap 'kill "$boot_pid" $warm_pid 2>/dev/null || true' EXIT
+trap 'kill "$boot_pid" 2>/dev/null || true' EXIT
 
 xcodegen generate --quiet
 swiftlint lint --strict --quiet --config .swiftlint.yml
@@ -1265,12 +1256,6 @@ xcodebuild build-for-testing \\
 built_at=$SECONDS
 finish_boot "$ios_sim ($udid)"
 echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s more for $ios_sim to finish booting"
-if [ -n "$warm_pid" ]; then
-  kill "$warm_pid" 2>/dev/null || true
-  wait "$warm_pid" 2>/dev/null || true
-  warm_pid=
-  xcrun simctl shutdown "$ipad_udid" || true
-fi
 # Under a throwaway loopback relay, so `RestoreFromCodeUITests` runs instead
 # of skipping (#1242). The wrapper starts `sunrise-server` with a fresh data
 # directory, hands its URL to the runner as `TEST_RUNNER_SUNRISE_UI_TEST_RELAY`,
@@ -1292,7 +1277,7 @@ fi
 
 # The iPad pass: the tests of what only an iPad draws or takes, each shown to
 # pass there. Not the whole suite, which drives a phone's tab bar, and not all
-# that could run: CI's job has an hour, and the iPhone's pass takes most of it.
+# that could run: CI's job has 75 minutes, and the iPhone's pass takes most of it.
 # `apps/apple/README.md` says what is left out.
 #
 # It runs after a red iPhone pass too, so one run reports both. On a CI runner,

@@ -555,7 +555,10 @@ jobs:
     # not hide a green macOS one, nor cost the macOS build its result when the
     # simulator is the thing that broke.
     runs-on: macos-26
-    timeout-minutes: 60
+    # The build and the iPhone's tests take up to 52 minutes, and the iPad's
+    # about ten more; at 60 a slow runner was cancelled in the middle of them
+    # (run 52198841674).
+    timeout-minutes: 75
     needs: apple-xcframework
     # The event condition is repeated here, not inherited: `!cancelled()`
     # replaces the implicit `success()`, so on its own it would run this job
@@ -651,10 +654,10 @@ jobs:
       # neither of these two functions is ever true on a job that succeeded.
       #
       # The `cancelled()` half is load-bearing, not decoration. GitHub
-      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 60`
+      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 75`
       # above — as "the maximum number of minutes to let a job run before
-      # GitHub automatically cancels it", so a wedged simulator that eats the
-      # hour ends this job *cancelled* rather than failed, and `if: failure()`
+      # GitHub automatically cancels it", so a wedged simulator that eats
+      # them ends this job *cancelled* rather than failed, and `if: failure()`
       # alone would skip this step on exactly the shape #277 calls its class E
       # and the hardest to read from a log. `cancelled()` is a job-status
       # check and not a workflow-status one, which is what makes it fire for a
