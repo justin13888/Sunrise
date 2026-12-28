@@ -24,6 +24,7 @@
 //! The name is `Shift`, not "context": `Context` is the tag entity
 //! ([`crate::context::Context`]).
 
+use crate::inbox::stream_key;
 use crate::routine::Routine;
 use crate::routine_gen::{ExpandError, Occurrence, OccurrenceKey};
 use crate::streak::DerivedStreak;
@@ -328,10 +329,11 @@ impl Shift {
 
     /// Whether views keep stream `stream` primary while this shift is
     /// active. Every stream is primary under a shift with no focus; under one
-    /// with focus, only the streams it names are. `None` is no stream.
+    /// with focus, only the streams it names are. `None` is no stream, which a
+    /// shift keeps primary by naming the Inbox.
     #[must_use]
     pub fn keeps_stream_primary(&self, stream: Option<&EntityRef>) -> bool {
-        !self.has_focus() || stream.is_some_and(|s| self.primary_streams.contains(s))
+        !self.has_focus() || self.primary_streams.contains(&stream_key(stream.copied()))
     }
 
     /// Whether views keep `task` primary while this shift is active: its
@@ -340,11 +342,37 @@ impl Shift {
     /// collapsed "Paused for …" group, never deleted or rescheduled.
     #[must_use]
     pub fn keeps_task_primary(&self, task: &Task) -> bool {
-        self.keeps_stream_primary(task.stream_id.as_ref())
-            || task
-                .contexts
-                .iter()
+        self.keeps_primary(task.stream_id.as_ref(), &task.contexts)
+    }
+
+    fn keeps_primary<'a>(
+        &self,
+        stream: Option<&EntityRef>,
+        contexts: impl IntoIterator<Item = &'a EntityRef>,
+    ) -> bool {
+        self.keeps_stream_primary(stream)
+            || contexts
+                .into_iter()
                 .any(|c| self.primary_contexts.contains(c))
+    }
+
+    /// Whether a list puts a task behind the collapsed "Paused for …" group
+    /// while this shift is active: one the shift does not keep primary, by its
+    /// `stream` and `contexts`, unless its hard deadline's day has come for a
+    /// reader in `tz` at `now`. What is due stays where the list shows it,
+    /// whatever the shift says, and so does a deadline that names no moment.
+    #[must_use]
+    pub fn sets_aside(
+        &self,
+        stream: Option<&EntityRef>,
+        contexts: &[EntityRef],
+        hard_due_at: Option<&SunriseTime>,
+        now: Timestamp,
+        tz: &TimeZone,
+    ) -> bool {
+        let today = now.to_zoned(tz.clone()).date();
+        let is_due = hard_due_at.is_some_and(|d| d.day_in(tz).is_none_or(|day| day <= today));
+        !self.keeps_primary(stream, contexts) && !is_due
     }
 
     /// The window this shift held by `until`: from its start to its end, or
@@ -374,6 +402,23 @@ pub fn active_shift<K: Ord>(shifts: &[(K, Shift)], at: Timestamp) -> Option<&(K,
         .iter()
         .filter(|(_, s)| s.covers(at))
         .max_by(|(ka, a), (kb, b)| a.starts_at.cmp(&b.starts_at).then_with(|| ka.cmp(kb)))
+}
+
+/// The next moment after `at` at which the shift in force can change with
+/// nothing written: a live shift's start or end. `None` when none is ahead.
+/// A client re-reads then, because no change announces it.
+#[must_use]
+pub fn next_shift_change<'a>(
+    shifts: impl IntoIterator<Item = &'a Shift>,
+    at: Timestamp,
+) -> Option<Timestamp> {
+    shifts
+        .into_iter()
+        .filter(|s| !s.deleted)
+        .flat_map(|s| [Some(s.starts_at), s.ends_at])
+        .flatten()
+        .filter(|edge| *edge > at)
+        .min()
 }
 
 /// One occurrence a routine generates under its shift policy.
