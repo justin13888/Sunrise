@@ -501,6 +501,7 @@ fn candidate(n: u8, at: SunriseTime) -> ReminderCandidate {
         title: format!("task {n}"),
         own_lead_s: None,
         stream_lead_s: None,
+        occurrence_key: None,
     }
 }
 

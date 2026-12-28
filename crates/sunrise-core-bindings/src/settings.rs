@@ -202,9 +202,6 @@ pub struct LegacyMigrationReport {
     pub preferences_written: u32,
     /// Bootstrap preferences written.
     pub bootstrap_written: u32,
-    /// The old switch said this device is primary: claim the register
-    /// ([`SunriseCore::claim_primary_reminder_device`]) while it is unset.
-    pub claim_primary: bool,
     /// Keys that map nowhere; leave them in `UserDefaults`.
     pub unmapped: Vec<String>,
 }
@@ -245,7 +242,6 @@ impl SunriseCore {
         Ok(LegacyMigrationReport {
             preferences_written: u32::try_from(m.preferences.len()).unwrap_or(u32::MAX),
             bootstrap_written: u32::try_from(m.bootstrap.len()).unwrap_or(u32::MAX),
-            claim_primary: m.claim_primary,
             unmapped: m.unmapped,
         })
     }

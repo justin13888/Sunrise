@@ -228,7 +228,7 @@ struct CoveredShellTests {
     @Test
     func aViewKeyDoesNotChangeTheListBehindASheet() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let session = SessionModel(
             location: VaultLocation(directory: URL.temporaryDirectory),

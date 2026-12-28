@@ -58,6 +58,7 @@ pub fn expected(ty: PrefType) -> String {
         PrefType::TimeWindow => strings::prefs::expect_window(),
         PrefType::DayWindow => strings::prefs::expect_day_window(),
         PrefType::DayOverride => strings::prefs::expect_day_override(),
+        PrefType::Snooze => strings::prefs::expect_snooze(),
     }
 }
 
@@ -122,6 +123,14 @@ pub fn parse_for(key: &str, spec: &PrefSpec, text: &str) -> Result<PrefValue, Pr
                 sleep: civil_time(sleep).ok_or_else(bad)?,
             }
         }
+        PrefType::Snooze => {
+            let (of, until) = t.rsplit_once(char::is_whitespace).ok_or_else(bad)?;
+            let until: jiff::Timestamp = until.parse().map_err(|_| bad())?;
+            PrefValue::Snooze {
+                of: of.trim().to_owned(),
+                until_ms: until.as_millisecond(),
+            }
+        }
         PrefType::OneOf(_)
         | PrefType::Url
         | PrefType::Text
@@ -149,6 +158,10 @@ pub fn render(value: &PrefValue) -> String {
         PrefValue::TimeWindow { start, end } => format!("{}-{}", hm(*start), hm(*end)),
         PrefValue::DayWindow { wake, sleep } => format!("{}-{}", hm(*wake), hm(*sleep)),
         PrefValue::NoSchedule => "none".to_owned(),
+        PrefValue::Snooze { of, until_ms } => {
+            let until = jiff::Timestamp::from_millisecond(*until_ms).unwrap_or_default();
+            format!("{of} {until}")
+        }
     }
 }
 
@@ -305,6 +318,10 @@ mod tests {
                 },
                 PrefValue::NoSchedule,
             ],
+            PrefType::Snooze => vec![PrefValue::Snooze {
+                of: "2026-06-01T09:00".into(),
+                until_ms: 1_780_315_200_123,
+            }],
         }
     }
 

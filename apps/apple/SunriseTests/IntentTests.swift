@@ -230,7 +230,13 @@ struct IntentPerformTests {
         let vault = try await TestVault()
         defer { IntentVault.adopt(nil) }
         IntentVault.override = nil
-        IntentVault.adopt(vault.bridge)
+        let (defaults, name) = SystemSurfaceFixture.scratchDefaults()
+        defer { SystemSurfaceFixture.discard(name) }
+        IntentVault.adopt(OpenVault(bridge: vault.bridge, reminders: ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: defaults),
+            center: FakeNotificationCenter()
+        )))
 
         _ = try await CaptureTaskIntent(line: "Through the app's own vault").perform()
 

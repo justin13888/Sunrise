@@ -16,7 +16,7 @@ struct ShellRequestsTests: ShellTesting {
     func aKeyPressedBeforeTheVaultOpensIsDroppedAndStillWorksAfter() async throws {
         let vault = try await TestVault()
         try await capture(["One", "Two"], in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.request(.undo)
         surfaces.attach(bridge: vault.bridge)
@@ -36,7 +36,7 @@ struct ShellRequestsTests: ShellTesting {
     func aCompleteLinkWaitsForTheVault() async throws {
         let vault = try await TestVault()
         let task = try await SystemSurfaceFixture.task("Renew passport", in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.task(task, .complete))
         surfaces.attach(bridge: vault.bridge)
@@ -52,7 +52,7 @@ struct ShellRequestsTests: ShellTesting {
     func aSnoozeLinkWaitsForTheVaultAndCountsFromThen() async throws {
         let vault = try await TestVault()
         let task = try await SystemSurfaceFixture.task("Renew passport", in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.task(task, .snooze(.oneHour)))
         try await settle()
@@ -73,7 +73,7 @@ struct ShellRequestsTests: ShellTesting {
     func aFocusLinkWaitsForTheVault() async throws {
         let vault = try await TestVault()
         let task = try await SystemSurfaceFixture.task("Write the report", in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.focus(task))
         try await settle()
@@ -93,7 +93,7 @@ struct ShellRequestsTests: ShellTesting {
         let vault = try await TestVault()
         let first = try await SystemSurfaceFixture.task("Write the report", in: vault.bridge)
         let second = try await SystemSurfaceFixture.task("Read the report", in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.focus(first))
         surfaces.open(.focus(second))
@@ -112,7 +112,7 @@ struct ShellRequestsTests: ShellTesting {
     @Test
     func aCaptureLinkWaitsForTheVault() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.capture(text: "Buy milk"))
         surfaces.attach(bridge: vault.bridge)
@@ -120,6 +120,35 @@ struct ShellRequestsTests: ShellTesting {
         #expect(surfaces.capture?.text == "Buy milk")
         surfaces.detach()
         await vault.bridge.shutdown()
+    }
+
+    /// A write queued behind another is dropped when the vault it was asked of
+    /// goes before its turn: run in the next vault, or on the closed one, it
+    /// would answer nobody (#1565).
+    @Test
+    func aLinkWriteIsDroppedWhenItsVaultGoesBeforeItsTurn() async throws {
+        let first = try await TestVault()
+        let next = try await TestVault()
+        let task = try await SystemSurfaceFixture.task("Renew passport", in: first.bridge)
+        for successor in [nil, next.bridge] {
+            let surfaces = AppSurfaces.isolated()
+            surfaces.attach(bridge: first.bridge)
+            let (turn, giveTurn) = AsyncStream<Void>.makeStream()
+            var ran = false
+            surfaces.write { _ in for await _ in turn { break } }
+            surfaces.write { _ in ran = true }
+            surfaces.open(.task(task, .complete))
+
+            if let successor { surfaces.attach(bridge: successor) } else { surfaces.releaseVault() }
+            giveTurn.finish()
+            await surfaces.linkWrites?.value
+
+            #expect(!ran, "asked of a vault that is gone")
+            #expect(try await SystemSurfaceFixture.read(task, in: first.bridge).state != .done)
+            surfaces.detach()
+        }
+        await first.bridge.shutdown()
+        await next.bridge.shutdown()
     }
 
     // MARK: - An open vault, and windows
@@ -130,7 +159,7 @@ struct ShellRequestsTests: ShellTesting {
     func aCommandAskedForBeforeTheWindowExistsRunsInIt() async throws {
         let vault = try await TestVault()
         try await capture(["One", "Two"], in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
 
         surfaces.request(.undo)
@@ -148,7 +177,7 @@ struct ShellRequestsTests: ShellTesting {
     func aCommandIsRunByOneWindowOnly() async throws {
         let vault = try await TestVault()
         try await capture(["One", "Two", "Three"], in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let windows = (0..<2).map { _ in HostedShell(bridge: vault.bridge, surfaces: surfaces) }
         try await settle()
@@ -171,7 +200,7 @@ struct ShellRequestsTests: ShellTesting {
     func aWindowBehindLeavesTheCommandForTheOneInFront() async throws {
         let vault = try await TestVault()
         try await capture(["One", "Two"], in: vault.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
         let behind = HostedShell(bridge: vault.bridge, surfaces: surfaces, inFront: false)
 
@@ -190,7 +219,7 @@ struct ShellRequestsTests: ShellTesting {
     @Test
     func aCaptureCommandPutsTheKeyboardInANewWindowsField() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
 
         surfaces.request(.quickCapture)
@@ -219,7 +248,7 @@ struct ShellRequestsTests: ShellTesting {
         let bridge = try #require(session.bridge)
         #expect(session.coversTheShell, "a new vault shows its recovery code first")
         try await capture(["One", "Two"], in: bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: bridge)
         let window = HostedShell(bridge: bridge, surfaces: surfaces, session: session)
 
@@ -245,7 +274,7 @@ struct ShellRequestsTests: ShellTesting {
         let task = try await SystemSurfaceFixture.task("Renew passport", in: meant.bridge)
         let other = try await TestVault()
         let bystander = try await SystemSurfaceFixture.task("Water the plants", in: other.bridge)
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.task(task, .complete))
         surfaces.open(.task(task, .snooze(.tomorrow)))
@@ -270,7 +299,7 @@ struct ShellRequestsTests: ShellTesting {
     /// A menu item is a command even where it is written as a link.
     @Test
     func nothingAMenuAsksForIsKeptWithNoVault() {
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.request(.today)
         surfaces.request(.morningSummary as DeepLink)
@@ -282,7 +311,7 @@ struct ShellRequestsTests: ShellTesting {
     @Test
     func heldLinksAreRunOnceInOrder() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
 
         surfaces.open(.triage)
         surfaces.open(.morningSummary)
@@ -303,7 +332,7 @@ struct ShellRequestsTests: ShellTesting {
     @Test
     func whatIsWaitingOutlivesANewWindowAndNotTheVault() async throws {
         let vault = try await TestVault()
-        let surfaces = AppSurfaces()
+        let surfaces = AppSurfaces.isolated()
         surfaces.attach(bridge: vault.bridge)
 
         surfaces.request(.undo)
