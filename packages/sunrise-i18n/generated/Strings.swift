@@ -1730,6 +1730,32 @@ enum L10n {
         static var deleteConfirmMessage: String { L10n.tr("apple.routines.delete_confirm_message") }
         /// Edit…
         static var editEllipsis: String { L10n.tr("apple.routines.edit_ellipsis") }
+        /// Edit “{title}”
+        static func editWhich(title: String) -> String {
+            L10n.tr("apple.routines.edit_which", title)
+        }
+        /// A change to one occurrence leaves the others as they are.
+        static var editWhichMessage: String { L10n.tr("apple.routines.edit_which_message") }
+        /// Only {occurrence}
+        static func editOccurrence(occurrence: String) -> String {
+            L10n.tr("apple.routines.edit_occurrence", occurrence)
+        }
+        /// The routine
+        static var editRoutine: String { L10n.tr("apple.routines.edit_routine") }
+        /// Missed
+        static var lapsed: String { L10n.tr("apple.routines.lapsed") }
+        /// These passed while they were not done. No other list shows them.
+        static var lapsedCaption: String { L10n.tr("apple.routines.lapsed_caption") }
+        /// Mark as done
+        static var lapsedDone: String { L10n.tr("apple.routines.lapsed_done") }
+        /// Mark “{title}” as done
+        static func lapsedDoneNamed(title: String) -> String {
+            L10n.tr("apple.routines.lapsed_done_named", title)
+        }
+        /// Drop
+        static var lapsedDrop: String { L10n.tr("apple.routines.lapsed_drop") }
+        /// Drop all
+        static var lapsedDropAll: String { L10n.tr("apple.routines.lapsed_drop_all") }
         /// Skip next occurrence
         static var skipNext: String { L10n.tr("apple.routines.skip_next") }
         /// Give back a skipped occurrence
@@ -1790,6 +1816,18 @@ enum L10n {
         static func undoUnskip(occurrence: String, title: String) -> String {
             L10n.tr("apple.routines.undo_unskip", occurrence, title)
         }
+        /// complete “{title}”
+        static func undoDone(title: String) -> String {
+            L10n.tr("apple.routines.undo_done", title)
+        }
+        /// drop “{title}”
+        static func undoDrop(title: String) -> String {
+            L10n.tr("apple.routines.undo_drop", title)
+        }
+        /// {count, plural, one {drop # missed occurrence} other {drop # missed occurrences}}
+        static func undoDropLapsed(count: Int) -> String {
+            L10n.tr("apple.routines.undo_drop_lapsed", count)
+        }
         /// materialize routines
         static var undoMaterialize: String { L10n.tr("apple.routines.undo_materialize") }
     }
@@ -1803,8 +1841,28 @@ enum L10n {
         static var cadence: String { L10n.tr("apple.routine_editor.cadence") }
         /// Repeats
         static var repeats: String { L10n.tr("apple.routine_editor.repeats") }
-        /// Timezone
+        /// For example “every 2 weeks on tue” or “3 days after completion”.
+        static var repeatsHint: String { L10n.tr("apple.routine_editor.repeats_hint") }
+        /// When
+        static var when: String { L10n.tr("apple.routine_editor.when") }
+        /// All day
+        static var allDay: String { L10n.tr("apple.routine_editor.all_day") }
+        /// Starts
+        static var starts: String { L10n.tr("apple.routine_editor.starts") }
+        /// Time zone
         static var timezone: String { L10n.tr("apple.routine_editor.timezone") }
+        /// Wherever I am
+        static var floating: String { L10n.tr("apple.routine_editor.floating") }
+        /// During a context shift
+        static var shiftPolicy: String { L10n.tr("apple.routine_editor.shift_policy") }
+        /// Pause
+        static var shiftPause: String { L10n.tr("apple.routine_editor.shift_pause") }
+        /// Use local time
+        static var shiftTz: String { L10n.tr("apple.routine_editor.shift_tz") }
+        /// Skip
+        static var shiftSkip: String { L10n.tr("apple.routine_editor.shift_skip") }
+        /// Carry on
+        static var shiftUnchanged: String { L10n.tr("apple.routine_editor.shift_unchanged") }
         /// Missed occurrences
         static var missed: String { L10n.tr("apple.routine_editor.missed") }
         /// Skip
@@ -1819,6 +1877,46 @@ enum L10n {
         static var stopsOnDate: String { L10n.tr("apple.routine_editor.stops_on_date") }
         /// Until
         static var until: String { L10n.tr("apple.routine_editor.until") }
+        /// That day is included.
+        static var untilCaption: String { L10n.tr("apple.routine_editor.until_caption") }
+        /// It stops at {time} that day. Choosing another day includes all of it.
+        static func untilTime(time: String) -> String {
+            L10n.tr("apple.routine_editor.until_time", time)
+        }
+        /// It ends before it starts.
+        static var endBeforeStart: String { L10n.tr("apple.routine_editor.end_before_start") }
+        /// This is before the task starts, at {time}. Pick a later time or a later day.
+        static func earlyDeadline(time: String) -> String {
+            L10n.tr("apple.routine_editor.early_deadline", time)
+        }
+        /// This changes the whole routine. You can change a single task once it is made.
+        static var onlyRoutine: String { L10n.tr("apple.routine_editor.only_routine") }
+        /// {count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}
+        static func updateDevices(count: Int, names: String) -> String {
+            L10n.tr("apple.routine_editor.update_devices", count, names)
+        }
+        /// {count, plural, one {another device} other {# other devices}}
+        static func unnamedDevices(count: Int) -> String {
+            L10n.tr("apple.routine_editor.unnamed_devices", count)
+        }
+        /// Target and deadline of each task
+        static var deadlines: String { L10n.tr("apple.routine_editor.deadlines") }
+        /// The same day
+        static var sameDay: String { L10n.tr("apple.routine_editor.same_day") }
+        /// {count, plural, one {# day later} other {# days later}}
+        static func daysLater(count: Int) -> String {
+            L10n.tr("apple.routine_editor.days_later", count)
+        }
+        /// {name}: days later
+        static func offsetDays(name: String) -> String {
+            L10n.tr("apple.routine_editor.offset_days", name)
+        }
+        /// {name}: set a time
+        static func offsetTime(name: String) -> String {
+            L10n.tr("apple.routine_editor.offset_time", name)
+        }
+        /// By
+        static var offsetBy: String { L10n.tr("apple.routine_editor.offset_by") }
         /// Each task
         static var eachTask: String { L10n.tr("apple.routine_editor.each_task") }
         /// Stream

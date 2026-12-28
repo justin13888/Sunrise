@@ -324,10 +324,12 @@ impl Engine {
                         .get(&(place - 1))
                         .is_some_and(|before| resolved_at(before, &reader).is_none())
             } else {
-                // Late for a time the merged routine says nothing of.
+                // Late for a time the merged routine says nothing of. What
+                // came due before there was a routine is the backlog it was
+                // made with.
                 let made_late = t.created_at > changed.generation
                     && t.routine_occurrence
-                        .is_some_and(|due| due <= changed.generation);
+                        .is_some_and(|due| due <= changed.generation && due > routine.created_at);
                 let has = if stopped {
                     !ahead
                 } else if after_completion {

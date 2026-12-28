@@ -279,6 +279,7 @@ async fn routine_materialization_convergence() {
         ends_at: None,
         scheduling_constraints: vec![],
         catchup_policy: RoutineCatchupPolicy::Queue,
+        shift_policy: sunrise_domain::ShiftPolicy::Pause,
     };
     a.submit(Command::CreateRoutine(draft))
         .await
@@ -342,6 +343,7 @@ async fn a_sync_settles_what_a_stale_device_generated() {
             ends_at: None,
             scheduling_constraints: vec![],
             catchup_policy: RoutineCatchupPolicy::Skip,
+            shift_policy: sunrise_domain::ShiftPolicy::Pause,
         }))
         .await
         .expect("create routine")

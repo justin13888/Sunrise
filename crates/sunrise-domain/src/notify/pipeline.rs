@@ -2,6 +2,8 @@
 
 use super::policy::{apply_quiet_hours, lead_time_s, ReminderSettings};
 use super::snooze::occurrence_token;
+use crate::day_schedule::DaySchedule;
+use crate::notify_catalog::deadline_fire_at;
 use crate::time::SunriseTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -86,15 +88,20 @@ pub struct ReminderCandidate {
 /// `since` is "now" for a caller that schedules what comes back as it is, and
 /// earlier for one that may still move it: a reminder already due and held
 /// for focus or snoozed is one of those.
+///
+/// A task or a routine occurrence planned for a day has no time to count a
+/// lead from. It fires when the deadline of that day does
+/// ([`deadline_fire_at`]), in the morning of its planner day in `schedule`.
 #[must_use]
 pub fn plan_reminders(
     candidates: &[ReminderCandidate],
     since: Timestamp,
     horizon: Timestamp,
     tz: &TimeZone,
+    schedule: &DaySchedule,
     settings: &ReminderSettings,
 ) -> Vec<ReminderIntent> {
-    plan_reminders_reported(candidates, since, horizon, tz, settings).intents
+    plan_reminders_reported(candidates, since, horizon, tz, schedule, settings).intents
 }
 
 /// What [`plan_reminders_reported`] planned, and what it could not.
@@ -131,6 +138,7 @@ pub fn plan_reminders_reported(
     since: Timestamp,
     horizon: Timestamp,
     tz: &TimeZone,
+    schedule: &DaySchedule,
     settings: &ReminderSettings,
 ) -> ReminderPlan {
     let mut plan = ReminderPlan::default();
@@ -153,10 +161,15 @@ pub fn plan_reminders_reported(
                 continue;
             }
         };
-        let Some(raw) = happens_at.as_second().checked_sub(i64::from(lead)) else {
-            continue;
+        let raw = if c.at.is_all_day() && c.kind != ReminderKind::Block {
+            deadline_fire_at(schedule, &c.at, tz, lead, settings.morning_offset_s)
+        } else {
+            happens_at
+                .as_second()
+                .checked_sub(i64::from(lead))
+                .and_then(|s| Timestamp::from_second(s).ok())
         };
-        let Ok(raw) = Timestamp::from_second(raw) else {
+        let Some(raw) = raw else {
             continue;
         };
         // The window is on the RAW fire time, before quiet hours: a
@@ -217,6 +230,7 @@ mod tests {
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         );
         assert_eq!(out.len(), 1);
@@ -232,6 +246,7 @@ mod tests {
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         );
         assert_eq!(
@@ -262,6 +277,7 @@ mod tests {
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &settings,
         );
         assert_eq!(out.len(), 2);
@@ -289,6 +305,7 @@ mod tests {
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         );
         assert_eq!(out[0].fire_at, ts(at - 60_000));
@@ -306,6 +323,7 @@ mod tests {
             ts(at),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         );
         assert_eq!(out.len(), 1);
@@ -328,6 +346,7 @@ mod tests {
             ts(at - DAY_MS),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &settings,
         );
         assert_eq!(
@@ -349,6 +368,7 @@ mod tests {
             raw - jiff::SignedDuration::from_hours(1),
             raw + jiff::SignedDuration::from_hours(1),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &settings,
         );
         assert_eq!(out[0].fire_at, at_local(7, 0).timestamp());
@@ -367,6 +387,7 @@ mod tests {
             ts(at),
             ts(at + DAY_MS),
             &TimeZone::UTC,
+            &DaySchedule::default(),
             &ReminderSettings::default(),
         );
         let order: Vec<_> = out.iter().map(|i| i.fire_at).collect();

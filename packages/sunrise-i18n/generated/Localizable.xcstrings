@@ -12401,6 +12401,17 @@
         }
       }
     },
+    "apple.routine_editor.all_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All day"
+          }
+        }
+      }
+    },
     "apple.routine_editor.cadence": {
       "extractionState": "manual",
       "localizations": {
@@ -12456,6 +12467,50 @@
         }
       }
     },
+    "apple.routine_editor.days_later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg day later"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg days later"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.routine_editor.deadlines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target and deadline of each task"
+          }
+        }
+      }
+    },
     "apple.routine_editor.each_task": {
       "extractionState": "manual",
       "localizations": {
@@ -12467,6 +12522,17 @@
         }
       }
     },
+    "apple.routine_editor.early_deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is before the task starts, at %1$@. Pick a later time or a later day."
+          }
+        }
+      }
+    },
     "apple.routine_editor.edit_routine": {
       "extractionState": "manual",
       "localizations": {
@@ -12474,6 +12540,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Edit routine"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.end_before_start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It ends before it starts."
           }
         }
       }
@@ -12511,6 +12588,17 @@
         }
       }
     },
+    "apple.routine_editor.floating": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wherever I am"
+          }
+        }
+      }
+    },
     "apple.routine_editor.missed": {
       "extractionState": "manual",
       "localizations": {
@@ -12529,6 +12617,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "New routine"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.offset_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.offset_days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: days later"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.offset_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: set a time"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.only_routine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This changes the whole routine. You can change a single task once it is made."
           }
         }
       }
@@ -12566,6 +12698,94 @@
         }
       }
     },
+    "apple.routine_editor.repeats_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For example “every 2 weeks on tue” or “3 days after completion”."
+          }
+        }
+      }
+    },
+    "apple.routine_editor.same_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The same day"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.shift_pause": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.shift_policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "During a context shift"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.shift_skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.shift_tz": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use local time"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.shift_unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carry on"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.starts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts"
+          }
+        }
+      }
+    },
     "apple.routine_editor.stops_on_date": {
       "extractionState": "manual",
       "localizations": {
@@ -12594,7 +12814,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Timezone"
+            "value": "Time zone"
           }
         }
       }
@@ -12632,6 +12852,39 @@
         }
       }
     },
+    "apple.routine_editor.unnamed_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "another device"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg other devices"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.routine_editor.until": {
       "extractionState": "manual",
       "localizations": {
@@ -12639,6 +12892,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "Until"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.until_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That day is included."
+          }
+        }
+      }
+    },
+    "apple.routine_editor.until_time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It stops at %1$@ that day. Choosing another day includes all of it."
+          }
+        }
+      }
+    },
+    "apple.routine_editor.update_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Not saved. The version of Sunrise on %2$@ is too old for this routine. Update Sunrise there, then save again."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Not saved. The versions of Sunrise on %2$@ are too old for this routine. Update Sunrise on each of them, then save again."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.routine_editor.when": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When"
           }
         }
       }
@@ -12698,6 +13017,50 @@
         }
       }
     },
+    "apple.routines.edit_occurrence": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only %1$@"
+          }
+        }
+      }
+    },
+    "apple.routines.edit_routine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The routine"
+          }
+        }
+      }
+    },
+    "apple.routines.edit_which": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.edit_which_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A change to one occurrence leaves the others as they are."
+          }
+        }
+      }
+    },
     "apple.routines.empty_description": {
       "extractionState": "manual",
       "localizations": {
@@ -12727,6 +13090,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "Generate now"
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missed"
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These passed while they were not done. No other list shows them."
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as done"
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed_done_named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark “%1$@” as done"
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed_drop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop"
+          }
+        }
+      }
+    },
+    "apple.routines.lapsed_drop_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop all"
           }
         }
       }
@@ -12892,6 +13321,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "delete “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.undo_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "complete “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.undo_drop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "drop “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.routines.undo_drop_lapsed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "drop %arg missed occurrence"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "drop %arg missed occurrences"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
