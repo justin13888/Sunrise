@@ -136,8 +136,10 @@ The rules for what a dead tab leaves:
 **Two tabs** cannot do this at once. The core worker takes the `sunrise-vault`
 lock (ADR-0055 §4) before it first reads any of these files and holds it until it
 dies, locked or open. The second tab's worker waits, then reads what the first
-one left. The page's own look, in §4, is outside the lock. It only reads whether
-a file exists, and only to refuse the stub.
+one left. The page's own look, in §4, is outside the lock and changes nothing. It
+reads whether a wrapped file exists, the size of the raw root and the header of
+each slot in the pool, and uses them only to refuse the stub and to choose which
+error to show.
 
 An older build that opens a protected vault finds no raw root, mints one, and
 fails to open the database with it. The wrapped file still wins, and the stray
