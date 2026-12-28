@@ -4,6 +4,7 @@
 //! pinned commit by `build-baseline.sh`. This file and that one are the two ends
 //! of one protocol and change together: one JSON request per line in, one JSON
 //! response per line out, `{"ok": true, ...}` or `{"ok": false, "error": ...}`.
+//! A driver built from any other revision of its source is refused at start.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -18,6 +19,26 @@ use super::{Applied, Replica};
 
 /// Environment variable naming the built driver binary.
 pub const DRIVER_ENV: &str = "SUNRISE_BASELINE_DRIVER";
+
+/// The driver source in this checkout, joined as the driver joins its own.
+const DRIVER_SOURCE: &str = concat!(
+    include_str!("../../baseline-driver/Cargo.toml"),
+    include_str!("../../baseline-driver/src/main.rs"),
+);
+
+/// Refuse a driver whose `version` answer does not carry this checkout's source:
+/// a build left over from another revision, which a cache can put back, would
+/// otherwise fail later on whatever op it lacks, or pass while testing old code.
+fn check_source(version: &Value) -> Result<(), String> {
+    if version.get("source").and_then(Value::as_str) == Some(DRIVER_SOURCE) {
+        return Ok(());
+    }
+    Err(format!(
+        "stale baseline driver: it was not built from this checkout's \
+         crates/sunrise-e2e/baseline-driver. Rebuild it with build-baseline.sh and point \
+         {DRIVER_ENV} at the path it prints"
+    ))
+}
 
 /// A running baseline driver process and the one replica (A) it holds.
 #[derive(Debug)]
@@ -50,7 +71,7 @@ fn bytes<const N: usize>(v: &Value, key: &str) -> Result<[u8; N], String> {
 }
 
 impl BaselineReplica {
-    /// Start the driver at `binary`.
+    /// Start the driver at `binary`, refusing one built from other source.
     pub(crate) fn spawn(binary: &Path) -> Result<Self, String> {
         let mut child = Command::new(binary)
             .stdin(Stdio::piped())
@@ -67,6 +88,7 @@ impl BaselineReplica {
             baseline: String::new(),
         };
         let version = me.call(&json!({ "op": "version" }))?;
+        check_source(&version).map_err(|e| format!("{}: {e}", binary.display()))?;
         version
             .get("baseline")
             .and_then(Value::as_str)
@@ -278,5 +300,25 @@ impl Replica for BaselineReplica {
     async fn close(mut self: Box<Self>) {
         let _ = self.call(&json!({ "op": "close" }));
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_driver_built_from_this_source_is_accepted() {
+        assert_eq!(check_source(&json!({ "source": DRIVER_SOURCE })), Ok(()));
+        // What a driver from before the check answers, and one built from an
+        // edited source.
+        let edited = format!("{DRIVER_SOURCE}\n");
+        for stale in [
+            json!({ "baseline": "9b89787c" }),
+            json!({ "source": edited }),
+        ] {
+            let refusal = check_source(&stale).expect_err("a stale driver is refused");
+            assert!(refusal.contains("stale baseline driver"), "{refusal}");
+        }
     }
 }
