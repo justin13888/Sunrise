@@ -39,6 +39,31 @@ struct VaultWindowsTests: ShellTesting {
         await vault.bridge.shutdown()
     }
 
+    /// Of two vault windows the one used last comes forward, whichever was made
+    /// first. While a full-screen app is in front, `orderedWindows` does not
+    /// tell which that is (#1626): here it keeps the order they were made in.
+    @Test
+    func theVaultWindowUsedLastComesForward() throws {
+        let windows = VaultWindows()
+        let both = ["First", "Second"].map { window(showing: Text(verbatim: $0)) }
+        both.forEach(windows.add)
+        let stale: @convention(block) (NSApplication) -> [NSWindow] = { _ in both }
+        let method = try #require(
+            class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.orderedWindows))
+        )
+        let real = method_setImplementation(method, imp_implementationWithBlock(stale))
+        defer { method_setImplementation(method, real) }
+        let snapshot = window(showing: Text(verbatim: "A snapshot"))
+        for (used, other) in [(both[0], both[1]), (both[1], both[0])] {
+            used.makeKeyAndOrderFront(nil)
+            snapshot.makeKeyAndOrderFront(nil)
+            #expect(windows.bringForward())
+            #expect(OwnWindows.isInFront(used, of: snapshot), "\(used.windowNumber)")
+            #expect(OwnWindows.isInFront(snapshot, of: other), "\(other.windowNumber)")
+        }
+        (both + [snapshot]).forEach { $0.close() }
+    }
+
     /// With only a snapshot's window open a tap opens a vault window, and what
     /// it asked for is asked once.
     @Test

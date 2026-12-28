@@ -1,6 +1,8 @@
 #if os(macOS)
 import AppKit
 
+@testable import Sunrise
+
 /// This process's own windows, whichever Space the Mac is showing.
 ///
 /// A test's window opens on the desktop. While somebody has a full-screen app in
@@ -11,10 +13,7 @@ import AppKit
 @MainActor
 enum OwnWindows {
     /// From the front to the back.
-    static var ordered: [NSWindow] {
-        let numbers = NSWindow.windowNumbers(options: .allSpaces) ?? []
-        return numbers.compactMap { NSApplication.shared.window(withWindowNumber: $0.intValue) }
-    }
+    static var ordered: [NSWindow] { NSApplication.shared.windowsFrontFirst }
 
     static func isInFront(_ window: NSWindow, of other: NSWindow) -> Bool {
         let order = ordered
