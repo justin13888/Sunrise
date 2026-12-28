@@ -170,6 +170,18 @@ final class RoutineModel {
         return task
     }
 
+    /// What opening a routine to edit leads to.
+    enum EditTarget: Equatable {
+        /// Its next occurrence can be edited alone: ask which of the two.
+        case ask(next: TaskItem)
+        /// There is only the routine.
+        case routine
+    }
+
+    func whatToEdit(of routine: RoutineItem) async -> EditTarget {
+        await nextTask(of: routine).map { .ask(next: $0) } ?? .routine
+    }
+
     /// Write an editor's changes to one occurrence; `false`, with
     /// ``errorMessage``, if refused.
     func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {

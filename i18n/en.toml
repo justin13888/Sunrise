@@ -403,8 +403,9 @@ remind_me = "Remind me"
 # Picker choices for that lead time.
 lead_at_time = "At the scheduled time"
 lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}}"
-# Caption under the lead-time picker: which setting wins.
-lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
+# Caption under the lead-time picker: which setting wins, and that a task or a
+# routine's task planned for a whole day is not reminded any earlier by it.
+lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this. A task planned for a whole day has no time to count back from: its reminder comes at your morning time."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
 # Label beside the number of reminders that could not be scheduled, over the

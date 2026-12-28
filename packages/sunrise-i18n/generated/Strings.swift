@@ -281,7 +281,7 @@ enum L10n {
             static func leadMinutes(minutes: Int) -> String {
                 L10n.tr("apple.account.notifications.lead_minutes", minutes)
             }
-            /// The fallback. A lead time set on a task wins over one set on its stream, and either wins over this.
+            /// The fallback. A lead time set on a task wins over one set on its stream, and either wins over this. A task planned for a whole day has no time to count back from: its reminder comes at your morning time.
             static var leadCaption: String { L10n.tr("apple.account.notifications.lead_caption") }
             /// Scheduled now
             static var scheduledNow: String { L10n.tr("apple.account.notifications.scheduled_now") }

@@ -689,7 +689,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
+            "value": "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this. A task planned for a whole day has no time to count back from: its reminder comes at your morning time."
           }
         }
       }

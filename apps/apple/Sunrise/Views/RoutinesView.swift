@@ -167,14 +167,13 @@ struct RoutinesView: View {
         )
     }
 
-    /// Ask which to edit when the next occurrence is there to be edited alone;
-    /// otherwise there is only the routine.
+    /// Ask which to edit, or open the editor on the routine and say that it is
+    /// the whole of it.
     private func edit(_ routine: RoutineItem) {
         Task {
-            if let next = await model.nextTask(of: routine) {
-                asking = (routine, next)
-            } else {
-                editing = Editing(routine: routine, alone: true)
+            switch await model.whatToEdit(of: routine) {
+            case let .ask(next): asking = (routine, next)
+            case .routine: editing = Editing(routine: routine, alone: true)
             }
         }
     }
