@@ -2246,8 +2246,9 @@ status_upload_refused = "not uploaded: the sync server refused it"
 erased = "This file was erased before the attachment was restored."
 # A row's download failed because the sync server does not have the file: the
 # device it was attached on has not uploaded it yet, or the server lost it. Any
-# device that has the file uploads it again by itself.
-absent = "The sync server does not have this file. It comes back when a device that has the file syncs."
+# device that has the file uploads it again by itself. If none has it, only the
+# person can bring it back.
+absent = "The sync server does not have this file. It comes back when a device that has the file syncs. If none of your devices has it, attach it again."
 # The spoken name of a row's progress bar. {filename} is the file's name.
 progress = "Transfer of {filename}"
 # Under a task's attachments: when a file that is removed is gone for good.

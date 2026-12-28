@@ -1349,7 +1349,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The sync server does not have this file. It comes back when a device that has the file syncs."
+            "value": "The sync server does not have this file. It comes back when a device that has the file syncs. If none of your devices has it, attach it again."
           }
         }
       }

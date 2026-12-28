@@ -2913,7 +2913,7 @@ enum L10n {
         static var statusUploadRefused: String { L10n.tr("apple.attachments.status_upload_refused") }
         /// This file was erased before the attachment was restored.
         static var erased: String { L10n.tr("apple.attachments.erased") }
-        /// The sync server does not have this file. It comes back when a device that has the file syncs.
+        /// The sync server does not have this file. It comes back when a device that has the file syncs. If none of your devices has it, attach it again.
         static var absent: String { L10n.tr("apple.attachments.absent") }
         /// Transfer of {filename}
         static func progress(filename: String) -> String {
