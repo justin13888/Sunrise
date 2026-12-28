@@ -86,6 +86,11 @@ part of this one the relay does hold, still come in.
   gap is open ([ADR-0083](../11-adr/0083-one-write-format.md) §4).
   `SyncStatus::forked` is not about a gap: it lists the streams in which one
   device wrote two histories (ADR-0084 §3).
+- **A relay can lose ops without knowing it**, as one put back from a backup
+  does. It then reports no gap. So a session asks how far the relay's log reaches
+  before it sends anything, sends this device's lost ops again, and pins a
+  snapshot record for the others
+  ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)).
 - **A shared Stream's gap is its replica's.** It is recovered by the same
   rules and never makes the account's own state `Degraded`.
 

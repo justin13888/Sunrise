@@ -402,6 +402,29 @@ mod row_tests {
         );
     }
 
+    /// A whole day is where the reader is, ahead until it ends, and keyed on
+    /// its last minute.
+    #[test]
+    fn a_whole_day_is_next_until_it_is_over() {
+        let routine = || daily_at_nine(SunriseTime::all_day(jiff::civil::date(2026, 3, 2)));
+        // 23:58 on the 7th in Toronto, already the 8th in UTC.
+        assert_eq!(
+            next_for(routine(), "2026-03-08T04:58Z", "America/Toronto"),
+            Some(at("2026-03-08T04:59Z"))
+        );
+        // The 8th there is an hour short.
+        assert_eq!(
+            next_for(routine(), "2026-03-08T05:00Z", "America/Toronto"),
+            Some(at("2026-03-09T03:59Z"))
+        );
+        let civil = jiff::civil::date(2026, 3, 8).at(23, 59, 0, 0);
+        assert_eq!(
+            routine().occurrence_time(civil),
+            SunriseTime::all_day(civil.date())
+        );
+        assert!(routine().produces(&"2026-03-08T23:59".into()));
+    }
+
     /// A zoned routine fires in its own zone, whoever reads it.
     #[test]
     fn a_zoned_routine_fires_in_its_own_zone_for_any_reader() {

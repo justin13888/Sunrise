@@ -132,17 +132,22 @@ A record with both sides has the frontier of one, so what was added to it is not
 stated anywhere in clear. A device that replaces a record by another member
 therefore joins it first, also where its own covers all that it states. So does
 one that only looks at it, where it knows of a fork. Either has fetched the
-record to compare it, so this costs a decryption.
+record to compare it, so this costs a decryption. The exception is a record the
+vault has stored, or that this process pinned: it knows all that is in those. A
+record that this device's id signed is not one for that alone, since a second
+copy of the vault signs with the same id.
 
 The two still pin different frontiers, so one has to stop. It is the device that
-is not the compactor. It adds its side for each forked device
-(`pin_repairs.added`), and after that takes a record of the other history that
-reaches everything for complete. A later pin can lose that side again, by a build
-that replaces what it does not read or by a revoked device. So in a stream with a
-fork it also compares which entities the record names with those it has held for
-`repair_after_ms`, and adds its side again where one is missing. It does so eight
-times at most (`pin_repairs.adds`): a `core-v0.2.0` compactor on the other side
-would answer each.
+is not the compactor. It adds its side for each forked device, once
+(`pin_repairs.added`): a record it pins has its side of every fork it knows of
+by then, however it learned of each. After that it takes a record of the other
+history that reaches everything for complete. A later pin can lose that side
+again, by a build that replaces what it does not read or by a revoked device. So
+in a stream with a fork it also compares which entities the record names with
+those it has held for `repair_after_ms`, counted from when they arrived as in §1
+and from the stamp once the op that made one is folded away, and adds its side
+again where one is missing. It does so eight times at most (`pin_repairs.adds`):
+a `core-v0.2.0` compactor on the other side would answer each.
 
 A record can also hold an op at a forked place that is not in its state, such as
 a focus record. This device has another op there and could only drop it, so a

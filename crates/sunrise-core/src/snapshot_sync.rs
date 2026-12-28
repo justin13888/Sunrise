@@ -31,8 +31,11 @@
 //! writer, its frontier against this replica's own chain. This module checks
 //! only that the bytes are the ones the relay pinned.
 
+mod holes;
 mod pins;
+pub(crate) mod rollback;
 
+pub(crate) use self::holes::fill_holes;
 pub(crate) use self::pins::{publish, Withheld};
 
 use std::collections::{HashMap, HashSet};
@@ -41,7 +44,7 @@ use std::time::Duration;
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
-use crate::blob_transfer::read_record;
+use crate::blob_transfer::{read_record, read_record_within, RATE_LIMIT_WAIT_TOTAL};
 use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
@@ -157,6 +160,18 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
     stream: [u8; 16],
     tried: &mut TriedPins,
 ) -> Recovery {
+    let mut patience = RATE_LIMIT_WAIT_TOTAL;
+    recover_within(core, transport, stream, tried, &mut patience).await
+}
+
+/// [`recover`], waiting out the relay's rate limit while `patience` lasts.
+async fn recover_within<T: Transport + ?Sized>(
+    core: &Core,
+    transport: &mut T,
+    stream: [u8; 16],
+    tried: &mut TriedPins,
+    patience: &mut Duration,
+) -> Recovery {
     let latest = transport.snapshot_latest(&stream).await;
     if already_tried(tried, &stream, &latest) {
         return Recovery::Unchanged;
@@ -173,7 +188,7 @@ pub(crate) async fn recover<T: Transport + ?Sized>(
         }
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match read_record(transport, &pin.blob_id, None).await {
+    let record = match read_record_within(transport, &pin.blob_id, None, patience).await {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.
@@ -375,6 +390,10 @@ pub(crate) struct GapRecovery {
     pub(crate) generated: bool,
     /// The records this session did not publish over a pinned one.
     pub(crate) withheld: Withheld,
+    /// What the relay had lost when the session began (ADR-0086).
+    pub(crate) rollback: rollback::Rollback,
+    /// When each stream's pin was last read for a hole no gap was reported for.
+    holes: holes::HoleLooks,
 }
 
 impl GapRecovery {
@@ -382,10 +401,7 @@ impl GapRecovery {
     /// being whether the relay has finished replaying it. A gap the relay
     /// named no stream for may be on this one.
     pub(crate) fn meta_read(&self, shared: &SyncShared, replayed: bool) -> MetaRead {
-        let gapped = shared.has_unnamed_gap()
-            || [&self.gapped, &self.deferred, &self.failed]
-                .iter()
-                .any(|open| open.contains(&META_STREAM));
+        let gapped = shared.has_unnamed_gap() || self.is_open(&META_STREAM);
         if !replayed {
             MetaRead::Behind
         } else if self.meta_unread != [false; 2] {
@@ -395,6 +411,13 @@ impl GapRecovery {
         } else {
             MetaRead::Whole
         }
+    }
+
+    /// Whether a gap the relay reported on `stream` is open.
+    fn is_open(&self, stream: &[u8; 16]) -> bool {
+        [&self.gapped, &self.deferred, &self.failed]
+            .iter()
+            .any(|open| open.contains(stream))
     }
 
     /// The receive path refused `envelope`, an op of `stream`, with `e`.
@@ -420,18 +443,20 @@ impl GapRecovery {
     /// brought everything past this device's cursors, so whatever gap was open
     /// on the stream is closed: the ops came another way, such as a key that
     /// released ones already held.
-    pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) {
+    /// Returns whether it brought all of it, with no gap reported.
+    pub(crate) fn replay_ended(&mut self, shared: &SyncShared, stream: [u8; 16]) -> bool {
         if stream == META_STREAM {
             self.meta_unread = [false, self.meta_unread[0]];
         }
         if self.gapped.remove(&stream) {
-            return;
+            return false;
         }
         shared.clear_needs_update(&stream);
         if self.deferred.remove(&stream) | self.failed.remove(&stream) {
             self.tried.remove(&stream);
             self.settle(shared, true);
         }
+        true
     }
 
     /// Take [`SyncState::Degraded`] back once no gap is open. `closed` is

@@ -10,6 +10,17 @@ extension SchedulingRuleRow: Identifiable {
     public var id: UInt32 { index }
 }
 
+extension ConstraintSeverity {
+    /// How strongly a rule or a place is meant: Required or Preferred.
+    var label: String {
+        switch self {
+        case .hard: L10n.TaskEditor.placeHard
+        case .soft: L10n.TaskEditor.placeSoft
+        case .unknown: L10n.TaskEditor.placeSeverityOther
+        }
+    }
+}
+
 extension RequirementPlan {
     /// Where `task` is planned, for a reader in this device's zone.
     init?(of task: TaskItem) {

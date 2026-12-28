@@ -168,6 +168,10 @@ pub const DOC_SCHEMA_FINGERPRINTS: &[(u16, [u8; 32])] = &[
         39,
         hex32("fe9b206702c5201d4c32602def784b8eb8ba483f527984fc07920960a45d4e96"),
     ),
+    (
+        40,
+        hex32("fbe23ff6612b42d8f384ed3af18c03eeb1008342d2dbfd47b6e2513da2a5e08f"),
+    ),
 ];
 
 /// The registered fingerprint of document schema `v`, or `None` for a version

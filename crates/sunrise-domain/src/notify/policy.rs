@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 /// `docs/08-features/notifications.md` §Lead times.
 pub const BLOCK_DEFAULT_LEAD_S: u32 = 15 * 60;
 
+/// How long after waking the morning brief fires by default: 15 minutes.
+pub const MORNING_DEFAULT_OFFSET_S: i32 = 15 * 60;
+
 /// How far a queued notification may be pushed past its original time before
 /// it is dropped instead: 4 hours, per the spec's quiet-hours rule.
 pub const QUIET_HOURS_QUEUE_CAP_S: i64 = 4 * 60 * 60;
@@ -62,6 +65,10 @@ pub struct ReminderSettings {
     pub default_lead_s: u32,
     /// A block reminder's floor, `notifications.block_start.lead_s`.
     pub block_lead_s: u32,
+    /// The morning brief's offset from waking,
+    /// `notifications.morning_brief.offset_s`: when a plan with no time of day
+    /// is reminded of.
+    pub morning_offset_s: i32,
     /// Quiet window; `None` means never quiet.
     pub quiet_hours: Option<QuietHours>,
 }
@@ -72,6 +79,7 @@ impl Default for ReminderSettings {
             // Spec default: fire at the scheduled time.
             default_lead_s: 0,
             block_lead_s: BLOCK_DEFAULT_LEAD_S,
+            morning_offset_s: MORNING_DEFAULT_OFFSET_S,
             quiet_hours: None,
         }
     }

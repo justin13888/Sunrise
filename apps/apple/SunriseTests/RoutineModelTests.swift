@@ -169,7 +169,113 @@ struct RoutineModelTests {
         await vault.bridge.shutdown()
     }
 
-    private func draft(
+    /// An edit of one occurrence is an edit of its task: the routine and the
+    /// other occurrences stay, and Undo takes it back.
+    @Test
+    func oneOccurrenceIsEditedAlone() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let undo = UndoModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        await model.create(draft("Stretch", rule: rule))
+        let routine = try #require(model.visible.first)
+        let next = try #require(await model.nextTask(of: routine))
+
+        var edit = TaskEdit()
+        edit.title = "Stretch with the band"
+        #expect(await model.apply(edit, to: next))
+        #expect(await model.nextTask(of: routine)?.title == "Stretch with the band")
+        #expect(model.visible.first?.template.title == "Stretch")
+
+        await undo.undo()
+        #expect(undo.errorMessage == nil)
+        #expect(await model.nextTask(of: routine)?.title == "Stretch")
+        await vault.bridge.shutdown()
+    }
+
+    /// Days that passed undone are listed until each is done or dropped, and
+    /// Drop all is one step to undo. The vault reads the real clock, so they
+    /// are made by a routine that queues them and is then told to skip.
+    @Test
+    func missedOccurrencesAreDoneOrDropped() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let undo = UndoModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        var draft = self.draft("Stretch", rule: rule)
+        draft.startsAt = Timestamp((Date().timeIntervalSince1970 - 5 * 86_400) * 1000)
+        draft.catchupPolicy = .queue
+        await model.create(draft)
+        #expect(model.lapsed.isEmpty, "a queue keeps each one in the lists")
+        var skip = RoutineEdit()
+        skip.catchupPolicy = .skip
+        await model.update(try #require(model.visible.first), skip)
+
+        let missed = model.lapsed
+        #expect(missed.count >= 4)
+        #expect(missed.allSatisfy { $0.title == "Stretch" && model.lapsedLabel(for: $0)?.isPast == true })
+
+        await model.complete(try #require(missed.first))
+        #expect(model.errorMessage == nil)
+        #expect(model.lapsed.map(\.id) == missed.dropFirst().map(\.id))
+        await model.drop([missed[1]])
+        #expect(model.lapsed.map(\.id) == missed.dropFirst(2).map(\.id))
+
+        await model.drop(model.lapsed)
+        #expect(model.lapsed.isEmpty)
+        await undo.undo()
+        #expect(undo.errorMessage == nil)
+        // Open again, each in the ordinary lists: a person gave it back, so
+        // the policy that let go of it no longer decides.
+        var states: [TaskState] = []
+        for task in missed {
+            guard case let .task(now) = try await vault.bridge.query(.entityById(id: task.id))
+            else { continue }
+            states.append(now.state)
+        }
+        let given = Array(repeating: TaskState.todo, count: missed.count - 2)
+        #expect(states == [.done, .cancelled] + given, "one step gives all back")
+        await vault.bridge.shutdown()
+    }
+
+    /// A write other devices are too old for names them, and says what to do,
+    /// with no id in it.
+    @Test
+    func aRefusalForOlderDevicesNamesThem() {
+        let ids = ["0a", "0b", "0c"].map { String(repeating: $0, count: 16) }
+        let refused = { (ids: [String]) in
+            BindingError.FeatureUnsupportedByDevices(
+                message: "enabling `routine.all_day` needs \(ids.count) other device(s) to update first: "
+                    + ids.joined(separator: ", ")
+            )
+        }
+        let names = [ids[0]: "Phone", ids[1]: "Studio Mac"]
+        #expect(
+            RoutineModel.refusal(refused([ids[0]]), devices: names)
+                == L10n.RoutineEditor.updateDevices(count: 1, names: "Phone")
+        )
+        let all = RoutineModel.refusal(refused(ids), devices: names)
+        for name in ["Phone", "Studio Mac", L10n.RoutineEditor.unnamedDevices(count: 1)] {
+            #expect(all.contains(name), "\(all)")
+        }
+        #expect(!all.contains("routine.all_day") && !ids.contains { all.contains($0) })
+    }
+
+    /// A routine that starts far ahead has no task to edit alone, so the
+    /// editor opens on the routine and says so.
+    @Test
+    func aRoutineFarAheadHasNoTaskToEditAlone() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        var draft = self.draft("Swim", rule: rule)
+        draft.startsAt = Timestamp((Date().timeIntervalSince1970 + 90 * 86_400) * 1000)
+        await model.create(draft)
+        #expect(await model.nextTask(of: try #require(model.visible.first)) == nil)
+        await vault.bridge.shutdown()
+    }
+
+    func draft(
         _ title: String,
         rule: Recurrence,
         timezone: String = "UTC"

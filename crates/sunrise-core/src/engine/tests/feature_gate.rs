@@ -459,8 +459,18 @@ fn a_build_advertises_its_features_once_per_change() {
 fn evs_logged(f: impl FnOnce()) -> Vec<String> {
     use tracing_subscriber::layer::SubscriberExt as _;
 
-    #[derive(Clone, Default)]
+    #[derive(Clone)]
     struct EvLog(Arc<PLMutex<Vec<String>>>);
+
+    impl Default for EvLog {
+        /// The capture pins the interest cache of `tracing` first: without that, a
+        /// callsite another test's thread reached with nobody listening stays cached
+        /// as one that nobody wants, and this log misses its events.
+        fn default() -> Self {
+            let _ = sunrise_log::test_util::events_emitted_by(|| {});
+            Self(Arc::default())
+        }
+    }
     struct Ev<'a>(&'a mut Vec<String>);
     impl tracing::field::Visit for Ev<'_> {
         fn record_str(&mut self, field: &tracing::field::Field, value: &str) {

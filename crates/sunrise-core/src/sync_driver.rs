@@ -76,6 +76,8 @@
 //!   the pump owes the transport.
 //! - `schedule` — the resync deadline and its floor, each batch's retransmit
 //!   deadline, and the reconnect backoff.
+//! - `send_queue` — how the outbox is cut into batches, what a turn of the pump
+//!   sends of the queue, and how a refused batch waits.
 //! - `shared` — the driver's live state, shared with `Core` across the task
 //!   boundary.
 //! - `shared_streams` — the Streams other accounts shared with this one, read
@@ -95,6 +97,7 @@
 
 mod frames;
 mod schedule;
+mod send_queue;
 mod shared;
 mod shared_streams;
 #[cfg(test)]
@@ -110,7 +113,8 @@ use std::time::Duration;
 use crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL;
 use crate::config::Rng;
 use crate::core::Core;
-use crate::snapshot_sync::{recover_gaps, GapRecovery};
+use crate::snapshot_sync::rollback::Rollback;
+use crate::snapshot_sync::{fill_holes, recover_gaps, GapRecovery};
 use frames::{
     build_hello, decode_hello_ack, encode_hello, encode_subscribe_session, subscribe_to_new_streams,
 };
@@ -118,6 +122,7 @@ use schedule::{
     backoff_sleep, next_deadline, retransmit_due, rng_unit, Deadlines, Due, InflightBatch,
     LossEvidence, SessionSchedule,
 };
+use send_queue::{in_batches, op_budget_wait, send_pending, turn_of, SendFailed};
 use sunrise_error::ErrorCode;
 use sunrise_sync::{Backoff, SyncState, Transport, TransportError};
 
@@ -857,6 +862,14 @@ async fn session(
     };
     let mut subscribed: HashSet<[u8; 16]> = entries.iter().map(|e| e.stream_id).collect();
     shared.reset_replay();
+    let mut recovery = GapRecovery::default();
+    // Before anything is sent: an op sent now would stand above what a relay
+    // put back from a backup lost, and hide it (ADR-0086).
+    recovery.rollback = match Rollback::compare(core, shared, transport.as_mut(), &subscribed).await
+    {
+        Ok(rollback) => rollback,
+        Err(e) => return SessionEnd::from_transport_error(e),
+    };
     if let Err(end) = shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await {
         return end;
     }
@@ -875,7 +888,6 @@ async fn session(
     // Streams the relay reported a cursor gap on, and what catching each up
     // from its snapshot record came to this session (ADR-0068).
     let mut gaps: Vec<[u8; 16]> = Vec::new();
-    let mut recovery = GapRecovery::default();
 
     // Initial outbox drain (fresh session: everything unacked is (re)sent —
     // idempotent apply on the peer tolerates replays).
@@ -938,20 +950,42 @@ async fn session(
     //
     // Sends happen sequentially at the top of the loop (no recv future alive),
     // so the transport is never mutably borrowed by two branches at once.
+    //
+    // A turn sends one op batch at most, and what has arrived is read before
+    // the next: on the SSE transport the ack of a batch is there when its send
+    // returns, and one that is unread when a later send ends the session counts
+    // for nothing. A queue past the relay's op budget then never got shorter.
+    let mut held_until: Option<tokio::time::Instant> = None;
     loop {
-        match send_pending(
-            transport.as_mut(),
-            &mut pending_sends,
-            &mut inflight,
-            &deadlines,
-        )
-        .await
-        {
+        held_until = held_until.filter(|until| *until > deadlines.now());
+        let mut turn = turn_of(&mut pending_sends, held_until.is_some());
+        let sent = send_pending(transport.as_mut(), &mut turn, &mut inflight, &deadlines).await;
+        // What a failed send left comes first.
+        turn.append(&mut pending_sends);
+        pending_sends = turn;
+        match sent {
             Ok(()) => {}
+            // The relay takes the batch later, and says when. The session goes
+            // on: what it receives and what is not a batch does not wait.
+            Err(SendFailed {
+                error,
+                of_batch: true,
+            }) => {
+                let Some(wait) = op_budget_wait(&error) else {
+                    return SessionEnd::from_transport_error(error);
+                };
+                tracing::debug!(
+                    ev = "sync.op.held",
+                    delay_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    n_ops = inflight_ops.len() as u64,
+                    "the relay's op budget is spent; the batches wait for it"
+                );
+                held_until = Some(deadlines.now() + wait);
+            }
             // A queued `Subscribe` named a share whose grant the relay no
             // longer honours. The frames queued behind it are kept, and go
             // out on the next turn.
-            Err(e) if shared_streams::is_grant_refusal(&e) => {
+            Err(e) if shared_streams::is_grant_refusal(&e.error) => {
                 if let Err(end) =
                     shared_streams::subscribe_now(core, transport.as_mut(), &subscribed).await
                 {
@@ -959,10 +993,12 @@ async fn session(
                 }
                 continue;
             }
-            Err(_) => return SessionEnd::Disconnected,
+            Err(e) => return SessionEnd::from_transport_error(e.error),
         }
 
         let wake_at = next_deadline(&inflight, &deadlines);
+        let wake_at = held_until.map_or(wake_at, |until| until.min(wake_at));
+        let more_to_send = held_until.is_none() && !pending_sends.is_empty();
         // A frame that has already arrived is read before anything else but
         // shutdown (#475). A send can hold the pump for a round trip, and on
         // the SSE transport the ack is already queued by the time it returns.
@@ -980,6 +1016,7 @@ async fn session(
             () = shared.submit_notified() => SessionEvent::Submit,
             _ = renewals.changed() => SessionEvent::CredentialRenewed,
             () = tokio::time::sleep_until(wake_at) => SessionEvent::Timer,
+            () = std::future::ready(()), if more_to_send => continue,
             // Last, so that bytes move only while no frame waits. It never
             // resolves: a transfer has nothing to say to the session.
             () = transfers.run() => continue,
@@ -1062,11 +1099,12 @@ async fn session(
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
                     let mut patience = RATE_LIMIT_WAIT_TOTAL;
-                    if crate::snapshot_sync::publish(
+                    if see_to_pins(
                         core,
+                        shared,
                         transport.as_mut(),
-                        &mut recovery.withheld,
-                        meta,
+                        &caught_up,
+                        &mut recovery,
                         &mut patience,
                     )
                     .await
@@ -1237,54 +1275,6 @@ fn encode_refresh_token(credential: &TokenSource) -> Option<Vec<u8>> {
     Some(frame)
 }
 
-/// Hand every queued frame to the transport, in order.
-///
-/// A batch's retransmit deadline is armed here, from the clock reading after
-/// its send returns, so the time a send spends blocked is not counted against
-/// the ack it is waiting for. A batch that is no longer in flight has been
-/// acked since it was queued, and there is nothing left to send for it.
-///
-/// A send that fails leaves every frame queued behind it in
-/// `pending_sends`, for a caller that goes on with the session. The frame it
-/// failed on is dropped, unless it is a batch's.
-async fn send_pending(
-    transport: &mut dyn Transport,
-    pending_sends: &mut Vec<Outgoing>,
-    inflight: &mut HashMap<u64, InflightBatch>,
-    deadlines: &Deadlines,
-) -> Result<(), TransportError> {
-    let mut queue = std::mem::take(pending_sends).into_iter();
-    while let Some(out) = queue.next() {
-        let sent = match out {
-            Outgoing::Frame(frame) => transport.send_frame(frame).await,
-            Outgoing::Batch(batch_id) => {
-                let Some(frame) = inflight.get(&batch_id).map(|b| b.frame.clone()) else {
-                    continue;
-                };
-                let sent = transport.send_frame(frame).await;
-                match sent {
-                    Ok(()) => {
-                        if let Some(batch) = inflight.get_mut(&batch_id) {
-                            if let Due::AfterSend(delay) = batch.due_at {
-                                batch.due_at = Due::At(deadlines.now() + delay);
-                            }
-                        }
-                    }
-                    // A batch is never dropped: its deadline is armed only
-                    // by a send, so one dropped here would never be resent.
-                    Err(_) => pending_sends.push(Outgoing::Batch(batch_id)),
-                }
-                sent
-            }
-        };
-        if let Err(e) = sent {
-            pending_sends.extend(queue);
-            return Err(e);
-        }
-    }
-    Ok(())
-}
-
 /// Process one inbound frame. `Err(end)` ends the session with `end`;
 /// malformed / non-fatal frames are logged-and-skipped as `Ok(())`.
 #[allow(clippy::too_many_arguments)]
@@ -1380,7 +1370,9 @@ async fn handle_frame(
             } else if let Ok(cu) = CaughtUpPayload::decode(&payload) {
                 shared.note_stream_caught_up(cu.stream_id);
                 caught_up.insert(cu.stream_id);
-                recovery.replay_ended(shared, cu.stream_id);
+                if recovery.replay_ended(shared, cu.stream_id) && !shared.has_unnamed_gap() {
+                    core.note_own_replayed(cu.stream_id);
+                }
             } else {
                 deadlines.note_loss(LossEvidence::UndecodableFrame);
             }
@@ -1492,10 +1484,11 @@ fn build_outbox_frames(
     if grew {
         out.push(Outgoing::Frame(encode_subscribe_session(core, subscribed)?));
     }
-    for (stream_id, ops) in groups {
-        if ops.is_empty() {
-            continue;
-        }
+    let batches = groups.into_iter().flat_map(|(stream_id, ops)| {
+        let batches = in_batches(ops);
+        batches.into_iter().map(move |ops| (stream_id, ops))
+    });
+    for (stream_id, ops) in batches {
         *batch_counter += 1;
         let batch_id = *batch_counter;
         let op_ids: Vec<[u8; 16]> = ops.iter().map(|(id, _)| *id).collect();
@@ -1541,6 +1534,30 @@ fn meta_read(
     recovery: &GapRecovery,
 ) -> crate::core::MetaRead {
     recovery.meta_read(shared, caught_up.contains(&crate::engine::META_STREAM))
+}
+
+/// Publish the snapshot records that are due, put back what the relay lost, and
+/// read the pins that may fill a hole here. Returns whether reading one brought
+/// this vault anything, so the session has to re-subscribe. All three wait out
+/// the relay's rate limit for as long as `patience` lasts.
+async fn see_to_pins<T: Transport + ?Sized>(
+    core: &Core,
+    shared: &SyncShared,
+    transport: &mut T,
+    caught_up: &HashSet<[u8; 16]>,
+    recovery: &mut GapRecovery,
+    patience: &mut Duration,
+) -> bool {
+    let meta = meta_read(shared, caught_up, recovery);
+    let withheld = &mut recovery.withheld;
+    let repaired = recovery
+        .rollback
+        .repair(core, shared, transport, withheld, meta, patience)
+        .await;
+    let published = crate::snapshot_sync::publish(core, transport, withheld, meta, patience).await;
+    let replayed = |s: &[u8; 16]| caught_up.contains(s);
+    let filled = fill_holes(core, transport, recovery, replayed, patience).await;
+    published | repaired | filled
 }
 
 /// A snapshot record applied outside a gap raised this vault's cursors, and the
@@ -1623,10 +1640,8 @@ async fn maybe_live<T: Transport + ?Sized>(
             }
         }
         core.sync_compact_if_due();
-        let meta = meta_read(shared, caught_up, recovery);
         let mut patience = RATE_LIMIT_WAIT_TOTAL;
-        let withheld = &mut recovery.withheld;
-        if crate::snapshot_sync::publish(core, transport, withheld, meta, &mut patience).await {
+        if see_to_pins(core, shared, transport, caught_up, recovery, &mut patience).await {
             // An encode that fails leaves the session `CatchingUp`, and the
             // resync tick asks again.
             if let Ok(frame) = encode_subscribe_all(core, subscribed) {

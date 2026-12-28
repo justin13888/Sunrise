@@ -34,7 +34,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 /// One outbox op ready to send: `(op_id, sealed envelope bytes)`.
-type OutboxOp = ([u8; 16], Vec<u8>);
+pub(crate) type OutboxOp = ([u8; 16], Vec<u8>);
 
 /// Outbox ops grouped under one stream: `(stream_id, ops)`.
 type OutboxGroup = ([u8; 16], Vec<OutboxOp>);
@@ -170,6 +170,10 @@ pub struct Core {
     published_snapshots: Mutex<std::collections::HashMap<[u8; 16], [u8; 16]>>,
     /// The pins this process looked at, for the repair of ADR-0084.
     pin_looks: Mutex<pin::PinLooks>,
+    /// The streams the relay has replayed to the end since this vault was
+    /// opened, so that this device has every op of its own that is there
+    /// ([`Self::note_own_replayed`]).
+    own_replayed: Mutex<HashSet<[u8; 16]>>,
     /// The manifest digest of the key bundle this process last saw the relay
     /// hold at least as much as (ADR-0069). Memory only, as
     /// `published_snapshots` is.
@@ -439,6 +443,7 @@ impl Core {
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),
             pin_looks: Mutex::default(),
+            own_replayed: Mutex::default(),
             published_key_bundle: Mutex::new(None),
             published_identity_chain: Mutex::new(None),
             restored_from_code,
@@ -1420,7 +1425,6 @@ impl Core {
     }
 
     pub(crate) fn sync_subscribe_entries(&self) -> Result<Vec<SubscribeEntry>, CoreError> {
-        use rusqlite::params;
         let db = self.db.lock();
         let conn = db.conn();
         let mut streams: std::collections::BTreeSet<[u8; 16]> = std::collections::BTreeSet::new();
@@ -1446,23 +1450,15 @@ impl Core {
         }
         let mut entries = Vec::with_capacity(streams.len());
         for stream_id in streams {
-            let mut stmt = conn.prepare(
-                "SELECT device_id, last_applied_seq FROM sync_cursors WHERE stream_id = ?",
-            )?;
-            let rows = stmt.query_map(params![&stream_id[..]], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
-            })?;
-            let mut cursors = Vec::new();
-            for row in rows {
-                let (dev, seq) = row?;
-                let Some(device_id) = to16(&dev) else {
-                    continue;
-                };
-                cursors.push(CursorEntry {
+            let replayed = self.own_replayed.lock().contains(&stream_id);
+            let unasked = (!replayed).then(|| self.device_id());
+            let cursors = Engine::subscribe_cursors(&db, &stream_id, unasked)?
+                .into_iter()
+                .map(|(device_id, last_applied_seq)| CursorEntry {
                     device_id,
-                    last_applied_seq: u64::try_from(seq).unwrap_or(0),
-                });
-            }
+                    last_applied_seq,
+                })
+                .collect();
             entries.push(SubscribeEntry {
                 grant: None,
                 cursors,
@@ -1472,8 +1468,9 @@ impl Core {
         Ok(entries)
     }
 
-    /// Load unacked outbox rows (skipping in-flight op ids), grouped by stream
-    /// in enqueue order, each op paired with its sealed envelope bytes.
+    /// Load unacked outbox rows (skipping in-flight op ids), grouped by stream:
+    /// the streams in enqueue order, the ops of each in `seq` order, each paired
+    /// with its sealed envelope bytes.
     pub(crate) fn sync_outbox_grouped(
         &self,
         skip: &HashSet<[u8; 16]>,
@@ -1482,7 +1479,7 @@ impl Core {
         let unacked = sunrise_storage::Outbox::list_unacked(&db)?;
         // Preserve first-seen stream order for stable batch grouping.
         let mut order: Vec<[u8; 16]> = Vec::new();
-        let mut groups: std::collections::HashMap<[u8; 16], Vec<OutboxOp>> =
+        let mut groups: std::collections::HashMap<[u8; 16], Vec<(u64, OutboxOp)>> =
             std::collections::HashMap::new();
         for entry in unacked {
             if skip.contains(&entry.op_id) {
@@ -1497,13 +1494,18 @@ impl Core {
                     order.push(entry.stream_id);
                     Vec::new()
                 })
-                .push((entry.op_id, env));
+                .push((entry.seq, (entry.op_id, env)));
         }
         Ok(order
             .into_iter()
             .map(|s| {
-                let ops = groups.remove(&s).unwrap_or_default();
-                (s, ops)
+                // By `seq`, whatever the clock said when each was written: a
+                // relay says how far it reaches by its highest, so an op that
+                // got there before one below it would hide that one for good
+                // (ADR-0086).
+                let mut ops = groups.remove(&s).unwrap_or_default();
+                ops.sort_by_key(|(seq, _)| *seq);
+                (s, ops.into_iter().map(|(_, op)| op).collect())
             })
             .collect())
     }
@@ -1540,7 +1542,7 @@ impl Core {
     /// change, which leaves the timer as the backstop it already is.
     pub(crate) fn sync_chain_wanted(&self) -> u64 {
         let db = self.db.lock();
-        self.engine.chain_integrity(&db).map_or(0, |c| c.wanted)
+        crate::engine::Engine::chain_wanted(&db).unwrap_or(0)
     }
 
     /// Publish every stream digest that is due, and wake the outbox drain if
@@ -1728,6 +1730,7 @@ pub(crate) use pin::{MetaRead, NoSeal, PinReadiness};
 mod place;
 mod planner;
 mod published;
+mod relay_lag;
 mod repair;
 mod replay;
 mod search;

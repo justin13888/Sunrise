@@ -79,6 +79,8 @@ struct TaskEditorView: View {
     /// The live places, read when the details pane appears; a ref the task
     /// holds that is not here shows as a deleted place.
     @State private var catalogue: [PlaceItem] = []
+    /// The fields another device changed at the same time.
+    @State private var conflicts: TaskConflictsModel?
     /// Set once the task is deleted, so the editor going away writes nothing
     /// to a task that is gone.
     @State private var deleted = false
@@ -207,6 +209,8 @@ struct TaskEditorView: View {
                 }
             }
 
+            TaskConflictsSection(model: conflicts)
+
             datesSection(model)
             if let blockers { BlockersSection(model: blockers) }
             ConstraintSections(model: tracked(model, \.constraints), catalogue: catalogue)
@@ -228,6 +232,11 @@ struct TaskEditorView: View {
         // A catalogue that cannot be read leaves every named place reading
         // as deleted until the editor reopens; it never blocks a save.
         .task { catalogue = (try? await bridge.places()) ?? [] }
+        .task(id: opened.id) {
+            let model = TaskConflictsModel(bridge: bridge, task: opened.id)
+            conflicts = model
+            await model.run()
+        }
         .task(id: blockers != nil) {
             await blockers?.refresh()
             await blockers?.follow()

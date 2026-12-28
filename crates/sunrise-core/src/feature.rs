@@ -102,6 +102,10 @@ pub const ROUTINE_DEADLINES_FEATURE: &str = "routine.deadlines";
 /// completion (ADR-0082 §2, #1465).
 pub const ROUTINE_AFTER_COMPLETION_FEATURE: &str = "routine.after_completion";
 
+/// The id of the feature a routine op uses when the routine's occurrences are
+/// whole days (#1480).
+pub const ROUTINE_ALL_DAY_FEATURE: &str = "routine.all_day";
+
 /// The id of the feature that carries identity-signed revocations
 /// (ADR-0058 §7): the holder of `ID_S_priv` signs a revocation only in a
 /// vault that requires it.
@@ -360,6 +364,17 @@ pub static FEATURES: &[Feature] = &[
         field_op_kinds: &[],
         retyped: &[],
         since: 37,
+    },
+    // A routine anchored on a day, with no time (issue #1480). A build without
+    // it would plan each occurrence at midnight and call it due by then. Only
+    // an `all_day` anchor holds a `date`.
+    Feature {
+        id: ROUTINE_ALL_DAY_FEATURE,
+        op_kinds: &[],
+        fields: &["starts_at.date"],
+        field_op_kinds: &[],
+        retyped: &[],
+        since: 40,
     },
     // A replica's claim that its own fold bounded a device (ADR-0078, issue
     // #1246). A build that parks it keeps the bound it had, so nothing is
@@ -889,6 +904,25 @@ mod tests {
         assert_eq!(
             features_used(FEATURES, &patch(&rtn, vec![("starts_at", floating)])),
             ["routine.civil_times", FIELD_OPS_FEATURE]
+        );
+        let all_day = Value::Map(vec![
+            (text("kind"), text("all_day")),
+            (text("date"), text("2026-10-26")),
+        ]);
+        let mut used = features_used(FEATURES, &patch(&rtn, vec![("starts_at", all_day.clone())]));
+        used.sort_unstable();
+        assert_eq!(
+            used,
+            [
+                FIELD_OPS_FEATURE,
+                ROUTINE_ALL_DAY_FEATURE,
+                "routine.civil_times"
+            ]
+        );
+        assert_eq!(
+            features_used(FEATURES, &patch(&rtn, vec![("ends_at", all_day)])),
+            ["routine.civil_times", FIELD_OPS_FEATURE],
+            "an all-day end needs no more than the others"
         );
         assert_eq!(
             features_used(

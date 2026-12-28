@@ -27,6 +27,9 @@ pub struct CborValue(pub ciborium::value::Value);
 impl Eq for CborValue {}
 
 impl CborValue {
+    /// CBOR `null`.
+    pub const NULL: Self = Self(ciborium::value::Value::Null);
+
     /// Borrow the underlying value.
     #[must_use]
     pub const fn get(&self) -> &ciborium::value::Value {

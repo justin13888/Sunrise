@@ -10,7 +10,7 @@ use sunrise_domain::{PrefTarget, PrefValue};
 /// two moments.
 const ROOT: [u8; 32] = [0x38; 32];
 
-fn sleep_at_one(e: &Engine, db: &mut Db) {
+pub(super) fn sleep_at_one(e: &Engine, db: &mut Db) {
     for day in ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] {
         e.apply(
             db,
