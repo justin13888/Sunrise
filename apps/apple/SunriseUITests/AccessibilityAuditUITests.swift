@@ -475,7 +475,7 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         // background's #f7f7f7.
         if element.identifier == "settings.caption" { return true }
         // Not a defect: three inspector captions, where they wrap. They read
-        // 6.2:1 or better, and failed in the text colour too (#1547).
+        // 6.06:1 or better, and failed in the text colour too (#1547).
         if Self.inspectorCaptions.contains(element.identifier), element.frame.height > 20 { return true }
         // Not a defect: the calendar's first hour label, "12am", in light
         // mode. Measured from the rendered pixels on the first light run,

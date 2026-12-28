@@ -8,9 +8,10 @@ import Testing
 /// pane fits the column, with no control wider than it or cut at an edge
 /// (#1547).
 ///
-/// The task is one that uses everything, saved to the vault: the editor reads
-/// its task again as it opens, so a field set on a copy alone is gone before
-/// it is drawn.
+/// The task is one that uses everything a single device can give it, saved to
+/// the vault: the editor reads its task again as it opens, so a field set on a
+/// copy alone is gone before it is drawn. What an opened rule and a conflict
+/// draw is laid out on its own.
 @MainActor
 struct InspectorWidthTests {
     @Test(arguments: TaskEditorPane.allCases, [260, 340] as [CGFloat])
@@ -42,11 +43,43 @@ struct InspectorWidthTests {
         try await expectFits(form, width, "an opened rule", controls: 6)
     }
 
+    /// A conflict takes two devices to make, so its section is given one, in
+    /// the form the editor puts it in: each value with its button.
+    @Test(arguments: [260, 340] as [CGFloat])
+    func aConflictFitsTheColumn(_ width: CGFloat) async throws {
+        let vault = try await TestVault()
+        let choices = [Self.long, "Renew the visa"].enumerated().map { index, text in
+            TaskConflictsModel.Choice(
+                id: "\(index)", field: L10n.TaskEditor.titleField, text: text,
+                isShown: index == 0, keep: .restore(id: "tsk_1")
+            )
+        }
+        let field = TaskConflictsModel.Field(
+            id: "title", label: L10n.TaskEditor.titleField, note: Self.long, choices: choices
+        )
+        let model = TaskConflictsModel(
+            bridge: vault.bridge, task: "tsk_1",
+            groups: [.init(id: "tsk_1", title: Self.long, fields: [field])]
+        )
+        let form = Form { TaskConflictsSection(model: model) }.formStyle(.grouped)
+        // Its buttons are SwiftUI's own drawing and not controls, so what says
+        // they are there is the form's height.
+        let height = try await expectFits(form, width, "a conflict", controls: 0)
+        #expect(height > 200, "the conflict was drawn: \(height)")
+        await vault.bridge.shutdown()
+    }
+
     // MARK: - Helpers
 
+    private static let long = "Renew the passport before the trip in August, with both photographs"
+
     /// Lay `view` out in a column of `width`, once it draws at least
-    /// `controls` controls, and expect it and each of them to fit.
-    private func expectFits(_ view: some View, _ width: CGFloat, _ name: String, controls: Int) async throws {
+    /// `controls` controls, and expect it and each of them to fit. Returns how
+    /// tall what it scrolls is.
+    @discardableResult
+    private func expectFits(
+        _ view: some View, _ width: CGFloat, _ name: String, controls: Int
+    ) async throws -> CGFloat {
         let taken = Taken()
         let host = NSHostingView(rootView: view.onGeometryChange(for: Double.self) {
             Double($0.size.width)
@@ -77,6 +110,11 @@ struct InspectorWidthTests {
         for (control, frame) in drawn {
             #expect(frame.minX >= 0 && frame.maxX <= width, "\(name): \(control) at \(frame)")
         }
+        return Self.scrolled(in: host)?.frame.height ?? 0
+    }
+
+    private static func scrolled(in view: NSView) -> NSView? {
+        (view as? NSScrollView)?.documentView ?? view.subviews.lazy.compactMap(scrolled).first
     }
 
     private static var rule: Constraint {
@@ -93,10 +131,10 @@ struct InspectorWidthTests {
         )
     }
 
-    /// A task with a target, a deadline, a rule, a place, a blocker and an
-    /// attachment, each with a name longer than the column.
+    /// A task with a note, a target, a deadline, a rule, a place, a blocker
+    /// and an attachment, each with text longer than the column.
     private func fullTask(_ vault: borrowing TestVault) async throws -> TaskItem {
-        let long = "Renew the passport before the trip in August, with both photographs"
+        let long = Self.long
         let bridge = vault.bridge
         let place = try await bridge.submit(.createPlace(draft: PlaceDraftIn(
             name: "Passport office on the corner of the high street",
@@ -121,7 +159,10 @@ struct InspectorWidthTests {
 
     private func draft(_ title: String, _ constraints: [Constraint]) -> TaskDraftIn {
         TaskDraftIn(
-            title: title, body: nil, streamId: nil, contexts: [], priority: nil, energy: nil,
+            title: title, body: NoteFixture.body([
+                .paragraph(inline: NoteFixture.plain(title)),
+                .paragraph(inline: NoteFixture.plain(String(repeating: "photograph", count: 8)))
+            ]), streamId: nil, contexts: [], priority: nil, energy: nil,
             estimatedDurationS: 5400, scheduledAt: nil, dueAt: .allDay(date: "2026-06-08"),
             schedulingConstraints: constraints, assignee: nil, reminderLeadS: nil,
             targetAt: .allDay(date: "2026-06-06")
