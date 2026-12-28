@@ -73,14 +73,16 @@ struct KeyHintTests {
 /// binding only the people who read the source have.
 @MainActor
 struct KeymapReachTests {
-    /// The iPad's More menu and the triage queue's name a row with its key.
+    /// The iPad's More menu and the triage queue's name a row with its key. A
+    /// phone, held to no key, names the row alone.
     @Test @MainActor
     func aRowOfAMenuNamesTheKeyInForce() throws {
         let inbox = try #require(KeySlot.byID["application.inbox"])
         let mine = Keymap(overrides: [inbox: [KeyChord("j", [.command])]])
-        #expect(mine.rowTitle("Inbox", for: .inbox) == "Inbox   ⌘J")
+        let hasKeys = KeyboardClass.isDesktopClass
+        #expect(mine.rowTitle("Inbox", for: .inbox) == (hasKeys ? "Inbox   ⌘J" : "Inbox"))
         #expect(mine.rowTitle(to: .review).hasPrefix(Destination.review.title))
-        #expect(Keymap.standard.rowTitle(to: .list(.inbox)) == "Inbox   ⌘2")
+        #expect(Keymap.standard.rowTitle(to: .list(.inbox)) == (hasKeys ? "Inbox   ⌘2" : "Inbox"))
     }
 
     /// Every action this platform offers that has a key, or can be given one.
