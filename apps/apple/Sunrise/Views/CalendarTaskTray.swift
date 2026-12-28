@@ -143,14 +143,23 @@ private struct CalendarTrayRow: View {
     let task: TaskItem
     let model: CalendarModel
     @Environment(\.keymap) private var keymap
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let aim = model.aim(of: task.id)
+        let isLarge = dynamicTypeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "circle").font(.caption).foregroundStyle(.muted).accessibilityHidden(true)
-                Text(task.title).lineLimit(3)
-                Spacer(minLength: 4)
+            TrailingRow(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // The column is narrow, and at the largest sizes the title
+                    // needs all of it.
+                    if !isLarge {
+                        Image(systemName: "circle")
+                            .font(.caption).foregroundStyle(.muted).accessibilityHidden(true)
+                    }
+                    Text(task.title).lineLimit(isLarge ? nil : 3)
+                }
+            } trailing: {
                 if aim == nil {
                     Button { Task { await model.place(task) } } label: {
                         Label(AppAction.placeTask.title, systemImage: AppAction.placeTask.symbol)

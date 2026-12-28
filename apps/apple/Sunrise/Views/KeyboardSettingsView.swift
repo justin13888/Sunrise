@@ -155,14 +155,14 @@ private struct KeyBindingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            TrailingRow {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(slot.action.title)
                     if let place {
                         Text(place).font(.caption).foregroundStyle(.muted)
                     }
                 }
-                Spacer(minLength: 12)
+            } trailing: {
                 if isRecording {
                     recorder
                 } else {
@@ -195,7 +195,9 @@ private struct KeyBindingRow: View {
     private var recorder: some View {
         HStack(spacing: 8) {
             Text(L10n.Keyboard.Editor.press).font(.callout).foregroundStyle(.tint)
-            Button(L10n.Action.cancel) { editor.stop(preferences) }
+            Button { editor.stop(preferences) } label: {
+                Text(L10n.Action.cancel).modifier(MinimumTouchTarget())
+            }
         }
         .buttonStyle(.borderless)
         .background {
@@ -213,10 +215,12 @@ private struct KeyBindingRow: View {
                 .font(chords.isEmpty ? .callout : .callout.monospaced())
                 .foregroundStyle(.muted)
                 .accessibilityIdentifier("keys.\(slot.id).label")
-            Button(L10n.Keyboard.Editor.change) { editor.record(slot, adding: false, preferences) }
-                .accessibilityLabel(L10n.Keyboard.Editor.changeNamed(command: slot.action.title))
-                .accessibilityIdentifier("keys.\(slot.id).change")
-            Menu(L10n.Keyboard.Editor.more(command: slot.action.title), systemImage: "ellipsis.circle") {
+            Button { editor.record(slot, adding: false, preferences) } label: {
+                Text(L10n.Keyboard.Editor.change).modifier(MinimumTouchTarget())
+            }
+            .accessibilityLabel(L10n.Keyboard.Editor.changeNamed(command: slot.action.title))
+            .accessibilityIdentifier("keys.\(slot.id).change")
+            Menu {
                 if slot.takesSeveral, !chords.isEmpty {
                     Button(L10n.Keyboard.Editor.add) { editor.record(slot, adding: true, preferences) }
                 }
@@ -227,8 +231,11 @@ private struct KeyBindingRow: View {
                     editor.reset(slot, preferences)
                 }
                 .disabled(chords == slot.defaults)
+            } label: {
+                Label(L10n.Keyboard.Editor.more(command: slot.action.title), systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+                    .modifier(MinimumTouchTarget())
             }
-            .labelStyle(.iconOnly)
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityIdentifier("keys.\(slot.id).more")

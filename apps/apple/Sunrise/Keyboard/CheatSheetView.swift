@@ -36,9 +36,9 @@ struct CheatSheetView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.muted)
                             ForEach(section.rows) { row in
-                                HStack(alignment: .firstTextBaseline) {
+                                TrailingRow(alignment: .firstTextBaseline) {
                                     Text(row.title)
-                                    Spacer(minLength: 20)
+                                } trailing: {
                                     Text(row.keys)
                                         .font(.callout.monospaced())
                                         .foregroundStyle(.muted)
@@ -61,6 +61,7 @@ struct CheatSheetView: View {
             .padding(16)
         }
         .macSheetFrame(width: 460, height: 560)
+        .plainSheetBackground()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cheatsheet")
     }

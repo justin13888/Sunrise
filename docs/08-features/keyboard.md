@@ -372,6 +372,8 @@ focused) the browser keeps the binding.
 ## Accessibility
 
 - All keyboard shortcuts have a visible UI affordance — no hidden-only commands.
+- At the accessibility text sizes a row of the palette, the `?` sheet and the
+  shortcut list puts its key under its name.
 - VoiceOver / TalkBack / NVDA traversal is keyboard-equivalent.
 - Focus indicators are *always* visible (no `outline: none` overrides). Contrast is WCAG 2.1 AA minimum (3:1 against adjacent colors). Every interactive element MUST have a visible focus indicator.
 

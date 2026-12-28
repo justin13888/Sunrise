@@ -14,6 +14,9 @@ struct CommandPaletteView: View {
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.keymap) private var keymap
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Grows with the symbols, so that none reaches into its title.
+    @ScaledMetric private var symbolWidth = 18
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,6 +25,7 @@ struct CommandPaletteView: View {
             rows
         }
         .macSheetFrame(width: 460, height: 380)
+        .plainSheetBackground()
         .task { focused = true }
         // One search per pause in the typing. A query typed over cancels this
         // one's wait, and a slow answer to it is refused by the model.
@@ -105,16 +109,20 @@ struct CommandPaletteView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: entry.symbol)
-                    .frame(width: 18)
+                    .frame(width: symbolWidth)
                     .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
-                Text(entry.title)
-                    .lineLimit(1)
-                    .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
-                Spacer(minLength: 12)
-                if !note.isEmpty {
-                    Text(note)
-                        .font(entry.action == nil ? .callout : .callout.monospaced())
-                        .foregroundStyle(.muted)
+                TrailingRow {
+                    Text(entry.title)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        .foregroundStyle(entry.isEnabled ? .primary : .tertiary)
+                } trailing: {
+                    if !note.isEmpty {
+                        Text(note)
+                            .font(entry.action == nil ? .callout : .callout.monospaced())
+                            // Muted text has too little contrast on the
+                            // highlight's tint.
+                            .foregroundStyle(isHighlighted ? AnyShapeStyle(.primary) : AnyShapeStyle(.muted))
+                    }
                 }
             }
             .padding(.horizontal, 8)
