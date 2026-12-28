@@ -23,14 +23,16 @@ struct VaultWindowsTests: ShellTesting {
         let root = window(showing: RootView(session: session, surfaces: surfaces))
         #expect(try await eventually { surfaces.windows.openAnother != nil })
         let snapshot = window(showing: Text(verbatim: "A snapshot"))
-        #expect(snapshot.canBecomeMain && OwnWindows.isInFront(snapshot, of: root))
+        #expect(snapshot.canBecomeMain)
+        #expect(await OwnWindows.comesInFront(snapshot, of: root))
 
         surfaces.follow(try #require(URL(string: "sunrise://triage")))
-        #expect(OwnWindows.isInFront(root, of: snapshot), "a link")
+        #expect(await OwnWindows.comesInFront(root, of: snapshot), "a link")
 
         snapshot.makeKeyAndOrderFront(nil)
+        #expect(await OwnWindows.comesInFront(snapshot, of: root))
         #expect(surfaces.windows.bringForward(), "a menu item")
-        #expect(OwnWindows.isInFront(root, of: snapshot))
+        #expect(await OwnWindows.comesInFront(root, of: snapshot))
 
         root.contentView = nil
         root.close()
@@ -43,7 +45,7 @@ struct VaultWindowsTests: ShellTesting {
     /// first. While a full-screen app is in front, `orderedWindows` does not
     /// tell which that is (#1626): here it keeps the order they were made in.
     @Test
-    func theVaultWindowUsedLastComesForward() throws {
+    func theVaultWindowUsedLastComesForward() async throws {
         let windows = VaultWindows()
         let both = ["First", "Second"].map { window(showing: Text(verbatim: $0)) }
         both.forEach(windows.add)
@@ -57,9 +59,11 @@ struct VaultWindowsTests: ShellTesting {
         for (used, other) in [(both[0], both[1]), (both[1], both[0])] {
             used.makeKeyAndOrderFront(nil)
             snapshot.makeKeyAndOrderFront(nil)
+            #expect(await OwnWindows.comesInFront(used, of: other))
+            #expect(await OwnWindows.comesInFront(snapshot, of: used))
             #expect(windows.bringForward())
-            #expect(OwnWindows.isInFront(used, of: snapshot), "\(used.windowNumber)")
-            #expect(OwnWindows.isInFront(snapshot, of: other), "\(other.windowNumber)")
+            #expect(await OwnWindows.comesInFront(used, of: snapshot), "\(used.windowNumber)")
+            #expect(await OwnWindows.comesInFront(snapshot, of: other), "\(other.windowNumber)")
         }
         (both + [snapshot]).forEach { $0.close() }
     }

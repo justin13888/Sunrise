@@ -15,7 +15,13 @@ enum OwnWindows {
     /// From the front to the back.
     static var ordered: [NSWindow] { NSApplication.shared.windowsFrontFirst }
 
-    static func isInFront(_ window: NSWindow, of other: NSWindow) -> Bool {
+    /// Whether `window` is in front of `other`, once the window server says so:
+    /// it keeps the order, and a busy one tells of a change only later.
+    static func comesInFront(_ window: NSWindow, of other: NSWindow) async -> Bool {
+        await Stage.eventually { isInFront(window, of: other) }
+    }
+
+    private static func isInFront(_ window: NSWindow, of other: NSWindow) -> Bool {
         let order = ordered
         guard let first = order.firstIndex(of: window),
               let second = order.firstIndex(of: other) else { return false }
