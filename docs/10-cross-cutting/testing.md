@@ -215,8 +215,8 @@ stays at production strength.
   - Capture → save → see in Today.
   - Mark done → state persists across relaunch.
 - Platform-specific tooling: XCTest on macOS; Espresso and Playwright when Android and Web are scheduled. The CLI needs none — `crates/sunrise-cli/tests/cli.rs` runs the real binary against a real vault, which covers the same three critical paths without a UI harness at all.
-- The web client's worker is unit-tested without a browser: `apps/web/src/worker-core.ts` takes the OPFS directory, the reply channel and the message source as arguments, and `apps/web/src/worker-core.test.ts` covers a vault-root file of the wrong length being refused, a root minted on first run, replies in arrival order with no two calls overlapping, and a throw answered with `ok:false`. `apps/web/src/wasm.test.ts` covers the page side against a fake worker.
-- The seam between them runs in headless Chromium under Playwright: `mise run web-e2e` builds the wasm bundle (`web-wasm`), builds the app, serves it with `vite preview`, and runs `apps/web/e2e/core.e2e.ts`. The page starts the real `core.worker.ts`, which loads the real `sunrise-core-wasm` bundle and opens its vault in real OPFS. One spec checks the worker reports `ready`, creates a task, reads it back from the Inbox, reloads, and finds the same task and the same 32-byte vault root, with nothing in the `localStorage` stub. One reads `vault.db` out of OPFS and fails if it is plaintext SQLite or holds a task's title, then checks that the vault opens with the root stored unprotected beside it and with no other: the file is encrypted, and is still not safe at rest ([ADR-0055](../11-adr/0055-web-wasm-core.md)). One puts a vault written at `STORAGE_V` 61 (`apps/web/e2e/fixtures/`), with its task in the op log alone, in place of the browser's, and checks the open migrates it and rebuilds its projection. The last writes a 5-byte vault-root file first and checks the worker refuses it with `loadOrCreateRoot`'s error, the page falls back to the stub and still renders, and the file is left as it was. The app has no capture UI and shows only Today, so the specs do not create the task through the UI: `apps/web/e2e/harness.ts` wraps `Worker` before the page's scripts run and sends the worker's own `CoreRequest`s to the worker the page started. Capture, completion and their rendering are not covered by a browser run. Without the bundle the specs skip and name the command that builds it. CI's `web-e2e` job runs them on every pull request, on every push to `master`, on schedule and on dispatch, beside `wasm-core`, which lints the same build: a filesystem call on the open path compiles for wasm32, passes every native test, and fails only in a browser (#1512).
+- The web client's worker is unit-tested without a browser: `apps/web/src/vault-root.ts` and `worker-core.ts` take the OPFS directory, the passphrase functions, the reply channel and the message source as arguments. `vault-root.test.ts` covers a root minted on first run and never beside a database that has lost its key, a file of the wrong length or a damaged one being refused, and setting, changing and removing a passphrase with the tab dying in each write and delete, after each of which the same root still opens. `worker-core.test.ts` covers the locked vault, a wrong passphrase, secrets wiped after use, replies in arrival order with no two calls overlapping, and a throw answered with `ok:false`. `wasm.test.ts` covers the page side against a fake worker, and that no failure gives the stub to a vault with a passphrase or without its key.
+- The seam between them runs in headless Chromium under Playwright: `mise run web-e2e` builds the wasm bundle (`web-wasm`), builds the app, serves it with `vite preview`, and runs `apps/web/e2e/*.e2e.ts`. The page starts the real `core.worker.ts`, which loads the real `sunrise-core-wasm` bundle and opens its vault in real OPFS. One spec checks the worker reports `ready`, creates a task, reads it back from the Inbox, reloads, and finds the same task and the same 32-byte vault root, with nothing in the `localStorage` stub. One reads `vault.db` out of OPFS and fails if it is plaintext SQLite or holds a task's title, then checks that the vault opens with the root stored unprotected beside it and with no other: a vault with no passphrase is encrypted, and is still not safe at rest ([ADR-0055](../11-adr/0055-web-wasm-core.md)). One puts a vault written at `STORAGE_V` 61 (`apps/web/e2e/fixtures/`), with its task in the op log alone, in place of the browser's, and checks the open migrates it and rebuilds its projection. One writes a 5-byte vault-root file first and checks the worker refuses it, the page falls back to the stub and still renders, and the file is left as it was. `passphrase.e2e.ts` sets, changes and removes a passphrase through the page. It searches everything in OPFS, IndexedDB and `localStorage` for the old root and the passphrase, before (when it must find the root) and after (when it must find neither), and checks the locked screen, a wrong passphrase, a second tab that waits for the first and is then asked, the warning in both views while the browser has not deleted the unprotected key, a lost key, a browser that refuses storage, and that neither a missing bundle nor a damaged file brings up the stub ([ADR-0087](../11-adr/0087-web-vault-passphrase.md)). The app has no capture UI and shows only Today, so the specs do not create the task through the UI: `apps/web/e2e/harness.ts` wraps `Worker` before the page's scripts run and sends the worker's own `CoreRequest`s to the worker the page started. Capture, completion and their rendering are not covered by a browser run. Without the bundle the specs skip and name the command that builds it. CI's `web-e2e` job runs them on every pull request, on every push to `master`, on schedule and on dispatch, beside `wasm-core`, which lints the same build: a filesystem call on the open path compiles for wasm32, passes every native test, and fails only in a browser (#1512).
 
 ### 5. Network / chaos tests
 
@@ -443,22 +443,41 @@ the last nightly that tested its own (`cargo mutants --in-diff`, from the commit
 at a time limit. It has no floor and no survivor fails it: a rate over one day's
 diff compares with nothing.
 
+A day can change more than those shards have time for: a night tests about 380
+mutants, or some 5,500 added lines. It then tests a sample.
+`.github/scripts/mutants-sample.py` shuffles the mutants of the whole diff, so
+no file is left out by its place in the list. The seed is the run's id, which the
+shards' logs and the run's summary print.
+
 The `Changed core report` job after the shards writes the run's summary: how
-many mutants were tested and how many were not, the survivors, and every
-untested mutant by name. What a night can come to:
+many mutants were tested and how many were not, the survivors, the tested share
+of each file with an untested mutant, and every such mutant by name. What a night
+can come to:
 
 | The night | Its jobs | The next night starts from |
 |---|---|---|
 | tested every mutant | green | this night's commit |
-| ran out of time | the shards green, the report red | this night's commit |
-| had a shard that could not measure (its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
+| ran out of time | green, with a warning that has the counts and the files with none or few tested | this night's commit |
+| ran out of time with fewer than 60 tested, ten a shard, and under half of what it was given | the shards green, the report red | this night's commit |
+| had a shard that could not measure (its build or its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
 | never wrote its report | the report red | the same commit as this one |
 
-So a day too large for the limit is red for one night and holds no later one.
-The shards deal the mutants out in turn, so what such a night leaves is spread
-over the whole diff. No later night tests it unless its lines change again: to
-test it, run `mise run mutants sunrise-core --base <base>`, with the base that
-night's `Changed core lines` job printed.
+Sixty is under a sixth of what a night tests, and ten a shard under a quarter of
+what the slowest one did on the night that was measured. Fewer than that says the
+suite or the runners broke, not that the day was large. A night given under 120
+needs only half of them, so that one mutant left over does not turn it red.
+
+Nothing is carried over, from a night under that floor either, so no later night
+tests the rest unless its lines change again. To test it, run
+`mise run mutants sunrise-core --base <base>`, with the base that night's
+`Changed core lines` job printed. To repeat a shard of that night in its order,
+check out its commit and run
+
+```bash
+git diff <base> HEAD -- crates/sunrise-core > /tmp/changed.diff
+PROPTEST_CASES=8 .github/scripts/mutants-sample.py <seed> <k>/6 <new directory> \
+  cargo mutants -p sunrise-core --all-features --jobs 1 --in-diff /tmp/changed.diff
+```
 
 Each mutant pays for the crate's whole test suite, and two property tests are
 over half of its wall clock. A changed-lines run, nightly or `--base`, therefore

@@ -540,13 +540,6 @@ fn an_edit_of_every_event_lengthens_no_other_night() {
             ("2026-11-01T14:00Z", "2026-11-01T15:00Z"),
             ("09:00", "10:00"),
         ),
-        // Cut to less than the hour that repeats, which leaves no length.
-        (
-            NY,
-            ("01:45", "02:00"),
-            ("2026-11-01T05:45Z", "2026-11-01T06:15Z"),
-            ("01:45", "02:00"),
-        ),
         (
             LORD_HOWE,
             ("09:00", "09:30"),

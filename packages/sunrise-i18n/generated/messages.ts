@@ -48,6 +48,45 @@ const catalog: Catalog = {
         "web.settings.issue.unsupported_scheme": [{ kind: "text", value: "The address must start with https://." }],
         "web.settings.issue.insecure_remote": [{ kind: "text", value: "Plain http:// is allowed only for a server on this computer. Use https://." }],
         "web.settings.issue.not_an_origin": [{ kind: "text", value: "Give only the scheme, host and port, with no path, query or password." }],
+        "web.vault.unprotected": [{ kind: "text", value: "Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, set a passphrase." }],
+        "web.vault.unprotected_stub": [{ kind: "text", value: "Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, use the Sunrise app." }],
+        "web.vault.incomplete": [{ kind: "text", value: "This vault has a passphrase, but the browser has not deleted the unprotected copy of its key, so the passphrase does not protect it yet. Reload the page and unlock the vault to try again." }],
+        "web.vault.set_passphrase": [{ kind: "text", value: "Set a passphrase" }],
+        "web.vault.locked_heading": [{ kind: "text", value: "Your vault is locked" }],
+        "web.vault.passphrase_field": [{ kind: "text", value: "Passphrase" }],
+        "web.vault.unlock": [{ kind: "text", value: "Unlock" }],
+        "web.vault.unlocking": [{ kind: "text", value: "Unlocking…" }],
+        "web.vault.no_reset": [{ kind: "text", value: "A forgotten passphrase cannot be reset." }],
+        "web.vault.wrong_passphrase": [{ kind: "text", value: "That passphrase does not open this vault." }],
+        "web.vault.unlock_failed": [{ kind: "text", value: "The vault did not open, and nothing in it was changed. " }, { kind: "arg", name: "reason" }],
+        "web.vault.unavailable_heading": [{ kind: "text", value: "Sunrise cannot open your vault" }],
+        "web.vault.unavailable": [{ kind: "text", value: "Nothing in the vault was changed. Reload the page to try again." }],
+        "web.vault.unavailable_keyless": [{ kind: "text", value: "The key to the vault on this device is missing or damaged, and its tasks cannot be read without it. Nothing in the vault was changed. If you have a backup of this browser profile, restoring it may bring the key back. Clearing this site's data deletes the vault and lets you start a new one." }],
+        "web.vault.unavailable_refused": [{ kind: "text", value: "This browser does not let Sunrise store anything here, so it cannot look for a vault. If this is a private window, open Sunrise in an ordinary one. Otherwise allow this site to store data in the browser's settings, then reload the page." }],
+        "web.vault.unavailable_reason": [{ kind: "text", value: "Reason: " }, { kind: "arg", name: "reason" }],
+        "web.passphrase.heading": [{ kind: "text", value: "Passphrase" }],
+        "web.passphrase.state_none": [{ kind: "text", value: "This vault has no passphrase. Anyone who can use this browser profile can read it." }],
+        "web.passphrase.state_set": [{ kind: "text", value: "This vault opens only with its passphrase." }],
+        "web.passphrase.about_forgotten": [{ kind: "text", value: "If you forget the passphrase, the vault is lost. Nobody can reset it." }],
+        "web.passphrase.about_old_key": [{ kind: "text", value: "Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too." }],
+        "web.passphrase.about_change": [{ kind: "text", value: "The key itself does not change. Whoever knows the old passphrase and has a copy of this browser profile from before the change, or recovers it from this device's disk, can still open this vault, with what you add later too." }],
+        "web.passphrase.about_browser": [{ kind: "text", value: "If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it." }],
+        "web.passphrase.about_session": [{ kind: "text", value: "The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it." }],
+        "web.passphrase.new_field": [{ kind: "text", value: "New passphrase" }],
+        "web.passphrase.repeat_field": [{ kind: "text", value: "New passphrase again" }],
+        "web.passphrase.current_field": [{ kind: "text", value: "Current passphrase" }],
+        "web.passphrase.set": [{ kind: "text", value: "Set passphrase" }],
+        "web.passphrase.change": [{ kind: "text", value: "Change passphrase" }],
+        "web.passphrase.remove": [{ kind: "text", value: "Remove passphrase" }],
+        "web.passphrase.about_remove": [{ kind: "text", value: "Without a passphrase the vault's key is stored unprotected again, and anyone who can use this browser profile can read your tasks." }],
+        "web.passphrase.working": [{ kind: "text", value: "Working…" }],
+        "web.passphrase.set_done": [{ kind: "text", value: "Passphrase set. You will be asked for it the next time you open this page." }],
+        "web.passphrase.change_done": [{ kind: "text", value: "Passphrase changed." }],
+        "web.passphrase.remove_done": [{ kind: "text", value: "Passphrase removed. This vault is no longer protected on this device." }],
+        "web.passphrase.too_short": [{ kind: "plural", name: "min", arms: [{ key: "one", parts: [{ kind: "text", value: "Use at least " }, { kind: "pound" }, { kind: "text", value: " character. A few unrelated words are easier to remember." }] }, { key: "other", parts: [{ kind: "text", value: "Use at least " }, { kind: "pound" }, { kind: "text", value: " characters. A few unrelated words are easier to remember." }] }] }],
+        "web.passphrase.mismatch": [{ kind: "text", value: "The two passphrases are not the same." }],
+        "web.passphrase.failed": [{ kind: "text", value: "Sunrise could not finish that. " }, { kind: "arg", name: "reason" }],
+        "web.passphrase.change_failed": [{ kind: "text", value: "Sunrise could not finish changing the passphrase. If one of the two does not open the vault, use the other. " }, { kind: "arg", name: "reason" }],
         "docs.site.title": [{ kind: "text", value: "Sunrise" }],
         "docs.site.description": [{ kind: "text", value: "Local-first, end-to-end encrypted productivity: the design, the protocol, and the decisions behind them." }],
         "docs.site.nav_adrs": [{ kind: "text", value: "Decisions" }],
@@ -145,6 +184,93 @@ export function createMessages(requested: readonly string[]) {
                     /** Give only the scheme, host and port, with no path, query or password. */
                     notAnOrigin: (): string => f("web.settings.issue.not_an_origin"),
                 },
+            },
+            vault: {
+                /** Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, set a passphrase. */
+                unprotected: (): string => f("web.vault.unprotected"),
+                /** Sunrise on the web does not protect the tasks it stores on this device. Anyone who can use this browser profile can read them. To protect them on this device, use the Sunrise app. */
+                unprotectedStub: (): string => f("web.vault.unprotected_stub"),
+                /** This vault has a passphrase, but the browser has not deleted the unprotected copy of its key, so the passphrase does not protect it yet. Reload the page and unlock the vault to try again. */
+                incomplete: (): string => f("web.vault.incomplete"),
+                /** Set a passphrase */
+                setPassphrase: (): string => f("web.vault.set_passphrase"),
+                /** Your vault is locked */
+                lockedHeading: (): string => f("web.vault.locked_heading"),
+                /** Passphrase */
+                passphraseField: (): string => f("web.vault.passphrase_field"),
+                /** Unlock */
+                unlock: (): string => f("web.vault.unlock"),
+                /** Unlocking… */
+                unlocking: (): string => f("web.vault.unlocking"),
+                /** A forgotten passphrase cannot be reset. */
+                noReset: (): string => f("web.vault.no_reset"),
+                /** That passphrase does not open this vault. */
+                wrongPassphrase: (): string => f("web.vault.wrong_passphrase"),
+                /** The vault did not open, and nothing in it was changed. {reason} */
+                unlockFailed: (args: { readonly reason: string }): string =>
+                    f("web.vault.unlock_failed", args),
+                /** Sunrise cannot open your vault */
+                unavailableHeading: (): string => f("web.vault.unavailable_heading"),
+                /** Nothing in the vault was changed. Reload the page to try again. */
+                unavailable: (): string => f("web.vault.unavailable"),
+                /** The key to the vault on this device is missing or damaged, and its tasks cannot be read without it. Nothing in the vault was changed. If you have a backup of this browser profile, restoring it may bring the key back. Clearing this site's data deletes the vault and lets you start a new one. */
+                unavailableKeyless: (): string => f("web.vault.unavailable_keyless"),
+                /** This browser does not let Sunrise store anything here, so it cannot look for a vault. If this is a private window, open Sunrise in an ordinary one. Otherwise allow this site to store data in the browser's settings, then reload the page. */
+                unavailableRefused: (): string => f("web.vault.unavailable_refused"),
+                /** Reason: {reason} */
+                unavailableReason: (args: { readonly reason: string }): string =>
+                    f("web.vault.unavailable_reason", args),
+            },
+            passphrase: {
+                /** Passphrase */
+                heading: (): string => f("web.passphrase.heading"),
+                /** This vault has no passphrase. Anyone who can use this browser profile can read it. */
+                stateNone: (): string => f("web.passphrase.state_none"),
+                /** This vault opens only with its passphrase. */
+                stateSet: (): string => f("web.passphrase.state_set"),
+                /** If you forget the passphrase, the vault is lost. Nobody can reset it. */
+                aboutForgotten: (): string => f("web.passphrase.about_forgotten"),
+                /** Until now the key to this vault was stored unprotected. Its old bytes may still be recoverable from this device's disk. The key itself does not change, so they would open what you add later too. */
+                aboutOldKey: (): string => f("web.passphrase.about_old_key"),
+                /** The key itself does not change. Whoever knows the old passphrase and has a copy of this browser profile from before the change, or recovers it from this device's disk, can still open this vault, with what you add later too. */
+                aboutChange: (): string => f("web.passphrase.about_change"),
+                /** If you let the browser save the passphrase, it is kept in this browser profile, where whoever has the profile may find it. */
+                aboutBrowser: (): string => f("web.passphrase.about_browser"),
+                /** The passphrase protects a vault that is closed. While it is open in a tab, whoever uses that tab can read it. Close the tab to lock it. */
+                aboutSession: (): string => f("web.passphrase.about_session"),
+                /** New passphrase */
+                newField: (): string => f("web.passphrase.new_field"),
+                /** New passphrase again */
+                repeatField: (): string => f("web.passphrase.repeat_field"),
+                /** Current passphrase */
+                currentField: (): string => f("web.passphrase.current_field"),
+                /** Set passphrase */
+                set: (): string => f("web.passphrase.set"),
+                /** Change passphrase */
+                change: (): string => f("web.passphrase.change"),
+                /** Remove passphrase */
+                remove: (): string => f("web.passphrase.remove"),
+                /** Without a passphrase the vault's key is stored unprotected again, and anyone who can use this browser profile can read your tasks. */
+                aboutRemove: (): string => f("web.passphrase.about_remove"),
+                /** Working… */
+                working: (): string => f("web.passphrase.working"),
+                /** Passphrase set. You will be asked for it the next time you open this page. */
+                setDone: (): string => f("web.passphrase.set_done"),
+                /** Passphrase changed. */
+                changeDone: (): string => f("web.passphrase.change_done"),
+                /** Passphrase removed. This vault is no longer protected on this device. */
+                removeDone: (): string => f("web.passphrase.remove_done"),
+                /** {min, plural, one {Use at least # character. A few unrelated words are easier to remember.} other {Use at least # characters. A few unrelated words are easier to remember.}} */
+                tooShort: (args: { readonly min: number }): string =>
+                    f("web.passphrase.too_short", args),
+                /** The two passphrases are not the same. */
+                mismatch: (): string => f("web.passphrase.mismatch"),
+                /** Sunrise could not finish that. {reason} */
+                failed: (args: { readonly reason: string }): string =>
+                    f("web.passphrase.failed", args),
+                /** Sunrise could not finish changing the passphrase. If one of the two does not open the vault, use the other. {reason} */
+                changeFailed: (args: { readonly reason: string }): string =>
+                    f("web.passphrase.change_failed", args),
             },
         },
         docs: {
