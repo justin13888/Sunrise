@@ -82,47 +82,44 @@ jobs:
           -project Sunrise.xcodeproj -scheme SunriseUITests
           -destination 'platform=macOS,arch=arm64' -quiet
           SUNRISE_FFI_PREBUILT=1
-      - name: Audit the task inspector in light
-        if: ${{ !cancelled() }}
+      # The runner's 1024x768 display is smaller than the window's default
+      # size. Audit on the largest display it offers, and on a Retina one.
+      - name: Audit on larger displays
         working-directory: apps/apple
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
-          defaults delete -g AppleInterfaceStyle || true
-          xcodebuild test-without-building \
-            -project Sunrise.xcodeproj -scheme SunriseUITests \
-            -destination 'platform=macOS,arch=arm64' \
-            -resultBundlePath ../../out/test-results/light.xcresult \
-            -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit
-      - name: Audit the task inspector in dark
-        if: ${{ !cancelled() }}
-        working-directory: apps/apple
-        timeout-minutes: 10
-        run: |
-          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
-          xcodebuild test-without-building \
-            -project Sunrise.xcodeproj -scheme SunriseUITests \
-            -destination 'platform=macOS,arch=arm64' \
-            -resultBundlePath ../../out/test-results/dark.xcresult \
-            -only-testing:SunriseUITests/AccessibilityAuditUITests/testTheTaskEditorPassesTheAudit
-      # The auditor fails the captions that wrap even in the text colour.
-      # Whether a larger size or looser lines settles it.
-      - name: Audit in light with the captions set differently
-        if: ${{ !cancelled() }}
-        working-directory: apps/apple
-        timeout-minutes: 20
-        run: |
-          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-          views="Sunrise/Views/TaskEditorView.swift Sunrise/Views/ConstraintSections.swift"
-          for change in 'font(.callout)' 'font(.body)' 'lineSpacing(3)' 'fontWeight(.medium)'; do
-            git checkout -q -- $views
-            sed -i '' "s/[.]foregroundStyle([.]formMuted)$/&.$change/" $views
-            echo "VARIANT $change: $(git diff --numstat -- $views | tr '\n' ' ')"
-            xcodebuild test \
-              -project Sunrise.xcodeproj -scheme SunriseUITests \
-              -destination 'platform=macOS,arch=arm64' \
-              -resultBundlePath "../../out/test-results/$(tr -dc 'a-zA-Z0-9' <<<"$change").xcresult" \
-              -only-testing:SunriseUITests/AccessibilityAuditLightUITests/testTheTaskEditorPassesTheAudit \
-              SUNRISE_FFI_PREBUILT=1 || true
+          mkdir -p "$RUNNER_TEMP/display"
+          cat > "$RUNNER_TEMP/display/main.swift" <<'SWIFT'
+          import CoreGraphics
+          let retina = CommandLine.arguments[1] == "retina"
+          let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+          let display = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(display, options) as! [CGDisplayMode]
+          for mode in modes { print(mode.width, mode.height, mode.pixelWidth, mode.pixelHeight) }
+          let fits = modes.filter { ($0.pixelWidth > $0.width) == retina && $0.width <= 1920 }
+          guard let best = fits.max(by: { $0.width * $0.height < $1.width * $1.height }) else {
+              print("DISPLAY none for", CommandLine.arguments[1])
+              exit(1)
+          }
+          let result = CGDisplaySetDisplayMode(display, best, nil)
+          print("DISPLAY", best.width, best.height, best.pixelWidth, "result", result.rawValue)
+          exit(result == .success ? 0 : 1)
+          SWIFT
+          sed -i '' 's/^import CoreGraphics/import CoreGraphics; import Darwin/' "$RUNNER_TEMP/display/main.swift"
+          swiftc -o "$RUNNER_TEMP/display/set" "$RUNNER_TEMP/display/main.swift"
+          for kind in plain retina; do
+            "$RUNNER_TEMP/display/set" $kind || continue
+            for look in Light Dark; do
+              dark=false; class=AccessibilityAuditLightUITests
+              if [ $look = Dark ]; then dark=true; class=AccessibilityAuditUITests; fi
+              osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark"
+              echo "VARIANT $kind $look"
+              xcodebuild test-without-building \
+                -project Sunrise.xcodeproj -scheme SunriseUITests \
+                -destination 'platform=macOS,arch=arm64' \
+                -resultBundlePath "../../out/test-results/$kind$look.xcresult" \
+                -only-testing:SunriseUITests/$class/testTheTaskEditorPassesTheAudit || true
+            done
           done
       - name: Upload the result bundles
         if: ${{ !cancelled() }}
