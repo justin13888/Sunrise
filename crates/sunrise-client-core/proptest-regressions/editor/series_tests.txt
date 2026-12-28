@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6181a44a90deb8e6b452bca6a643f17048ef55a724b0d3b2643e74859fd549d0 # shrinks to (zone, night) = ("America/Havana", 2026-11-01), zoned = false, starts = 3, lasts = 9, edit = Form(None, Some(-45)), all_events = false
