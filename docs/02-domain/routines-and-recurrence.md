@@ -179,9 +179,15 @@ An `all_day` anchor is a day with no time of day. Its occurrences are the
 reader's, as a `floating` anchor's are, and each is planned `all_day` on its
 date. Its key is that day's last minute, `YYYY-MM-DDT23:59`
 (`crates/sunrise-domain/src/routine.rs#ALL_DAY_DUE`), so the occurrence is still
-ahead until its day ends and a routine made in the evening has today's. A build
-before `DOC_SCHEMA_V` 40 has no time to read there and would generate nothing,
-so writing one needs the feature `routine.all_day`.
+ahead until its day ends and a routine made in the evening has today's.
+
+A build before `DOC_SCHEMA_V` 40 reads that anchor as midnight and generates
+there, under other keys. It does not park the op: `all_day` is a time it knows, so
+the op decodes, passes the check of its fields and is applied. The only protection
+is that nobody writes one while such a build may read it: an `all_day` anchor
+needs the feature `routine.all_day`, and the write is refused while a current
+device of the account lacks it
+([ADR-0045](../11-adr/0045-schema-identity-and-feature-gating.md) §7).
 
 ## Skip list
 
@@ -219,7 +225,8 @@ rejects them at the edge rather than silently dropping them.
 - **Expansion is civil.** The rule is expanded over civil date-times from the
   anchor's civil value, with no zone. `until`, `count` and `ends_at` are
   applied to keys in civil space: an `all_day` `until` includes every
-  occurrence on that date.
+  occurrence on that date. For an `all_day` anchor an end at a time of day means
+  that whole day, and an editor writes it so.
 - **An iCal `UNTIL` in UTC** is converted at import into the anchor's civil
   frame (resolved in the anchor's zone), because a rule's end is a property of
   the series' wall clock.
@@ -364,7 +371,8 @@ a derived state that writes nothing (nothing changes a task automatically,
 
 An occurrence is **open** while it is untouched (§Untouched occurrences) and
 neither started, done nor cancelled, and **past** when its plan's resolved
-instant plus the grace window is before `now`
+instant plus the grace window is before `now`, or, for one planned `all_day`, as
+soon as its planner day has ended
 (`crates/sunrise-core/src/engine/routine/view.rs#occurrence_view`). For the routine's
 past open occurrences, oldest first
 (`crates/sunrise-domain/src/routine_gen/edit.rs#catchup_view`):
