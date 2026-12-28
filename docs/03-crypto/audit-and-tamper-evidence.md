@@ -86,7 +86,7 @@ A known missing op from field 14 or 15 is handled like case 2: it is recorded in
 
 A relay can go back: put in place from a backup, or serving an old state on purpose to a device that was offline.
 
-Built ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)): at the start of each session, before it sends anything, a device asks for the highest `seq` the relay has of each device in each stream (`POST /api/v1/sync/heads`) and compares it with what it holds (`crates/sunrise-core/src/snapshot_sync/rollback.rs#compare`). It sends its own ops above that again, and a snapshot record brings back the effects of the rest.
+Built ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)): at the start of each session, before it sends anything, a device asks for the highest `seq` the relay has of each device in each stream (`POST /api/v1/sync/heads`) and compares it with what it holds (`crates/sunrise-core/src/snapshot_sync/rollback.rs#compare`). It sends its own ops above that again, and a snapshot record brings back the effects of the rest. Once the vault-meta stream is replayed it also asks what the relay does with the devices the vault holds revoked, and tells it again of those it serves (`crates/sunrise-core/src/relay_standing.rs`).
 
 What it does not find:
 

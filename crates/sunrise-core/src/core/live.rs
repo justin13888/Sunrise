@@ -40,6 +40,12 @@ impl Core {
         &self.transfers
     }
 
+    /// What this device knows of the files the relay lacks
+    /// ([`crate::blob_reupload`]).
+    pub(crate) const fn relay_files(&self) -> &crate::blob_reupload::RelayFiles {
+        &self.relay_files
+    }
+
     /// What the passes over removed files remember ([`crate::blob_removal`]).
     pub(crate) const fn removals(&self) -> &crate::blob_removal::Live {
         &self.removals

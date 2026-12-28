@@ -73,6 +73,9 @@ impl Rollback {
             // An earlier session may have found the relay behind and ended
             // before it was whole. What only a record brings back is still
             // looked for in one, though the heads no longer show it.
+            if lag.requeued > 0 || !lag.lost.is_empty() {
+                core.relay_files().ask_now();
+            }
             let lost = shared.note_relay_lost(stream, lag.lost);
             if lag.requeued == 0 && lost.is_empty() && !shared.relay_repair_is_open(&stream) {
                 continue;

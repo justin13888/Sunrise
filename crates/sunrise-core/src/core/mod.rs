@@ -156,6 +156,8 @@ pub struct Core {
     transfers: crate::blob_transfer::TransferSignals,
     /// What the passes over removed files remember.
     removals: crate::blob_removal::Live,
+    /// The files the relay lacks, as far as it was asked.
+    relay_files: crate::blob_reupload::RelayFiles,
     /// What [`Core::compact_op_log`] may fold (ADR-0059). Set by
     /// [`Core::set_compaction_policy`]; the design of record's numbers until
     /// then.
@@ -439,6 +441,7 @@ impl Core {
             cache: crate::blob_cache::CacheSignals::default(),
             transfers: crate::blob_transfer::TransferSignals::default(),
             removals: crate::blob_removal::Live::default(),
+            relay_files: crate::blob_reupload::RelayFiles::default(),
             compaction_policy: Mutex::new(crate::engine::CompactionPolicy::default()),
             last_compaction_ms: Mutex::new(None),
             published_snapshots: Mutex::new(std::collections::HashMap::new()),

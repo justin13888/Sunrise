@@ -145,6 +145,18 @@ pub enum AttachError {
         /// The attachment.
         id: EntityRef,
     },
+    /// The relay has not got the bytes: the device that attached the file has not
+    /// finished uploading it, or the relay lost it. The request is marked
+    /// `partial`. Asking again helps once a device that has the file has been
+    /// connected (`crate::blob_reupload`).
+    #[error(
+        "the relay does not have the file of attachment {id}; it comes back when a device \
+         that has the file syncs"
+    )]
+    AbsentOnRelay {
+        /// The attachment.
+        id: EntityRef,
+    },
     /// The thumbnail a client supplied is not one ADR-0053 §1 allows: not a
     /// JPEG or PNG, bytes that are not the format named, or over one chunk.
     /// Refused before anything is written; the client attaches again without

@@ -309,6 +309,13 @@ withdrawal reverses the relay's half too:
   stays, and only the holder of the private key can sign as it. Beside the
   key it records the `Date` the revoke was signed under
   (`devices.revoked_signed_at_ms`).
+- **A device that is not the revoker may tell the relay again**, after the relay was
+  put back from a backup
+  ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §6). The key it
+  gives as the revoker's is recorded, not its own, so the next rule is unchanged.
+- **The op of a withdrawal goes before the reinstatement.** The relay refuses an
+  older revocation told again by what it has of the revoker's ops, so that op has
+  to be there first.
 - **The relay accepts a reinstatement only from that recorded device, and only
   signed.** `POST /api/v1/devices/by-vault-id/{id}/reinstate` sets
   `revoked = 0` on the rows whose recorded key signed the request. The caller

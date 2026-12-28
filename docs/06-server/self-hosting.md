@@ -1153,8 +1153,19 @@ come back as each device connects: a device compares what the relay holds with
 what it has seen, and sends again what is lost
 ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md)). That
 needs a version of Sunrise that does this on the device, and a device that still
-has them. Device revocations and attachment bytes from that interval do not come
-back this way, so look at the device list after a restore.
+has them.
+
+- **Device revocations** from that interval are told again by the first device that
+  connects and knows of them. Until then the relay serves the revoked device again.
+  Open Sunrise on one of your devices soon after a restore. If you have none left
+  that was online after the revocation, revoke the device again.
+- **A revocation taken back** in that interval is taken back again when the device
+  that did so connects.
+- **Attached files** from that interval are uploaded again by a device that has them:
+  within minutes, or within a day where the relay lost files and no changes. A file
+  larger than 10 MB is on the device it was attached on and on those where somebody
+  downloaded it. Until it is back, opening it elsewhere says that the server does not
+  have it.
 
 ## Upgrade
 

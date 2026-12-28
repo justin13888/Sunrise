@@ -8,9 +8,12 @@ stream's pinned record) and
 [ADR-0084](./0084-any-device-repairs-an-incomplete-snapshot-pin.md) (any device
 repairs one). **Amends**
 [ADR-0079](./0079-a-restore-never-reuses-a-sequence-number.md), whose gap
-after an unreadable restore this shows and stops fetching around.
+after an unreadable restore this shows and stops fetching around, and
+[ADR-0056](./0056-a-revocation-is-withdrawn-only-by-its-author.md) §5, whose
+revocation any device may now tell the relay again.
 **Built by** [#1467](https://github.com/justin13888/Sunrise/issues/1467), which
-took over [#1469](https://github.com/justin13888/Sunrise/issues/1469).
+took over [#1469](https://github.com/justin13888/Sunrise/issues/1469), and by
+[#1593](https://github.com/justin13888/Sunrise/issues/1593) (§6 and §7).
 
 ## Context
 
@@ -125,6 +128,89 @@ that nothing is **known** to be missing, which is all a device can say.
 
 The badge does not change. It is about the connection.
 
+### 6. Any device tells it again which devices are revoked
+
+A relay that forgot a revocation serves the revoked device: it sends it every op
+and takes its own. That is open for as long as nobody says so, so it is closed by
+the first device that connects and knows, whichever that is, and nobody has to do
+anything.
+
+- **The device asks first.** `POST /api/v1/devices/standing` answers, for each
+  device named, whether the relay serves it, refuses it or has never heard of it.
+  A session asks once, about the devices the vault holds revoked and those this
+  device let back in, after the relay has replayed the vault-meta stream. A vault
+  that never revoked a device asks nothing. It asks again when that set changes.
+- **A revocation is told for the device that made it.** `POST
+  /api/v1/devices/by-vault-id/{id}/revocation` names that device's key and the time
+  of the revocation, and the relay records those and not the caller's. So it is
+  still the one device ADR-0056 §5 names that can have it undone.
+- **A device the relay has never heard of is recorded as revoked.** The backup may
+  be older than its registration, and without a row it would register again.
+- **The withdrawing device asks for its reinstatement again** where the relay
+  refuses a device it let back in.
+
+**The order holds without a clock.** The call names the last op of the revoking
+device that the caller has read. A withdrawal is an op of the same device
+(ADR-0056 §3), so if the relay has a later one, it changes nothing and says so, and
+the caller asks again after it has read that op. It checks this in the transaction
+that revokes. For it to hold, a device now sends the op of a withdrawal before it
+asks for the reinstatement. The other way round, a reinstatement told again is
+taken only from the device recorded as the revoker and only when it is signed after
+the revocation (ADR-0056 §5), and only a device whose vault calls the target
+current sends one. Repeating either call changes nothing.
+
+A revocation signed by the account identity can be withdrawn by another device than
+the one that sent it ([ADR-0058](./0058-the-account-identity-is-the-membership-authority.md)
+§6). The relay's check does not see that op. What keeps the two in order there is
+that a device asks only after the relay has replayed everything it has.
+
+One order is left. If the relay lost the op of a withdrawal too, a device that never
+read it may connect first and have the device refused. The device that withdrew puts
+that right when it connects. Refusing meanwhile is the safe side.
+
+**Nobody gains a power.** A relay that lies about what it does with a device could
+serve a revoked one anyway: the revocation bounds what an honest relay takes and
+nothing else (ADR-0034), and what keeps the content from the device is the key
+rotation. Saying "active" makes devices repeat what they have already told it, and
+saying "revoked" brings a reinstatement of a device that the vault calls current. A
+device that is compromised and not yet revoked can already revoke any other with a
+`DELETE`. With this call it can also name another as the revoker, which makes the
+revocation harder to undo by a withdrawal and is still a revocation.
+
+Rejected: sending each revocation again at every connection. It costs a request for
+each, for ever, and a device that does not know of the withdrawal would undo it
+each time. Rejected: letting any device reinstate, which ADR-0056 §3 rejects.
+
+An **unwound** revocation (ADR-0041) is told to nobody again. A device it named stays
+refused at a relay that was told of it, and is served by one restored to a time
+before that.
+
+### 7. A device uploads again the files the relay lost
+
+The bytes of a file are in no op and in no record. A device that has a file whole
+asks (`POST /api/v1/blobs/missing`), and uploads what is missing through the queue
+every attachment goes through: resumable, within the rate limits, behind anything
+new. It asks once after it starts, once a day, and as soon as §1 shows that the
+relay lost something.
+
+It asks only about files that something live names. A removed one keeps to its 30
+days ([attachments.md](../02-domain/attachments.md) §Deletion), and undoing a removal
+asks the relay by itself.
+
+**One device at a time.** Every device may have the file, and none hears from the
+others. The device that attached it goes first. The others wait 30 seconds for each
+device before them, in an order drawn from the file and the device, two minutes at
+most, and ask again right before they send. So the devices do not all send the same
+file, and different files go to different devices. Two can overlap over a large file.
+The relay keeps one copy, and what is lost is the transfer. An agreement that rules
+it out needs the channel that §3 found missing.
+
+On a metered network a device sends again what it would fetch unasked there.
+
+A device that has no copy learns of the loss when somebody opens the file. It then
+says that the server does not have the file and that it comes back when a device
+that has it syncs.
+
 ## Consequences
 
 - A relay restored from a backup gets back every op whose writer still has it, and
@@ -139,8 +225,16 @@ The badge does not change. It is about the connection.
 - A device that holds an op above a gap, a leap included, can write no record of
   that stream (ADR-0059). It says that the relay is behind and that it cannot put
   it right, and another device has to.
-- A relay's log is not all that a backup lacks. Device revocations and attachment
-  bytes given to it since are not sent again by this
-  ([#1593](https://github.com/justin13888/Sunrise/issues/1593)).
+- A relay restored from a backup serves a device revoked since until the first
+  device that has read the revocation connects, and not longer. If no such device
+  is left, somebody has to revoke it again.
+- A file that no device holds any more, because each evicted it from its cache, is
+  gone with the relay's copy.
+- A relay without these calls answers `404`, and §6 and §7 do nothing with it. No
+  client shows that as an error.
+- What a session found that only a record brings back is kept until a pin is seen
+  to carry it, for as long as the process runs. A later session may not find it
+  again: an op sent meanwhile raises the head past it
+  ([#1621](https://github.com/justin13888/Sunrise/issues/1621)).
 - Asking costs one request a session. The answer names devices and numbers that
   the relay already keeps, and is given only to a device of the account.

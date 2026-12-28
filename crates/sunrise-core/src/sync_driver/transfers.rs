@@ -100,7 +100,12 @@ async fn lane(core: &Core, mut transport: BoxTransport, which: Lane) {
 /// when nothing it does is waiting.
 fn retry_after(core: &Core, which: Lane) -> Option<Duration> {
     match which {
-        Lane::Up => core.uploads_waiting().ok()?.then_some(RETRY_POLL),
+        Lane::Up => {
+            let lost = core.relay_files().next_ms(core.now_ms());
+            let lost = Duration::from_millis(lost).max(RETRY_POLL);
+            let waiting = core.uploads_waiting().ok()?;
+            Some(if waiting { RETRY_POLL } else { lost })
+        }
         Lane::Down => {
             if core.fetches_requested().ok()? {
                 return Some(REQUEST_POLL);

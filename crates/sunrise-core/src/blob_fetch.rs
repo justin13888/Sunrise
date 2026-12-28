@@ -245,7 +245,8 @@ impl Core {
     /// when no sync driver is running, since there is then nothing that could
     /// ever service the request; [`AttachError::FetchCancelled`] and
     /// [`AttachError::FetchUnavailable`] for the two ways a started transfer
-    /// ends without bytes; [`AttachError::Erased`] for one that has none left.
+    /// ends without bytes; [`AttachError::AbsentOnRelay`] where the relay has
+    /// none, and [`AttachError::Erased`] where no device has them either.
     pub async fn fetch_attachment(&self, id: EntityRef) -> Result<(), AttachError> {
         self.ensure_open()?;
         self.ensure_writable()?;
@@ -301,6 +302,12 @@ impl Core {
                             Err(AttachError::FetchCancelled { id })
                         }
                         AttachmentFetchOutcome::Unavailable => Err(self.unavailable(&att)),
+                        AttachmentFetchOutcome::Absent => Err(match self.unavailable(&att) {
+                            AttachError::FetchUnavailable { id } => {
+                                AttachError::AbsentOnRelay { id }
+                            }
+                            erased => erased,
+                        }),
                     }
                 }
                 // Somebody else's attachment.
@@ -779,8 +786,12 @@ fn count_failure(
 /// Park a request as `partial` and tell whoever is waiting.
 fn park(core: &Core, att: &Attachment, reason: &'static str) {
     if core.mark_blob_fetch_partial(att.id).unwrap_or(false) {
-        core.blob_fetch_signals()
-            .publish(att.id, AttachmentFetchOutcome::Unavailable);
+        let outcome = if reason == NOT_ON_RELAY {
+            AttachmentFetchOutcome::Absent
+        } else {
+            AttachmentFetchOutcome::Unavailable
+        };
+        core.blob_fetch_signals().publish(att.id, outcome);
     }
     core.blob_fetch_signals().clear_cancel(att.id);
     tracing::warn!(
@@ -1266,7 +1277,8 @@ mod tests {
 
     /// A request the driver gives up on ends the waiting call with
     /// `FetchUnavailable`, which is what tells the client to show the
-    /// interrupted state rather than keep a spinner running.
+    /// interrupted state rather than keep a spinner running. Where the relay has
+    /// no such file, it says that.
     #[tokio::test]
     async fn a_request_the_driver_parks_ends_the_wait_as_unavailable() {
         let dir = tempfile::tempdir().unwrap();
@@ -1274,14 +1286,16 @@ mod tests {
         let att = a_remote_attachment(&core, b"%PDF-1.7 a lease").await;
         start_a_driver_that_never_connects(&core);
 
-        let fetch = a_waiting_fetch(&core, att.id).await;
-        park(&core, &att, "test");
-
-        let answer = fetch.await.expect("join");
-        assert!(
-            matches!(answer, Err(AttachError::FetchUnavailable { id }) if id == att.id),
-            "got {answer:?}"
-        );
+        for reason in ["test", NOT_ON_RELAY] {
+            let fetch = a_waiting_fetch(&core, att.id).await;
+            park(&core, &att, reason);
+            let answer = fetch.await.expect("join");
+            let absent = matches!(answer, Err(AttachError::AbsentOnRelay { id }) if id == att.id);
+            let unavailable =
+                matches!(answer, Err(AttachError::FetchUnavailable { id }) if id == att.id);
+            let as_said = (absent, unavailable) == (reason == NOT_ON_RELAY, reason == "test");
+            assert!(as_said, "{reason}: got {answer:?}");
+        }
         assert_eq!(
             core.attachment_fetch_state(att.id).expect("state"),
             AttachmentFetchState::Partial

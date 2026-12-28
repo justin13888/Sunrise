@@ -170,6 +170,9 @@ pub enum AttachmentFetchOutcome {
     /// [`AttachmentFetchState::Partial`]: the two are the same fact about the
     /// cache, and differ only in who stopped it.
     Unavailable,
+    /// The relay answered every attempt that it does not have the blob.
+    /// [`AttachmentFetchState::Partial`] as well.
+    Absent,
 }
 
 /// One finished attachment fetch, broadcast inside the crate to the

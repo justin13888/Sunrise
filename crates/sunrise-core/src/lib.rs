@@ -71,6 +71,7 @@ pub mod attach;
 mod blob_cache;
 mod blob_fetch;
 mod blob_removal;
+mod blob_reupload;
 mod blob_sync;
 mod blob_transfer;
 mod blob_upload;

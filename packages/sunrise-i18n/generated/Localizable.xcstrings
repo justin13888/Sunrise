@@ -1343,6 +1343,17 @@
         }
       }
     },
+    "apple.attachments.absent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sync server does not have this file. It comes back when a device that has the file syncs."
+          }
+        }
+      }
+    },
     "apple.attachments.added": {
       "extractionState": "manual",
       "localizations": {

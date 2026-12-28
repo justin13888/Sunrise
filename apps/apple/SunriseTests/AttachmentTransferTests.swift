@@ -132,17 +132,21 @@ struct AttachmentTransferTests {
         await pane.vault.bridge.shutdown()
     }
 
-    /// Download on a file that was erased before it was restored says that it
-    /// is gone, in the app's words and not the error's.
-    @Test
-    func aDownloadOfAnErasedFileSaysItIsGone() async throws {
+    /// Download on a file that was erased before it was restored says that it is
+    /// gone, and on one the sync server lacks how it comes back, in the app's
+    /// words and not the error's.
+    @Test(arguments: [
+        (BindingError.AttachmentErased(message: "every copy was erased"), L10n.Attachments.erased),
+        (BindingError.AttachmentAbsent(message: "no such blob"), L10n.Attachments.absent)
+    ])
+    func aDownloadOfAFileThatIsNowhereSaysWhy(error: BindingError, text: String) async throws {
         let pane = try await aPane()
-        await pane.source.refuse(.AttachmentErased(message: "every copy was erased"))
+        await pane.source.refuse(error)
         pane.model.download(pane.row)
         for _ in 0..<200 where pane.model.errorMessage == nil {
             try await _Concurrency.Task.sleep(for: .milliseconds(25))
         }
-        #expect(pane.model.errorMessage == L10n.Attachments.erased)
+        #expect(pane.model.errorMessage == text)
         await pane.vault.bridge.shutdown()
     }
 }
