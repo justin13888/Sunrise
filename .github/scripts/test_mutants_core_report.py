@@ -130,6 +130,16 @@ class Report(unittest.TestCase):
         self.night(given, 20)
         self.passes(2)
 
+    def test_a_small_night_needs_half_of_what_it_was_given(self):
+        for count, least in ((30, 15), (31, 16), (119, 60), (121, 60)):
+            given = self.named("src/a.rs", count)
+            with self.subTest(count):
+                self.night(given, least - 1, shards=6)
+                self.assertIn(f"Only {least - 1} of {count} mutants were tested, and {least} is", self.fails(6)[1])
+                for tested in (least, count - 1):
+                    self.night(given, tested, shards=6)
+                    self.assertIn(f"::Out of time: {tested} of {count} mutants", self.passes(6)[1])
+
     def test_a_short_list_tested_whole_is_not_too_small(self):
         self.night(self.named("src/a.rs", 3), 3)
         self.assertEqual(self.passes(2)[1], "")

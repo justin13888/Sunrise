@@ -458,18 +458,20 @@ can come to:
 |---|---|---|
 | tested every mutant | green | this night's commit |
 | ran out of time | green, with a warning that has the counts and the files with none or few tested | this night's commit |
-| ran out of time with fewer than 60 tested, ten a shard | the shards green, the report red | this night's commit |
+| ran out of time with fewer than 60 tested, ten a shard, and under half of what it was given | the shards green, the report red | this night's commit |
 | had a shard that could not measure (its build or its unmutated tests failed, its runner died, or its limit ran out before the first mutant) | the shard and the report red | the same commit as this one |
 | never wrote its report | the report red | the same commit as this one |
 
 Sixty is under a sixth of what a night tests, and ten a shard under a quarter of
 what the slowest one did on the night that was measured. Fewer than that says the
-suite or the runners broke, not that the day was large.
+suite or the runners broke, not that the day was large. A night given under 120
+needs only half of them, so that one mutant left over does not turn it red.
 
-Nothing is carried over, so no later night tests the rest unless its lines change
-again. To test it, run `mise run mutants sunrise-core --base <base>`, with the
-base that night's `Changed core lines` job printed. To repeat a shard of that
-night in its order, check out its commit and run
+Nothing is carried over, from a night under that floor either, so no later night
+tests the rest unless its lines change again. To test it, run
+`mise run mutants sunrise-core --base <base>`, with the base that night's
+`Changed core lines` job printed. To repeat a shard of that night in its order,
+check out its commit and run
 
 ```bash
 git diff <base> HEAD -- crates/sunrise-core > /tmp/changed.diff

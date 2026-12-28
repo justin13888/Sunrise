@@ -20,10 +20,12 @@ annotation for each reason, and the job's last step fails on it, when
 - a shard left no result;
 - the shards' job did not succeed (`--result`): one died, could not build, had
   failing unmutated tests, or reached its limit before its first mutant; or
-- mutants were left and fewer than `FLOOR` a shard were tested.
+- mutants were left, and fewer were tested than both `FLOOR` a shard and half of
+  those given.
 
 A night that ran out of time above that floor is a sample, and says so in a
-warning annotation: `measured=true`. No later night tests the rest.
+warning annotation: `measured=true`. No later night tests the rest, nor what a
+night under the floor left.
 
 Exits 0 once the report is written: `mutants-core-base.py` moves the base only
 past a night whose report was. Exits 2 for artifacts it cannot read.
@@ -43,7 +45,8 @@ VERDICTS = (CAUGHT, MISSED, TIMEOUT, UNVIABLE)
 # How many mutants a shard has to test, on average, for a night cut short to
 # count as a sample. On nightly 52097417898 the slowest of six shards tested 43
 # in its 300 minutes and all of them 377. A quarter of the slowest is not a large
-# diff but a suite or a runner that no longer works.
+# diff but a suite or a runner that no longer works. A night given few mutants
+# needs only half of them, so that one left over does not fail it.
 FLOOR = 10
 
 # How many files an annotation names. The summary has them all.
@@ -134,8 +137,9 @@ def report(directory: pathlib.Path, shards: int, result: str) -> tuple[str, list
         failures.append(f"{lost} of {shards} shards left no result, so their mutants are not counted here.")
     if result != "success":
         failures.append(f"The shards' job ended in `{result}`, so the next nightly tests these lines again.")
-    if untested and tested < FLOOR * shards:
-        failures.append(f"Only {tested} of {len(verdicts)} mutants were tested, and {FLOOR * shards} is the least that counts.")
+    least = min(FLOOR * shards, (len(verdicts) + 1) // 2)
+    if untested and tested < least:
+        failures.append(f"Only {tested} of {len(verdicts)} mutants were tested, and {least} is the least that counts.")
 
     lines = [f"Tested {tested} of {len(verdicts)} mutants of changed `sunrise-core` lines."]
     if seed is not None:
