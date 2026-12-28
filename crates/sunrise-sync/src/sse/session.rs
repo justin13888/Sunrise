@@ -4,9 +4,9 @@
 use super::http::{protocol, MAX_EVENT_BYTES};
 use super::SseTransport;
 use crate::transport::{
-    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
-    KeyBundlePinned, ReinstateOutcome, RelayHeads, RemovedBlob, RevokeOutcome, SnapshotPin,
-    SnapshotPinned, Transport, TransportError,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, DeviceStandings, IdentityChainPinned,
+    KeyBundlePin, KeyBundlePinned, ReinstateOutcome, RelayHeads, RemovedBlob, RevokeOutcome,
+    SnapshotPin, SnapshotPinned, ToldRevocation, Transport, TransportError,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -374,6 +374,17 @@ impl Transport for SseTransport {
         self.reinstate(device_id).await
     }
 
+    async fn device_standings(
+        &mut self,
+        devices: &[[u8; 16]],
+    ) -> Result<DeviceStandings, TransportError> {
+        self.standings_of(devices).await
+    }
+
+    async fn tell_revocation(&mut self, told: &ToldRevocation) -> Result<bool, TransportError> {
+        self.revoke_again(told).await
+    }
+
     async fn relay_heads(&mut self, streams: &[[u8; 16]]) -> Result<RelayHeads, TransportError> {
         self.heads_of(streams).await
     }
@@ -432,6 +443,10 @@ impl Transport for SseTransport {
 
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.restore_blob(blob_id).await
+    }
+
+    async fn blobs_missing(&mut self, blobs: &[[u8; 16]]) -> Result<Vec<[u8; 16]>, TransportError> {
+        self.missing_of(blobs).await
     }
 
     async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {

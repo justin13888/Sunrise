@@ -162,6 +162,20 @@ impl Transport for Echo {
     ) -> Result<ReinstateOutcome, TransportError> {
         Err(echoed("reinstate_device"))
     }
+    async fn device_standings(
+        &mut self,
+        _devices: &[[u8; 16]],
+    ) -> Result<sunrise_sync::DeviceStandings, TransportError> {
+        Err(echoed("device_standings"))
+    }
+
+    async fn tell_revocation(
+        &mut self,
+        _told: &sunrise_sync::ToldRevocation,
+    ) -> Result<bool, TransportError> {
+        Err(echoed("tell_revocation"))
+    }
+
     async fn relay_heads(
         &mut self,
         _streams: &[[u8; 16]],
@@ -219,6 +233,13 @@ impl Transport for Echo {
     ) -> Result<sunrise_sync::BlobRestored, TransportError> {
         Err(echoed("blob_restore"))
     }
+    async fn blobs_missing(
+        &mut self,
+        _blobs: &[[u8; 16]],
+    ) -> Result<Vec<[u8; 16]>, TransportError> {
+        Err(echoed("blobs_missing"))
+    }
+
     async fn blob_restores_told(&mut self, _as_of_ms: Option<u64>) -> Result<u64, TransportError> {
         Err(echoed("blob_restores_told"))
     }
@@ -315,6 +336,15 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
     let mut t = link.wrap(Box::new(Echo));
     let id = [7u8; 16];
     let digest = [9u8; 32];
+    let told = sunrise_sync::ToldRevocation {
+        device_id: id,
+        device_key: None,
+        revoked_by: digest,
+        revoked_at_ms: 0,
+        stream_id: id,
+        maker: id,
+        seen_seq: 0,
+    };
     let removed = sunrise_sync::RemovedBlob {
         removed_by: sunrise_sync::RemovingOp {
             stream_id: id,
@@ -347,6 +377,12 @@ async fn a_wrapped_transport_forwards_every_trait_method() {
         ),
         ("blob_delete", t.blob_delete(&id, &removed).await.map(drop)),
         ("blob_restore", t.blob_restore(&id).await.map(drop)),
+        (
+            "device_standings",
+            t.device_standings(&[id]).await.map(drop),
+        ),
+        ("tell_revocation", t.tell_revocation(&told).await.map(drop)),
+        ("blobs_missing", t.blobs_missing(&[id]).await.map(drop)),
         (
             "blob_restores_told",
             t.blob_restores_told(None).await.map(drop),

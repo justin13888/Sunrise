@@ -106,6 +106,7 @@ mod shared_replica;
 mod shared_stream;
 mod shift;
 mod snapshot;
+mod standing;
 mod stream;
 mod sync;
 mod task;
@@ -152,6 +153,7 @@ pub(crate) use self::shared_replica::ReplicaApply;
 pub(crate) use self::snapshot::RevisedBy;
 pub(crate) use self::snapshot::{covers, ForkJoined, PinClaim, PinMemory};
 pub use self::snapshot::{SnapshotApplied, SnapshotRefusal, StreamRecord, SNAPSHOT_FORMAT_V};
+pub(crate) use self::standing::Standings;
 
 /// Vault-meta op-log stream id: 16 zero bytes.
 ///

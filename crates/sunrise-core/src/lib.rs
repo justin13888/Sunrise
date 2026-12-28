@@ -94,6 +94,7 @@ mod key_bundle_sync;
 pub mod keychain;
 pub mod queries;
 mod relay_intents;
+mod relay_standing;
 mod snapshot_sync;
 pub mod sync_driver;
 #[cfg(test)]

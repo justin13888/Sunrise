@@ -275,6 +275,20 @@ impl Transport for RefusesFirstUpload {
         self.inner.reinstate_device(device_id).await
     }
 
+    async fn device_standings(
+        &mut self,
+        devices: &[[u8; 16]],
+    ) -> Result<sunrise_sync::DeviceStandings, TransportError> {
+        self.inner.device_standings(devices).await
+    }
+
+    async fn tell_revocation(
+        &mut self,
+        told: &sunrise_sync::ToldRevocation,
+    ) -> Result<bool, TransportError> {
+        self.inner.tell_revocation(told).await
+    }
+
     async fn relay_heads(
         &mut self,
         streams: &[[u8; 16]],
@@ -355,6 +369,10 @@ impl Transport for RefusesFirstUpload {
 
     async fn blob_restore(&mut self, blob_id: &[u8; 16]) -> Result<BlobRestored, TransportError> {
         self.inner.blob_restore(blob_id).await
+    }
+
+    async fn blobs_missing(&mut self, blobs: &[[u8; 16]]) -> Result<Vec<[u8; 16]>, TransportError> {
+        self.inner.blobs_missing(blobs).await
     }
 
     async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {

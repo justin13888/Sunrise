@@ -124,6 +124,12 @@ impl Transport for Cut {
         let said = self.link.blob_restore(blob_id).await;
         self.answer(said)
     }
+    async fn blobs_missing(&mut self, blobs: &[[u8; 16]]) -> Result<Vec<[u8; 16]>, TransportError> {
+        self.message()?;
+        let said = self.link.blobs_missing(blobs).await;
+        self.answer(said)
+    }
+
     async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
         self.message()?;
         let said = self.link.blob_restores_told(as_of_ms).await;

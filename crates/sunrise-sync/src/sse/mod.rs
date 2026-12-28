@@ -29,9 +29,10 @@
 //!
 //! - `/sync`: the four `POST`s above, the `POST /sync/heads` that asks how far
 //!   the relay's log reaches, and the `GET /sync/events` that opens the stream;
-//! - `/devices/by-vault-id/{id}`: the revocation `DELETE`;
+//! - `/devices/by-vault-id/{id}`: the revocation `DELETE`, its reinstatement, and
+//!   the revocation told again; and `/devices/standing`;
 //! - `/blobs`: upload init, status, chunk `PUT` and finalize, the chunk `GET`,
-//!   the deletion and the restore;
+//!   the deletion and the restore, and which of them are missing;
 //! - `/snapshots/{stream}`: `GET` and `PUT`;
 //! - `/accounts/me`: the key bundle and identity chain (`GET` and `PUT`) and
 //!   the recovery blob `PUT`.
@@ -69,7 +70,8 @@
 //!   the read loop;
 //! - `account`: revocation, the key bundle, the identity chain and the recovery
 //!   blob;
-//! - `blobs`: attachment transfer and the snapshot pin.
+//! - `blobs`: attachment transfer and the snapshot pin;
+//! - `standing`: what a relay put back from a backup has forgotten.
 //!
 //! [`Transport`]: crate::transport::Transport
 
@@ -80,6 +82,7 @@ mod heads;
 mod http;
 mod rest;
 mod session;
+mod standing;
 #[cfg(test)]
 mod tests;
 

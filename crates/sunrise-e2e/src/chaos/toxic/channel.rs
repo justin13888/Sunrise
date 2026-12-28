@@ -100,6 +100,10 @@ impl Transport for ToxicChannel {
         self.link()?.blob_restore(blob_id).await
     }
 
+    async fn blobs_missing(&mut self, blobs: &[[u8; 16]]) -> Result<Vec<[u8; 16]>, TransportError> {
+        self.link()?.blobs_missing(blobs).await
+    }
+
     async fn blob_restores_told(&mut self, as_of_ms: Option<u64>) -> Result<u64, TransportError> {
         self.link()?.blob_restores_told(as_of_ms).await
     }

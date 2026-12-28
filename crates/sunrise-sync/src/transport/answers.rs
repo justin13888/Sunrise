@@ -75,6 +75,43 @@ pub struct SnapshotPin {
 /// stream and device ([`Transport::relay_heads`](super::Transport::relay_heads)).
 pub type RelayHeads = std::collections::HashMap<[u8; 16], std::collections::HashMap<[u8; 16], u64>>;
 
+/// What a relay does with a device
+/// ([`Transport::device_standings`](super::Transport::device_standings)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceStanding {
+    /// It serves the device.
+    Active,
+    /// It refuses the device: it was told of its revocation.
+    Revoked,
+    /// It knows no device with that id. One may still register.
+    Unknown,
+}
+
+/// What a relay does with each device asked about.
+pub type DeviceStandings = std::collections::HashMap<[u8; 16], DeviceStanding>;
+
+/// A revocation told by a device that knows of it, for the one that made it
+/// ([`Transport::tell_revocation`](super::Transport::tell_revocation)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToldRevocation {
+    /// The revoked device.
+    pub device_id: [u8; 16],
+    /// The key it signs with, where the vault has it: it is kept out by that as
+    /// well.
+    pub device_key: Option<[u8; 32]>,
+    /// The key the device that revoked it signs with. Only it can have this
+    /// undone.
+    pub revoked_by: [u8; 32],
+    /// When it was revoked, milliseconds since the epoch.
+    pub revoked_at_ms: u64,
+    /// The stream the revocation is in.
+    pub stream_id: [u8; 16],
+    /// The device that made it.
+    pub maker: [u8; 16],
+    /// The highest `seq` of `maker` in `stream_id` this vault has applied.
+    pub seen_seq: u64,
+}
+
 /// What [`Transport::snapshot_pin`](super::Transport::snapshot_pin) came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotPinned {

@@ -273,6 +273,16 @@ fn live_pairs(
     filter: &str,
     arg: &[u8],
 ) -> rusqlite::Result<Vec<RevokeLedgerRow>> {
+    Ok(pairs(conn, head, filter, arg)?.0)
+}
+
+/// Both halves of [`pair_heads`] over the rows [`live_pairs`] reads.
+fn pairs(
+    conn: &Connection,
+    head: &IdentityHead,
+    filter: &str,
+    arg: &[u8],
+) -> rusqlite::Result<(Vec<RevokeLedgerRow>, Vec<RevokeLedgerRow>)> {
     let mut stmt = conn.prepare(&format!(
         "SELECT op_hlc_ms, op_hlc_logical, sender, revoked_device_id, reason,
                 recorded_at_ms, authority_identity_id, authority_sig, kind
@@ -284,7 +294,23 @@ fn live_pairs(
     let rows = stmt
         .query_map(params![arg], ledger_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(pair_heads(rows, head).0)
+    Ok(pair_heads(rows, head))
+}
+
+/// The devices a pair of `me`'s names whose head at `head` is a withdrawal, and
+/// which no live pair of `me`'s names.
+pub(super) fn own_withdrawals(
+    conn: &Connection,
+    head: &IdentityHead,
+    me: &[u8; 16],
+) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+    let (live, withdrawn) = pairs(conn, head, "sender = ?1", me)?;
+    let live: BTreeSet<_> = live.into_iter().map(|row| row.revoked).collect();
+    Ok(withdrawn
+        .iter()
+        .filter(|row| !live.contains(&row.revoked))
+        .filter_map(|row| to16(&row.revoked))
+        .collect())
 }
 
 /// Whether a live revocation names `target`: a pair whose head is a

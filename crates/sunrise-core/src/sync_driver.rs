@@ -91,7 +91,7 @@
 //!
 //! The work a session runs against a queue lives beside that queue, and this
 //! file only calls it: `blob_sync`'s passes,
-//! `relay_intents::{drain, drain_reinstatements}`,
+//! `relay_standing::Standing`, over `relay_intents::{drain, drain_reinstatements}`,
 //! `snapshot_sync::{publish, recover_gaps}`, `identity_chain_sync::publish`
 //! and `key_bundle_sync::{publish, recover_if_pinned}`.
 
@@ -113,6 +113,8 @@ use std::time::Duration;
 use crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL;
 use crate::config::Rng;
 use crate::core::Core;
+use crate::relay_intents::ReinstatementPass;
+use crate::relay_standing::Standing;
 use crate::snapshot_sync::rollback::Rollback;
 use crate::snapshot_sync::{fill_holes, recover_gaps, GapRecovery};
 use frames::{
@@ -911,18 +913,15 @@ async fn session(
     // runs once per session rather than on a timer: the ordinary case is that
     // the user revoked a device while offline, or on a device that then closed.
     // Reconnect backoff is therefore the retry schedule.
-    crate::relay_intents::drain(core, transport.as_mut()).await;
     // A withdrawal's reverse telling waits on a session for the same reason,
     // and runs after the revocations so a device revoked again since is
     // never reinstated behind its own revocation. Only here are refused rows
     // asked again: another device that revoked the same one may have
     // reinstated it at the relay since.
-    crate::relay_intents::drain_reinstatements(
-        core,
-        transport.as_mut(),
-        crate::relay_intents::ReinstatementPass::OwedAndRefused,
-    )
-    .await;
+    let mut standing = Standing::default();
+    standing
+        .send_queued(core, transport.as_mut(), ReinstatementPass::OwedAndRefused)
+        .await;
     // A session is also the first moment an attachment sealed offline can
     // reach the relay, and the first moment one created elsewhere can be
     // fetched. Both directions run beside the session from here on, and end
@@ -1035,13 +1034,9 @@ async fn session(
                 // where the user is watching, and the relay-side bound is the
                 // whole point of pressing the button. The read is a single-row
                 // query against an almost always empty table.
-                crate::relay_intents::drain(core, transport.as_mut()).await;
-                crate::relay_intents::drain_reinstatements(
-                    core,
-                    transport.as_mut(),
-                    crate::relay_intents::ReinstatementPass::Owed,
-                )
-                .await;
+                standing
+                    .send_queued(core, transport.as_mut(), ReinstatementPass::Owed)
+                    .await;
                 // Attaching writes the upload's row with the op, and submitting
                 // it pokes this wake — so the upload starts in the same breath
                 // as the metadata rather than waiting for a reconnect.
@@ -1111,6 +1106,10 @@ async fn session(
                     {
                         replay_again(shared, &mut caught_up, &mut recovery);
                     }
+                    let replayed = caught_up.contains(&crate::engine::META_STREAM);
+                    standing
+                        .see_to(core, transport.as_mut(), replayed, true)
+                        .await;
                     // And the account's key bundle, when this device holds
                     // keys the pinned one lacks (ADR-0069).
                     crate::key_bundle_sync::publish(core, transport.as_mut(), &mut patience).await;
@@ -1213,6 +1212,10 @@ async fn session(
                     &mut pending_sends,
                 )
                 .await;
+                let replayed = caught_up.contains(&crate::engine::META_STREAM);
+                standing
+                    .see_to(core, transport.as_mut(), replayed, false)
+                    .await;
             }
             SessionEvent::Recv(Ok(None)) => return SessionEnd::Disconnected,
             SessionEvent::Recv(Err(e)) => return SessionEnd::from_transport_error(e),
