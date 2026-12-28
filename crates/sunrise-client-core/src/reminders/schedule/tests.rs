@@ -454,6 +454,35 @@ async fn a_task_reminders_snooze_is_handed_back() {
     core.shutdown().await;
 }
 
+/// A reminder that rings before midnight for a task after it: the task is
+/// tomorrow's already, so snoozing it until tomorrow moves nothing, and no
+/// press of it counts as a deferral. An hour on still moves it.
+#[tokio::test]
+async fn a_snooze_until_the_day_the_task_is_on_already_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    // 23:55 in Toronto, ten minutes before the task.
+    let late = NOW + (15 * 60 + 55) * 60_000;
+    let (_, task) = task_in(&core, "Work", 16 * 60 + 5).await;
+    let rang = about_tasks(&plan(&core).await)[0].clone();
+    for _ in 0..2 {
+        assert_eq!(
+            pressed(&core, late, &rang, Action::SnoozeTomorrow).await,
+            PressOutcome::Stale
+        );
+    }
+    assert_eq!(
+        pressed(&core, late, &rang, Action::SnoozeOneHour).await,
+        PressOutcome::SnoozeTask(task, SnoozeSpan::OneHour)
+    );
+    // The same press ten minutes later, on the task's own day, moves it.
+    assert_eq!(
+        pressed(&core, late + 10 * 60_000, &rang, Action::SnoozeTomorrow).await,
+        PressOutcome::SnoozeTask(task, SnoozeSpan::Tomorrow)
+    );
+    core.shutdown().await;
+}
+
 /// `+5 min` moves the end every device announces; `Start Break` ends the
 /// session and starts one, once.
 #[tokio::test]

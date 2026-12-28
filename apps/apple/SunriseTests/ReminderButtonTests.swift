@@ -96,25 +96,16 @@ struct ReminderButtonTests {
             center: center
         )
 
+        // Not shortly before midnight, when a task ten minutes on is tomorrow's.
+        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(12, 0))
         let now = await vault.bridge.nowMs()
         let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
         let slot = Int64(now) + 600_000
         await list.create(scheduledTask("Ring the bank", at: slot))
         await scheduler.start()
         let armed = try #require(scheduler.reminders.first)
-        let task = try #require(list.tasks.first)
 
-        // In the last ten minutes of a day the slot is tomorrow's already, and
-        // snoozing until tomorrow rightly leaves it where it is.
-        let isToday = Calendar.current.isDate(
-            Date(timeIntervalSince1970: Double(slot) / 1000),
-            inSameDayAs: Date(timeIntervalSince1970: Double(now) / 1000)
-        )
-        if isToday {
-            await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
-        } else {
-            await scheduler.perform(.snooze(.nextWeek), on: task.id)
-        }
+        await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
 
         await list.refresh()
         let moved = try #require(list.tasks.first?.scheduledAt)

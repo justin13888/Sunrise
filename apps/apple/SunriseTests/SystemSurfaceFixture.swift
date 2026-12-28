@@ -45,6 +45,16 @@ enum SystemSurfaceFixture {
         try await TaskLookup.read(id, in: bridge)
     }
 
+    /// A fixed moment of a day, by this device's clock, for
+    /// ``CoreBridge/fixClock(at:)``. Ahead of today, so nothing in a new vault
+    /// is later than it.
+    static func moment(_ hour: Int, _ minute: Int) throws -> UInt64 {
+        struct NoSuchTime: Error {}
+        let parts = DateComponents(year: 2030, month: 6, day: 14, hour: hour, minute: minute)
+        guard let date = Calendar(identifier: .gregorian).date(from: parts) else { throw NoSuchTime() }
+        return UInt64(date.timeIntervalSince1970 * 1000)
+    }
+
     static func inbox(_ bridge: CoreBridge) async throws -> [TaskItem] {
         guard case let .tasks(rows) = try await bridge.query(.inbox) else { return [] }
         return rows

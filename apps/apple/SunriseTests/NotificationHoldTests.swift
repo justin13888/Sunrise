@@ -34,8 +34,8 @@ struct NotificationHoldTests: ShellTesting {
     }
 
     /// A session over a vault that exists on disk and is not open: what a
-    /// notification's button finds when it launches the app.
-    private func closedSession(with title: String) async throws -> ClosedVault {
+    /// notification's button finds when it launches the app. `now` is when.
+    private func closedSession(with title: String, now: UInt64? = nil) async throws -> ClosedVault {
         let directory = SystemSurfaceFixture.scratchDirectory()
         let store = StubRootStore()
         let make = {
@@ -50,6 +50,7 @@ struct NotificationHoldTests: ShellTesting {
         await first.start()
         await first.createVault()
         let bridge = try #require(first.bridge)
+        if let now { await bridge.fixClock(at: now) }
         let soon = Int64(await bridge.nowMs()) + 600_000
         let task = try await SystemSurfaceFixture.task(title, scheduledAtMs: soon, in: bridge)
         let other = try await SystemSurfaceFixture.task(
@@ -61,12 +62,16 @@ struct NotificationHoldTests: ShellTesting {
 
     /// The scheduled reminder of `task`, planned as the last run of the app
     /// left it with the OS, which still holds every one of that run.
-    private func leftBehind(_ task: EntityRef, in session: SessionModel) async throws -> PlannedNotification {
+    private func leftBehind(
+        _ task: EntityRef, in session: SessionModel, now: UInt64? = nil
+    ) async throws -> PlannedNotification {
         let (defaults, name) = SystemSurfaceFixture.scratchDefaults()
         defer { SystemSurfaceFixture.discard(name) }
         await session.start()
+        let bridge = try #require(session.bridge)
+        if let now { await bridge.fixClock(at: now) }
         let scheduler = ReminderScheduler(
-            bridge: try #require(session.bridge),
+            bridge: bridge,
             preferences: NotificationPreferences(defaults: defaults),
             center: center
         )
@@ -123,14 +128,18 @@ struct NotificationHoldTests: ShellTesting {
 
     /// A vault the user locked stays locked. The snooze waits for the unlock,
     /// however often it was pressed, and moves the task once.
-    @Test
-    func aButtonOnALockedVaultWaitsForTheUnlock() async throws {
+    ///
+    /// The task is ten minutes on. Shortly before midnight that is tomorrow
+    /// already, so there is nothing to move, and no press counts (#1612).
+    @Test(arguments: [(12, 0, 1), (23, 55, 0)])
+    func aButtonOnALockedVaultWaitsForTheUnlock(hour: Int, minute: Int, moves: UInt32) async throws {
+        let now = try SystemSurfaceFixture.moment(hour, minute)
         let (surfaces, name) = surfaces()
         defer { SystemSurfaceFixture.discard(name) }
-        let closed = try await closedSession(with: "Renew passport")
+        let closed = try await closedSession(with: "Renew passport", now: now)
         let (session, task, directory) = (closed.session, closed.task, closed.directory)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let rings = try await leftBehind(task, in: session)
+        let rings = try await leftBehind(task, in: session, now: now)
         await session.lock()
         let press = DeepLink.press(NotificationPress(of: rings, .snoozeTomorrow))
 
@@ -141,13 +150,14 @@ struct NotificationHoldTests: ShellTesting {
 
         await session.start()
         let bridge = try #require(session.bridge)
+        await bridge.fixClock(at: now)
         surfaces.attach(bridge: bridge, session: session)
         await surfaces.linkWrites?.value
-        #expect(try await SystemSurfaceFixture.read(task, in: bridge).deferredCount == 1)
+        #expect(try await SystemSurfaceFixture.read(task, in: bridge).deferredCount == moves)
 
         await surfaces.followNotification(press, in: session)
         let again = try await SystemSurfaceFixture.read(task, in: bridge).deferredCount
-        #expect(again == 1, "that firing is gone")
+        #expect(again == moves, "that firing is gone")
         surfaces.detach()
         await session.lock()
     }

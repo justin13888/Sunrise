@@ -32,6 +32,7 @@ actor CoreBridge {
     /// records a step passes through this actor.
     /// Internal only so `CoreBridge+Planner.swift` can reach it.
     var journal = UndoJournal()
+    private var fixedNowMs: UInt64?
 
     /// Open — or create — the vault at `directory`, keyed by a 32-byte root.
     ///
@@ -161,7 +162,11 @@ actor CoreBridge {
 
     /// The core's clock. One reading should drive a whole screen, so that two
     /// rows in the same list cannot disagree about what "today" is.
-    func nowMs() -> UInt64 { core.nowMs() }
+    func nowMs() -> UInt64 { fixedNowMs ?? core.nowMs() }
+
+    /// Read every time asked for here as `ms`, for a test whose answer turns on
+    /// the hour. What the core stamps itself is still its own clock's.
+    func fixClock(at ms: UInt64) { fixedNowMs = ms }
 
     /// Tell the core which zone the OS says this device is in. See
     /// ``TimeZoneWatch``, and ``ReminderScheduler``, which plans with no window
@@ -182,7 +187,7 @@ actor CoreBridge {
     /// Run a notification's button, once, if that firing still stands.
     func pressNotification(_ press: NotificationPress) async throws -> NotificationPressOutcome {
         try await core.pressNotification(
-            nowMs: core.nowMs(),
+            nowMs: nowMs(),
             identifier: press.identifier,
             occurrence: press.occurrence,
             action: press.action

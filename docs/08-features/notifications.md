@@ -332,7 +332,9 @@ offline keeps showing it until then.
 
 ## Snooze
 
-A task reminder's snooze moves the task, as the list's Defer does. Every other
+A task reminder's snooze moves the task, as the list's Defer does. A task already
+on tomorrow's date stays where it is, and "Snooze until tomorrow" on its reminder
+counts no deferral, however often it is pressed. Every other
 snooze moves the notification alone, and is written to the vault as
 `notifications.snoozed.<kind>[-<EntityRef>] = { of, until }`, so every device
 rings it then and not before. **+5 min** on a focus end writes one too, and
