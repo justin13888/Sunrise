@@ -7,6 +7,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::{broadcast, Notify};
 
+use crate::engine::Reach;
 use crate::events::{RelayBehind, RelayRepair, StreamNeedsUpdate, SyncStatus};
 use sunrise_sync::SyncState;
 
@@ -41,6 +42,9 @@ struct SharedState {
     /// The streams the relay lost ops of, in this process
     /// ([`SyncStatus::relay_behind`]).
     relay_behind: BTreeMap<[u8; 16], RelayRepair>,
+    /// How far, by stream, a pinned record has yet to reach before the relay has
+    /// back what it lost ([`SyncShared::relay_lost`]).
+    relay_lost: BTreeMap<[u8; 16], Reach>,
     /// Whether the relay is too old to erase a file. Outlives a session: the
     /// next one asks again, and says only what changed.
     relay_keeps_files: bool,
@@ -96,6 +100,7 @@ impl SyncShared {
                 other_gaps: false,
                 unnamed_gap: false,
                 relay_behind: BTreeMap::new(),
+                relay_lost: BTreeMap::new(),
                 relay_keeps_files: false,
             }),
             sync_tx,
@@ -160,9 +165,35 @@ impl SyncShared {
         repair.is_some_and(|repair| *repair != RelayRepair::Restored)
     }
 
+    /// Add `lost`, what a session found only a snapshot record can bring back of
+    /// `stream`, to what earlier ones found and no pin was seen to carry since.
+    /// Returns all of it.
+    ///
+    /// It outlives the session that found it, since a later one may not find it
+    /// again: an op sent meanwhile raises the relay's head past what is lost.
+    pub(crate) fn note_relay_lost(&self, stream: [u8; 16], lost: Reach) -> Reach {
+        let mut s = self.inner.lock();
+        if lost.is_empty() {
+            return s.relay_lost.get(&stream).cloned().unwrap_or_default();
+        }
+        let all = s.relay_lost.entry(stream).or_default();
+        for (device, seq) in lost {
+            let known = all.entry(device).or_default();
+            *known = seq.max(*known);
+        }
+        all.clone()
+    }
+
+    /// The record pinned for `stream` carries all [`Self::note_relay_lost`] was
+    /// told of.
+    pub(crate) fn note_relay_lost_is_pinned(&self, stream: &[u8; 16]) {
+        self.inner.lock().relay_lost.remove(stream);
+    }
+
     /// The relay has back what it lost of `stream`. It is not news where nothing
     /// was said to be missing: another device had put it there already.
     pub(crate) fn note_relay_restored(&self, stream: [u8; 16]) {
+        self.note_relay_lost_is_pinned(&stream);
         let said = self.inner.lock().relay_behind.contains_key(&stream);
         if said {
             self.note_relay_behind(stream, RelayRepair::Restored);

@@ -19,7 +19,7 @@ use super::holes::LOOK_EVERY_MS;
 use super::pins::{note_failed, pin_does, repair_pin, Pass, PinEnd, Withheld};
 use crate::bytes::hex_short;
 use crate::core::{Core, MetaRead};
-use crate::engine::{Reach, RelayLag};
+use crate::engine::Reach;
 use crate::events::RelayRepair;
 use crate::sync_driver::SyncShared;
 
@@ -31,7 +31,8 @@ pub(crate) struct Rollback {
 
 #[derive(Debug)]
 struct Open {
-    /// [`RelayLag::lost`].
+    /// [`RelayLag::lost`], of this session and of those before it that ended
+    /// before a pin reached it.
     lost: Reach,
     /// When the pin was kept as it is, so that a repair waits for what it was
     /// kept for. Another device may pin a better one meanwhile, and nothing here
@@ -69,10 +70,11 @@ impl Rollback {
             let lag = core
                 .relay_lag(stream, heads.get(&stream).unwrap_or(&none))
                 .map_err(|e| TransportError::Protocol(e.to_string()))?;
-            // An earlier session may have said that the relay is behind and
-            // ended before it was whole, or another device repaired it since.
-            // [`Self::repair`] says so once nothing is unsent.
-            if lag == RelayLag::default() && !shared.relay_repair_is_open(&stream) {
+            // An earlier session may have found the relay behind and ended
+            // before it was whole. What only a record brings back is still
+            // looked for in one, though the heads no longer show it.
+            let lost = shared.note_relay_lost(stream, lag.lost);
+            if lag.requeued == 0 && lost.is_empty() && !shared.relay_repair_is_open(&stream) {
                 continue;
             }
             if lag.requeued > 0 {
@@ -84,7 +86,6 @@ impl Rollback {
                 );
                 shared.note_relay_behind(stream, RelayRepair::Sending);
             }
-            let lost = lag.lost;
             open.insert(
                 stream,
                 Open {
@@ -146,6 +147,7 @@ impl Rollback {
                 match pin_does(core, transport, stream, &mut pass, reaches).await {
                     Ok(true) if unsent => {
                         it.lost.clear();
+                        shared.note_relay_lost_is_pinned(&stream);
                         continue;
                     }
                     Ok(true) => Ok(PinEnd::Pinned),
