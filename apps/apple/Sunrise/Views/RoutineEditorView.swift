@@ -12,6 +12,8 @@ struct RoutineEditorView: View {
     let routine: RoutineItem?
     let streams: NameBook
     let bridge: CoreBridge
+    /// Whether to say that no coming task is there to be edited alone.
+    let onlyRoutine: Bool
     /// One of the two is non-nil: a draft for a creation, an edit otherwise.
     /// Returns why it was refused, if it was, and the sheet stays open.
     let commit: (RoutineDraftIn?, RoutineEdit?) async -> String?
@@ -37,11 +39,13 @@ struct RoutineEditorView: View {
         routine: RoutineItem?,
         streams: NameBook,
         bridge: CoreBridge,
+        onlyRoutine: Bool = false,
         commit: @escaping (RoutineDraftIn?, RoutineEdit?) async -> String?
     ) {
         self.routine = routine
         self.streams = streams
         self.bridge = bridge
+        self.onlyRoutine = onlyRoutine
         self.commit = commit
         _constraints = State(
             initialValue: ConstraintsModel(constraints: routine?.schedulingConstraints ?? [])
@@ -70,6 +74,11 @@ struct RoutineEditorView: View {
 
     var body: some View {
         Form {
+            if onlyRoutine {
+                Text(L10n.RoutineEditor.onlyRoutine)
+                    .font(.callout)
+                    .foregroundStyle(.muted)
+            }
             TextField(
                 L10n.RoutineEditor.titleField,
                 text: $title,
@@ -186,6 +195,7 @@ struct RoutineEditorView: View {
 
     private var canSave: Bool {
         !title.trimmed.isEmpty && recurrence.isValid && constraints.isValid && dates.endsInOrder
+            && dates.deadlinesInOrder
     }
 
     private func save() {

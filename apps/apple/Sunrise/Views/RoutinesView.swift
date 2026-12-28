@@ -4,7 +4,7 @@ import SwiftUI
 struct RoutinesView: View {
     @Bindable var model: RoutineModel
 
-    @State private var editing: RoutineItem?
+    @State private var editing: Editing?
     @State private var creating = false
     @State private var confirmingDelete: RoutineItem?
     /// A routine whose next occurrence can be changed on its own, while the
@@ -15,6 +15,15 @@ struct RoutinesView: View {
     #if os(macOS)
     @State private var selected: EntityRef?
     #endif
+
+    /// The routine in the editor.
+    private struct Editing: Identifiable {
+        let routine: RoutineItem
+        /// Whether it opened without the question, having no coming task to
+        /// edit alone.
+        var alone = false
+        var id: EntityRef { routine.id }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,9 +69,12 @@ struct RoutinesView: View {
                 return model.takeError()
             }
         }
-        .sheet(item: $editing) { routine in
-            RoutineEditorView(routine: routine, streams: model.names, bridge: model.bridge) { _, edit in
-                guard let edit, await !model.update(routine, edit) else { return nil }
+        .sheet(item: $editing) { editing in
+            RoutineEditorView(
+                routine: editing.routine, streams: model.names, bridge: model.bridge,
+                onlyRoutine: editing.alone
+            ) { _, edit in
+                guard let edit, await !model.update(editing.routine, edit) else { return nil }
                 return model.takeError()
             }
         }
@@ -85,7 +97,7 @@ struct RoutinesView: View {
                     occurrence: RoutineModel.moment(at, of: asked.routine)
                 )) { occurrence = asked.next }
             }
-            Button(L10n.Routines.editRoutine) { editing = asked.routine }
+            Button(L10n.Routines.editRoutine) { editing = Editing(routine: asked.routine) }
         } message: { _ in
             Text(L10n.Routines.editWhichMessage)
         }
@@ -162,7 +174,7 @@ struct RoutinesView: View {
             if let next = await model.nextTask(of: routine) {
                 asking = (routine, next)
             } else {
-                editing = routine
+                editing = Editing(routine: routine, alone: true)
             }
         }
     }

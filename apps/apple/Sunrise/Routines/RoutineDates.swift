@@ -99,9 +99,10 @@ struct RoutineDates {
         if case .floating = form.endsAtTime { endTime = values.ends } else { endTime = nil }
     }
 
-    /// Whether the end still is the stored one that stops at a time.
+    /// Whether the end still is the stored one that stops at a time. A whole
+    /// day has none to stop at, so the seam writes that day whole.
     var keepsEndTime: Bool {
-        endTime != nil && values.hasEnd && values.ends == opened.ends
+        endTime != nil && !values.allDay && values.hasEnd && values.ends == opened.ends
     }
 
     /// Whether the last day is not before the first.
@@ -109,6 +110,15 @@ struct RoutineDates {
         !values.hasEnd || Calendar.current.compare(values.ends, to: values.starts, toGranularity: .day)
             != .orderedAscending
     }
+
+    /// Whether `offset` is over before the task it belongs to starts, which
+    /// the core refuses.
+    func isEarly(_ offset: Offset) -> Bool {
+        guard let stored = offset.stored, let anchor = try? anchor() else { return false }
+        return routineOffsetIsEarly(offset: stored, anchor: anchor)
+    }
+
+    var deadlinesInOrder: Bool { !isEarly(values.target) && !isEarly(values.deadline) }
 
     /// Write what was changed into `form`.
     func apply(to form: inout RoutineEditorForm) throws {

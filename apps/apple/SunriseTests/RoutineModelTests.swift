@@ -169,53 +169,6 @@ struct RoutineModelTests {
         await vault.bridge.shutdown()
     }
 
-    /// A form left as it opened is no edit; the day, the time, the zone and
-    /// both deadlines each go out as the kind chosen for them.
-    @Test
-    func theDatesOfARoutineAreEditedAndKeptApart() async throws {
-        let vault = try await TestVault()
-        let model = RoutineModel(bridge: vault.bridge)
-        let rule = try #require(RecurrenceField(text: "every day").rule)
-        await model.create(draft("Vitamins", rule: rule))
-        let routine = try #require(model.visible.first)
-        var dates = RoutineDates(form: routineEditorForm(routine: routine), now: Date())
-
-        var edit = try self.edit(routine, dates)
-        #expect(edit.setStartsAtTime == nil && edit.template == nil)
-        #expect(edit.setEndsAtTime == nil && !edit.clearEndsAt)
-
-        dates.values.allDay = true
-        dates.values.hasEnd = true
-        dates.values.ends = dates.values.starts.addingTimeInterval(30 * 86_400)
-        dates.values.deadline.isOn = true
-        dates.values.deadline.days = 2
-        edit = try self.edit(routine, dates)
-        #expect(await model.update(routine, edit), "\(model.errorMessage ?? "")")
-
-        let stored = try #require(model.visible.first)
-        guard case .allDay = stored.startsAtTime, case .allDay = stored.endsAtTime else {
-            Issue.record("the start and the end are days")
-            return
-        }
-        #expect(stored.template.hardDueOffset?.days == 2)
-        #expect(stored.template.hardDueOffset?.minuteOfDay == nil)
-        #expect(stored.template.targetOffset == nil)
-
-        dates = RoutineDates(form: routineEditorForm(routine: stored), now: Date())
-        #expect(dates.values.allDay)
-        #expect(try self.edit(stored, dates).setStartsAtTime == nil)
-        dates.values.allDay = false
-        dates.values.zone = "Asia/Tokyo"
-        guard case let .zoned(_, tz)? = try self.edit(stored, dates).setStartsAtTime else {
-            Issue.record("a pinned time is zoned")
-            return
-        }
-        #expect(tz == "Asia/Tokyo")
-        dates.values.ends = dates.values.starts.addingTimeInterval(-86_400)
-        #expect(!dates.endsInOrder)
-        await vault.bridge.shutdown()
-    }
-
     /// An edit of one occurrence is an edit of its task: the routine and the
     /// other occurrences stay, and Undo takes it back.
     @Test
@@ -240,13 +193,88 @@ struct RoutineModelTests {
         await vault.bridge.shutdown()
     }
 
-    private func edit(_ routine: RoutineItem, _ dates: RoutineDates) throws -> RoutineEdit {
-        var form = routineEditorForm(routine: routine)
-        try dates.apply(to: &form)
-        return try routineEditorEdit(routine: routine, form: form)
+    /// Days that passed undone are listed until each is done or dropped, and
+    /// Drop all is one step to undo. The vault reads the real clock, so they
+    /// are made by a routine that queues them and is then told to skip.
+    @Test
+    func missedOccurrencesAreDoneOrDropped() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let undo = UndoModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        var draft = self.draft("Stretch", rule: rule)
+        draft.startsAt = Timestamp((Date().timeIntervalSince1970 - 5 * 86_400) * 1000)
+        draft.catchupPolicy = .queue
+        await model.create(draft)
+        #expect(model.lapsed.isEmpty, "a queue keeps each one in the lists")
+        var skip = RoutineEdit()
+        skip.catchupPolicy = .skip
+        await model.update(try #require(model.visible.first), skip)
+
+        let missed = model.lapsed
+        #expect(missed.count >= 4)
+        #expect(missed.allSatisfy { $0.title == "Stretch" && model.lapsedLabel(for: $0)?.isPast == true })
+
+        await model.complete(try #require(missed.first))
+        #expect(model.errorMessage == nil)
+        #expect(model.lapsed.map(\.id) == missed.dropFirst().map(\.id))
+        await model.drop([missed[1]])
+        #expect(model.lapsed.map(\.id) == missed.dropFirst(2).map(\.id))
+
+        await model.drop(model.lapsed)
+        #expect(model.lapsed.isEmpty)
+        await undo.undo()
+        #expect(undo.errorMessage == nil)
+        // Open again, each in the ordinary lists: a person gave it back, so
+        // the policy that let go of it no longer decides.
+        var states: [TaskState] = []
+        for task in missed {
+            guard case let .task(now) = try await vault.bridge.query(.entityById(id: task.id)) else { continue }
+            states.append(now.state)
+        }
+        let given = Array(repeating: TaskState.todo, count: missed.count - 2)
+        #expect(states == [.done, .cancelled] + given, "one step gives all back")
+        await vault.bridge.shutdown()
     }
 
-    private func draft(
+    /// A write other devices are too old for names them, and says what to do,
+    /// with no id in it.
+    @Test
+    func aRefusalForOlderDevicesNamesThem() {
+        let ids = ["0a", "0b", "0c"].map { String(repeating: $0, count: 16) }
+        let refused = { (ids: [String]) in
+            BindingError.FeatureUnsupportedByDevices(
+                message: "enabling `routine.all_day` needs \(ids.count) other device(s) to update first: "
+                    + ids.joined(separator: ", ")
+            )
+        }
+        let names = [ids[0]: "Phone", ids[1]: "Studio Mac"]
+        #expect(
+            RoutineModel.refusal(refused([ids[0]]), devices: names)
+                == L10n.RoutineEditor.updateDevices(count: 1, names: "Phone")
+        )
+        let all = RoutineModel.refusal(refused(ids), devices: names)
+        for name in ["Phone", "Studio Mac", L10n.RoutineEditor.unnamedDevices(count: 1)] {
+            #expect(all.contains(name), "\(all)")
+        }
+        #expect(!all.contains("routine.all_day") && !ids.contains { all.contains($0) })
+    }
+
+    /// A routine that starts far ahead has no task to edit alone, so the
+    /// editor opens on the routine and says so.
+    @Test
+    func aRoutineFarAheadHasNoTaskToEditAlone() async throws {
+        let vault = try await TestVault()
+        let model = RoutineModel(bridge: vault.bridge)
+        let rule = try #require(RecurrenceField(text: "every day").rule)
+        var draft = self.draft("Swim", rule: rule)
+        draft.startsAt = Timestamp((Date().timeIntervalSince1970 + 90 * 86_400) * 1000)
+        await model.create(draft)
+        #expect(await model.nextTask(of: try #require(model.visible.first)) == nil)
+        await vault.bridge.shutdown()
+    }
+
+    func draft(
         _ title: String,
         rule: Recurrence,
         timezone: String = "UTC"

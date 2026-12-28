@@ -346,6 +346,15 @@ pub fn routine_anchor_ms(anchor: TimeValue, reader: String) -> Result<Option<i64
     Ok(shown.resolve_in(&reader).map(Timestamp::as_millisecond))
 }
 
+/// Whether `offset` is a target or deadline a routine starting at `anchor`
+/// would be refused: over before the task it belongs to starts. An editor says
+/// so where the deadline is set, before a save.
+#[uniffi::export]
+#[must_use]
+pub fn routine_offset_is_early(offset: DeadlineOffset, anchor: TimeValue) -> bool {
+    CivilOffset::from(offset).is_early_for(&SunriseTime::from(anchor))
+}
+
 /// The edit the routine editor's `form` makes to `routine`. The template is
 /// sent only when a field of it changed, and keeps the fields the form does
 /// not show.

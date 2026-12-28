@@ -11389,6 +11389,17 @@
         }
       }
     },
+    "apple.routine_editor.early_deadline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is before the task starts, at %1$@. Pick a later time or a later day."
+          }
+        }
+      }
+    },
     "apple.routine_editor.edit_routine": {
       "extractionState": "manual",
       "localizations": {
@@ -11506,6 +11517,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@: set a time"
+          }
+        }
+      }
+    },
+    "apple.routine_editor.only_routine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This changes the whole routine. You can change a single task once it is made."
           }
         }
       }
@@ -11697,6 +11719,39 @@
         }
       }
     },
+    "apple.routine_editor.unnamed_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "another device"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg other devices"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "apple.routine_editor.until": {
       "extractionState": "manual",
       "localizations": {
@@ -11726,6 +11781,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "It stops at %1$@ that day. Choosing another day includes all of it."
+          }
+        }
+      }
+    },
+    "apple.routine_editor.update_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Not saved. The version of Sunrise on %2$@ is too old for this routine. Update Sunrise there, then save again."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "Not saved. The versions of Sunrise on %2$@ are too old for this routine. Update Sunrise on each of them, then save again."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

@@ -1724,6 +1724,20 @@ enum L10n {
         }
         /// It ends before it starts.
         static var endBeforeStart: String { L10n.tr("apple.routine_editor.end_before_start") }
+        /// This is before the task starts, at {time}. Pick a later time or a later day.
+        static func earlyDeadline(time: String) -> String {
+            L10n.tr("apple.routine_editor.early_deadline", time)
+        }
+        /// This changes the whole routine. You can change a single task once it is made.
+        static var onlyRoutine: String { L10n.tr("apple.routine_editor.only_routine") }
+        /// {count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}
+        static func updateDevices(count: Int, names: String) -> String {
+            L10n.tr("apple.routine_editor.update_devices", count, names)
+        }
+        /// {count, plural, one {another device} other {# other devices}}
+        static func unnamedDevices(count: Int) -> String {
+            L10n.tr("apple.routine_editor.unnamed_devices", count)
+        }
         /// Target and deadline of each task
         static var deadlines: String { L10n.tr("apple.routine_editor.deadlines") }
         /// The same day

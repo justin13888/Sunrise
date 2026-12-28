@@ -1418,6 +1418,18 @@ until_caption = "That day is included."
 # that time.
 until_time = "It stops at {time} that day. Choosing another day includes all of it."
 end_before_start = "It ends before it starts."
+# Under a target or a deadline that is set earlier on the same day than the
+# routine's own time, which is {time}. The routine cannot be saved until it is
+# changed.
+early_deadline = "This is before the task starts, at {time}. Pick a later time or a later day."
+# At the top of the editor when the routine has no coming task to edit alone.
+only_routine = "This changes the whole routine. You can change a single task once it is made."
+# In the editor when saving was refused, because {count} of the person's other
+# devices run a version of Sunrise that would show the routine wrongly. {names}
+# lists those devices.
+update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}"
+# In that list, the devices whose names are not known.
+unnamed_devices = "{count, plural, one {another device} other {# other devices}}"
 # Section holding how long each task has after the occurrence it is for.
 deadlines = "Target and deadline of each task"
 # How many days after the occurrence.

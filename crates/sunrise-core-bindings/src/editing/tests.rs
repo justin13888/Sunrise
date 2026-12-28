@@ -259,3 +259,27 @@ fn a_picked_anchor_keeps_its_wall_clock_in_any_zone() {
     assert!(matches!(day, TimeValue::AllDay { date } if date == nine.date()));
     assert!(routine_anchor(ms, false, Some("Not/AZone".into()), TZ.into()).is_err());
 }
+
+/// The form's check is the one a save is refused by: earlier the same day.
+#[test]
+fn a_deadline_before_its_task_starts_is_early() {
+    let evening = TimeValue::Floating {
+        civil: date(2026, 3, 9).at(20, 0, 0, 0),
+    };
+    let day = TimeValue::AllDay {
+        date: date(2026, 3, 9),
+    };
+    let five = |days| DeadlineOffset {
+        days,
+        minute_of_day: Some(17 * 60),
+        extra: None,
+    };
+    assert!(routine_offset_is_early(five(0), evening.clone()));
+    assert!(!routine_offset_is_early(five(1), evening.clone()));
+    assert!(!routine_offset_is_early(five(0), day));
+    let whole = DeadlineOffset {
+        minute_of_day: None,
+        ..five(0)
+    };
+    assert!(!routine_offset_is_early(whole, evening));
+}

@@ -230,9 +230,29 @@ final class RoutineModel {
             await refresh()
             return true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.refusal(error, devices: await devices())
             return false
         }
+    }
+
+    /// The account's devices, as their ids and names.
+    private func devices() async -> [String: String] {
+        guard case let .devices(rows)? = try? await bridge.query(.deviceList) else { return [:] }
+        return Dictionary(rows.map { ($0.deviceId, $0.nickname) }) { first, _ in first }
+    }
+
+    /// What to say of a refused write. One that needs other devices to update
+    /// Sunrise first names them; a device with no name is only counted.
+    static func refusal(_ error: Error, devices: [String: String]) -> String {
+        guard case let .FeatureUnsupportedByDevices(message)? = error as? BindingError,
+              let refusal = featureRefusal(message: message)
+        else { return error.localizedDescription }
+        var names = refusal.devices.compactMap { devices[$0]?.trimmed }.filter { !$0.isEmpty }.sorted()
+        let unnamed = refusal.devices.count - names.count
+        if unnamed > 0 { names.append(L10n.RoutineEditor.unnamedDevices(count: unnamed)) }
+        return L10n.RoutineEditor.updateDevices(
+            count: refusal.devices.count, names: names.formatted(.list(type: .and))
+        )
     }
 }
 

@@ -70,11 +70,13 @@ struct RoutineDeadlinesSection: View {
             OffsetFields(
                 title: L10n.TaskEditor.hasTarget,
                 caption: L10n.TaskEditor.targetCaption,
+                early: dates.isEarly(dates.values.target) ? dates.values.starts : nil,
                 offset: $dates.values.target
             )
             OffsetFields(
                 title: L10n.TaskEditor.hasDeadline,
                 caption: L10n.TaskEditor.deadlineCaption,
+                early: dates.isEarly(dates.values.deadline) ? dates.values.starts : nil,
                 offset: $dates.values.deadline
             )
         }
@@ -85,6 +87,8 @@ struct RoutineDeadlinesSection: View {
 private struct OffsetFields: View {
     let title: String
     let caption: String
+    /// When each task starts, if this is before it.
+    let early: Date?
     @Binding var offset: RoutineDates.Offset
 
     var body: some View {
@@ -110,6 +114,16 @@ private struct OffsetFields: View {
                     selection: $offset.time,
                     displayedComponents: [.hourAndMinute]
                 )
+            }
+            if let early {
+                Label(
+                    L10n.RoutineEditor.earlyDeadline(
+                        time: early.formatted(date: .omitted, time: .shortened)
+                    ),
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
             }
         }
     }
