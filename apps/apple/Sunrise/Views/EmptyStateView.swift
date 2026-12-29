@@ -20,8 +20,10 @@ struct EmptyStateView: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                EmptyStateWords(title: title, systemImage: systemImage, description: description, quiet: quiet)
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                EmptyStateWords(
+                    title: title, systemImage: systemImage, description: description, quiet: quiet
+                )
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
