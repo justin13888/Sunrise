@@ -163,10 +163,11 @@ extension SunriseUITestCase {
 
     /// Choose Settings in Browse's open More menu, and wait for its sheet.
     ///
-    /// Settings is the last item, below the fold of a phone's menu. In CI run
-    /// 51881238701 a tap on it, sent as the menu finished opening, was lost:
-    /// the recording shows the menu open and untouched for the ten seconds the
-    /// test then waited. So a menu that is still open is asked again.
+    /// Settings is the second item, above the fold of a phone's menu. In CI run
+    /// 51881238701, where it was the last, a tap on it sent as the menu finished
+    /// opening was lost: the recording shows the menu open and untouched for the
+    /// ten seconds the test then waited. So a menu that is still open is asked
+    /// again.
     func chooseSettingsInTheMenu(file: StaticString = #filePath, line: UInt = #line) {
         let item = app.buttons["Settings"].firstMatch
         let sheet = app.navigationBars["Settings"]
