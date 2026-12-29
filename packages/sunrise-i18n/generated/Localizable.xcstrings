@@ -5402,6 +5402,61 @@
         }
       }
     },
+    "apple.devices.new_code_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a New Code"
+          }
+        }
+      }
+    },
+    "apple.devices.new_code_confirm_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The code you have now stops working as soon as the new one is made. Have pen and paper ready: the new one is shown once."
+          }
+        }
+      }
+    },
+    "apple.devices.new_code_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a new recovery code?"
+          }
+        }
+      }
+    },
+    "apple.devices.new_code_ellipsis": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Recovery Code…"
+          }
+        }
+      }
+    },
+    "apple.devices.new_code_now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make a New Recovery Code"
+          }
+        }
+      }
+    },
     "apple.devices.reason_compromised": {
       "extractionState": "manual",
       "localizations": {
@@ -5523,6 +5578,17 @@
         }
       }
     },
+    "apple.devices.remove_retires_code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removing this device also ends your recovery code. This device was not paired from here, so it may hold what the code opens. The code you wrote down will no longer open this account. Make a new one right after."
+          }
+        }
+      }
+    },
     "apple.devices.removed_all_rotated": {
       "extractionState": "manual",
       "localizations": {
@@ -5530,6 +5596,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Every Stream key was rotated, and the account identity with it."
+          }
+        }
+      }
+    },
+    "apple.devices.removed_code_retired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your old recovery code no longer opens this account."
           }
         }
       }

@@ -33,6 +33,12 @@ pub enum SecurityEventKind {
     /// An identity rotation retired the recovery code: it carried no share
     /// to the code's holders (#15, ADR-0070 §1).
     RecoveryCodeRetired,
+    /// Another device replaced the account identity, and the recovery code still
+    /// works (ADR-0089).
+    IdentityReplaced,
+    /// Two devices replaced the same account identity, and one of the two leaves the
+    /// other out. One of them may be a device that was removed (ADR-0089).
+    IdentityContested,
 }
 
 /// One security event this replica knows of, from after this device joined.
@@ -48,7 +54,11 @@ pub struct SecurityEvent {
     pub at_ms: u64,
     /// The device's nickname, for a device event.
     pub nickname: Option<String>,
-    /// Whether the event is about this device: its own revocation.
+    /// The device that did it, where that was another one: which device removed this
+    /// one, or replaced the account identity.
+    pub by: Option<String>,
+    /// Whether the event is about this device: its own revocation, or an identity it
+    /// replaced itself.
     pub this_device: bool,
 }
 

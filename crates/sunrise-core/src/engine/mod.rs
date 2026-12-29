@@ -72,6 +72,7 @@ mod focus;
 mod groups;
 mod identity;
 mod identity_chain;
+mod identity_contest;
 mod ids;
 mod joined_fork;
 mod key_bundle;

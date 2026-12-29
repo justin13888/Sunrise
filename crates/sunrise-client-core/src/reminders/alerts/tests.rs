@@ -28,6 +28,7 @@ fn joined(n: u8, at: &str) -> SecurityEvent {
         subject: [n; 16],
         at_ms: u64::try_from(ts(at).as_millisecond()).unwrap(),
         nickname: Some(format!("phone {n}")),
+        by: None,
         this_device: false,
     }
 }
@@ -111,6 +112,7 @@ fn a_fresh_ledger_adopts_what_is_there_and_then_each_event_posts_once() {
         subject: [3; 16],
         at_ms: 3,
         nickname: Some("phone 3".into()),
+        by: None,
         this_device: false,
     });
     let revoked = c.raise(&mut ledger);
@@ -153,6 +155,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         subject: [1; 16],
         at_ms: 1,
         nickname: Some("this mac".into()),
+        by: None,
         this_device: true,
     };
     let retired = SecurityEvent {
@@ -160,6 +163,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         subject: [0xab; 16],
         at_ms: 2,
         nickname: None,
+        by: None,
         this_device: false,
     };
     c.events = vec![revoked, retired];
@@ -347,4 +351,45 @@ fn a_shared_streams_changes_are_told_once_and_together() {
     )];
     assert!(c.raise(&mut ledger).is_empty());
     assert_eq!(ledger.shared_seen_ms, Some(now_ms + 9), "seen, not owed");
+}
+
+/// A replaced account identity names the device that did it, and says what to do where
+/// that device had been removed (ADR-0089 §6). This device's own needs no such line.
+#[test]
+fn a_replaced_identity_names_its_maker_and_the_remedy() {
+    use SecurityEventKind as K;
+    let event = |kind, by: Option<&str>| SecurityEvent {
+        kind,
+        subject: [0xcd; 16],
+        at_ms: 1,
+        nickname: None,
+        by: by.map(str::to_owned),
+        this_device: by.is_none(),
+    };
+    let now = Timestamp::from_millisecond(1_000).unwrap();
+    let mut identifiers = std::collections::BTreeSet::new();
+    for kind in [
+        K::IdentityReplaced,
+        K::IdentityContested,
+        K::RecoveryCodeRetired,
+    ] {
+        let by_another = security_alert(&event(kind, Some("Old laptop")), now);
+        assert!(
+            by_another.body.contains("Old laptop"),
+            "{}",
+            by_another.body
+        );
+        assert!(by_another
+            .body
+            .contains("remove this device too and pair it again"));
+        assert_eq!(by_another.kind, NotificationKind::RecoveryCode);
+        identifiers.insert(security_identifier(&event(kind, None)));
+    }
+    assert_eq!(
+        identifiers.len(),
+        3,
+        "each is told once, and none hides another"
+    );
+    let own = security_alert(&event(K::IdentityContested, None), now);
+    assert!(own.body.contains("the one it made"), "{}", own.body);
 }

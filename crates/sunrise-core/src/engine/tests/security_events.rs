@@ -53,6 +53,10 @@ fn deliver_cert_first(from: &Engine, from_db: &Db, to: &Engine, to_db: &mut Db) 
     }
 }
 
+fn e_is(e: &Engine, device: [u8; 16]) -> bool {
+    e.keychain.device_id() == device
+}
+
 fn kinds(e: &Engine, db: &Db) -> Vec<(K, [u8; 16])> {
     e.security_events(db)
         .unwrap()
@@ -62,8 +66,8 @@ fn kinds(e: &Engine, db: &Db) -> Vec<(K, [u8; 16])> {
 }
 
 /// A device that joins after this one is news here and not there; a
-/// rotation that keeps the code is no event, one that retires it is one on
-/// every device; a revocation is one on every device, its subject's
+/// rotation that keeps the code is one on the devices that did not make it, one that
+/// retires it is one on every device; a revocation is one on every device, its subject's
 /// included.
 #[test]
 fn security_events_are_what_happened_after_this_device_joined() {
@@ -90,7 +94,8 @@ fn security_events_are_what_happened_after_this_device_joined() {
         "a device that was there first is not news to the one that joined"
     );
 
-    // A rotation that keeps the code is no event; one that retires it is.
+    // A rotation that keeps the code is no event where it was made; one that
+    // retires it is.
     *a_clock.0.lock() = T0 + 120_000;
     a.apply(
         &mut adb,
@@ -100,6 +105,7 @@ fn security_events_are_what_happened_after_this_device_joined() {
     )
     .unwrap();
     assert_eq!(kinds(&a, &adb).len(), 1, "a carried code still works");
+    let carried = a.current_identity(adb.conn()).unwrap().identity_id;
     *a_clock.0.lock() = T0 + 180_000;
     a.apply(
         &mut adb,
@@ -114,7 +120,20 @@ fn security_events_are_what_happened_after_this_device_joined() {
         vec![(K::DeviceJoined, b_id), (K::RecoveryCodeRetired, head)]
     );
     deliver_cert_first(&a, &adb, &b, &mut bdb);
-    assert_eq!(kinds(&b, &bdb), vec![(K::RecoveryCodeRetired, head)]);
+    assert_eq!(
+        kinds(&b, &bdb),
+        vec![
+            (K::IdentityReplaced, carried),
+            (K::RecoveryCodeRetired, head)
+        ],
+        "the other devices are told of both"
+    );
+    let name = |e: &Engine, db: &Db| device_list_row(e, db, &a.keychain.device_id()).nickname;
+    assert!(b
+        .security_events(&bdb)
+        .unwrap()
+        .iter()
+        .all(|e| !e.this_device && e.by.as_ref() == Some(&name(&b, &bdb))));
 
     // A revocation names its subject on each device.
     *a_clock.0.lock() = T0 + 240_000;
@@ -127,17 +146,23 @@ fn security_events_are_what_happened_after_this_device_joined() {
     )
     .unwrap();
     deliver_cert_first(&a, &adb, &b, &mut bdb);
-    let on_b = b.security_events(&bdb).unwrap();
+    // B was restored from the recovery code, so its removal retires that code too.
+    let retired = a.current_identity(adb.conn()).unwrap().identity_id;
+    let news = |e: &Engine, db: &Db| -> Vec<_> {
+        let all = e.security_events(db).unwrap();
+        let mut late = all.into_iter().filter(|e| e.at_ms >= T0 + 240_000);
+        let first = late.next().unwrap();
+        assert_eq!((first.kind, first.subject), (K::DeviceRevoked, b_id));
+        let rest = late.map(|e| (e.kind, e.subject, e.this_device)).collect();
+        assert_eq!(first.by.is_some(), first.this_device, "who else removed it");
+        assert_eq!(first.this_device, e_is(e, b_id));
+        rest
+    };
     assert_eq!(
-        on_b.last().map(|e| (e.kind, e.this_device)),
-        Some((K::DeviceRevoked, true))
+        news(&a, &adb),
+        vec![(K::RecoveryCodeRetired, retired, true)]
     );
-    let on_a = a.security_events(&adb).unwrap();
-    assert_eq!(
-        on_a.last().map(|e| (e.kind, e.this_device)),
-        Some((K::DeviceRevoked, false))
-    );
-    assert_eq!(on_a.last().unwrap().at_ms, T0 + 240_000);
+    news(&b, &bdb);
     let removed = |e: &Engine, db: &Db| e.this_device_removed(db).unwrap();
     assert_eq!((removed(&b, &bdb), removed(&a, &adb)), (true, false));
 }

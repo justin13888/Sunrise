@@ -78,6 +78,8 @@ fn a_v13_vault_migrates_all_the_way_forward() {
         "stream_key_statements_read",
         "shut_out_identities",
         "key_requests",
+        "identity_follows",
+        "paired_here",
         "stream_key_senders",
         "key_envelope_recipients",
         "relay_revocation_intents",

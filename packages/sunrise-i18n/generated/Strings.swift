@@ -41,6 +41,8 @@ enum L10n {
         static var removeConfirmTitleUnnamed: String { L10n.tr("apple.devices.remove_confirm_title_unnamed") }
         /// Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Update Sunrise on your other devices first: one that runs an older version can still pass new keys to a removed device. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it.
         static var removeConfirmMessage: String { L10n.tr("apple.devices.remove_confirm_message") }
+        /// Removing this device also ends your recovery code. This device was not paired from here, so it may hold what the code opens. The code you wrote down will no longer open this account. Make a new one right after.
+        static var removeRetiresCode: String { L10n.tr("apple.devices.remove_retires_code") }
         /// I lost it
         static var reasonLost: String { L10n.tr("apple.devices.reason_lost") }
         /// It was stolen
@@ -103,6 +105,18 @@ enum L10n {
         }
         /// Every Stream key was rotated, and the account identity with it.
         static var removedAllRotated: String { L10n.tr("apple.devices.removed_all_rotated") }
+        /// Your old recovery code no longer opens this account.
+        static var removedCodeRetired: String { L10n.tr("apple.devices.removed_code_retired") }
+        /// Make a New Recovery Code
+        static var newCodeNow: String { L10n.tr("apple.devices.new_code_now") }
+        /// New Recovery Code…
+        static var newCodeEllipsis: String { L10n.tr("apple.devices.new_code_ellipsis") }
+        /// Make a new recovery code?
+        static var newCodeConfirmTitle: String { L10n.tr("apple.devices.new_code_confirm_title") }
+        /// The code you have now stops working as soon as the new one is made. Have pen and paper ready: the new one is shown once.
+        static var newCodeConfirmMessage: String { L10n.tr("apple.devices.new_code_confirm_message") }
+        /// Make a New Code
+        static var newCodeConfirm: String { L10n.tr("apple.devices.new_code_confirm") }
         /// {count, plural, one {The account identity rotated, and every Stream key but one. That device may still read that Stream. This is a damaged row in this vault's storage, not something the removal can retry.} other {The account identity rotated, and every Stream key but #. That device may still read those. This is a damaged row in this vault's storage, not something the removal can retry.}}
         static func removedSomeUnrotated(count: Int) -> String {
             L10n.tr("apple.devices.removed_some_unrotated", count)

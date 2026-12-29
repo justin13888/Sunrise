@@ -374,7 +374,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// `41` adds `after` and `identity` to `KeyEnvelope` (#1600), which a v40 build
 /// ignores. `42` adds the control family `DeviceKeyRequest` (#1622, ADR-0088), which a
 /// v41 build parks: it answers no request. Neither needs a feature or a floor.
-pub const DOC_SCHEMA_V: u16 = 42;
+///
+/// `43` adds the control family `IdentityFollow` (#1642, ADR-0089). A v42 build parks it
+/// and goes on ranking replacements of the account identity as before: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 43;
 
 mod fingerprint;
 #[cfg(test)]
@@ -796,7 +799,9 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
 /// longer read. No projection moves, nor with `69` and `70`, which add the tables of
 /// `0069_stream_key_revocations.sql` (#1600) and `0070_key_requests.sql` (#1622).
-pub const STORAGE_V: u16 = 70;
+///
+/// `71` is migration `0071_identity_follows.sql` (#1642). No projection moves.
+pub const STORAGE_V: u16 = 71;
 
 #[cfg(test)]
 mod tests;

@@ -910,6 +910,10 @@ pub struct ContextRow {
 /// stored as a verdict, so two replicas holding the same ops report the same
 /// thing — and two that do not are *supposed* to differ, which is what makes
 /// this worth surfacing rather than hiding behind a boolean.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the account, not positions of one state"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityStatus {
     /// The identity the account **started** as: its stable name, unchanged by
@@ -939,6 +943,12 @@ pub struct IdentityStatus {
     /// and a client must not present the first as though it were established —
     /// a device that is merely behind catches up on its next sync.
     pub this_device_is_current: bool,
+    /// The device that made the identity in force, `None` where it is the first one.
+    pub replaced_by: Option<[u8; 16]>,
+    /// Whether another device replaced the same identity too, and one of the two leaves
+    /// the other out (ADR-0089). A person who removed the device in
+    /// [`Self::replaced_by`] removes this one and pairs it again.
+    pub replacement_contested: bool,
     /// Whether this device holds `ID_D_priv` and can therefore seal a recovery
     /// blob.
     ///
@@ -1033,6 +1043,13 @@ pub struct DeviceRow {
     /// while this stays true. `revoked_by_authority: true, revoked: false`
     /// cannot happen.
     pub revoked_by_authority: bool,
+    /// Whether removing this device from here retires the account's recovery code, which
+    /// a person must be told before they confirm it (ADR-0089).
+    ///
+    /// The removed device may hold what the code opens, unless this device paired it.
+    /// `false` on this device's own row, and where this device cannot replace the
+    /// account identity.
+    pub removal_retires_code: bool,
     /// Whether this device is certified under the account identity **in
     /// force**, and therefore a member.
     ///

@@ -106,6 +106,7 @@ ADRs are numbered sequentially (`0001`, `0002`, …) and never renumbered.
 | 0086 | [A device gives a relay back what it lost](./0086-a-device-gives-a-relay-back-what-it-lost.md) | accepted (amends 0079: the gap a restore leaves is shown and not fetched around; depends on 0043, 0068 and 0084; built by #1467) |
 | 0087 | [A passphrase protects the web vault at rest by wrapping its root, it is optional, and nothing remembers it](./0087-web-vault-passphrase.md) | accepted (amends 0055 §3, §4 and its amendment; built by #1549) |
 | 0088 | [A device that lacks a Stream key asks for it again, and gets what its certificate would get it](./0088-a-device-asks-again-for-a-key-it-lacks.md) | accepted (amends 0069 §Context; depends on 0041 §4 and 0068; built by #1622) |
+| 0089 | [The devices' first words decide which replacement of the account identity stands](./0089-the-devices-first-words-decide-which-identity-replacement-stands.md) | accepted (amends 0037 §4 and 0070 §1; supersedes 0040 in part; built by #1642, #1645 and #1646) |
 
 ## When to write a new ADR
 

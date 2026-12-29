@@ -295,6 +295,56 @@ impl SunriseCore {
         })
     }
 
+    /// Make a new recovery code, put its blob on the relay in place of the old one, and
+    /// return the words, as `sunrise identity new-code` does.
+    ///
+    /// What a client leads to after a removal that retired the code
+    /// ([`dto::CommandOutcome::recovery_code_retired`]). It first waits until the sync
+    /// session has sent what this vault wrote, so that the code is of an identity the
+    /// other devices can hear of, and uses that session's credential. `relay_device_id` is the id
+    /// [`Self::register_relay_device`] or [`Self::bootstrap_account`] returned.
+    ///
+    /// `None` on a device admitted by pairing, which has no key to make a code from.
+    ///
+    /// # Errors
+    /// [`BindingError::Relay`] where the relay was not reached or did not take the blob.
+    /// The code that was in place is then unchanged.
+    pub async fn reissue_recovery_code(
+        &self,
+        relay_url: String,
+        relay_device_id: String,
+    ) -> Result<Option<String>, BindingError> {
+        use sunrise_client_core::account::ReissueError;
+        let relay = |e: &dyn std::fmt::Display| BindingError::Relay(e.to_string());
+        if !self.inner.holds_identity_key() {
+            return Ok(None);
+        }
+        sunrise_client_core::sync::wait_until_caught_up(&self.inner, REISSUE_SYNC_MS, &mut |_| {})
+            .await
+            .map_err(|e| relay(&e))?
+            .map_err(|_| relay(&"this device has not synced its last changes yet"))?;
+        let signer = self.inner.device_signer(relay_device_id.trim());
+        let factory = crate::sse_factory(
+            relay_url.trim(),
+            Some(signer),
+            crate::background::SyncLink::new(),
+        );
+        let mut transport = factory(self.inner.sync_credential().read())
+            .await
+            .map_err(|e| relay(&e))?;
+        sunrise_client_core::account::reissue_recovery_code(
+            &self.inner,
+            &sunrise_core::SystemRng,
+            transport.as_mut(),
+        )
+        .await
+        .map(|code| Some(code.reveal().to_owned()))
+        .map_err(|e| match e {
+            ReissueError::Seal(e) => e.into(),
+            e => relay(&e),
+        })
+    }
+
     /// Register this device on an account that already exists, and return the
     /// id the relay minted for it.
     ///
@@ -357,6 +407,10 @@ pub(crate) struct RelayTarget {
     pub(crate) url: String,
     pub(crate) relay_device_id: String,
 }
+
+/// How long [`SunriseCore::reissue_recovery_code`] waits for the session to send what the
+/// vault wrote.
+const REISSUE_SYNC_MS: u64 = 30_000;
 
 /// How long a background rename may take before it is abandoned. The next
 /// session start sends the name again, so giving up costs only latency.

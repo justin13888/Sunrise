@@ -1113,6 +1113,14 @@ pub struct CommandResult {
     /// not describe it as permanent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revoked_by_authority: bool,
+    /// This `RevokeDevice` retired the account's recovery code: this device did not pair
+    /// the one it removed, which may hold what the code opens (ADR-0089).
+    ///
+    /// The code the person wrote down no longer opens the account, so a caller must lead
+    /// them to make a new one. [`crate::queries::DeviceRow::removal_retires_code`] says
+    /// it before the removal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovery_code_retired: bool,
     /// The devices whose build has to be updated before this device can
     /// revoke by authority, as lowercase hex ids. Empty for every other
     /// command, and for every revocation this device either signed or could
@@ -1176,6 +1184,7 @@ impl CommandResult {
             revocation_gated: false,
             revocation_unwound: Vec::new(),
             revoked_by_authority: false,
+            recovery_code_retired: false,
             authority_awaits_update: Vec::new(),
             withdrawal: None,
             unchanged: Vec::new(),
@@ -1211,6 +1220,13 @@ impl CommandResult {
     pub fn with_revocation_authority(mut self, signed: bool, awaiting: Vec<String>) -> Self {
         self.revoked_by_authority = signed;
         self.authority_awaits_update = awaiting;
+        self
+    }
+
+    /// Record that a revocation retired the recovery code.
+    #[must_use]
+    pub const fn with_recovery_code_retired(mut self, retired: bool) -> Self {
+        self.recovery_code_retired = retired;
         self
     }
 

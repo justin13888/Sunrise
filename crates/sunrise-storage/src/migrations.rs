@@ -322,6 +322,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "key_requests",
         sql: include_str!("../migrations/0070_key_requests.sql"),
     },
+    Migration {
+        id: 71,
+        name: "identity_follows",
+        sql: include_str!("../migrations/0071_identity_follows.sql"),
+    },
 ];
 
 /// Current storage version (= last migration id).

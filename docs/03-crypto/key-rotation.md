@@ -188,8 +188,8 @@ devices compare to decide they belong together. It lives in
    binds to `device_id`, not to `identity_id`.
 6. What happens to the recovery code is the one choice
    ([ADR-0070](../11-adr/0070-a-recovery-code-survives-a-rotation-that-carries-it.md)).
-   `keep_recovery_code: true` (`sunrise identity rotate --keep-code`, and every
-   revocation) seals the successor's `ID_S_priv || ID_D_priv` to the
+   `keep_recovery_code: true` (`sunrise identity rotate --keep-code`, and the
+   revocation of a device that this one paired itself) seals the successor's `ID_S_priv || ID_D_priv` to the
    **outgoing** `ID_D_pub` as well, so the user's existing BIP-39 code keeps
    working: a vault restored from it walks each rotation's carry share to the
    identity in force and certifies itself there. That carry reaches every
@@ -198,9 +198,11 @@ devices compare to decide they belong together. It lives in
    default) retires the code: the transition is sealed under a vault-meta epoch
    minted for it with no identity copy, every Stream then rotates, the rotating
    device keeps the successor's `ID_D_priv`, and it seals a new recovery blob and
-   replaces the relay's. Revoking the device that holds `ID_D_priv` forces
-   no-carry regardless — the carry share is sealed to the very key being
-   excluded — and the user must be told
+   replaces the relay's. Revoking any device that this one did not pair does the
+   same, in one transaction and without the new code: that device may hold
+   `ID_D_priv`, and the carry share is sealed to that very key
+   ([ADR-0089](../11-adr/0089-the-devices-first-words-decide-which-identity-replacement-stands.md) §5).
+   The user is told before (`DeviceRow::removal_retires_code`) and after
    (`core.identity.recovery_code_invalidated`); `sunrise identity new-code` is
    how they get a working code back.
 7. A fresh `share_grant` to every shared peer, for every Stream a rotation
@@ -290,38 +292,33 @@ established. A link that fails either is not a link.
 
 The walk **terminates** on its visited set — every step adds a `to_identity_id`
 no step has added before, and that column is the table's primary key, so the
-walk cannot outlast the table. It bounds its **work** at
-`MAX_SIBLING_CANDIDATES` rows per link. It does *not* bound the chain's length,
-and it did once, at `MAX_TRANSITION_CHAIN = 64`: past 64 rotations no later
-transition was ever reached, so no rotation took effect, so no revocation took
-effect either — a state an account could not leave and nothing reported. Length
-was never what needed bounding.
+walk cannot outlast the table. It does *not* bound the chain's length, and it
+did once, at `MAX_TRANSITION_CHAIN = 64`: past 64 rotations no later transition
+was ever reached, so no rotation took effect, so no revocation took effect
+either — a state an account could not leave and nothing reported. Length was
+never what needed bounding.
 
 Ingest holds the rest: a transition may name at most `MAX_ROSTER_ENTRIES`
-devices (refused on length, before the first cert is decoded) and one
-predecessor keeps at most `MAX_SIBLINGS_PER_PREDECESSOR` rows, the same number
-the fold will verify, so no stored row is one the walk could never reach. A
-transition whose `prev_sig` does not verify against a predecessor this replica
-has already established is refused rather than stored.
+devices (refused on length, before the first cert is decoded), and one whose
+`prev_sig` does not verify against a predecessor this replica has already
+established is refused rather than stored. Every other one is kept.
 
-Which `MAX_SIBLINGS_PER_PREDECESSOR` rows those are is the other half, and for a
-while it was the wrong half ([ADR-0040](../11-adr/0040-sibling-admission-is-a-rank.md)).
-The `prev_sig` refusal above cannot run for a predecessor this replica has not
-established, which is exactly where a forged sibling is cheapest, and while the
-cap kept the first sixteen rows to arrive, sixteen forgeries could take every
-place and refuse the honest successor permanently. The places are now held by
-**rank**: the sixteen greatest rows in the fold's own order
-(`meta_epoch`, then the HLC pair, then the emitter, then `to_identity_id`), and
-an arriving row that outranks the weakest displaces it. A device a rotation
-excludes holds no meta epoch above its cut, so it cannot outrank that rotation
-however it dates its HLC — the §Identity rotation ordering argument, applied to
-admission rather than to the fold.
+**Which of several successors stands** is decided in
+`crates/sunrise-core/src/engine/identity_contest.rs`
+([ADR-0089](../11-adr/0089-the-devices-first-words-decide-which-identity-replacement-stands.md)).
+Each device writes an `identity_follow` op that says which successor it followed
+first. A device starts from its own word, or from how it got the identity it
+holds. It leaves that successor for another only on the words of devices that its
+own successor names: more than half of them where one of the two leaves the
+other's maker out, and otherwise by the greater number, with the order
+`meta_epoch`, HLC, emitter, `to_identity_id` to break a tie. A device that was
+removed holds the old `ID_S_priv` and can sign as many successors as it likes, at
+any epoch, and none of them moves a device that followed the honest one.
 
 The moment a predecessor *does* become established, every row stored under it is
 re-verified and the ones that fail are deleted. `from_identity_id` is the
 derivation of the key those rows must verify under, so a row that fails once
-fails forever; deleting it frees its place and costs no fold anything it could
-have used.
+fails forever, and no fold could have used it.
 
 ### A device that was offline across the rotation
 

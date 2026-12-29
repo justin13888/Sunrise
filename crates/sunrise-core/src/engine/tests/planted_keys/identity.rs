@@ -28,7 +28,12 @@ pub(super) enum KeptBack {
 
 /// `account(4)` and a vault that holds the identity too, as a recovery leaves one.
 pub(super) fn with_a_restored_vault() -> Vec<Node> {
-    let mut n = account(4);
+    restored_beside(4)
+}
+
+/// `account(count)` and, last, a vault that holds the identity too.
+pub(super) fn restored_beside(count: u8) -> Vec<Node> {
+    let mut n = account(count);
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let mut restored = Node::new(engine_random_keys(ROOT, [9; 32], clock));
     let plan = plan_of(&mut n[LAPTOP]);
@@ -769,4 +774,39 @@ fn a_restore_has_the_key_of_the_first_try() {
         )
         .unwrap();
     assert!(read);
+}
+
+/// **A removed device does not replace the identity again.** Everybody heard that it was
+/// removed and that N replaced the identity. It makes vault-meta epochs of its own, seals
+/// each to everybody, and signs another replacement of the first identity under the
+/// highest.
+#[test]
+fn a_removed_device_does_not_replace_the_identity() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    // Everybody but the laptop, which goes on as if it had not been told.
+    settle_with(&mut n[1..], false);
+    let ours = n[N].e.keychain.identity_id();
+    for member in &n[1..] {
+        let Node { e, db } = member;
+        assert!(e.is_read_bounded(db.conn(), &laptop).unwrap());
+        assert_eq!(e.keychain.identity_id(), ours);
+    }
+    let Node { e, db } = &mut n[LAPTOP];
+    let stream = EntityRef::new(EntityKind::Stream, META_STREAM);
+    for _ in 0..6 {
+        e.apply(db, Command::RotateStreamKey { stream }).unwrap();
+    }
+    let keep_recovery_code = false;
+    e.apply(db, Command::RotateIdentity { keep_recovery_code })
+        .unwrap();
+    let theirs = e.keychain.identity_id();
+    for i in 1..n.len() {
+        let (from, to) = two(&mut n, LAPTOP, i);
+        deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+        let head = n[i].e.current_identity(n[i].db.conn()).unwrap().identity_id;
+        assert_ne!(head, theirs, "member {i} moved to the laptop's identity");
+        assert_eq!(head, ours, "member {i}");
+    }
 }

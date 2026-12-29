@@ -257,7 +257,11 @@ suppressed by quiet hours or focus, and cannot be snoozed. They are raised when 
 (a `device_cert` publication for a new device, a `device_revoke`, an
 `identity_transition` that carries no share to the recovery code's holders and
 so retires the code, [ADR-0070](../11-adr/0070-a-recovery-code-survives-a-rotation-that-carries-it.md)
-§1), so a device learns of them on its next sync. Only events from after the
+§1), so a device learns of them on its next sync. Kind 15 also says when another
+device replaced the account identity, which device that was, and whether two
+devices replaced the same one
+([ADR-0089](../11-adr/0089-the-devices-first-words-decide-which-identity-replacement-stands.md)
+§6). It then says what to do if the person had removed that device. Only events from after the
 device's own certificate count: a device that pairs learns the account's
 history on its first sync, and none of it is news. The rest of kind 15 needs an
 event the relay originates, because the recovery blob is fetched from the relay

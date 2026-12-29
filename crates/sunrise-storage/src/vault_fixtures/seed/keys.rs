@@ -366,6 +366,21 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0071: the laptop followed a replacement of the identity.
+        table: "identity_follows",
+        values: &[
+            ("from_identity_id", B(&IDENTITY_ID)),
+            ("device_id", B(&DEVICE_LAPTOP)),
+            ("to_identity_id", B(&NEXT_IDENTITY)),
+            ("seq", I(9)),
+        ],
+    },
+    SeedRow {
+        // 0071: this vault paired the laptop.
+        table: "paired_here",
+        values: &[("device_id", B(&DEVICE_LAPTOP))],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),

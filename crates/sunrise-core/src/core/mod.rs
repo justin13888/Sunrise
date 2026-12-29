@@ -1199,13 +1199,21 @@ impl Core {
                 crate::engine::read_bounds_for_pairing(db.conn())?,
             )
         };
-        Ok(self.engine.keychain().issue_pairing_grant(
+        let grant = self.engine.keychain().issue_pairing_grant(
             request,
             stream_keys,
             read_bounds,
             Some(statements),
             self.now_ms(),
-        )?)
+        )?;
+        // A device paired here never holds the recovery key, so removing it need not
+        // retire the code (ADR-0089).
+        let paired = request.device_id;
+        self.db
+            .lock()
+            .with_tx(|tx| Engine::note_paired_here(tx, &paired))
+            .map_err(EngineError::from)?;
+        Ok(grant)
     }
 
     /// Every Stream key this device holds: `stream_id -> epoch -> key`.

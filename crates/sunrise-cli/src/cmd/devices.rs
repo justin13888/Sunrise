@@ -389,7 +389,22 @@ fn withdrawal_lines(id: &str, w: Withdrawal, relay: RelayReinstatement) -> Vec<S
     out
 }
 
-/// `device revoke <id-prefix> [--reason …]`.
+/// Refuse a removal that retires the recovery code until the person says so
+/// (ADR-0089): the code they wrote down stops opening the account.
+async fn confirm_code_retired(core: &Core, target: &[u8; 16], args: &[String]) -> CmdResult {
+    let QueryResult::Devices(rows) = core.query(Query::DeviceList).await? else {
+        return Err(strings::general::expected_device_list().into());
+    };
+    let retires = rows
+        .iter()
+        .any(|d| d.device_id == *target && d.removal_retires_code);
+    if retires && !args.iter().any(|a| a == "--retire-code") {
+        return Err(strings::devices::revoke_retires_code(&hex16(target)).into());
+    }
+    Ok(())
+}
+
+/// `device revoke <id-prefix> [--reason …] [--retire-code]`.
 async fn revoke(core: &Core, args: &[String]) -> CmdResult {
     let prefix = args
         .iter()
@@ -403,6 +418,7 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
         Some(other) => return Err(strings::devices::unknown_reason(other).into()),
     };
     let target = resolve_device(core, prefix).await?;
+    confirm_code_retired(core, &target, args).await?;
     // Not recorded for undo: its inverse is `device withdraw`, which is
     // refused until every device reads one (ADR-0056 §7), so an undo that
     // could fail on the feature gate is not offered as one.
@@ -463,6 +479,9 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
         }
         println!("    {}", strings::devices::unrotated_note());
     }
+    if outcome.recovery_code_retired {
+        println!("  - {}", strings::devices::revoked_code_retired());
+    }
     print_revocation_authority(&outcome);
     println!("  - {}", strings::devices::no_recertify());
     // Said on the effective branch only: a gated revocation revoked nothing,
@@ -498,6 +517,8 @@ pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     "this_device_is_current": st.this_device_is_current,
                     "holds_recovery_key": st.holds_recovery_key,
                     "can_sponsor": st.can_sponsor,
+                    "replaced_by": st.replaced_by.as_ref().map(hex16),
+                    "replacement_contested": st.replacement_contested,
                 }));
                 return Ok(());
             }
@@ -508,6 +529,12 @@ pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             println!("current   {}", hex16(&st.current_identity_id));
             // i18n-exempt: a row label, which a script reads and i18n/en.toml leaves alone
             println!("rotations {}", st.transitions);
+            if let Some(by) = &st.replaced_by {
+                println!("made by   {}", hex16(by)); // i18n-exempt: a row label, as above
+                if st.replacement_contested {
+                    println!("  {}", strings::identity::contested(&hex16(by)));
+                }
+            }
             println!(
                 "this device {}", // i18n-exempt: a row label, as above
                 if st.this_device_is_current {

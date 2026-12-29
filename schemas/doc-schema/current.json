@@ -1967,6 +1967,7 @@
         "FocusEnd",
         "FocusInterrupt",
         "FocusStart",
+        "IdentityFollow",
         "IdentityTransition",
         "KeyEnvelope",
         "Patch",
@@ -2021,6 +2022,10 @@
         {
             "payload": "DeviceRevokeWithdrawByIdentityPayload",
             "variant": "DeviceRevokeWithdrawByIdentity"
+        },
+        {
+            "payload": "IdentityFollowPayload",
+            "variant": "IdentityFollow"
         },
         {
             "payload": "IdentityTransitionPayload",
@@ -2334,6 +2339,21 @@
             ],
             "keeps_unknowns": true,
             "name": "GroupWire",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "from_identity_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "to_identity_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "IdentityFollowPayload",
             "shape": "record"
         },
         {

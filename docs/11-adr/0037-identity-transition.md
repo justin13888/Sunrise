@@ -17,6 +17,12 @@ and a new recovery blob is sealed. A device a rotation's roster does not name
 and that opens its carry share certifies itself under the successor, and
 adoption walks the chain one link at a time.
 
+**Amended by:** [ADR-0089](./0089-the-devices-first-words-decide-which-identity-replacement-stands.md) —
+the order of §4 no longer decides alone between two successors of one
+predecessor. A removed device can make vault-meta epochs of its own and be read
+at them, so it could outrank the honest successor. The devices' first words
+decide, and the order breaks a tie.
+
 Adds one op family (`identity_transition`), two migrations (0022, 0023), and
 moves `DOC_SCHEMA_V` 5 → 6, `STORAGE_V` 21 → 23. No primitive changes, so
 `CRYPTO_SUITE_V` and `ENVELOPE_FORMAT_V` stay where they are.

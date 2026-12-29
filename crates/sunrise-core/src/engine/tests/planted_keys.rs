@@ -17,6 +17,8 @@ use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
 mod asked;
+mod code_holder;
+mod contest;
 mod counter;
 mod early;
 mod holders;

@@ -206,6 +206,11 @@ pub struct DeviceListRow {
     /// defaulted, so the seam changes additively.
     #[uniffi(default = false)]
     pub withdrawable: bool,
+    /// Removing this device from here retires the account's recovery code (ADR-0089).
+    /// A client says so before the person confirms, and leads them to make a new code
+    /// after. Last and defaulted, so the seam changes additively.
+    #[uniffi(default = false)]
+    pub removal_retires_code: bool,
 }
 
 impl From<&DeviceRow> for DeviceListRow {
@@ -220,6 +225,7 @@ impl From<&DeviceRow> for DeviceListRow {
             admitted_after_revocation,
             revoked_by_authority,
             withdrawable,
+            removal_retires_code,
         } = d;
         Self {
             device_id: hex16(device_id),
@@ -232,6 +238,7 @@ impl From<&DeviceRow> for DeviceListRow {
             admitted_after_revocation: *admitted_after_revocation,
             revoked_by_authority: *revoked_by_authority,
             withdrawable: *withdrawable,
+            removal_retires_code: *removal_retires_code,
         }
     }
 }
@@ -458,6 +465,10 @@ pub struct CommandOutcome {
     /// Last and defaulted, so the seam changes additively.
     #[uniffi(default = None)]
     pub withdrawal: Option<WithdrawalReport>,
+    /// This `revokeDevice` retired the recovery code: the code the person wrote down no
+    /// longer opens the account, and they need a new one (ADR-0089).
+    #[uniffi(default = false)]
+    pub recovery_code_retired: bool,
 }
 
 /// Whether a withdrawal reinstated its device, and if not, why not
@@ -566,6 +577,7 @@ impl From<&CommandResult> for CommandOutcome {
             revocation_unwound,
             revoked_by_authority,
             authority_awaits_update,
+            recovery_code_retired,
             withdrawal,
             // What the undo history leaves out of a step; no client reads it.
             unchanged: _,
@@ -589,6 +601,7 @@ impl From<&CommandResult> for CommandOutcome {
             revoked_by_authority: *revoked_by_authority,
             authority_awaits_update: authority_awaits_update.clone(),
             withdrawal: withdrawal.as_ref().map(WithdrawalReport::from),
+            recovery_code_retired: *recovery_code_retired,
         }
     }
 }

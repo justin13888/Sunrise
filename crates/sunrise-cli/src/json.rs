@@ -298,6 +298,7 @@ pub fn device(d: &DeviceRow, this_device: &[u8; 16]) -> Value {
         "admitted_after_revocation": d.admitted_after_revocation,
         "revoked_by_authority": d.revoked_by_authority,
         "withdrawable": d.withdrawable,
+        "removal_retires_code": d.removal_retires_code,
     })
 }
 

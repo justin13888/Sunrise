@@ -215,6 +215,9 @@ remove_confirm_title_unnamed = "Remove this device?"
 # moment goes on showing reminders with task titles, that opening it does not
 # end that, and the two things done on it that do (ADR-0085, Consequences).
 remove_confirm_message = "Every Stream key is rotated, so this device reads nothing written afterwards. It can still read what it already has — revocation is forward-only. Update Sunrise on your other devices first: one that runs an older version can still pass new keys to a removed device. Treat it as final: only the device that removes it can withdraw the removal, and a removal signed by the account identity can be withdrawn only by the device holding that identity, while it is still the one in force. The relay is told on the next sync; a withdrawal after that asks it to let the device back in, and if the relay refuses, the device must be paired again as a new device to sync. A device that is not connected when you remove it usually never learns of it: it goes on showing reminders, task titles included, even when it is opened, until someone signs out or turns reminders off on it."
+# Before `remove_confirm_message`, where the removal retires the recovery code. Must keep
+# that the code stops working and that a new one can be made right after.
+remove_retires_code = "Removing this device also ends your recovery code. This device was not paired from here, so it may hold what the code opens. The code you wrote down will no longer open this account. Make a new one right after."
 # The four removal reasons, as confirmation dialog buttons.
 reason_lost = "I lost it"
 reason_stolen = "It was stolen"
@@ -265,6 +268,14 @@ gated_remedy = "Remove it from a device the account still trusts. The request is
 # A removal that went through. {name} is the removed device.
 removed_title = "Removed {name} from this account."
 removed_all_rotated = "Every Stream key was rotated, and the account identity with it."
+# After a removal that retired the recovery code, above the button `new_code_now`.
+removed_code_retired = "Your old recovery code no longer opens this account."
+new_code_now = "Make a New Recovery Code"
+# Below `identity_key`: make a new recovery code at any time, after a confirmation.
+new_code_ellipsis = "New Recovery Code…"
+new_code_confirm_title = "Make a new recovery code?"
+new_code_confirm_message = "The code you have now stops working as soon as the new one is made. Have pen and paper ready: the new one is shown once."
+new_code_confirm = "Make a New Code"
 # {count} Streams could not be rotated; their ids are listed below it.
 removed_some_unrotated = "{count, plural, one {The account identity rotated, and every Stream key but one. That device may still read that Stream. This is a damaged row in this vault's storage, not something the removal can retry.} other {The account identity rotated, and every Stream key but #. That device may still read those. This is a damaged row in this vault's storage, not something the removal can retry.}}"
 relay_pending = "The relay has NOT been told yet. That is queued and goes out on the next sync."
@@ -3677,6 +3688,7 @@ USAGE:
     sunrise devices              list this account's devices, marking revoked
                                  and non-current ones distinctly
     sunrise device revoke <id-prefix> [--reason lost|stolen|retired|compromised]
+                          [--retire-code]
                                  revoke a device and rotate every Stream key, so
                                  it reads nothing written afterwards. Update
                                  Sunrise on every other device first: an older
@@ -3685,7 +3697,11 @@ USAGE:
                                  that created the account. Only the device
                                  that revoked it can withdraw the revocation;
                                  otherwise, to use the device again, pair it
-                                 as a new device
+                                 as a new device. Removing a device this one
+                                 did not pair also retires the recovery code,
+                                 and is done only with --retire-code; make a
+                                 new code after it with
+                                 `sunrise identity new-code`
     sunrise device withdraw <id-prefix>
                                  withdraw this device's own revocation of a
                                  device, and send it every key this device
@@ -4838,7 +4854,7 @@ mark_relay_refused = "the relay refuses it; pair it again as a new device if it 
 # Under the list, on the device that holds the identity key. Three lines.
 identity_key = "This device holds the account identity key. A sealed recovery code is \nits only other copy: without one, losing this vault destroys the key \npermanently and no recovery feature added later can retrieve it."
 identity_key_remedy = "`sunrise bootstrap` seals that second copy"
-revoke_usage = "usage: sunrise device revoke <id-prefix> [--reason <r>] | sunrise device withdraw <id-prefix>"
+revoke_usage = "usage: sunrise device revoke <id-prefix> [--reason <r>] [--retire-code] | sunrise device withdraw <id-prefix>"
 # {verb} is what the user typed after `sunrise device`.
 unknown_subcommand = "unknown device subcommand `{verb}`"
 unknown_reason = "unknown reason `{reason}`; use lost, stolen, retired or compromised"
@@ -4856,6 +4872,11 @@ revoked_all_rotated = "every Stream key rotated, and the account identity with i
 revoked_some_unrotated = "the account identity rotated, and every Stream key BUT these:"
 # After each of those ids.
 unrotated_row = "(not a 16-byte stream id; nothing to rotate)"
+# A removal that would retire the recovery code, before it is made. {id} is the
+# device's id. Must keep that the code stops working and which command makes a new one.
+revoke_retires_code = "NOT revoked yet. This device did not pair {id}, so {id} may hold what your recovery code opens, and removing it retires that code: the one you wrote down will no longer open this account. To go ahead, run this again with --retire-code, and then `sunrise identity new-code` to get a new one."
+# After such a removal.
+revoked_code_retired = "your old recovery code is retired and no longer opens this account: run `sunrise identity new-code` now to get a new one, and write it down"
 unrotated_note = "that device may still read them. This is a corrupt row in the local vault, not something the revocation can retry."
 no_recertify = "that device cannot certify itself back in under a new id"
 # Said under every effective revocation, including one signed by the account
@@ -4904,6 +4925,10 @@ can_seal = "this device can seal a recovery code"
 cannot_seal = "this device cannot seal a recovery code"
 can_sponsor = "this device can add another device"
 cannot_sponsor = "this device was added by pairing and cannot add another; run `sunrise pair` on the device the account was created on"
+# Under `made by` in `sunrise identity status`, where two devices replaced the account
+# identity and one left the other out. {id} is the device whose replacement this device
+# follows. Must keep the remedy.
+contested = "another device replaced the account identity too, and this device follows the one made by {id}. If you had removed {id}, remove this device from one you trust and pair it again."
 # {verb} is what the user typed after `sunrise identity`.
 unknown_subcommand = "unknown identity subcommand `{verb}`"
 # {id} is the account's stable identity id.

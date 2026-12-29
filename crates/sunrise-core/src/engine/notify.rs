@@ -236,8 +236,9 @@ impl Engine {
 
     /// The security events this replica holds from after this device's own
     /// certificate was made (§Security events): another device joining, a
-    /// device revoked, a rotation that retired the recovery code. Ordered
-    /// by time, then kind, then subject, so two reads agree.
+    /// device revoked, a replacement of the account identity by another device or
+    /// one that retired the recovery code. Ordered by time, then kind, then
+    /// subject, so two reads agree.
     ///
     /// Events before this device joined are not its news: a device that
     /// pairs into an account learns that history on its first sync, and none
@@ -247,7 +248,6 @@ impl Engine {
         db: &Db,
     ) -> Result<Vec<crate::alerts::SecurityEvent>, EngineError> {
         use crate::alerts::{SecurityEvent, SecurityEventKind as K};
-        use crate::inner_op::{decode_inner_op, InnerOp};
         let conn = db.conn();
         let me = self.keychain.device_id();
         let joined_at: i64 = conn
@@ -278,11 +278,12 @@ impl Engine {
                 subject: blob16(&id),
                 at_ms: ms(at),
                 nickname: Some(nickname),
+                by: None,
                 this_device: false,
             });
         }
         let mut stmt = conn.prepare(
-            "SELECT r.device_id, d.nickname, r.cut_ms FROM device_revocations r
+            "SELECT r.device_id, d.nickname, r.cut_ms, r.revoked_by FROM device_revocations r
              LEFT JOIN devices d ON d.device_id = r.device_id
              WHERE r.cut_ms > ?1",
         )?;
@@ -291,48 +292,50 @@ impl Engine {
                 r.get::<_, Vec<u8>>(0)?,
                 r.get::<_, Option<String>>(1)?,
                 r.get::<_, i64>(2)?,
+                r.get::<_, Option<Vec<u8>>>(3)?,
             ))
         })?;
+        let mut removers = std::collections::BTreeSet::new();
         for row in rows {
-            let (id, nickname, at) = row?;
+            let (id, nickname, at, by) = row?;
+            let by = by.map(|by| blob16(&by)).filter(|by| *by != me);
+            removers.extend(by);
             let subject = blob16(&id);
             out.push(SecurityEvent {
                 kind: K::DeviceRevoked,
                 subject,
                 at_ms: ms(at),
                 nickname,
+                by: by.map(|by| name_of(conn, &by)).transpose()?.flatten(),
                 this_device: subject == me,
             });
         }
-        let mut stmt = conn.prepare(
-            "SELECT to_identity_id, hlc_physical_ms, payload FROM identity_transitions
-             WHERE hlc_physical_ms > ?1",
-        )?;
-        let rows = stmt.query_map([joined_at], |r| {
-            Ok((
-                r.get::<_, Vec<u8>>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, at, payload) = row?;
-            // A rotation that kept the code seals a share to its holders;
-            // one that did not retired it (ADR-0070 §1). A payload this
-            // build cannot read is no news either way.
-            let retired = matches!(
-                decode_inner_op(&payload),
-                Ok(InnerOp::IdentityTransition(p)) if p.identity_share.is_none()
-            );
-            if retired {
-                out.push(SecurityEvent {
-                    kind: K::RecoveryCodeRetired,
-                    subject: blob16(&id),
-                    at_ms: ms(at),
-                    nickname: None,
-                    this_device: false,
-                });
-            }
+        // Only what this device follows: one it does not follow changed nothing here.
+        for f in self.followed_replacements(conn)? {
+            let mine = f.maker == me;
+            // Its maker chooses the date, so a contest is told whatever it says. A
+            // device that joins after one tells of it nowhere, because it takes the
+            // events it starts with as told (`NotificationLedger`).
+            let kind = if f.contested {
+                K::IdentityContested
+            } else if f.at_ms <= joined_at {
+                continue;
+            } else if f.retired_code {
+                K::RecoveryCodeRetired
+            } else if mine || removers.contains(&f.maker) {
+                // A removal replaces the identity too, and the removal says who did it.
+                continue;
+            } else {
+                K::IdentityReplaced
+            };
+            out.push(SecurityEvent {
+                kind,
+                subject: f.to,
+                at_ms: ms(f.at_ms),
+                nickname: None,
+                by: if mine { None } else { name_of(conn, &f.maker)? },
+                this_device: mine,
+            });
         }
         out.sort_by_key(|a| (a.at_ms, a.kind, a.subject));
         Ok(out)
@@ -353,6 +356,16 @@ impl Engine {
         )?;
         Ok(at.map(|v| u64::try_from(v).unwrap_or(0)))
     }
+}
+
+/// The name of `device`, where this replica has its certificate.
+fn name_of(conn: &rusqlite::Connection, device: &[u8; 16]) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT nickname FROM devices WHERE device_id = ?1",
+        [&device[..]],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 #[cfg(test)]

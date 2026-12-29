@@ -16,6 +16,9 @@
 //!   one. The new code recovers a current device of the same account; the old
 //!   one fails with an error that says the code was retired, not that it was
 //!   mistyped, and writes no vault.
+//! - **`device revoke` of the founding device from a recovered one**, which has the
+//!   code's key too (#1645). It says that the code goes, and goes ahead only with
+//!   `--retire-code`.
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -253,5 +256,56 @@ async fn a_rotation_that_retires_the_code_issues_one_that_recovers_and_the_old_o
         sync_log(&e)
     );
     assert_eq!(identity(&e).await, (account, head, true));
+    relay.abort();
+}
+
+/// **Removing the founding device from a recovered one ends the recovery code, and is
+/// refused until the person says so** (ADR-0089 §6). `sunrise identity new-code` then
+/// makes one that recovers the account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_that_retires_the_code_asks_first_and_leads_to_a_new_one() {
+    let (addr, relay) = spawn_relay_with(ServerConfig::default(), |s| s).await;
+    let url = format!("http://{addr}");
+    let dir = tempfile::tempdir().unwrap();
+    let a = Device::new(&dir.path().join("a"), &url);
+    sign_in(&a.vault);
+    let old_words = recovery_words(&a.ok(&["bootstrap", "a@example.com"]).await);
+    a.ok(&["capture", "before"]).await;
+    a.sync().await;
+
+    let b = recovering(dir.path(), "b", &url);
+    let out = recover(&b, &old_words).await;
+    assert!(out.status.success(), "{}", sync_log(&b));
+    b.sync().await;
+    let (_, before, _) = identity(&b).await;
+    let rows = b.json(&["devices"]).await;
+    let founder = rows.as_array().expect("rows").iter();
+    let mut founder = founder.filter(|d| d["this_device"] == false);
+    let founder = founder.next().expect("the founding device");
+    assert_eq!(founder["removal_retires_code"], true);
+    let id = founder["id"].as_str().expect("an id").to_owned();
+
+    let refused = b.run(&["device", "revoke", &id, "--reason", "lost"]).await;
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("--retire-code"), "{said}");
+    assert_eq!(identity(&b).await.1, before, "nothing was removed");
+
+    let revoke = ["device", "revoke", &id, "--reason", "lost", "--retire-code"];
+    let done = b.ok(&revoke).await;
+    assert!(done.contains("sunrise identity new-code"), "{done}");
+    assert_ne!(identity(&b).await.1, before);
+    b.ok(&["capture", "after"]).await;
+    let new_words = recovery_words(&b.ok(&["identity", "new-code"]).await);
+    b.sync().await;
+
+    let old = recover(&recovering(dir.path(), "old", &url), &old_words).await;
+    assert!(!old.status.success(), "the old code is retired");
+    let c = recovering(dir.path(), "c", &url);
+    let out = recover(&c, &new_words).await;
+    assert!(out.status.success(), "{}", sync_log(&c));
+    c.sync().await;
+    let inbox = c.json(&["inbox"]).await;
+    assert_eq!(inbox.as_array().map(Vec::len), Some(2), "{inbox}");
     relay.abort();
 }

@@ -56,6 +56,7 @@ fn an_unwound_device_row_crosses_the_seam_as_itself() {
         admitted_after_revocation: false,
         revoked_by_authority: false,
         withdrawable: false,
+        removal_retires_code: false,
     };
 
     let lowered = DeviceListRow::from(&row);
@@ -109,6 +110,7 @@ fn a_plainly_revoked_device_row_crosses_the_seam_as_itself() {
         admitted_after_revocation: false,
         revoked_by_authority: false,
         withdrawable: false,
+        removal_retires_code: false,
     };
 
     let lowered = DeviceListRow::from(&row);
@@ -160,6 +162,7 @@ fn a_device_revoked_by_authority_crosses_the_seam_as_one() {
         admitted_after_revocation: false,
         revoked_by_authority: true,
         withdrawable: false,
+        removal_retires_code: false,
     };
 
     let lowered = DeviceListRow::from(&row);
@@ -195,6 +198,7 @@ fn a_withdrawable_device_row_crosses_the_seam_as_one() {
         admitted_after_revocation: false,
         revoked_by_authority: false,
         withdrawable: true,
+        removal_retires_code: false,
     };
 
     let lowered = DeviceListRow::from(&row);

@@ -519,6 +519,12 @@ pub enum CoreQueryResult {
         this_device_is_current: bool,
         /// Whether this device can seal a recovery blob.
         holds_recovery_key: bool,
+        /// The device that made the identity in force, as lowercase hex; `None` where
+        /// it is the account's first.
+        replaced_by: Option<String>,
+        /// Whether another device replaced the same identity too, and one of the two
+        /// leaves the other out (ADR-0089).
+        replacement_contested: bool,
     },
     /// Sync health.
     SyncStatus {
@@ -760,6 +766,8 @@ impl CoreQueryResult {
                 transitions: u32::try_from(i.transitions).unwrap_or(u32::MAX),
                 this_device_is_current: i.this_device_is_current,
                 holds_recovery_key: i.holds_recovery_key,
+                replaced_by: i.replaced_by.as_ref().map(hex16),
+                replacement_contested: i.replacement_contested,
             },
             QueryResult::SyncStatus(s) => Self::SyncStatus {
                 status: SyncSnapshot::from(&s),

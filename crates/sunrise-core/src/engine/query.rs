@@ -503,13 +503,17 @@ impl Engine {
                 current: row.get(5)?,
                 admitted_after_revocation: row.get(6)?,
                 revoked_by_authority: row.get(7)?,
+                removal_retires_code: false,
                 withdrawable: own.ordinary.contains(&blob)
                     || (signs && own.authority.contains(&blob)),
             })
         })?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(r?);
+            let mut row = r?;
+            row.removal_retires_code =
+                row.device_id != me && self.removal_retires_code(db.conn(), &row.device_id)?;
+            out.push(row);
         }
         Ok(QueryResult::Devices(out))
     }
@@ -524,10 +528,13 @@ impl Engine {
             .expect("chain_identities always returns at least the genesis link")
             .0;
         let current = self.current_identity(db.conn())?.identity_id;
+        let followed = self.followed_replacements(db.conn())?;
         Ok(QueryResult::Identity(Box::new(IdentityStatus {
             genesis_identity_id: genesis,
             current_identity_id: current,
             transitions: chain.len() - 1,
+            replaced_by: followed.last().map(|f| f.maker),
+            replacement_contested: followed.last().is_some_and(|f| f.contested),
             this_device_is_current: self.keychain.identity_id() == current,
             holds_recovery_key: self.keychain.holds_only_copy_of_identity_key(),
             can_sponsor: self.keychain.can_rotate_identity(),
