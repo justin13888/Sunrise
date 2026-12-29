@@ -6,6 +6,7 @@ use crate::unknown::Unknowns;
 use jiff::civil::{date, DateTime};
 
 mod away;
+mod focus;
 mod streak;
 
 fn utc(y: i16, m: i8, d: i8, h: i8, min: i8) -> Timestamp {
@@ -333,40 +334,6 @@ fn concurrent_shifts_on_two_devices_converge_on_one_active_shift() {
     let device_b = [b, later.clone()];
     assert_eq!(active_shift(&device_a, now), Some(&later));
     assert_eq!(active_shift(&device_b, now), Some(&later));
-}
-
-/// A shift with focus keeps its streams and the tasks carrying its contexts
-/// primary and demotes the rest; one with none demotes nothing.
-#[test]
-fn a_shift_keeps_its_streams_and_contexts_primary() {
-    let trip_stream = eref(EntityKind::Stream, 1);
-    let work_stream = eref(EntityKind::Stream, 2);
-    let travel_ctx = eref(EntityKind::Context, 3);
-    let mut s = shift("Travel: Tokyo", utc(2026, 6, 10, 0, 0), None, None);
-    let task = |stream: Option<EntityRef>, ctx: Option<EntityRef>| {
-        Task::from_draft(
-            eref(EntityKind::Task, 9),
-            utc(2026, 6, 1, 0, 0),
-            TaskDraft {
-                stream_id: stream,
-                contexts: ctx.into_iter().collect(),
-                ..TaskDraft::default()
-            },
-        )
-    };
-    assert!(!s.has_focus());
-    assert!(s.keeps_stream_primary(Some(&work_stream)) && s.keeps_stream_primary(None));
-    assert!(s.keeps_task_primary(&task(Some(work_stream), None)));
-
-    s.primary_streams.insert(trip_stream);
-    s.primary_contexts.insert(travel_ctx);
-    assert!(s.keeps_stream_primary(Some(&trip_stream)));
-    assert!(!s.keeps_stream_primary(Some(&work_stream)) && !s.keeps_stream_primary(None));
-    assert!(s.keeps_task_primary(&task(Some(trip_stream), None)));
-    assert!(s.keeps_task_primary(&task(Some(work_stream), Some(travel_ctx))));
-    assert!(s.keeps_task_primary(&task(None, Some(travel_ctx))));
-    assert!(!s.keeps_task_primary(&task(Some(work_stream), None)));
-    assert!(!s.keeps_task_primary(&task(None, None)));
 }
 
 // --- generation across a zone change ---------------------------------------
@@ -726,16 +693,4 @@ fn a_shift_patch_naming_any_one_field_is_not_empty() {
         set(&mut p);
         assert!(!p.is_empty(), "field {i} alone");
     }
-}
-
-#[test]
-fn a_stream_or_a_context_alone_gives_a_shift_focus() {
-    let plain = shift("Work", utc(2026, 6, 1, 9, 0), None, None);
-    let mut streams = plain.clone();
-    streams.primary_streams = [eref(EntityKind::Stream, 1)].into();
-    let mut contexts = plain.clone();
-    contexts.primary_contexts = [eref(EntityKind::Context, 1)].into();
-    assert!(!plain.has_focus());
-    assert!(streams.has_focus());
-    assert!(contexts.has_focus());
 }

@@ -1,7 +1,10 @@
 //! Context shifts across the seam (ADR-0073): the `shf_` entity mirrored,
 //! its draft and edit, and the "While you were away" summary.
 
-use sunrise_domain::{AwaySummary, Shift, ShiftDraft, ShiftPatch};
+use crate::dto::TaskItem;
+use crate::editing::{now, zone};
+use crate::BindingError;
+use sunrise_domain::{AwaySummary, Shift, ShiftDraft, ShiftPatch, SunriseTime, Unknowns};
 use sunrise_id::EntityRef;
 
 /// See [`sunrise_domain::Shift`].
@@ -61,6 +64,63 @@ impl From<&Shift> for ShiftItem {
             deleted: *deleted,
         }
     }
+}
+
+impl From<ShiftItem> for Shift {
+    /// Without the fields a newer build added, which no rule here reads.
+    fn from(s: ShiftItem) -> Self {
+        Self {
+            id: s.id,
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+            name: s.name,
+            starts_at: s.starts_at,
+            ends_at: s.ends_at,
+            zone: s.zone,
+            place: s.place,
+            primary_streams: s.primary_streams.into_iter().collect(),
+            primary_contexts: s.primary_contexts.into_iter().collect(),
+            deleted: s.deleted,
+            unknown: Unknowns::new(),
+        }
+    }
+}
+
+/// Which of `tasks` a list puts behind "Paused for …" while `shift` is in
+/// force. See [`Shift::sets_aside`].
+///
+/// # Errors
+/// [`BindingError::BadTime`] for an unknown zone.
+#[uniffi::export]
+pub fn shift_sets_aside(
+    shift: ShiftItem,
+    tasks: Vec<TaskItem>,
+    now_ms: u64,
+    tz: String,
+) -> Result<Vec<EntityRef>, BindingError> {
+    let (shift, now, tz) = (Shift::from(shift), now(now_ms)?, zone(&tz)?);
+    Ok(tasks
+        .into_iter()
+        .filter(|t| {
+            let due = t.due_at.clone().map(SunriseTime::from);
+            shift.sets_aside(Some(&t.stream_id), &t.contexts, due.as_ref(), now, &tz)
+        })
+        .map(|t| t.id)
+        .collect())
+}
+
+/// When the shift in force can next change by the clock alone, after
+/// `now_ms`. See [`sunrise_domain::next_shift_change`].
+///
+/// # Errors
+/// [`BindingError::BadTime`] when `now_ms` is no moment.
+#[uniffi::export]
+pub fn next_shift_change(
+    shifts: Vec<ShiftItem>,
+    now_ms: u64,
+) -> Result<Option<jiff::Timestamp>, BindingError> {
+    let shifts: Vec<Shift> = shifts.into_iter().map(Shift::from).collect();
+    Ok(sunrise_domain::next_shift_change(&shifts, now(now_ms)?))
 }
 
 impl crate::dto::Mirrored for Shift {

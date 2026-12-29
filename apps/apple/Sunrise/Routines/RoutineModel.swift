@@ -170,6 +170,18 @@ final class RoutineModel {
         return task
     }
 
+    /// What opening a routine to edit leads to.
+    enum EditTarget: Equatable {
+        /// Its next occurrence can be edited alone: ask which of the two.
+        case ask(next: TaskItem)
+        /// There is only the routine.
+        case routine
+    }
+
+    func whatToEdit(of routine: RoutineItem) async -> EditTarget {
+        await nextTask(of: routine).map { .ask(next: $0) } ?? .routine
+    }
+
     /// Write an editor's changes to one occurrence; `false`, with
     /// ``errorMessage``, if refused.
     func apply(_ edit: TaskEdit, to task: TaskItem) async -> Bool {
@@ -230,13 +242,13 @@ final class RoutineModel {
             await refresh()
             return true
         } catch {
-            errorMessage = Self.refusal(error, devices: await devices())
+            errorMessage = Self.refusal(error, devices: await Self.devices(of: bridge))
             return false
         }
     }
 
     /// The account's devices, as their ids and names.
-    private func devices() async -> [String: String] {
+    static func devices(of bridge: CoreBridge) async -> [String: String] {
         guard case let .devices(rows)? = try? await bridge.query(.deviceList) else { return [:] }
         return Dictionary(rows.map { ($0.deviceId, $0.nickname) }) { first, _ in first }
     }

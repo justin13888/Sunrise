@@ -137,6 +137,8 @@ final class CommandPaletteModel {
     private(set) var hasSelection = false
     /// Whether that row is in the Inbox, the one list a task is kept out of.
     private(set) var inInbox = false
+    /// Whether time away runs, to be changed or ended.
+    private(set) var isAway = false
 
     /// The vault's streams, contexts and saved views.
     var places: [PaletteEntry] = []
@@ -194,16 +196,26 @@ final class CommandPaletteModel {
 
     private func canRun(_ action: AppAction) -> Bool {
         if action == .keepWithoutStream { return hasSelection && inInbox }
+        if action.needsTimeAway { return isAway }
         return hasSelection || !action.needsSelection
     }
 
-    func present(hasSelection: Bool, inInbox: Bool = false) {
+    func present(hasSelection: Bool, inInbox: Bool = false, isAway: Bool = false) {
         self.hasSelection = hasSelection
         self.inInbox = inInbox
+        self.isAway = isAway
         query = ""
         found = ("", [])
         highlighted = 0
         isPresented = true
+    }
+
+    /// Over a shell showing `screen`, whose row keys act on `rows` of `list`.
+    func present(on screen: KeyScreen, rows: ListSelection, list: TaskListModel, shifts: ShiftModel) {
+        present(
+            hasSelection: !rows.isEmpty && screen.hasRows, inInbox: list.kind == .inbox,
+            isAway: shifts.active != nil
+        )
     }
 
     func dismiss() {

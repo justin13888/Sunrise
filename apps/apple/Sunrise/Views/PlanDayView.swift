@@ -14,6 +14,7 @@ struct PlanDaySheet: View {
     @State private var showsUndated = false
     @State private var timing: PlannedRow?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,7 @@ struct PlanDaySheet: View {
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("plan-day.note")
             }
+            if !model.paused.isEmpty { paused }
             if model.rows.isEmpty, model.day != nil {
                 EmptyStateView(
                     title: L10n.PlanDay.emptyTitle,
@@ -55,6 +57,34 @@ struct PlanDaySheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plan-day")
+    }
+
+    /// What time away sets aside, and the way to plan it all the same.
+    private var paused: some View {
+        let (count, heading) = (model.paused.count, model.pausedHeading)
+        // One over the other at the largest sizes, where side by side leaves
+        // each a few letters.
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Label(
+                model.takesPaused
+                    ? L10n.PlanDay.pausedIn(count: count, heading: heading)
+                    : L10n.PlanDay.pausedOut(count: count, heading: heading),
+                systemImage: "suitcase"
+            )
+            .foregroundStyle(.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(model.takesPaused ? L10n.PlanDay.leavePausedOut : L10n.PlanDay.includePaused) {
+                Task { await model.takePaused(!model.takesPaused) }
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("plan-day.paused")
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     /// Why a plan with something to write cannot be applied: a time the user

@@ -215,6 +215,7 @@ struct VaultTabs: View {
                     menuLink(to: .routines)
                     menuLink(to: .review)
                 }
+                TimeAwayMenuRows(model: models.shifts, keymap: keys.keymap)
                 // The Mac's File ▸ Import / Export Calendar, which is a scene
                 // command there and has no counterpart here — so it lands in
                 // the same overflow the tab-less screens do. `importIcal` runs
@@ -391,7 +392,8 @@ extension VaultTabs {
         case .toggleInspector: sheets.toggleInspector()
         default:
             return ScreenCommands(
-                calendar: models.calendar, show: show, toRows: { $pane.handToRows(by: keyboard) },
+                calendar: models.calendar, shifts: models.shifts,
+                show: show, toRows: { $pane.handToRows(by: keyboard) },
                 present: { surfaces.requests.post(.sheet($0)) }
             ).run(action)
         }
@@ -403,7 +405,7 @@ extension VaultTabs {
         let keyboard = KeyboardClass.isDesktopClass
         switch action {
         case .commandPalette where keyboard:
-            palette.present(hasSelection: !rows.isEmpty && screen.hasRows, inInbox: activeList.kind == .inbox)
+            palette.present(on: screen, rows: rows, list: activeList, shifts: models.shifts)
         case .cheatSheet where keyboard: showCheatSheet()
         case .commandPalette, .cheatSheet: break
         case .newStream: creatingStream = true
