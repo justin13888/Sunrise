@@ -101,9 +101,6 @@ struct TriageView: View {
         }
         .listStyle(.inset)
         .canHold(held, as: Self.place)
-        #if os(iOS)
-        .focusEffectDisabled()
-        #endif
         .onKeyChord(scopes: [.triage, .window], in: keymap, perform: run)
         #if os(iOS)
         // A phone shows a list's selection only while editing, and the

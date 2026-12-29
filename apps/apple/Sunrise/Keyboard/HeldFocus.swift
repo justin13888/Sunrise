@@ -23,16 +23,22 @@ struct HeldFocus {
     /// Whether the views behind the places are what takes the keyboard.
     var usesHolders = KeyboardHolders.areUsed
 
-    /// The place that has the keyboard.
-    var place: String? { focus.wrappedValue }
+    /// The view that takes the keyboard for the places of one scroll view on
+    /// iPadOS 26 (``standing(as:)``).
+    var stand: String?
 
-    /// The same for places that iOS 26 is to find by the focus alone. SwiftUI
-    /// there does not see that a view inside a scroll view has taken the
-    /// keyboard while a hardware one is attached, taken again or not, and the
-    /// place that Tab gave it to would lose it.
-    var byFocusOnIOS26: HeldFocus {
+    /// The place that has the keyboard, by itself or through a stand-in.
+    var place: String? { focus.wrappedValue.map { holders.cursors[$0] ?? $0 } }
+
+    /// The same for the places of a scroll view, which has a stand-in called
+    /// `name` behind it (``SwiftUI/View/standIn(for:)``). Only iPadOS 26 needs
+    /// one. With a hardware keyboard attached SwiftUI there does not see that a
+    /// view inside a scroll view has taken the keyboard, and it does see one
+    /// outside. So the stand-in takes it, knows which place it stands for, and
+    /// passes on the keys.
+    func standing(as name: String) -> HeldFocus {
         var held = self
-        if #unavailable(iOS 27) { held.usesHolders = false }
+        if #unavailable(iOS 27), usesHolders { held.stand = name }
         return held
     }
 
@@ -44,7 +50,16 @@ struct HeldFocus {
             focus.wrappedValue = place
             return true
         }
-        return holders.hold(place)
+        guard let stand else { return holders.hold(place) }
+        guard holders.hold(stand) else { return false }
+        if holders.cursors[stand] != place { holders.cursors[stand] = place }
+        return true
+    }
+
+    /// Let nothing have it.
+    func drop() {
+        if let stand { holders.letGo(stand) }
+        focus.wrappedValue = nil
     }
 
     /// See that `place` gets the keyboard, by the rules of
@@ -63,11 +78,12 @@ struct HeldFocus {
     /// enough (``KeyboardHolders/holdAgain(_:)``).
     func ask(for place: String, _ asks: inout Int) -> Bool {
         if self.place == place { return true }
-        if usesHolders, holders.isHeld(place) {
+        let view = stand ?? place
+        if usesHolders, holders.isHeld(view), stand.map({ holders.cursors[$0] == place }) ?? true {
             asks += 1
             // The focus follows within a tenth of a second when it does.
-            if asks.isMultiple(of: 3) { holders.holdAgain(place) }
-        } else if usesHolders, asks > 0, self.place != nil {
+            if asks.isMultiple(of: 3) { holders.holdAgain(view) }
+        } else if usesHolders, asks > 0, self.place != nil || holders.isTaken(from: view) {
             return true
         } else if give(to: place) {
             asks += 1
@@ -78,9 +94,13 @@ struct HeldFocus {
 
 /// The views behind the places of a ``HeldFocus``, by the place's name.
 @MainActor
+@Observable
 final class KeyboardHolders {
+    /// The place each stand-in has the keyboard for, or had it last.
+    fileprivate(set) var cursors: [String: String] = [:]
+
     #if os(iOS)
-    private let views = NSMapTable<NSString, KeyboardHolder>.strongToWeakObjects()
+    @ObservationIgnored private let views = NSMapTable<NSString, KeyboardHolder>.strongToWeakObjects()
 
     /// Not on a phone, whose places are not the keyboard's (``KeyboardClass``).
     static var areUsed: Bool { KeyboardClass.isDesktopClass }
@@ -101,6 +121,28 @@ final class KeyboardHolders {
     /// Whether `place` is the first responder.
     func isHeld(_ place: String) -> Bool {
         views.object(forKey: place as NSString)?.isFirstResponder ?? false
+    }
+
+    /// Whether something in the window has the keyboard, or UIKit's focus, and
+    /// it is not `place`: the person moved on. A place that was drawn anew
+    /// lost it to nobody.
+    func isTaken(from place: String) -> Bool {
+        guard !isHeld(place), let view = views.object(forKey: place as NSString),
+              let window = view.window else { return false }
+        return Self.firstResponder(in: window) != nil
+            || UIFocusSystem.focusSystem(for: window)?.focusedItem != nil
+    }
+
+    /// UIKit has a focus system only while a hardware keyboard is attached.
+    fileprivate func hasHardwareKeyboard(at place: String) -> Bool {
+        (views.object(forKey: place as NSString)?.window).flatMap(UIFocusSystem.focusSystem) != nil
+    }
+
+    func letGo(_ place: String) { views.object(forKey: place as NSString)?.resignFirstResponder() }
+
+    /// Do what `place` does with a key its stand-in was sent.
+    fileprivate func press(_ key: KeyPress, for place: String?) -> Bool {
+        place.flatMap { views.object(forKey: $0 as NSString) }?.press(key) ?? false
     }
 
     /// Let go of `place` and take it again.
@@ -139,21 +181,81 @@ final class KeyboardHolders {
     func hold(_ place: String) -> Bool { false }
     func isHeld(_ place: String) -> Bool { false }
     func holdAgain(_ place: String) {}
+    func isTaken(from place: String) -> Bool { false }
+    func letGo(_ place: String) {}
     #endif
 }
 
 extension View {
     /// Let this have the keyboard as `place`. On iOS for keys only (`.edit`),
-    /// so a tap still does what it did.
+    /// so a tap still does what it did. `press` is what the place does with a
+    /// key sent to its stand-in, and says whether it did.
     @ViewBuilder
-    func canHold(_ held: HeldFocus, as place: String) -> some View {
+    func canHold(
+        _ held: HeldFocus, as place: String, press: @escaping (KeyPress) -> Bool = { _ in false }
+    ) -> some View {
         #if os(iOS)
-        background { KeyboardHolding(place: place, holders: held.holders).accessibilityHidden(true) }
+        background {
+            KeyboardHolding(place: place, holders: held.holders, press: press).accessibilityHidden(true)
+        }
         .focusable(interactions: .edit)
         .focused(held.focus, equals: place)
+        // Its own mark instead (``keyboardMark()``): the system draws none on a
+        // place that a view behind it took the keyboard for, and after Tab one
+        // where a block would be if it were not moved to its hour.
+        .focusEffectDisabled()
+        .environment(\.isKeyboardPlace, held.place == place && held.holders.hasHardwareKeyboard(at: place))
         #else
         focused(held.focus, equals: place)
         #endif
+    }
+
+    /// Mark this while its place has the hardware keyboard, on an iPad. Put it
+    /// on what is drawn, before that is moved. A Mac draws its own ring.
+    func keyboardMark() -> some View { modifier(KeyboardMark()) }
+
+    /// Put the stand-in of a scroll view behind it, where it has one
+    /// (``HeldFocus/standing(as:)``).
+    @ViewBuilder
+    func standIn(for held: HeldFocus) -> some View {
+        #if os(iOS)
+        background {
+            if let stand = held.stand {
+                KeyboardHolding(place: stand, holders: held.holders, press: { _ in false })
+                    // No stop for Tab while it stands for nothing.
+                    .focusable(held.holders.cursors[stand] != nil, interactions: .edit)
+                    .focused(held.focus, equals: stand)
+                    .onChange(of: held.focus.wrappedValue) { _, now in
+                        if let now, now != stand { held.holders.cursors[stand] = nil }
+                    }
+                    .focusEffectDisabled()
+                    .onKeyPress(phases: .down) { key in
+                        held.holders.press(key, for: held.holders.cursors[stand]) ? .handled : .ignored
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether this is in the place with the hardware keyboard.
+    @Entry fileprivate var isKeyboardPlace = false
+}
+
+private struct KeyboardMark: ViewModifier {
+    @Environment(\.isKeyboardPlace) private var isMarked
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isMarked {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 3)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -162,6 +264,7 @@ extension View {
 final class KeyboardHolder: UIView {
     fileprivate(set) var place = ""
     fileprivate weak var holders: KeyboardHolders?
+    fileprivate var press: (KeyPress) -> Bool = { _ in false }
 
     override var canBecomeFirstResponder: Bool { true }
 
@@ -176,6 +279,7 @@ final class KeyboardHolder: UIView {
 private struct KeyboardHolding: UIViewRepresentable {
     let place: String
     let holders: KeyboardHolders
+    let press: (KeyPress) -> Bool
 
     func makeUIView(context: Context) -> KeyboardHolder {
         let view = KeyboardHolder()
@@ -184,7 +288,7 @@ private struct KeyboardHolding: UIViewRepresentable {
     }
 
     func updateUIView(_ view: KeyboardHolder, context: Context) {
-        (view.place, view.holders) = (place, holders)
+        (view.place, view.holders, view.press) = (place, holders, press)
         if view.window != nil { holders.add(view) }
     }
 }

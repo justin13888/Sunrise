@@ -21,6 +21,7 @@ struct CalendarView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var held: HeldFocus { HeldFocus(focus: $focused, holders: holders) }
+    private var blocks: HeldFocus { held.standing(as: "calendar.blocks") }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -43,10 +44,11 @@ struct CalendarView: View {
             }
             Divider()
             grid
+                .standIn(for: blocks)
                 .overlay(alignment: .top) { PlanSummaryLine(summary: model.planner.summary) }
         }
-        .modifier(CalendarTray(tray: model.tray, model: model, held: held))
-        .modifier(CalendarKeys(model: model, held: held.byFocusOnIOS26) { hourSought = $0 })
+        .modifier(CalendarTray(tray: model.tray, model: model, held: held.standing(as: "calendar.tray")))
+        .modifier(CalendarKeys(model: model, held: blocks) { hourSought = $0 })
         .task { await model.refresh() }
         .task { await model.follow() }
         .sheet(item: $draft) { pending in
@@ -184,7 +186,7 @@ struct CalendarView: View {
                         edit: { editing = $0 },
                         adjust: { adjusting = $0 },
                         ask: { pendingReach = $0 },
-                        held: held.byFocusOnIOS26
+                        held: blocks
                     )
                 }
             }

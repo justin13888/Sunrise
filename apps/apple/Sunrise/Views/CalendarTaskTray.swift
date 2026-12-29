@@ -100,6 +100,7 @@ struct CalendarTaskTray: View {
             }
             .task(id: awaited) { await reach(awaited, by: proxy) }
         }
+        .standIn(for: held)
     }
 
     @ViewBuilder
@@ -115,8 +116,12 @@ struct CalendarTaskTray: View {
                 CalendarTrayRow(task: task, model: model)
                     .id(Self.focusID(task.id))
                     .modifier(PlanningKeys(
-                        held: held, id: Self.focusID(task.id), keys: CalendarModel.placingKeys
-                    ) { press($0, on: task) })
+                        held: held, id: Self.focusID(task.id), keys: CalendarModel.placingKeys,
+                        others: { chord in
+                            keymap.action(for: chord, scope: .tray).map { run($0, on: task) } ?? false
+                        },
+                        handle: { press($0, on: task) }
+                    ))
                     .onKeyChord(scopes: [.tray], in: keymap) { run($0, on: task) }
                     .modifier(SymbolKeyCommands(
                         scopes: [.tray], isLive: held.place == Self.focusID(task.id)
@@ -134,7 +139,7 @@ struct CalendarTaskTray: View {
         guard model.press(key, placing: task) else { return false }
         // The row goes once its plan is written, and the keyboard with it.
         if key == .commit {
-            if let next { give(to: Self.focusID(next.id)) } else { held.focus.wrappedValue = nil }
+            if let next { give(to: Self.focusID(next.id)) } else { held.drop() }
         }
         return true
     }
@@ -148,7 +153,9 @@ struct CalendarTaskTray: View {
         case .placeTask: Task { await model.place(task) }
         case .taskTray: tray.isOpen = false
         case .moveUp, .moveDown:
-            guard let next = neighbour(of: task, by: action == .moveUp ? -1 : 1) else { return true }
+            // From where the last key went: the focus may not be there yet.
+            let from = tray.tasks.first { Self.focusID($0.id) == awaited } ?? task
+            guard let next = neighbour(of: from, by: action == .moveUp ? -1 : 1) else { return true }
             give(to: Self.focusID(next.id))
         default: return false
         }
@@ -203,6 +210,7 @@ private struct CalendarTrayRow: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(aim == nil ? 0 : 0.6), in: RoundedRectangle(cornerRadius: 6))
+        .keyboardMark()
         .contentShape(.rect)
         .draggable(payload())
         .accessibilityElement(children: .contain)
@@ -338,9 +346,10 @@ struct CalendarKeys: ViewModifier {
     }
 
     /// Give the keyboard to the block after, or before, the one that has it;
-    /// to the first, or the last, when none does.
+    /// to the first, or the last, when none does. After a key just before it,
+    /// that is the one it went to: the focus follows a moment later.
     private func walk(_ step: Int) {
-        guard let next = model.block(from: held.place, by: step) else { return }
+        guard let next = model.block(from: awaited ?? held.place, by: step) else { return }
         held.give(to: next.id)
         awaited = held.usesHolders ? next.id : nil
         showHour(hour(of: next.startMs))

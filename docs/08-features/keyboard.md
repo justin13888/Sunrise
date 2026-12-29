@@ -110,9 +110,14 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   keyboard under the same rule: not under a sheet, and not once a field is typed
   in. SwiftUI can miss that such a view took the keyboard, and then no key
   reaches it, so it takes it again until the focus is on it.
-  On iPadOS 26 the blocks are asked for by the focus alone, because SwiftUI there
-  does not see that a view inside a scroll view has the keyboard while a hardware
-  one is attached.
+  On iPadOS 26 SwiftUI does not see that a view inside a scroll view has the
+  keyboard while a hardware one is attached. There one view behind the grid, and
+  one behind the tray, has it for the block or row that is marked, and passes on
+  its keys. To the person it is the same: ⌘↓ and ⌘↑ walk the blocks, and ↑ and ↓
+  the tray.
+  While a hardware keyboard is attached, a ring marks the block or row that has
+  the keyboard. The iPad app draws it, because the system draws none for a view
+  that took the keyboard this way.
 
 ## Per-platform default keymaps
 

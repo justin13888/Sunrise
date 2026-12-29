@@ -928,7 +928,7 @@ run = """
 set -euo pipefail
 
 # CI builds this once, in the `apple-xcframework` job, and hands it to the
-# `macos-app` and `ios-app` jobs as an artefact; `SUNRISE_FFI_PREBUILT=1` is
+# `macos-app`, `ios-app` and `ipad-app` jobs as an artefact; `SUNRISE_FFI_PREBUILT=1` is
 # how those jobs say the framework already in `out/` is the right one. Two
 # paths would otherwise rebuild it, and both reach this line: this task,
 # because `macos-app` and `ios-app` run it first, and the `SunriseFFI`
@@ -1329,9 +1329,9 @@ ipad_tests=(
   PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet
   PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList
 )
-# And one unit suite: a test in it attaches a hardware keyboard, which changes
+# And one unit suite: tests in it attach a hardware keyboard, which changes
 # nothing on a phone (#1638).
-ipad_unit_suite=RowKeyboardTests
+ipad_unit_suite=HeldFocusTests
 ipad_bundle="../../out/test-results/ipad.xcresult"
 rm -rf "$ipad_bundle"
 ipad_started=$SECONDS
