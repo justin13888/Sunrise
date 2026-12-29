@@ -6,11 +6,12 @@ import SwiftUI
 /// UIKit makes one of them the first responder, and SwiftUI then finds the row
 /// focused, as with a list (``RowHolder``). Setting the `FocusState` instead
 /// goes through UIKit's focus system, which puts the change off while an
-/// animation runs, and iOS 27 has one that never ends (#1636). Traced on the
-/// simulator of iOS 27.0 (24A434), after the tab changed under a capture field
-/// that had the keyboard: all of 40 requests in two seconds were put off, with
-/// no first responder in the window. The row held this way had the keyboard at
-/// the first request. ``RowKeyboard/leaveField()`` keeps out of that state.
+/// animation runs, and iOS 27 can have one that never ends (#1636). Traced on
+/// the simulator of iOS 27.0 (24A434), after ⌘5 straight from the capture
+/// field: all of 40 requests in two seconds were put off, with no first
+/// responder in the window. The row held this way had the keyboard at the
+/// first request. What starts that animation is not known. It still came when
+/// the field was made to let go in the same turn, before the tab changed.
 ///
 /// Not both: a focus that is set as well arrives later, and takes the keyboard
 /// from the row again.

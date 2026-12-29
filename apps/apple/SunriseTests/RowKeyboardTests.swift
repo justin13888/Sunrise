@@ -150,29 +150,6 @@ struct RowKeyboardTests {
         window.isHidden = true
     }
 
-    /// A field lets go before its screen goes, and one under a sheet is left
-    /// alone: the screen behind may change while somebody types.
-    @Test
-    func theFieldLetsGoBeforeItsScreenGoes() async throws {
-        let window = try window()
-        let (keyboard, field) = (RowKeyboard(window: window), UITextField())
-        let root = try #require(window.rootViewController)
-        root.view.addSubview(field)
-        #expect(field.becomeFirstResponder())
-        keyboard.leaveField()
-        #expect(!field.isFirstResponder)
-
-        let sheet = UIViewController()
-        root.present(sheet, animated: false)
-        #expect(await until { sheet.view.window != nil })
-        let typed = UITextField()
-        sheet.view.addSubview(typed)
-        #expect(typed.becomeFirstResponder())
-        keyboard.leaveField()
-        #expect(typed.isFirstResponder)
-        window.isHidden = true
-    }
-
     /// Rows of the tray, as the calendar has them.
     private struct TrayRows: View {
         let holders: TrayRowHolders
