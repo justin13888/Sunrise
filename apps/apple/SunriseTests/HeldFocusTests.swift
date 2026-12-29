@@ -187,6 +187,53 @@ struct HeldFocusTests {
         window.isHidden = true
     }
 
+    /// Search beside another tab, as the shell shows it.
+    private struct SearchTab: View {
+        let state: RowKeyboardTests.ShownTab
+        let model: SearchModel
+        let saved: SavedViewsModel
+        let keyboard: RowKeyboard
+        @FocusState private var pane: PaneFocus?
+
+        var body: some View {
+            @Bindable var state = state
+            TabView(selection: $state.tab) {
+                Tab(value: 1) { Text(verbatim: "Today") } label: { Text(verbatim: "Today") }
+                Tab(value: 2) {
+                    SearchView(
+                        model: model, savedViews: saved, selection: ListSelection(), sheets: RowSheets(),
+                        preferences: KeyboardPreferences(), focus: $pane
+                    )
+                } label: { Text(verbatim: "Search") }
+            }
+            .modifier(RowKeyboardHost(keyboard: keyboard, keymap: .standard))
+        }
+    }
+
+    /// Search's field has the keyboard once Search is on screen. iPadOS 26
+    /// ignored the one request made as it came.
+    @Test
+    func searchsFieldTakesTheKeyboardAsItComes() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let before = try Self.attachKeyboard(true)
+        defer { _ = try? Self.attachKeyboard(before) }
+        let vault = try await TestVault()
+        let scratch = SystemSurfaceFixture.scratchDirectory()
+        let (window, state) = (try TestWindow.make(), RowKeyboardTests.ShownTab())
+        window.rootViewController = UIHostingController(rootView: SearchTab(
+            state: state, model: SearchModel(bridge: vault.bridge),
+            saved: SavedViewsModel(store: .atDefaultPathFor(appDir: scratch.path)),
+            keyboard: RowKeyboard(window: window)
+        ))
+        #expect(await TestWindow.until { UIFocusSystem.focusSystem(for: window) != nil })
+        try await Task.sleep(for: .milliseconds(500))
+        state.tab = 2
+        #expect(await TestWindow.until { TestWindow.firstResponder(in: window) is UITextField })
+        window.isHidden = true
+        try? FileManager.default.removeItem(at: scratch)
+        await vault.bridge.shutdown()
+    }
+
     /// The triage queue takes the keyboard as it opens, and again once a
     /// question over it is answered.
     @Test

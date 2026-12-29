@@ -20,6 +20,7 @@ struct SearchView: View {
     /// Activate a hit from a group other than Tasks.
     var open: (SearchOpening) -> Void = { _ in }
 
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
     @State private var saving = false
     @State private var saveName = ""
 
@@ -47,11 +48,11 @@ struct SearchView: View {
         .modifier(TaskInspector(list: model.results, selection: selection, sheets: sheets, focus: focus))
         // Not on a phone, unless asked for: its keyboard covers the tab bar, so
         // whoever opened Search could not leave it with one tap (#1633).
-        .task { if KeyboardClass.isDesktopClass { focus.wrappedValue = .search } }
+        .task { if KeyboardClass.isDesktopClass { focus.giveToField(.search, by: keyboard) } }
         .task(id: model.wantsKeyboard) {
             guard model.wantsKeyboard else { return }
             model.wantsKeyboard = false
-            focus.wrappedValue = .search
+            focus.giveToField(.search, by: keyboard)
         }
         .task { await model.follow() }
         // A saved search recalled from the Views menu lands here with its

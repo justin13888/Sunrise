@@ -156,6 +156,27 @@ final class RowKeyboard: NSObject {
             if !Task.isCancelled { self?.handOff = nil }
         }
     }
+    /// Ask for a field until it has the keyboard, by the rules of
+    /// ``keepAsking(_:)``. iPadOS 26 ignores a request made while the screen the
+    /// field is on is still coming, and what was typed next went nowhere. A
+    /// hand-off to the rows is off, and this ends as one does: at the next
+    /// command, or once something else has the focus.
+    func askForField(
+        _ field: PaneFocus, read: @escaping () -> PaneFocus?, write: @escaping (PaneFocus?) -> Void
+    ) {
+        stop()
+        handOff = Task { [weak self] in
+            var last = read()
+            await self?.keepAsking {
+                let now = read()
+                if now == field || last == nil && now != nil { return true }
+                last = now
+                write(field)
+                return false
+            }
+            if !Task.isCancelled { self?.handOff = nil }
+        }
+    }
     #else
     @ObservationIgnored fileprivate(set) weak var window: NSWindow?
 
@@ -242,6 +263,17 @@ extension FocusState<PaneFocus?>.Binding {
         }
         #endif
         wrappedValue = .rows
+    }
+
+    /// Move the keyboard to a field on screen, or on one that is coming: on an
+    /// iPad by asking until it has it (``RowKeyboard/askForField(_:read:write:)``).
+    @MainActor
+    func giveToField(_ field: PaneFocus, by keyboard: RowKeyboard?) {
+        wrappedValue = field
+        #if os(iOS)
+        guard KeyboardClass.isDesktopClass else { return }
+        keyboard?.askForField(field, read: { wrappedValue }, write: { wrappedValue = $0 })
+        #endif
     }
 }
 

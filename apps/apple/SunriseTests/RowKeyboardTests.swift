@@ -82,6 +82,31 @@ struct RowKeyboardTests {
         #expect(await TestWindow.until { !keyboard.isHandingOff })
     }
 
+    /// A field that cannot take the keyboard yet is asked for until it does,
+    /// and no more once the rows have it.
+    @Test
+    func aFieldIsAskedForUntilItTakesTheKeyboard() async throws {
+        let keyboard = RowKeyboard(window: try TestWindow.make())
+        var (value, isThere, asked) = (PaneFocus?.none, false, 0)
+        func ask() {
+            keyboard.askForField(.search, read: { value }, write: { new in
+                asked += 1
+                if isThere { value = new }
+            })
+        }
+        ask()
+        #expect(await TestWindow.until { asked > 2 })
+        isThere = true
+        #expect(await TestWindow.until { value == .search && !keyboard.isHandingOff })
+
+        (value, isThere, asked) = (nil, false, 0)
+        ask()
+        #expect(await TestWindow.until { asked > 2 })
+        value = .rows
+        #expect(await TestWindow.until { !keyboard.isHandingOff })
+        #expect(value == .rows)
+    }
+
     @Observable @MainActor
     final class ShownTab { var tab = 1 }
 

@@ -118,6 +118,9 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   While a hardware keyboard is attached, a ring marks the block or row that has
   the keyboard. The iPad app draws it, because the system draws none for a view
   that took the keyboard this way.
+  On an iPad the capture field and the field of Search are asked for until they
+  have the keyboard as well: iPadOS 26 ignores a request made while the screen is
+  still coming.
 
 ## Per-platform default keymaps
 
