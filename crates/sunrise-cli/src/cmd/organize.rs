@@ -88,6 +88,15 @@ fn refuse_inbox(id: EntityRef) -> CmdResult {
     Ok(())
 }
 
+/// A state after a row, ` [archived]`, or nothing when the row is not in it.
+fn mark(on: bool, state: fn() -> String) -> String {
+    if on {
+        format!(" [{}]", state())
+    } else {
+        String::new()
+    }
+}
+
 async fn list_streams(ctx: &Ctx<'_>) -> CmdResult {
     if let QueryResult::Streams(rows) = ctx.core.query(Query::StreamList).await? {
         if ctx.json {
@@ -95,7 +104,7 @@ async fn list_streams(ctx: &Ctx<'_>) -> CmdResult {
             return Ok(());
         }
         for s in rows {
-            let mark = if s.archived { " [archived]" } else { "" };
+            let mark = mark(s.archived, strings::streams::archived);
             println!(
                 "{}  {:<24} {}{mark}",
                 s.id.to_str(),
@@ -293,7 +302,7 @@ pub(super) async fn contexts(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     return Ok(());
                 }
                 for c in rows {
-                    let mark = if c.archived { " [archived]" } else { "" };
+                    let mark = mark(c.archived, strings::contexts::archived);
                     println!(
                         "{}  @{:<20} {}{mark}",
                         c.id.to_str(),
@@ -464,7 +473,7 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     Some(at) => at.to_string(),
                     None => "-".to_string(),
                 };
-                let paused = if row.paused { " [paused]" } else { "" };
+                let paused = mark(row.paused, strings::routines::paused);
                 println!(
                     "{}  {:<28} {:<24} {}{paused}",
                     row.id.to_str(),

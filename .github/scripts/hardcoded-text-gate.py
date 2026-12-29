@@ -76,12 +76,16 @@ HOLE = "\0"
 WORD = r"[^\W\d_][^\W\d_'’]*"
 LONG_WORD = r"[^\W\d_]{2}[^\W\d_'’]*"
 # Two words in a row: "Move to", "Nothing here", "Save, then". A hyphen, dot,
-# slash or underscore between them is an identifier or a path, not a space.
+# slash or underscore between them is an identifier or a path, not a space. A
+# number may stand between them: "Add 3 items".
 TWO_WORDS = re.compile(
-    rf'(?<![\w./:@#$%=<>-]){WORD}[,;:.!?…)"”’]*[ \n]+[("“‘]*{WORD}(?![\w/=(]|[-._:]\w)'
+    rf'(?<![\w./:@#$%=<>-]){WORD}[,;:.!?…)"”’]*[ \n]+(?:\d[\d.,]*[ \n]+)?[("“‘]*{WORD}(?![\w/=(]|[-._:]\w)'
 )
-# A word separated from an interpolated value by a space: "\(n) tasks".
-WORD_AND_HOLE = re.compile(rf"\0[ ]+{LONG_WORD}(?![\w/=(]|[-._:][\w\0])|(?<![\w./:@#$%=<>-]){LONG_WORD}[:,]?[ ]+\0")
+# A word separated from an interpolated value by a space, the value in quotes or
+# not: "\(n) tasks", "Delete “\(name)”?".
+WORD_AND_HOLE = re.compile(
+    rf"\0[”’»]?[ ]+{LONG_WORD}(?![\w/=(]|[-._:][\w\0])|(?<![\w./:@#$%=<>-]){LONG_WORD}[:,]?[ ]+[“‘«]?\0"
+)
 # A literal that is one capitalized word: "Tomorrow". An identifier has a hump or
 # a digit in it, or is spelt in lower case.
 CAPITALIZED = re.compile(r"\s*[A-Z][a-z]+[.!?:…]?\s*")
@@ -140,13 +144,17 @@ SHOWN_LABELS = {
 NAME_LABELS = {
     "swift": re.compile(
         r"^(?:systemImage|systemImageName|systemName|image|accessibilityIdentifier|identifier|id|key|forKey|\w*Key|path|table|tableName|category|extraArgs"
-        r"|subsystem|suiteName|forResource|withExtension|comment|format|dateFormat"
+        r"|subsystem|suiteName|forResource|withExtension|comment|dateFormat"
         # What a person says to Siri, which Xcode takes from the source.
         r"|phrases)$"
     ),
     "ts": re.compile(r"^(?:className|id|key|type|name|href|src|role|autoComplete|method|kind|mode|htmlFor|value)$"),
     "rust": re.compile(r"(?!)"),
 }
+# Of those, the ones that hold words as often as a key: `<input type="submit"
+# value="Save changes">`. Prose under one is reported. A single word is not: it
+# is a form's or a state's value (`value="Dark"`) far more often than a label.
+EITHER_LABELS = {"swift": re.compile(r"(?!)"), "ts": re.compile(r"^(?:name|value)$"), "rust": re.compile(r"(?!)")}
 
 
 @dataclasses.dataclass
@@ -626,11 +634,12 @@ def verdict(literal: Literal, language: str) -> str | None:
         return None
     if language == "ts" and re.search(r"\b(?:import|from|require\()\s*$", literal.before):
         return None
+    prose = TWO_WORDS.search(literal.text) or WORD_AND_HOLE.search(literal.text)
     if literal.label and NAME_LABELS[language].search(literal.label):
-        return None
+        return "prose" if prose and EITHER_LABELS[language].search(literal.label) else None
     if language == "rust" and is_row(literal.text):
         return None
-    if TWO_WORDS.search(literal.text) or WORD_AND_HOLE.search(literal.text):
+    if prose:
         return "prose"
     if not ONE_WORD.search(literal.text.replace(HOLE, " ")):
         return None

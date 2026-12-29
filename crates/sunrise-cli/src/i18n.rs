@@ -124,7 +124,8 @@ pub mod rt {
         for raw in requested {
             let tag = raw.split(['.', '@']).next().unwrap_or_default();
             if tag == "C" || tag == "POSIX" {
-                continue;
+                // The untranslated locale, asked for by name.
+                break;
             }
             let wanted = subtags(tag);
             let Some(language) = wanted.first() else {
@@ -168,14 +169,15 @@ pub mod rt {
             .map(String::as_str)
     }
 
-    /// The values of the three POSIX variables that say a language, in their
-    /// precedence, an empty one skipped as POSIX says it is.
-    pub(super) fn requested(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    /// The language the environment asks for: the first of the three POSIX
+    /// variables that is set, an empty one counting as unset. The ones after
+    /// it are not read, whatever it says: `LC_ALL=C` is how a script asks for
+    /// output that does not depend on `LANG`.
+    pub(super) fn requested(var: impl Fn(&str) -> Option<String>) -> Option<String> {
         ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
             .filter_map(|name| var(name))
-            .filter(|value| !value.is_empty())
-            .collect()
+            .find(|value| !value.is_empty())
     }
 
     /// The catalog locale this process speaks, negotiated once from the
@@ -184,10 +186,7 @@ pub mod rt {
     #[must_use]
     pub fn locale() -> &'static str {
         static LOCALE: OnceLock<&'static str> = OnceLock::new();
-        LOCALE.get_or_init(|| {
-            let vars = requested(|name| std::env::var(name).ok());
-            negotiate(vars.iter().map(String::as_str))
-        })
+        LOCALE.get_or_init(|| negotiate(requested(|name| std::env::var(name).ok()).as_deref()))
     }
 }
 
@@ -286,10 +285,22 @@ mod tests {
                 ("LC_ALL", "pl_PL"),
                 ("LC_MESSAGES", "ar")
             ]),
-            ["pl_PL", "ar", "en_US"]
+            Some("pl_PL".to_owned())
         );
-        assert_eq!(env(&[("LC_ALL", ""), ("LANG", "pl_PL")]), ["pl_PL"]);
-        assert!(env(&[]).is_empty());
+        assert_eq!(
+            env(&[("LC_ALL", ""), ("LANG", "pl_PL")]),
+            Some("pl_PL".to_owned())
+        );
+        assert_eq!(env(&[]), None);
+
+        // A script's `LC_ALL=C` holds over the user's `LANG`, and so does a
+        // language nobody translated.
+        let among = |set| rt::negotiate_among(&["en", "pl"], env(set).as_deref());
+        assert_eq!(among(&[("LC_ALL", "C"), ("LANG", "pl_PL.UTF-8")]), "en");
+        assert_eq!(among(&[("LC_MESSAGES", "POSIX"), ("LANG", "pl_PL")]), "en");
+        assert_eq!(among(&[("LC_ALL", "zz_ZZ"), ("LANG", "pl_PL")]), "en");
+        assert_eq!(among(&[("LANG", "pl_PL.UTF-8")]), "pl");
+        assert_eq!(rt::negotiate_among(&["en", "pl"], ["C.UTF-8", "pl"]), "en");
     }
 
     /// The generated functions select their arms by the rules above, and
@@ -362,6 +373,52 @@ mod tests {
         assert!(usage.ends_with("read times in this zone for this command\n"));
         assert!(strings::pair::usage().starts_with("usage:\n  over the relay"));
         assert!(strings::pair::usage().contains("\n  sunrise pair offer    --out"));
+    }
+
+    /// The words that stood in `println!` before they moved here, as they
+    /// were printed.
+    #[test]
+    fn printed_lines_keep_their_words() {
+        for (line, want) in [
+            (strings::conflicts::set_aside(), "set aside"),
+            (
+                strings::conflicts::edited_while_deleted(),
+                "edited while deleted",
+            ),
+            (strings::conflicts::by("0123abcd"), "by 0123abcd"),
+            (
+                strings::streams::moved_into("str_01J"),
+                "moved into str_01J",
+            ),
+            (strings::streams::open(1), "1 open"),
+            (strings::streams::archived(), "archived"),
+            (strings::contexts::archived(), "archived"),
+            (strings::contexts::tasks(1), "1 task"),
+            (strings::contexts::tasks(2), "2 tasks"),
+            (strings::routines::paused(), "paused"),
+            (
+                strings::routines::next_and_streak("2026-03-04", 7),
+                "next 2026-03-04 streak 7",
+            ),
+            (
+                strings::review::totals(1, 2, 3, 4, 5),
+                "completed 1  deferred 2  dropped 3  created 4  reopened 5",
+            ),
+            (
+                strings::review::stream(1, 2, 3),
+                "1 done · 2 deferred · 3 untouched",
+            ),
+            (strings::review::slipped(), "slipped"),
+            (strings::retitle::was("\"Old\""), "was \"Old\""),
+            (strings::focus::unblocks(3), "unblocks 3"),
+            (strings::focus::session_started(), "focus session started"),
+            (strings::focus::focused("25"), "focused 25m"),
+            (strings::day_schedule::day_of_month("last"), "day last"),
+            // A count is grouped as every other number in a message is.
+            (strings::streams::open(1000), "1,000 open"),
+        ] {
+            assert_eq!(line, want);
+        }
     }
 
     /// A count reads as a plural, never as "1 devices".

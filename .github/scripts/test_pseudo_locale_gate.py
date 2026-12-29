@@ -64,6 +64,20 @@ enum L10n {
     enum PseudoLocale { case accented }
 #endif
 """
+WEB = """import { createMessages } from "@sunrise/i18n";
+import { createPseudoMessages, pseudoVariant } from "@sunrise/i18n/pseudo";
+
+// createPseudoMessages is for development.
+export function messagesFor(search: string) {
+    if (import.meta.env.DEV) {
+        const variant = pseudoVariant(search);
+        if (variant) {
+            return createPseudoMessages(variant);
+        }
+    }
+    return createMessages([]);
+}
+"""
 EXCLUDES = "      EXCLUDED_SOURCE_FILE_NAMES: Pseudo.xcstrings\n"
 
 
@@ -76,6 +90,7 @@ class GateCase(unittest.TestCase):
         self.built.mkdir()
         self.file("apps/apple/project.yml", PROJECT)
         self.file("packages/sunrise-i18n/generated/Strings.swift", SWIFT)
+        self.file("apps/web/src/i18n.ts", WEB)
         for name in ("messages.ts", "Localizable.xcstrings", "strings.rs"):
             self.file(f"packages/sunrise-i18n/generated/{name}", "Today\n")
 
@@ -122,6 +137,23 @@ class Sources(GateCase):
             SWIFT.replace("#if DEBUG\n    enum", "#if DEBUG\n#else\n    enum"),
         )
         self.assert_gate(VIOLATION, "Strings.swift:11: the pseudo-locale is outside `#if DEBUG`")
+
+    def test_the_web_switch_must_be_inside_the_dev_guard(self):
+        for web, line in (
+            (WEB.replace("if (import.meta.env.DEV) {", "if (search) {"), 7),
+            (WEB.replace("if (import.meta.env.DEV) {", "if (import.meta.env.DEV || search) {"), 7),
+            (WEB.replace("return createMessages([]);", 'return createPseudoMessages("accented");'), 12),
+            ('const { x } = await import("@sunrise/i18n/pseudo");\n', 1),
+            ('import * as pseudo from "@sunrise/i18n/pseudo";\n', 1),
+        ):
+            with self.subTest(web=web):
+                self.file("apps/web/src/i18n.ts", web)
+                self.assert_gate(VIOLATION, f"apps/web/src/i18n.ts:{line}: the pseudo-locale is outside")
+
+    def test_a_missing_web_client_is_red_not_green(self):
+        (self.root / "apps/web/src/i18n.ts").unlink()
+        (self.root / "apps/web/src").rmdir()
+        self.assert_gate(COULD_NOT_RUN, "is missing")
 
     def test_a_shipped_binding_may_not_hold_the_text(self):
         for name in ("messages.ts", "Localizable.xcstrings", "strings.rs"):

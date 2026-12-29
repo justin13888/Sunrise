@@ -96,6 +96,10 @@ class Swift(GateCase):
             'let row = Row(title: "today")\n',
             'let text = "\\(count) tasks"\n',
             'let text = "Deleted \\(name)"\n',
+            'let text = "Delete “\\(name)”?"\n',
+            'let text = "Add 3 items"\n',
+            'Text(String(format: "%d tasks left", n))\n',
+            'let format = "Nothing to show here"\n',
             'Text(verbatim: "Nothing here yet")\n',
             'let text = """\n    Nothing here\n    """\n',
             'let text = #"Nothing here"#\n',
@@ -167,6 +171,8 @@ class TypeScript(GateCase):
             'const a = <p>{open ? "yes" : t.no()}</p>;\n',
             "const a = <p>{`${count} tasks`}</p>;\n",
             "const a = <><b>{x}</b> of these</>;\n",
+            'const a = <input type="submit" value="Save changes" />;\n',
+            'const name = "Nothing is here";\n',
         )
         self.each_reports(TS, 'export const a = "Nothing here";\n', "export const a = `Deleted ${name}`;\n")
 
@@ -180,6 +186,7 @@ class TypeScript(GateCase):
             'const a = <p role="alert" className="wide tall">{t.a()}</p>;\n',
             'const a = <hr style={{ border: "1px solid currentColor" }} />;\n',
             'const a = open && <b key="set">{t.a()}</b>;\n',
+            'const a = <option value="Dark">{t.a()}</option>;\n',
             "const a = <p>{/* Nothing here */}</p>;\n",
             "const a = b < c && d > e;\n",
             'const a = <p>{t.a()}</p>; // "Nothing here"\n',

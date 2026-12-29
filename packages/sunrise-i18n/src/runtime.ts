@@ -161,9 +161,11 @@ function scriptOf(parts: readonly string[]): string | undefined {
  * `pt-PT`). When no request finds one, the catalog's source locale. Matching
  * is case-insensitive, as BCP 47 is, and what is not a tag is skipped.
  *
- * Every client answers the same way: `rt::negotiate` in the CLI is this
- * function in Rust, Foundation is the Apple apps', and
- * `test/fixtures/negotiation.json` holds the cases all three are tested on.
+ * `rt::negotiate` in the CLI is this function in Rust. The Apple apps ask
+ * Foundation, which answers the same for the cases in
+ * `test/fixtures/negotiation.json`, the ones all three are tested on. It
+ * knows more than this rule about old and alternative codes and about
+ * scripts; `docs/10-cross-cutting/i18n.md` §Locale negotiation has the list.
  */
 export function negotiate(
     available: readonly string[],

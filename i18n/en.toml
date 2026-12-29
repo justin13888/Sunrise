@@ -4147,6 +4147,8 @@ cannot_place = "cannot place that stream: {error}"
 moved_into = "moved into {stream}"
 # How many tasks are open in a stream, in `sunrise streams`.
 open = "{count, number} open"
+# In brackets after an archived stream in `sunrise streams`.
+archived = "archived"
 
 [cli.contexts]
 usage = "usage: context <id|name>; `sunrise contexts` lists them"
@@ -4156,6 +4158,8 @@ edit_usage = "usage: contexts edit <id|name>... [--name <n>] [--description <tex
 no_match = "no context matches \"{text}\""
 # How many tasks carry a context, in `sunrise contexts`.
 tasks = "{count, plural, one {# task} other {# tasks}}"
+# In brackets after an archived context in `sunrise contexts`.
+archived = "archived"
 
 [cli.done]
 needs_id = "done needs at least one task id"
@@ -4348,6 +4352,8 @@ unskipped = "back on {occurrence}"
 # In `sunrise routines`: {next} is when the routine next comes up, or `-`, and
 # {streak} how many in a row were done.
 next_and_streak = "next {next} streak {streak, number}"
+# In brackets after a paused routine in `sunrise routines`.
+paused = "paused"
 
 [cli.blocks]
 usage = "usage: block create|move|bind|unbind|merge|delete …; see `sunrise help`"

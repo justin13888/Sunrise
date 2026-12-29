@@ -19,6 +19,8 @@ With no arguments, the sources (CI, in a second):
 - `apps/apple/project.yml` excludes `Pseudo.xcstrings` from every Release
   build, in the project's own settings, and no target overrides that;
 - in `Strings.swift` everything about it is inside `#if DEBUG`;
+- the web client uses it only inside `if (import.meta.env.DEV) { ... }`, the
+  constant a production build drops the block by;
 - no committed binding a release ships holds its text.
 
 With `--built DIR...`, what a build made: every file under each DIR is read for
@@ -99,6 +101,37 @@ def outside_debug(swift: str) -> list[tuple[int, str]]:
     return kept
 
 
+WEB = "apps/web/src"
+DEV_ONLY = re.compile(r"\bif \(import\.meta\.env\.DEV\) \{")
+PSEUDO_IMPORT = re.compile(r"""import\s+(type\s+)?\{([^}]*)\}\s+from\s+["']@sunrise/i18n/pseudo["'];?""")
+
+
+def outside_dev(source: str) -> list[int]:
+    """The lines of a web source that reach the pseudo-locale in a release."""
+
+    def blank(match: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", match.group(0))
+
+    code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", blank, source, flags=re.S)
+    names = {
+        name.split(" as ")[-1].strip()
+        for found in PSEUDO_IMPORT.finditer(code)
+        if not found.group(1)
+        for name in found.group(2).split(",")
+        if name.strip() and not name.strip().startswith("type ")
+    }
+    code = PSEUDO_IMPORT.sub(blank, code)
+    while (guard := DEV_ONLY.search(code)) is not None:
+        end, depth = guard.end(), 1
+        while depth and end < len(code):
+            depth += {"{": 1, "}": -1}.get(code[end], 0)
+            end += 1
+        code = code[: guard.start()] + re.sub(r"[^\n]", " ", code[guard.start() : end]) + code[end:]
+    # What is left of the module's own path is an import of another shape.
+    reach = "|".join([r"@sunrise/i18n/pseudo", *(rf"\b{re.escape(name)}\b" for name in sorted(names))])
+    return [code.count("\n", 0, found.start()) + 1 for found in re.finditer(reach, code)]
+
+
 def check_sources(root: pathlib.Path) -> list[str]:
     problems = []
     name = "apps/apple/project.yml"
@@ -119,6 +152,16 @@ def check_sources(root: pathlib.Path) -> list[str]:
     for number, line in outside_debug(swift):
         if "pseudo" in line.lower():
             problems.append(f"{GENERATED}/Strings.swift:{number}: the pseudo-locale is outside `#if DEBUG`")
+    if not (root / WEB).is_dir():
+        raise FileNotFoundError(2, "no such directory", str(root / WEB))
+    for path in sorted((root / WEB).rglob("*.ts*")):
+        if ".test." in path.name:
+            continue
+        for number in outside_dev(path.read_text(encoding="utf-8")):
+            problems.append(
+                f"{path.relative_to(root)}:{number}: the pseudo-locale is outside `if (import.meta.env.DEV)`,"
+                " so a production build holds it"
+            )
     for file in SHIPPED:
         text = (root / GENERATED / file).read_text(encoding="utf-8")
         if MARK in text:

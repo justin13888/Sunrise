@@ -2178,6 +2178,14 @@ pub mod streams {
         out.push_str(" open");
         out
     }
+
+    /// archived
+    #[must_use]
+    pub fn archived() -> String {
+        let mut out = String::new();
+        out.push_str("archived");
+        out
+    }
 }
 
 /// `contexts` messages.
@@ -2248,6 +2256,14 @@ pub mod contexts {
                 out.push_str(" tasks");
             }
         }
+        out
+    }
+
+    /// archived
+    #[must_use]
+    pub fn archived() -> String {
+        let mut out = String::new();
+        out.push_str("archived");
         out
     }
 }
@@ -3282,6 +3298,14 @@ pub mod routines {
         out.push_str(next);
         out.push_str(" streak ");
         out.push_str(&rt::number("en", streak));
+        out
+    }
+
+    /// paused
+    #[must_use]
+    pub fn paused() -> String {
+        let mut out = String::new();
+        out.push_str("paused");
         out
     }
 }
