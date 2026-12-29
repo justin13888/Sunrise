@@ -26,9 +26,9 @@ struct HeldFocus {
     /// The place that has the keyboard.
     var place: String? { focus.wrappedValue }
 
-    /// The same for places in a scroll view that iOS 26 is to find by the
-    /// focus alone. SwiftUI there does not see that a view inside a scroll
-    /// view has taken the keyboard while a hardware one is attached, and the
+    /// The same for places that iOS 26 is to find by the focus alone. SwiftUI
+    /// there does not see that a view inside a scroll view has taken the
+    /// keyboard while a hardware one is attached, taken again or not, and the
     /// place that Tab gave it to would lose it.
     var byFocusOnIOS26: HeldFocus {
         var held = self
@@ -47,15 +47,32 @@ struct HeldFocus {
         return holders.hold(place)
     }
 
-    /// ``give(to:)`` until `place` has the keyboard, by the rules of
-    /// ``RowKeyboard/keepAsking(_:)``: the place may not be drawn yet, and
-    /// SwiftUI does not always see the first time that a view has taken it.
-    func keepGiving(to place: String, by keyboard: RowKeyboard) async {
+    /// See that `place` gets the keyboard, by the rules of
+    /// ``RowKeyboard/keepAsking(_:)``. It may not be drawn, or named, yet.
+    func keepGiving(to place: () -> String?, by keyboard: RowKeyboard) async {
+        var asks = 0
         await keyboard.keepAsking {
-            if self.place == place { return true }
-            give(to: place)
-            return false
+            guard let place = place() else { return false }
+            return ask(for: place, &asks)
         }
+    }
+
+    /// Ask for `place` once more, for the time after `asks`, and say whether
+    /// that was the last: the focus is on it, or it had the keyboard and
+    /// something else has it now. That its view is the first responder is not
+    /// enough (``KeyboardHolders/holdAgain(_:)``).
+    func ask(for place: String, _ asks: inout Int) -> Bool {
+        if self.place == place { return true }
+        if usesHolders, holders.isHeld(place) {
+            asks += 1
+            // The focus follows within a tenth of a second when it does.
+            if asks.isMultiple(of: 3) { holders.holdAgain(place) }
+        } else if usesHolders, asks > 0, self.place != nil {
+            return true
+        } else if give(to: place) {
+            asks += 1
+        }
+        return false
     }
 }
 
@@ -81,6 +98,24 @@ final class KeyboardHolders {
         return view.becomeFirstResponder()
     }
 
+    /// Whether `place` is the first responder.
+    func isHeld(_ place: String) -> Bool {
+        views.object(forKey: place as NSString)?.isFirstResponder ?? false
+    }
+
+    /// Let go of `place` and take it again.
+    ///
+    /// SwiftUI can miss that its view became the first responder: the focus
+    /// then stays `nil` and no key reaches the place. Traced on the simulator
+    /// of iOS 26.0 (23A343), as the tray opened and also in the middle of a
+    /// walk. Asking a view that is the first responder already changes nothing:
+    /// 36 more requests in three seconds did not help, and this did at once.
+    func holdAgain(_ place: String) {
+        guard isHeld(place) else { return }
+        views.object(forKey: place as NSString)?.resignFirstResponder()
+        _ = hold(place)
+    }
+
     /// What is presented over everything else in `window`, or the window. A
     /// place in a sheet, as the triage queue is, is covered only by what is
     /// over that sheet, and a field under the sheet is not being typed in.
@@ -102,6 +137,8 @@ final class KeyboardHolders {
     static let areUsed = false
 
     func hold(_ place: String) -> Bool { false }
+    func isHeld(_ place: String) -> Bool { false }
+    func holdAgain(_ place: String) {}
     #endif
 }
 

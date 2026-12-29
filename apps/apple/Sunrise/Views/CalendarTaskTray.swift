@@ -12,7 +12,7 @@ struct CalendarTaskTray: View {
     let held: HeldFocus
     @Environment(\.keymap) private var keymap
     @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
-    /// A row that is to have the keyboard and does not have it yet.
+    /// A row that is to have the keyboard, until the focus is on it.
     @State private var awaited: String?
 
     private var tray: TaskTrayModel { model.tray }
@@ -46,28 +46,22 @@ struct CalendarTaskTray: View {
     /// for two seconds.
     private func takeKeyboard() async {
         guard tray.wantsKeyboard, let keyboard else { return }
-        await keyboard.keepAsking {
-            guard let first = tray.tasks.first.map({ Self.focusID($0.id) }) else { return false }
-            if held.place == first { return true }
-            held.give(to: first)
-            return false
-        }
+        await held.keepGiving(to: { tray.tasks.first.map { Self.focusID($0.id) } }, by: keyboard)
         if !Task.isCancelled { tray.wantsKeyboard = false }
     }
 
-    /// Give the keyboard to a row. One that is not drawn yet is scrolled to
-    /// first (``reach(_:by:)``).
+    /// Give the keyboard to a row, and see that the focus gets there
+    /// (``reach(_:by:)``).
     private func give(to row: String) {
         held.give(to: row)
         awaited = held.usesHolders ? row : nil
     }
 
-    /// Scroll to a row that may not be drawn, and give it the keyboard once
-    /// it is.
+    /// Scroll to a row that was not drawn, and see that it gets the keyboard.
     private func reach(_ row: String?, by proxy: ScrollViewProxy) async {
         guard let row, let keyboard else { return }
-        proxy.scrollTo(row)
-        await held.keepGiving(to: row, by: keyboard)
+        if !held.holders.isHeld(row) { proxy.scrollTo(row) }
+        await held.keepGiving(to: { row }, by: keyboard)
         if !Task.isCancelled { awaited = nil }
     }
 
@@ -330,7 +324,7 @@ struct CalendarKeys: ViewModifier {
             }
             .task(id: awaited) {
                 guard let block = awaited, let keyboard else { return }
-                await held.keepGiving(to: block, by: keyboard)
+                await held.keepGiving(to: { block }, by: keyboard)
                 if !Task.isCancelled { awaited = nil }
             }
     }

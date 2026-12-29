@@ -108,8 +108,11 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   Each block of the calendar, each row of its tray and the triage queue has such
   a view of its own (`HeldFocus`), for the same reason. They are given the
   keyboard under the same rule: not under a sheet, and not once a field is typed
-  in. On iPadOS 26 the blocks are still asked for by the focus alone, because
-  SwiftUI there does not see that a view inside a scroll view has taken it.
+  in. SwiftUI can miss that such a view took the keyboard, and then no key
+  reaches it, so it takes it again until the focus is on it.
+  On iPadOS 26 the blocks are asked for by the focus alone, because SwiftUI there
+  does not see that a view inside a scroll view has the keyboard while a hardware
+  one is attached.
 
 ## Per-platform default keymaps
 

@@ -214,7 +214,7 @@ struct RowKeyboardTests {
         let focus = try #require(held)
         try await Task.sleep(for: .milliseconds(500))
         for place in ["a", "b"] {
-            await focus.keepGiving(to: place, by: RowKeyboard(window: window))
+            await focus.keepGiving(to: { place }, by: RowKeyboard(window: window))
             #expect(focus.place == place)
         }
         window.isHidden = true

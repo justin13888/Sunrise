@@ -81,8 +81,8 @@ struct TriageView: View {
         .task(id: model.prompt == nil && !model.showsKeys) {
             guard model.prompt == nil, !model.showsKeys else { return }
             // Refused until the sheet has settled, and nothing says when.
-            for _ in 0..<20 where held.place == nil && !Task.isCancelled {
-                held.give(to: Self.place)
+            var asks = 0
+            for _ in 0..<20 where !Task.isCancelled && !held.ask(for: Self.place, &asks) {
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
