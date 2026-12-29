@@ -311,7 +311,7 @@ fn a_false_claim_delays_a_key_and_no_more() {
 
 /// `n` says what `key` comes after and which identity it goes with, to nobody in
 /// particular.
-fn names_for(
+pub(super) fn names_for(
     n: &mut Node,
     (epoch, key): &(u32, StreamKey),
     after: Vec<KnownRevocation>,

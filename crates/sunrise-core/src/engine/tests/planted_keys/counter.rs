@@ -4,7 +4,7 @@
 //! has whoever made its keys down as cut off, and what that device said of them has to
 //! count all the same.
 
-use super::early::sealed_to;
+use super::early::{names_for, sealed_to};
 use super::identity::{in_the_bundle_of, removed_unheard, with_a_restored_vault, KeptBack};
 use super::passed_on::{all_but_the_reason, own_meta_ops};
 use super::unheard::{holds, rotate};
@@ -93,6 +93,18 @@ fn a_removed_device_gains_nothing_by_revoking_its_remover() {
         n[R].publish_cert();
         deliver(&n[R].e, &n[R].db, &paired.e, &mut paired.db, false);
         assert_kept_from_r(&n, &live, &paired, "the device paired with C");
+        // Nor once R revokes C as well, whose word on them that is.
+        paired.write("under A's new key");
+        let c_id = n[C].id();
+        n[R].revoke(c_id);
+        n[R].publish_cert();
+        deliver(&n[R].e, &n[R].db, &paired.e, &mut paired.db, false);
+        let heard = paired.e.is_read_bounded(paired.db.conn(), &c_id);
+        assert!(heard.unwrap());
+        assert_kept_from_r(&n, &live, &paired, "paired with C, which is revoked");
+        if vouched {
+            continue;
+        }
 
         // Everybody hears, and C reads and writes with the others again.
         settle_with(&mut n, false);
@@ -100,6 +112,31 @@ fn a_removed_device_gains_nothing_by_revoking_its_remover() {
             assert!(!holds(&n[R], *stream, key));
         }
     }
+}
+
+/// **Nor by revoking it before its keys arrive.** A's envelope says what they come after,
+/// and is heard though A is cut off here by then.
+#[test]
+fn a_key_that_comes_after_its_maker_was_revoked_is_kept_too() {
+    let mut n = account(6);
+    let (r_id, a_id) = (n[R].id(), n[A].id());
+    n[A].revoke(r_id);
+    rotate(&mut n[A], META_STREAM);
+    let live = vec![(META_STREAM, writes_under(&mut n[A], META_STREAM))];
+    pass(&mut n, A, B);
+    n[R].revoke(a_id);
+    pass(&mut n, R, C);
+    assert!(n[C].e.is_read_bounded(n[C].db.conn(), &a_id).unwrap());
+    all_but_the_reason(&mut n, A, C);
+    assert!(holds(&n[C], META_STREAM, &live[0].1));
+    // Something a member wrote under it, for which C passes it on.
+    n[B].publish_cert();
+    let op = last_meta_op(&n[B]);
+    let Node { e, db } = &mut n[C];
+    e.apply_remote_all(db, &op).unwrap();
+    n[R].publish_cert();
+    pass(&mut n, R, C);
+    assert_kept_from_r(&n, &live, &n[C], "sent once A was revoked");
 }
 
 /// **Nor does the account identity it holds get one**: no copy in the share, and none in
@@ -217,22 +254,36 @@ fn a_removed_device_keeps_a_member_from_a_planted_key_until_the_next_snapshot() 
     assert!(n[B].reads(task), "with the snapshot");
 }
 
-/// **It cannot do that to a key it has not, nor begin to once it is removed.** R names B
-/// with keys that members made: one it only knows the id of, and one it held.
+/// **It cannot do that to a key it did not give, nor begin to once it is removed.** R says
+/// that keys which A made come after a revocation of B: of one while R was still a
+/// member, and of the others once it was not.
 #[test]
 fn a_removed_device_says_nothing_new_of_a_key() {
     let mut n = account(6);
     let (r_id, b_id) = (n[R].id(), n[B].id());
-    let held = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    settle(&mut n);
+    let private = PRIVATE_DOMAIN_BYTES;
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        rotate(&mut n[A], private);
+        keys.push(writes_under(&mut n[A], private));
+        settle(&mut n);
+    }
+    let lie = KnownRevocation {
+        device_id: b_id,
+        revoked_by: [0; 16],
+        hlc_ms: T0,
+        hlc_logical: 0,
+        by_identity: false,
+    };
+    names_for(&mut n[R], &keys[0], vec![lie], None);
+    pass(&mut n, R, C);
     n[A].revoke(r_id);
     settle_with(&mut n, false);
-    let unheld = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
+    keys.push(writes_under(&mut n[A], private));
     settle_with(&mut n, false);
-    assert!(!holds(&n[R], PRIVATE_DOMAIN_BYTES, &unheld));
-    for key in [&held, &unheld] {
+    assert!(!holds(&n[R], private, &keys[2]));
+    for key in &keys[1..] {
         let (r, c) = two(&mut n, R, C);
-        // Sealed for C as well as R can: it has only the key it held.
         plants_a_lie(r, c, b_id, key);
     }
     let sql = "DELETE FROM stream_key_holders WHERE holder_device_id = ?";
@@ -241,8 +292,8 @@ fn a_removed_device_says_nothing_new_of_a_key() {
     let Node { e, db } = &mut n[C];
     db.with_tx(|tx| e.backfill_key_envelopes(tx, &b_id, &public, T0, BackfillScope::Missing))
         .unwrap();
-    for key in [&held, &unheld] {
-        assert!(sealed_to(&n[C], &key.1, &n[B]) > 0);
+    for (i, (_, key)) in keys.iter().enumerate() {
+        assert!(sealed_to(&n[C], key, &n[B]) > 0, "key {i}");
     }
 }
 
