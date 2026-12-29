@@ -401,7 +401,7 @@ fn a_reinstated_head_device_writes_under_no_planted_key() {
 }
 
 /// Nor does a baseline device, whose build credits every key to its sender and
-/// ignores the holders the envelope names.
+/// ignores the holders and the revocations the envelope names.
 #[test]
 #[ignore = "needs SUNRISE_BASELINE_DRIVER; the Cross-version merge CI job runs it"]
 fn a_reinstated_baseline_device_writes_under_no_planted_key() {

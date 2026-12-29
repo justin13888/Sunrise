@@ -16,7 +16,9 @@ use crate::unlock::IdentitySeed;
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
+mod early;
 mod holders;
+mod identity;
 mod limits;
 mod older_build;
 mod passed_on;
@@ -73,6 +75,8 @@ fn plant_under(
             )
             .unwrap(),
         held_by,
+        after: Vec::new(),
+        identity: None,
     });
     let (e, rng) = (&r.e, r.e.rng.as_ref());
     r.db.with_tx(|tx| {

@@ -149,6 +149,15 @@ impl Engine {
         Ok(())
     }
 
+    /// Publish this device's certificate, published already or not.
+    #[cfg(test)]
+    pub(crate) fn publish_device_cert_again(&self, db: &mut Db) {
+        let now_ms = self.clock.now_ms();
+        let cert = InnerOp::DeviceCertPublish(self.keychain.cert_blob());
+        db.with_tx(|tx| self.emit_control_op(tx, &cert, now_ms, None))
+            .unwrap();
+    }
+
     /// `Command::RenameDevice`: re-issue this device's own cert under
     /// `nickname` and publish it.
     ///

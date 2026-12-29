@@ -47,7 +47,9 @@ ledger the register folds from) and `0028_device_read_bounds.sql` (the monotone
 read bound the register can no longer be). §Decision 4 took `STORAGE_V` to 29
 with `0029_stream_key_senders.sql` (who delivered each absorbed Stream key), and
 to 68 with `0068_stream_key_holders.sql` (who is said to hold each, and by whom,
-and whose word there is that this is all of them).
+and whose word there is that this is all of them), and to 69 with
+`0069_stream_key_revocations.sql` (which revocations each comes after, which
+account identity it goes with, and which of those were replaced to shut a device out).
 §Decision 5 took it to 30 with `0030_read_bounds_from_sponsor.sql` (which read
 bounds a paired device adopted), and added one optional field to the pairing
 grant and the pairing payload. No new op and no primitive change:
@@ -500,6 +502,174 @@ device holds, such an op is sealed under it and that device reads it. It learns
 what it could already learn from the envelopes sealed under the genesis
 (ADR-0056 §4), and never a Stream key.
 
+#### What a key comes after
+
+A device that is sent an epoch, and not the revocation it was minted for, takes
+the revoked device for a member. It would answer that device's certificate with the
+epoch ([#1600](https://github.com/justin13888/Sunrise/issues/1600)). An honest
+relay does not bring that about, since it keeps the order ops reached it in. One
+that holds the revocation back does, and needs no key for it.
+
+So every `key_envelope` names the revocations its sender knew of
+(`KeyEnvelopePayload::after`, `DOC_SCHEMA_V` 41). For each device the sender has
+read-bounded it names that device, who revoked it, whether the account identity
+signed that, and the revocation's own time, once for each revocation of it that
+stands. To those it adds the ones it was
+told of with the key and lacks itself, so they travel with the key.
+`stream_key_revocations` (migration 0069) keeps them for each key with the device
+that said so, and they are believed as who holds a key is: while that device is not
+read-bounded here.
+
+> **The rule.** A device does not answer a certificate with a key that is said to
+> come after a revocation it lacks.
+
+It lacks one while it neither bounds the revoked device nor knows of a withdrawal
+later than that revocation, by the same device and of the same kind: one the
+identity signed is not taken back by an ordinary withdrawal (ADR-0058 §6). To have seen the revocation is not enough. Where this
+device's fold does not believe it (ADR-0078), the one that named it did.
+
+- *Nothing else waits for it.* The device reads with the key, writes under it and
+  mints as before. Where the device shares a planted key with the
+  members that lack it, only the devices named as revoked are left out.
+- *A withdrawal sends every other key all the same*, since it is the user's word and
+  not the device's own. It says nothing of a revocation somebody else made of the
+  same device. So a key that comes after one of those, which the sender lacks, is not
+  sent to that device. It gets it once that revocation is withdrawn too.
+- *The device that made a key answers whatever is said of it.* So does every device
+  that has the revocation.
+- *If the revocation never arrives*, this device never answers for that key, for
+  anybody. An honest new device then has it from its maker, from any device that has
+  the revocation, or from its pairing grant. If all of those are gone it lacks the
+  key, and what was written under it. Once the revocation does arrive, the new device
+  is sent the key when it publishes its certificate again.
+- *A revocation can be named with no revoker*: where the sender has the cut from its
+  sponsor alone, or whoever revoked the device is cut off too and could not withdraw.
+  The name then has the time of the last revocation, or of the cut where the sender
+  has none, and a later withdrawal by anybody who is not cut off answers it. A new
+  device whose sponsor had not heard of a withdrawal names a cut that is over, at a
+  time after the withdrawal. The keys it made or passed on until it hears are then
+  left to it and to whoever else sent them, for as long as they are kept.
+- *It is a claim and is not checked.* A member that lies can have the others leave a
+  key to its maker, until that member is cut off. It gives nobody a key.
+- *An envelope names at most 64.* Devices with a certificate here come first, and the
+  latest cut before older ones. In an account that has cut off more than that, the
+  oldest are not named, and a key says nothing of them.
+- *What a device names stops counting once it is cut off itself.* A revocation only
+  such devices named is then no longer known of here. A removed device can bring that
+  about on purpose. Where its removal has not arrived, it revokes the devices that named
+  it. To the device that has not heard, their keys are then ones a cut-off device had a
+  hand in, and it seals those it wrote under to every member that lacks them (*What was
+  written under a planted key*), the removed device included
+  ([#1640](https://github.com/justin13888/Sunrise/issues/1640)).
+- *An envelope without the field says nothing*, and the key is passed on as before.
+  Refusing it would lock new devices out of every account that has an older build. A
+  build before migration 0069 takes such an envelope and ignores what it names. The
+  first open after the migration reads that again from the op log
+  (`Engine::read_key_statements`). The log keeps every envelope.
+
+The revocations are named and not the sender's heads, the last op it had of each
+device. Heads would cover every op the sender had read, but one op nobody can open
+leaves a hole for good, and the key would then never be passed on. They are named by
+what the ledger of revocations keeps of one and not by `seq`, because a compacted
+log no longer says which op it was, and because a withdrawal is told from an earlier
+one by that time.
+
+#### Which account identity a key goes with
+
+A device also seals keys to the account identity: every key in the key bundle, and a
+copy of each key it mints or shares. Its founding device, and one restored from the
+recovery code, hold the secret of it. To shut one out the account revokes it and
+replaces the identity with no copy for the old one (ADR-0070), which mints every
+Stream again. A relay can send a member those keys and hold the replacement back. The
+member then takes the old identity for the one in force. It would pin a bundle with
+the new keys for it, and the removed device could open that.
+
+So every `key_envelope` also names the account identity its sender was under
+(`KeyEnvelopePayload::identity`, `stream_key_identities`), or one it was told the key
+goes with and does not know, so that this too travels with the key. A key made for the
+next identity before its maker moves to it names sixteen zero bytes. The epoch a
+replacement is sealed under is one. A device then knows what the key goes with once it
+has a replacement the key's maker sealed under that epoch or a later one. A later one
+counts because a replacement can be interrupted after its first step and tried again,
+which mints the next epoch. Who made the key is what the envelopes say (`held_by`), so
+that a device which passes the key on before it has the replacement repeats the zero
+bytes as the maker's and not as its own. Where members name more than one maker, each of
+them must have sent such a replacement: a removed device could otherwise say that it
+made the key and replace the identity itself. A maker that is cut off here does not
+count, so where that was the only one the zero bytes stop counting.
+
+> **The rule.** A device does not seal a key to the account identity while a member
+> says that the key goes with an identity the device does not know.
+
+- *Who puts the key into the bundle.* The device that made it, before its session is
+  live (ADR-0069 §3), and every device that knows the identity. This device does so
+  once the replacement arrives, whether or not the revocation ever does.
+- *Nothing is lost meanwhile.* A device that was told of an identity it does not know
+  does not replace a pinned bundle that is of that identity: that one has the keys it
+  leaves out. It goes on replacing a bundle of an identity nobody named. If a member
+  lies about one, and pins a bundle to match, the others leave that in place until the
+  member is cut off. A member could always pin a bundle of the account's own identity
+  that claims to have every key, with the same effect.
+- *Where the identity did not change, nothing is left out*, whatever revocation is
+  missing. Whoever made the key sealed it to the same identity.
+- *What is left out is logged* (`core.key.left_out_of_bundle`).
+- *A replacement that was begun and never finished* keeps the key of its first step out
+  of every bundle but its maker's, until the maker tries again or is removed. What was
+  written to the vault-meta stream under that key is not in a restore from the recovery
+  code before that. If the maker had pinned a bundle with that key, the others leave the
+  pin in place, since it has a key theirs lack, and none of their later keys reaches a
+  pinned bundle either. A restore then lacks everything written under those. The maker
+  ends it by replacing the identity again. If it is lost, removing it ends it
+  ([recovery.md](../03-crypto/recovery.md)).
+- *A false word on who made a key* does the same to a key that names sixteen zero bytes:
+  a member says that another one made it, and that one never replaces the identity. It
+  ends when either of the two is removed. A pinned bundle that has a key nobody wrote
+  under of the device removed is not replaced even then
+  ([#1639](https://github.com/justin13888/Sunrise/issues/1639)), which goes for any
+  removal. A later key is not held back by the false word, but reaches the pinned bundle
+  only from a device that has the first one in its own, as its maker does. A member could already do as much by naming an identity nobody has.
+
+The other direction is a device that has not heard and makes a key. It seals that to the
+old identity, which it takes for the one in force, and names it. If the account went on
+writing under the key, the removed device would read that for good, also once everybody
+has heard everything.
+
+> **The rule for writing.** A device does not write under a key that a member says it
+> sealed to an account identity that was replaced to shut a device out. It reads with
+> the key, and its next write mints above it.
+
+- *Which identities those are.* Every one from before a replacement that has no copy for
+  the outgoing identity. An ordinary removal by the founding device has one, and hands
+  the next identity to whoever holds the one before. So it costs no Stream an epoch.
+  `shut_out_identities` (migration 0069) has them, from the replacements this device
+  verified.
+- *It ends.* Each device that knows better mints at most one epoch above such a key, and
+  names the identity in force. The one that has not heard writes under that epoch as
+  well, and makes another key for the old identity only when it rotates once more.
+- *A lie costs an epoch.* A member can say of each live key that it sealed it to an
+  identity that was shut out, and so can a removed device where its removal is not known
+  yet. Each such statement costs the Stream one epoch, with the next write or after a
+  week without one, and gives nobody a key. It goes on until the liar is cut off, as
+  with a false word on who holds a key
+  ([#1574](https://github.com/justin13888/Sunrise/issues/1574)).
+- *A Stream nobody writes to again* gets its epoch as the section on those says, also
+  where no device was ever cut off. Until then no snapshot of it is written by a device
+  that knows better.
+- *The removal itself.* A restored vault that removes the founding device mints every
+  Stream before it replaces the identity, so those epochs are sealed to the old one too.
+  They are minted again with the next write.
+- *A key that names nothing is written under as before*: one from a build before
+  `DOC_SCHEMA_V` 41, a pairing grant or a key bundle. No Stream gets an epoch for the
+  upgrade.
+- *It stays in the key bundle.* A restore needs it to read what was written.
+
+Leaving out what comes after a missing revocation was the other choice. It is wrong in
+both directions. The relay can deliver the revocation and hold back only the
+replacement, and the key then goes to the old identity. And where a paired device
+revoked, the identity stays, and a member that never gets the revocation would keep
+the key out of its bundle for good. Not to replace the pinned bundle at all, as the
+only measure, does not help either: the relay can say that there is none.
+
 #### What a backfill sends
 
 A device that applies a certificate, or withdraws a revocation, seals its keys
@@ -526,6 +696,8 @@ So the choice is the same for every recipient.
   revocation of the very device that asks. The maker answers the same
   certificate. If it never does, the device lacks that key until it publishes a
   certificate once the hole is filled. A withdrawal sends the key all the same.
+  The same holds for a key that comes after a revocation the sender lacks, by the
+  section above.
 - *A Stream whose live key is damaged on the sender is left out whole*, and
   logged ([#1573](https://github.com/justin13888/Sunrise/issues/1573)). Its older
   epochs were superseded. The vault-meta stream is sent without that key.
@@ -558,7 +730,12 @@ op.
   epoch it would write under first. The grant then carries one key per epoch, up
   to that one: one of the account's where there is one. On the vault-meta stream
   planted keys are left out. A Stream whose live key is damaged is left out as
-  above, and the pairing goes through.
+  above, and the pairing goes through. Nor has it a field for what a key comes
+  after
+  ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
+  Leaving out every key known only from a grant was tried. No device then says that
+  the others have those keys, so each paired device mints an epoch of its own on its
+  first revocation.
 - *The key bundle* carries the account's keys up to the counted epoch, and at
   that epoch only those the publisher would write under. A planted key is left
   out. One that another device passed on to read with counts as that device's,
@@ -589,7 +766,8 @@ devices that each lack a key the other bundles also wait for each other
 (ADR-0069), and then no later key reaches the bundle either. This is every vault
 that had cut a device off before migration 0068, which knows no maker for a key
 that arrived before it. It is also a Stream made by a device that had not heard of
-a revocation.
+a revocation, or of a replacement of the account identity. The second needs no device
+to have been cut off: retiring the recovery code is enough.
 
 So a session that has read everything mints for such a Stream before it publishes
 (`Engine::mint_for_resting_streams`):
@@ -598,11 +776,19 @@ So a session that has read everything mints for such a Stream before it publishe
   key can be a moment behind the key itself, as after every pairing. An epoch
   minted here is new too, so no Stream gets more than one a week from a device,
   whatever the reason.
-- *Not while a device that made the key itself, and said so, is still heard from.*
-  That one mints when it hears of the revocation. If it never does, because the
-  two read bounds do not agree, each device finds the other's next epoch sealed
-  to a device it has cut off, and they would mint in turn for ever. After a week
-  of silence there is nobody to take turns with.
+- *Not while a device with a lower id that made the key itself, and said so, is
+  still heard from.* That one mints when it hears of the revocation. If it never
+  does, because the two read bounds do not agree, each device finds the other's
+  next epoch sealed to a device it has cut off, and they would mint in turn for
+  ever. After a week of silence there is nobody to take turns with. A maker that
+  only another device names is not waited for: it runs `core-v0.2.0`, which mints
+  for nothing but a write.
+- *The one with the lower id does not wait.* It mints once after the week, and the
+  other one then waits for it. If each waited, each for a Stream whose live key
+  the other made, neither bundle would cover the other and the pinned one would
+  never get the waiting device's key. Once the relay had trimmed, an account
+  restored from the recovery code could not read that Stream. The price is one
+  epoch where the maker had only not heard yet.
 - *Not for a Stream known only from a device that is cut off*, which could
   otherwise have epochs minted by sending keys.
 
@@ -644,14 +830,17 @@ an epoch more than 64 above its highest.
   has not heard shares what it wrote when it hears. Another `core-v0.2.0` device
   takes the key for its sender's and writes under it, whatever it knows, until a
   newer device writes above.
-- It answers a certificate with every key it holds, whether or not it has all its
-  maker wrote. Where it was sent an epoch and not the revocation before it, which
-  takes a relay that holds an op back, it seals that epoch to the revoked device.
+- It ignores what a key comes after and which account identity it goes with, names
+  neither, answers a certificate with every key it holds, and bundles all of those. Where it was sent an epoch and not the revocation before
+  it, which takes a relay that holds an op back, it seals that epoch to the revoked
+  device. A key it made or passed on says nothing to a newer device either, unless
+  the maker's own envelopes reached that one too.
   It seals what it sends under the vault-meta epoch it writes under, so the
   revoked device opens it where the new vault-meta epoch was held back as well.
   That device then reads what was written under the epoch, until the next one.
-  Updating every device before one is removed avoids it
-  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
+  Updating every device before one is removed avoids it. A build at `DOC_SCHEMA_V` 38
+  to 40 differs in one thing: it leaves a key to its maker where the maker's own log
+  has a hole.
 - It does not share what *it* wrote under a planted key, so that stays closed to
   every device it did not pass the key on to. Where that was an op on the
   vault-meta stream, those devices do not have its whole log either. They then
@@ -674,13 +863,27 @@ an epoch more than 64 above its highest.
   the propagation half of the read bound, and it ends when the revocation
   arrives. What it wrote under a planted key in that time reaches the others
   then.
-- *A relay that reorders.* A device mints for a revocation it was sent, so an
-  honest relay, which keeps the order ops reached it in, sends the others that
-  revocation before the epoch. One that sends the epoch first, and then a
-  certificate of the revoked device, has a device that has not heard seal the
-  epoch to it. A hole in the minting device's own log is noticed. The absence of
-  another device's op is not
-  ([#1600](https://github.com/justin13888/Sunrise/issues/1600)).
+- *A relay that holds a revocation back, or the replacement of the account identity.*
+  The device it keeps it from goes on writing where the revoked one reads, for as long
+  as it does. It does not pass on what the others made after the cut, by "What a key
+  comes after" and "Which account identity a key goes with", with these exceptions:
+  1. An older build does, as above, and so does any device for a key it has from such
+     a build alone. Such a build also writes under a key made for an identity since
+     replaced, and the others write under one that it made.
+  2. A restored vault does for the keys of its bundle, which names nothing. So it does
+     for those of the file a restore replaced, where that is from before migration
+     0069. It writes under such a key too, until a device that knows better mints
+     above.
+  3. A joiner does for the keys of its grant, which names neither, where its sponsor
+     had not heard of the revocation or of the replacement: to the removed device when
+     that asks, and to the old identity in the joiner's own bundle
+     ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
+  4. Any device does for a removed device that was not among the 64 named.
+  5. Any device does for a key of which only devices it has cut off since said
+     what it goes with.
+
+  In 2 and 3 the relay also has to hold back what the key's maker sent, since that
+  names both. In 1 it does not.
 - *A device that is itself revoked* and has not heard that it was taken back. It
   may not mint, so what it writes to the vault-meta stream goes under the epoch
   the others share, also where another device it knows is cut off reads that.
@@ -688,8 +891,9 @@ an epoch more than 64 above its highest.
   that can last. If each has cut a device the other still trusts, each finds the
   other's epoch sealed to a device it has cut, and they mint in turn, one epoch
   each time the writer changes. It is the price of not writing where a cut-off
-  device reads. Where nobody writes they do not take turns, and only the
-  bundle and the snapshots of the device that made the live key carry it.
+  device reads. Where nobody writes, the one with the lower id mints once for
+  each Stream whose live key the other made, and its bundle and snapshots then
+  carry them all.
   Revoking the two devices again from one current device ends it.
 - *A device whose certificate has not arrived.* A `held_by` that names it is not
   recorded. The envelope addressed to it is, so this lasts until that arrives.

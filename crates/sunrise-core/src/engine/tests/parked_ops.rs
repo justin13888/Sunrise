@@ -1010,6 +1010,8 @@ fn an_identity_copy_this_device_cannot_open_is_not_parked() {
             key_id: [0; 8],
             hpke_ciphertext: vec![0; 80],
             held_by: Vec::new(),
+            after: Vec::new(),
+            identity: None,
         }))
         .unwrap()
     };

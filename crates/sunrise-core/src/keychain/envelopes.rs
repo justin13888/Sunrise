@@ -1,6 +1,7 @@
 //! Sealing and opening: key envelopes, the key bundle, and op envelopes.
 
 use std::collections::hash_map::{Entry, HashMap};
+use std::sync::atomic::Ordering;
 
 use crate::config::Rng;
 use sunrise_crypto::aead::AEAD_NONCE_LEN;
@@ -8,10 +9,11 @@ use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_crypto::{
     decode_envelope, encode_chained_envelope, hpke_open, hpke_open_identity, hpke_seal,
     key_envelope_info, verify_envelope, AeadAlgId, ChainLinks, OpEnvelopeError, StreamKey,
+    STREAM_KEY_ID_LEN,
 };
 
-use super::predicates::{COUNTED_KEY, WRITABLE_KEY};
-use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter};
+use super::predicates::{COUNTED_KEY, UNHELD_KEY};
+use super::{EnvelopeRecipient, Keychain, KeychainError, KnownIdentities, RngAdapter};
 use crate::bytes::to16;
 
 impl Keychain {
@@ -93,16 +95,25 @@ impl Keychain {
     /// writes under the highest it is handed. The next bundle has it, once an
     /// epoch is minted above.
     ///
+    /// A key said to go with an account identity not in `known` is left out
+    /// ([`Self::of_another_identity_tx`]): the bundle is sealed to the one this
+    /// device knows. That is logged.
+    ///
+    /// One sealed to an identity since replaced is in it, though nobody who knows
+    /// writes under it: what was written there before is read with it.
+    ///
     /// # Errors
     /// SQLite failure, or [`KeychainError::UnreadableRow`] for an epoch that
     /// does not fit.
-    pub fn account_stream_keys_tx(
+    pub(crate) fn account_stream_keys_tx(
         &self,
         tx: &rusqlite::Transaction<'_>,
+        known: &KnownIdentities,
     ) -> Result<Vec<sunrise_crypto::BundledKey>, KeychainError> {
+        let of_another = Self::of_another_identity_tx(tx, known, None)?;
         let rows: Vec<(Vec<u8>, i64, Vec<u8>, bool)> = {
             let sql = format!(
-                "SELECT k.stream_id, k.epoch, k.key_id, {WRITABLE_KEY}
+                "SELECT k.stream_id, k.epoch, k.key_id, {UNHELD_KEY}
                  FROM stream_keys k WHERE {COUNTED_KEY}"
             );
             #[cfg(test)]
@@ -121,7 +132,8 @@ impl Keychain {
         }
         let cache = self.cache.lock();
         let mut out = Vec::with_capacity(rows.len());
-        for (stream, epoch, key_id, writable) in rows {
+        let mut left_out = 0;
+        for (stream, epoch, key_id, unheld) in rows {
             // A malformed stream id is skipped as `load_cache` skips it: it
             // names no stream, so no reader could use the key.
             let Some(stream_id) = to16(&stream) else {
@@ -129,20 +141,33 @@ impl Keychain {
             };
             let epoch = u32::try_from(epoch).map_err(|_| KeychainError::UnreadableRow("epoch"))?;
             let top = counted.get(&stream_id).copied().flatten();
-            if Some(epoch) > top || (Some(epoch) == top && !writable) {
+            if Some(epoch) > top || (Some(epoch) == top && !unheld) {
                 continue;
             }
             let held = cache.get(&(stream_id, epoch)).and_then(|keys| {
                 keys.iter()
                     .find(|k| sunrise_crypto::stream_key_id(k).as_slice() == key_id.as_slice())
             });
-            if let Some(key) = held {
-                out.push(sunrise_crypto::BundledKey {
+            let elsewhere = <[u8; STREAM_KEY_ID_LEN]>::try_from(key_id)
+                .is_ok_and(|id| of_another.contains_key(&(stream_id, epoch, id)));
+            match held {
+                Some(_) if elsewhere => left_out += 1,
+                Some(key) => out.push(sunrise_crypto::BundledKey {
                     stream_id,
                     epoch,
                     key: key.clone(),
-                });
+                }),
+                None => {}
             }
+        }
+        // Asked at every tick, so said when it changes.
+        if self.left_out.swap(left_out, Ordering::Relaxed) != left_out && left_out > 0 {
+            tracing::warn!(
+                ev = "core.key.left_out_of_bundle",
+                n_total = left_out,
+                "keys go with an account identity this device does not know, so its key \
+                 bundle is without them until it does"
+            );
         }
         Ok(out)
     }

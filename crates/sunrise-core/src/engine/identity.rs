@@ -17,7 +17,7 @@ use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::{hex_short, to16, to32, to64};
 use crate::control_op::{IdentityTransitionPayload, KeyShare, RosterEntry};
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp};
-use crate::keychain::{Keychain, SuccessorPublics};
+use crate::keychain::{Keychain, KnownIdentities, SuccessorPublics};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
 use sunrise_crypto::identity_transition::{IdentityTransitionBody, IdentityTransitionSigs};
@@ -671,6 +671,98 @@ impl Engine {
         })
     }
 
+    /// The account identities a key can go with and this device still know what it
+    /// goes with ([`Keychain::of_another_identity_tx`]).
+    ///
+    /// The chain, and every sibling of a link in it: a replacement this device has
+    /// judged, and that another one beat. One whose predecessor is the head, or
+    /// unknown, is not followed here, for want of a signature or of a link between.
+    pub(super) fn known_identities(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<KnownIdentities> {
+        let chain = self.chain_identities(conn)?;
+        let mut known = KnownIdentities {
+            ids: chain.iter().map(|(id, _)| *id).collect(),
+            sealed_under: BTreeSet::new(),
+        };
+        let mut stmt = conn.prepare(
+            "SELECT to_identity_id, emitter_device_id, meta_epoch
+             FROM identity_transitions WHERE from_identity_id = ?1",
+        )?;
+        for (from, _) in &chain[..chain.len() - 1] {
+            let rows = stmt
+                .query_map([&from[..]], |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (to, by, epoch) in rows {
+                known.ids.extend(to16(&to));
+                if let (Some(by), Ok(epoch)) = (to16(&by), u32::try_from(epoch)) {
+                    known.sealed_under.insert((by, epoch));
+                }
+            }
+        }
+        Ok(known)
+    }
+
+    /// The identities of `chain` that one after them was made to shut a device out
+    /// of, and every sibling that lost to a link from one of those.
+    ///
+    /// A replacement that carries itself to the outgoing identity shuts out nobody
+    /// who holds that one. Without that, whoever holds its secret reads what is sealed
+    /// to it and nothing newer. That is where the founding device was removed, or the
+    /// recovery code retired.
+    fn shut_out_identities(
+        conn: &rusqlite::Connection,
+        chain: &[([u8; 16], [u8; 32])],
+    ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+        let mut out = BTreeSet::new();
+        let mut payload_of =
+            conn.prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?;
+        let mut last = None;
+        for (at, (to, _)) in chain.iter().enumerate().skip(1) {
+            let payload: Option<Vec<u8>> =
+                payload_of.query_row([&to[..]], |r| r.get(0)).optional()?;
+            let carried = payload.is_some_and(|p| {
+                matches!(decode_inner_op(&p), Ok(InnerOp::IdentityTransition(p))
+                    if p.identity_share.is_some())
+            });
+            if !carried {
+                last = Some(at);
+            }
+        }
+        let mut siblings_of = conn.prepare(
+            "SELECT to_identity_id FROM identity_transitions WHERE from_identity_id = ?1",
+        )?;
+        for (id, _) in chain.iter().take(last.unwrap_or(0)) {
+            out.insert(*id);
+            let rows = siblings_of
+                .query_map([&id[..]], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out.extend(rows.iter().filter_map(|id| to16(id)));
+        }
+        for (id, _) in &chain[last.unwrap_or(0)..] {
+            out.remove(id);
+        }
+        Ok(out)
+    }
+
+    /// Whether `identity` is one this device does not know and a member says keys
+    /// here go with.
+    pub(super) fn is_a_next_identity(
+        &self,
+        conn: &rusqlite::Connection,
+        identity: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        Ok(!self.known_identities(conn)?.ids.contains(identity)
+            && Keychain::was_told_of_identity(conn, identity)?)
+    }
+
     /// Every account identity on this replica's transition chain, genesis
     /// first, head last.
     ///
@@ -1092,6 +1184,7 @@ impl Engine {
         let head = *chain
             .last()
             .expect("chain_identities always returns at least the genesis link");
+        Keychain::set_shut_out_identities_tx(tx, &Self::shut_out_identities(tx, &chain)?)?;
         if head.0 == self.keychain.identity_id() {
             return Ok(());
         }

@@ -159,6 +159,10 @@ fn a_routine_split_in_an_older_vault_is_not_generated_twice() {
         .execute_batch(
             "DROP TABLE stream_key_holders;
              DROP TABLE stream_key_origins;
+             DROP TABLE stream_key_revocations;
+             DROP TABLE stream_key_identities;
+             DROP TABLE shut_out_identities;
+             DROP TABLE stream_key_statements_read;
              DROP TABLE pin_repairs;
              DELETE FROM schema_history WHERE storage_v >= 64;
              ALTER TABLE tasks DROP COLUMN never_stale;
