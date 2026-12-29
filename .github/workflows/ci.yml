@@ -556,7 +556,7 @@ jobs:
     # simulator is the thing that broke.
     runs-on: macos-26
     # The build and the iPhone's tests take up to 52 minutes, and the iPad's
-    # about fourteen more; at 60 a slow runner was cancelled in the middle of them
+    # about seventeen more; at 60 a slow runner was cancelled in the middle of them
     # (run 52198841674). The limit is a guard against a hang, so it is well
     # clear of that: a green job cut off costs another whole one.
     timeout-minutes: 90
