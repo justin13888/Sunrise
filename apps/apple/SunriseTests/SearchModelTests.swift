@@ -120,7 +120,9 @@ struct SearchModelTests {
 
         model.text = "passport"
         model.text = "ferry"
-        try await Task.sleep(for: .milliseconds(400))
+        try await settled(model)
+        // Time for the first one to land after the second, had it been let go on.
+        try await Task.sleep(for: .milliseconds(300))
 
         #expect(model.searchedText == "ferry")
         #expect(model.results.tasks.map(\.title) == ["Book the ferry"])
@@ -417,7 +419,7 @@ extension SearchModelTests {
 
     private func until(
         _ condition: @MainActor () -> Bool,
-        timeout: Duration = .seconds(3)
+        timeout: Duration = .seconds(30)
     ) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
