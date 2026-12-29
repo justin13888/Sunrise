@@ -10,7 +10,7 @@ final class TouchWatchUITests: SunriseUITestCase {
     func testATapOnAButtonIsTold() throws {
         let create = app.buttons["onboarding.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 20), "first run is on screen")
-        create.tap()
+        activate(create, named: "the button that creates a vault")
         XCTAssertTrue(waitUntil(timeout: 5) { !self.touches.isEmpty }, "the watch was told of the tap")
         let add = app.buttons["capture.add"]
         enter("Renew passport", into: app.textFields["capture.field"], named: "the capture field")
