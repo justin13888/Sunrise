@@ -175,7 +175,7 @@ extension Platform {
     @MainActor
     static var deviceName: String {
         #if os(macOS)
-        "Mac"
+        "Mac" // i18n-exempt: a product name
         #else
         UIDevice.current.model
         #endif
@@ -208,7 +208,9 @@ extension Platform {
     /// `name` trimmed and cut to ``maxNicknameBytes`` at a character boundary,
     /// or `fallback` where nothing is left. A host name the user never typed
     /// must not fail a pairing for being long.
-    nonisolated static func fittedNickname(_ name: String, fallback: String = "Sunrise device") -> String {
+    nonisolated static func fittedNickname(
+        _ name: String, fallback: String = L10n.Devices.fallbackName
+    ) -> String {
         var out = ""
         var bytes = 0
         for character in name.trimmingCharacters(in: .whitespacesAndNewlines) {

@@ -156,7 +156,7 @@ struct CalendarView: View {
     private var rangeTitle: String {
         let formatter = DateFormatter()
         formatter.timeZone = TimeZone(identifier: model.timeZone)
-        formatter.dateFormat = model.span == .day ? "EEEE d MMMM" : "d MMM"
+        formatter.dateFormat = model.span == .day ? "EEEE d MMMM" : "d MMM" // i18n-exempt: a date pattern
         let start = Date(timeIntervalSince1970: Double(model.windowStartMs) / 1000)
         guard model.span == .week else { return formatter.string(from: start) }
         let end = Date(timeIntervalSince1970: Double(model.dayStartMs(offset: 6)) / 1000)
@@ -288,7 +288,7 @@ private struct DayColumn: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var header: String { day("EEE d") }
+    private var header: String { day("EEE d") } // i18n-exempt: a date pattern
 
     private func day(_ format: String) -> String {
         let formatter = DateFormatter()
@@ -342,6 +342,7 @@ private struct DayColumn: View {
                 }
             }
             .frame(height: metrics.dayHeight)
+            // i18n-exempt: a date pattern
             .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: true))
             .contentShape(Rectangle())
             .gesture(dragToCreate)
@@ -351,6 +352,7 @@ private struct DayColumn: View {
         .border(.quaternary, width: 0.5)
         // The drop target makes the column an element on iOS, and an unnamed
         // one; named by its day, it holds the blocks drawn on it.
+        // i18n-exempt: a date pattern
         .modifier(DayColumnName(name: day("EEEE d MMMM"), insideDragAndDrop: false))
     }
 

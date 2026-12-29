@@ -22,7 +22,7 @@ struct AppIdentity: Equatable, Sendable {
     /// The Release app's identity, which every fallback is.
     static let release = AppIdentity(
         prefix: "net.justinchung.sunrise",
-        dataDirectory: "Sunrise",
+        dataDirectory: "Sunrise", // i18n-exempt: a folder name
         configDirectory: "sunrise"
     )
 

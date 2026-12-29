@@ -31,6 +31,9 @@ product_name = "Sunrise"
 title = "Sunrise — Web"
 # Today's list when it holds no task.
 empty = "Nothing on the list."
+# In place of the list when it could not be read. {reason} is a technical
+# message, in English whatever the language.
+list_failed = "Today's list could not be read. Reload the page to try again. ({reason})"
 # The installable app's description, in its web app manifest.
 description = "Local-first, end-to-end encrypted productivity"
 # The button beside the heading that opens the settings view.
@@ -320,6 +323,8 @@ withdrawn_relay_refused = "The relay refuses {name}: another device removed it t
 withdraw_awaits_update = "{count, plural, one {NOT withdrawn: one device runs a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on it, or remove it if you cannot, then try again.} other {NOT withdrawn: # devices run a version of Sunrise that would drop a withdrawal and keep the device removed for good. Update Sunrise on them, or remove the ones you cannot update, then try again.}}"
 
 # Account, sign-in, pairing, recovery, onboarding and sync status.
+# What a new device is called when it has no name of its own.
+fallback_name = "Sunrise device"
 
 [apple.account]
 # Settings: the heading of the relay section.
@@ -642,6 +647,8 @@ default_first = "My vault"
 default_numbered = "Vault {number}"
 # An internal vault id that cannot be used. {id} is that id, in quotes.
 unusable_identifier = "\"{id}\" is not a usable vault identifier."
+# Why the kept copies cannot be read: this device has no key for the vault.
+no_key_here = "this vault has no key on this device"
 
 [apple.identity]
 # Shown in the device list when the core answered with the wrong kind of data.
@@ -1082,6 +1089,12 @@ accessibility = "{label}. {detail}"
 read_only_title = "Update Sunrise to edit"
 read_only_all = "This vault uses features a newer version of Sunrise added. You can still read and sync everything here."
 read_only_some = "Some items in this vault use features a newer version of Sunrise added. You can still read and sync them."
+# Why sync is off, each a sentence of its own.
+off_no_relay = "No relay is configured."
+off_not_http = "A relay URL must start with http:// or https://."
+off_web_socket = "A relay URL must start with http:// or https://. Sync moved from WebSocket to HTTP; drop the /sync path too."
+# {error} is the system's own sentence.
+off_keychain = "Sync is off because the Keychain would not read this device's relay id: {error}"
 
 [apple.sync_health]
 # Settings › Sync: what this device knows about its data, whatever the
@@ -1374,6 +1387,12 @@ action_cancel = "Discard plan"
 # A banner when a Resolve action cannot take a repeating block: merging one
 # event would remove the whole series.
 note_merge_repeating = "A repeating block cannot be merged. Adjust its times instead."
+# Why an edit of a repeating block failed: its first block is gone.
+no_such_block = "no such block"
+# VoiceOver, on the preview of where a drag would land: the block being
+# dragged, and one it pushes along.
+ghost_subject = "subject"
+ghost_rippled = "rippled"
 
 [apple.calendar.tray]
 # The panel beside the calendar that lists tasks with no time yet, and the line
@@ -2071,6 +2090,14 @@ stat_focused = "Focused"
 stat_interruptions = "Interruptions"
 # Label under a factor such as "1.3×": how long work runs against its estimate.
 stat_estimates = "Estimates run"
+# The Live Activity of a running session, in the Dynamic Island and on the Lock
+# Screen: what its timer symbol is called, then the line over the task's title,
+# without and with a planned end.
+activity = "Focus"
+activity_running = "Focusing"
+activity_time_left = "Focusing · time left"
+# In place of the title of a session with no task.
+activity_untitled = "Focus session"
 
 [apple.saved_views]
 # The toolbar menu of saved views.
@@ -2912,6 +2939,13 @@ opening = "Opening the snapshot…"
 # A Stream with no tasks in the snapshot.
 no_tasks = "No tasks"
 
+[apple.purpose]
+# The two reasons the system shows when Sunrise asks for a permission: the
+# camera, and the location. The system shows them, not the app, so they take no
+# argument. `apps/apple/project.yml` repeats the English, which must match.
+camera = "Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent."
+location = "Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored."
+
 [apple.about]
 # Settings: the heading of the last section, which says which build this is.
 title = "About"
@@ -2948,6 +2982,53 @@ diagnostics_prompt = "Export"
 # Shown when the archive could not be written. The error's own sentence is
 # shown under it.
 diagnostics_failed = "The diagnostics could not be exported"
+
+[apple.parked_changes]
+# Settings › Diagnostics: the changes from other devices this one keeps and
+# cannot apply. The section's heading, the row's label, its value while the
+# count is read and when it is zero.
+section = "Diagnostics"
+waiting = "Changes waiting for an update"
+checking = "Checking…"
+none = "None"
+# Instead of a count, when the answer made no sense.
+unexpected_answer = "The core answered the parked-change count with something else."
+# Why changes wait, one row each with a count.
+unknown_kind = "From a newer version of Sunrise"
+newer_schema = "Written in a newer format"
+replay_refused = "Refused after an update"
+schema_mismatch = "Read differently by this version of Sunrise"
+too_deep = "Nested deeper than this version of Sunrise reads"
+# The caption under the rows, with none waiting and with some. Must not
+# promise that every update applies them.
+caption_none = "Every change this device has received has been applied."
+caption = "Changes another device made that this one keeps but cannot apply yet. Nothing is lost: they are tried again when an update of Sunrise changes the format this device reads."
+
+[apple.share_sheet]
+# The share sheet's Sunrise screen on iPhone and iPad: while it saves, once it
+# has, and when it could not, with the button that closes it.
+adding = "Adding to Sunrise…"
+added = "Added to your Inbox"
+added_detail = "Sunrise files it the next time you open the app."
+not_added = "Not added"
+done = "Done"
+# Why it could not, under "Not added". {name} is an image's file name.
+no_storage = "Sunrise could not reach its shared storage on this device."
+nothing_usable = "There was no text, link or image to add."
+too_large = "“{name}” is larger than the 100 MB an attachment can be."
+empty = "“{name}” is empty, so there is nothing to attach."
+# The file name of an image that came without one; {number} counts from 1.
+image_name = "Image {number, number}"
+
+[apple.shared_capture]
+# The title of a task made from shared images and nothing else, and the name of
+# an image that has none.
+image = "Shared image"
+images = "Shared images ({count, number})"
+# Written into the task's note for an image that was refused. {name} is its
+# file name.
+empty = "Not attached: “{name}” was empty."
+too_large = "Not attached: “{name}” is larger than the 100 MB an attachment can be."
 
 [apple.widget]
 # The widget gallery: the widget's name, and its one-line description.
@@ -3024,6 +3105,8 @@ category_focus = "Focus"
 # The name Shortcuts gives a Sunrise task, and the title of a task parameter.
 task_type = "Task"
 task_parameter = "Task"
+# The name Shortcuts gives a stream, and the title of a stream parameter.
+stream_type = "Stream"
 
 [intents.capture_task]
 # The Capture Task action in Shortcuts and Spotlight: its title and
@@ -3111,6 +3194,79 @@ inbox = "Inbox"
 stream_summary = "Stream Summary"
 start_focus = "Start Focus"
 end_focus = "End Focus"
+
+[intents.keywords]
+# Words that find the actions when typed into the search field of Shortcuts.
+# Nobody reads them: give the words a person would type.
+add = "add"
+agenda = "agenda"
+area = "area"
+capture = "capture"
+check_off = "check off"
+complete = "complete"
+deep_work = "deep work"
+defer = "defer"
+done = "done"
+due = "due"
+end = "end"
+finish = "finish"
+focus = "focus"
+inbox = "inbox"
+later = "later"
+list = "list"
+open = "open"
+pomodoro = "pomodoro"
+postpone = "postpone"
+project = "project"
+snooze = "snooze"
+stop = "stop"
+stream = "stream"
+summary = "summary"
+task = "task"
+timer = "timer"
+today = "today"
+todo = "todo"
+tomorrow = "tomorrow"
+triage = "triage"
+unsorted = "unsorted"
+
+[intents.defer_task]
+# The Defer Task action in Shortcuts: its title and description.
+title = "Defer Task"
+description = "Pushes a Sunrise task out by an hour, to tomorrow, or to next week."
+# Siri's question when the task is missing, and the title of how far.
+task_prompt = "Which task do you want to defer?"
+until = "Until"
+# Said after the action runs. {title} is the task's title.
+deferred_one_hour = "Deferred “{title}” for an hour."
+deferred_tomorrow = "Deferred “{title}” to tomorrow."
+deferred_next_week = "Deferred “{title}” to next week."
+
+[intents.defer_span]
+# How far to defer, in Shortcuts: the picker's type name, then its options.
+type_name = "Defer Until"
+one_hour = "In an hour"
+tomorrow = "Tomorrow"
+next_week = "Next week"
+
+[intents.stream_summary]
+# The Get Stream Summary action in Shortcuts: its title and description.
+title = "Get Stream Summary"
+description = "Says how many tasks are open in a Sunrise stream, and names the first few."
+# Siri's question when the stream is missing.
+stream_prompt = "Which stream?"
+# Said after the action runs. {stream} is the stream's name, {titles} the first
+# titles, comma-separated, and {rest} how many it does not name.
+none = "Nothing is open in {stream}."
+open = "{count, plural, one {# task open in {stream}: {titles}.} other {# tasks open in {stream}: {titles}.}}"
+open_and_more = "{count, plural, one {# task open in {stream}: {titles}, and {rest, number} more.} other {# tasks open in {stream}: {titles}, and {rest, number} more.}}"
+
+[intents.focus_filter]
+# Sunrise's Focus filter, in the system's Settings: its title, its description
+# and the title of its stream picker.
+title = "Set Sunrise Streams"
+description = "Shows only the chosen streams in Today, and mutes reminders from the other streams, while this Focus is on."
+streams = "Streams"
 
 [intents.failure]
 # Why a Shortcuts action failed, read by Siri or shown in Shortcuts. Each says
@@ -3986,6 +4142,13 @@ move_usage = "usage: streams move <id|name> before <id|name>\nstreams move <id|n
 inbox_fixed = "the Inbox is not a stream and cannot be reordered"
 not_in_list = "that stream is not in the list"
 cannot_place = "cannot place that stream: {error}"
+# After a deleted stream's id. {stream} is the id of the stream that took what
+# it held.
+moved_into = "moved into {stream}"
+# How many tasks are open in a stream, in `sunrise streams`.
+open = "{count, number} open"
+# In brackets after an archived stream in `sunrise streams`.
+archived = "archived"
 
 [cli.contexts]
 usage = "usage: context <id|name>; `sunrise contexts` lists them"
@@ -3993,6 +4156,10 @@ unknown_verb = "unknown contexts verb `{verb}`; use create, edit, archive, unarc
 create_usage = "usage: contexts create <name>... [--description <text>]"
 edit_usage = "usage: contexts edit <id|name>... [--name <n>] [--description <text>|-]"
 no_match = "no context matches \"{text}\""
+# How many tasks carry a context, in `sunrise contexts`.
+tasks = "{count, plural, one {# task} other {# tasks}}"
+# In brackets after an archived context in `sunrise contexts`.
+archived = "archived"
 
 [cli.done]
 needs_id = "done needs at least one task id"
@@ -4037,6 +4204,11 @@ no_such_version = "no write {version} in that conflict; `sunrise conflicts` list
 ambiguous_version = "{version} matches more than one write; give the whole version"
 # {error} says why the value is not one Sunrise can store.
 bad_value = "that value will not do: {error}"
+# The two row labels of `sunrise conflicts` that are more than one word, and who
+# made an edit: {device} is the start of a device id.
+set_aside = "set aside"
+edited_while_deleted = "edited while deleted"
+by = "by {device}"
 
 [cli.edit]
 usage = "usage: edit <id>... <tokens>...; see `sunrise help`"
@@ -4048,11 +4220,15 @@ usage = "usage: retitle <id> <text>...; see `sunrise help`"
 one_task = "retitle takes one task: a title is what tells two tasks apart, so one title for several of them loses the difference rather than saving a command"
 # {error} says what is wrong with the title.
 bad_title = "that title will not do: {error}"
+# After a task's new title: {title} is the old one, in quotes.
+was = "was {title}"
 
 [cli.defer]
 usage = "usage: defer <id>... <when>|spread [--yes]; see `sunrise help`"
 needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
+# After a task's id. {when} is a date or time.
+deferred_to = "deferred to {when}"
 
 [cli.plan]
 usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--paused] [--yes]"
@@ -4099,10 +4275,17 @@ started_on = "focus started on {title}"
 # {arg} is what followed `focus end`, in quotes.
 end_usage = "usage: focus end [--done]; got {arg}"
 none_running = "no focus session is running; `sunrise focus <id>` opens one"
+# In `sunrise next`: how many tasks finishing this one frees.
+unblocks = "unblocks {count, number}"
+# After a focus session's id. {minutes} is how long it ran.
+session_started = "focus session started"
+focused = "focused {minutes}m"
 
 [cli.schedule]
 usage = "usage: schedule <id>... <when>|-; see `sunrise help`"
 needs_date = "schedule needs a date, e.g. `tomorrow`, `friday 9am`, or `-` to clear"
+# After a task's id. {when} is a date or time, or `-` for none.
+scheduled = "scheduled {when}"
 
 [cli.show]
 usage = "usage: show <task-id>"
@@ -4114,6 +4297,8 @@ blocker_open = "open"
 blocker_closed = "closed"
 # In place of the title of a blocker that was deleted or is not here.
 blocker_gone = "(not on this device, or deleted)"
+# After a lateness: {when} is when it began.
+since = "since {when}"
 
 [cli.today]
 # The headings of Today's groups (ADR-0047, planning-views.md §Today).
@@ -4164,6 +4349,11 @@ none_skipped = "this routine has no skipped occurrence ahead; name one with --at
 skipped = "skipped {occurrence}"
 skipped_by_shift = "skipped {occurrence} (context shift)"
 unskipped = "back on {occurrence}"
+# In `sunrise routines`: {next} is when the routine next comes up, or `-`, and
+# {streak} how many in a row were done.
+next_and_streak = "next {next} streak {streak, number}"
+# In brackets after a paused routine in `sunrise routines`.
+paused = "paused"
 
 [cli.blocks]
 usage = "usage: block create|move|bind|unbind|merge|delete …; see `sunrise help`"
@@ -4218,6 +4408,11 @@ daily_blocked = "Blocked"
 daily_blocked_empty = "Nothing in today's plan is blocked."
 # stdout, after the snapshot's id.
 saved = "review saved"
+# `sunrise review`: the week's counts, then one stream's, then the heading over
+# the tasks that slipped, which is followed by a colon.
+totals = "completed {completed, number}  deferred {deferred, number}  dropped {dropped, number}  created {created, number}  reopened {reopened, number}"
+stream = "{completed, number} done · {deferred, number} deferred · {untouched, number} untouched"
+slipped = "slipped"
 
 [cli.brief]
 # {arg} is what followed `sunrise brief`.
@@ -4256,6 +4451,11 @@ import_failed = "the saved view `{name}` was not imported ({error}); it will be 
 missing_context = "the view names a context that no longer exists ({id}); it matches nothing"
 unresolved_name = "the view names `{name}`, a context this vault does not have; it matches nothing"
 incomplete = "this view uses filters from a newer version of Sunrise, which this one cannot apply; it shows more than they would"
+# Before a view's old and new names.
+renamed = "renamed"
+# What `bad_spec` names. {view} and {sort} are what was typed, in quotes.
+unknown_view = "unknown view {view}"
+unknown_sort = "unknown sort {sort}"
 
 [cli.prefs]
 usage = "usage: prefs [list] | prefs get <key> | prefs set <key> <value> [--device] | prefs clear <key> [--device]"
@@ -4279,6 +4479,8 @@ expect_day_window = "a wake and a sleep time, e.g. 07:00-23:00 (a sleep at or be
 expect_day_override = "a wake and a sleep time, e.g. 07:00-23:00, or none"
 # A snoozed notification's entry: which firing was moved, then when it fires.
 expect_snooze = "an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z"
+# {key} is a preference's key.
+cleared = "{key} cleared"
 
 [cli.undo]
 usage = "usage: undo"
@@ -4343,6 +4545,9 @@ bind = "bind tasks to block {name}"
 move_block = "move block {name}"
 start_shift = "start shift “{name}”"
 end_shift = "end shift “{name}”"
+# Why the undo history was discarded, inside `discarded`.
+not_a_history = "not an undo history file"
+history_cut_short = "truncated undo history"
 
 [cli.day_schedule]
 usage = "usage: day-schedule [show [<YYYY-MM-DD>]] | day-schedule set <days>|day <1-31|last>|date <YYYY-MM-DD> <wake>-<sleep> | day-schedule set date <YYYY-MM-DD> none | day-schedule clear <days>|day <1-31|last>|date <YYYY-MM-DD>"
@@ -4358,6 +4563,8 @@ planner_day = "planner day {date}: {start} to {end}"
 window = "awake {wake} to {sleep}"
 no_window = "no wake or sleep time on this date"
 empty = "No day schedule is set, so every day runs midnight to midnight. Set one with `sunrise day-schedule set daily 07:00-23:00`."
+# The label of one day of the month: {day} is 1 to 31, or `last`.
+day_of_month = "day {day}"
 
 [cli.tz]
 usage = "usage: tz [show] | tz set <IANA> | tz clear"
@@ -4778,6 +4985,7 @@ sponsored = "paired: the other device now holds this account. It shows in `sunri
 registered = "registered this device with the relay as {device}"
 # {error} is the relay's refusal.
 unregistered = "paired, but the relay did not register this device ({error}); run `sunrise bootstrap` to register it"
+no_vault_handed_over = "the pairing finished without handing this device a vault"
 
 [cli.recover]
 # Printed above the 24 words, which follow in rows of four.

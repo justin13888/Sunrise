@@ -1075,6 +1075,8 @@ jobs:
               SUNRISE_PROFILE_Sunrise="$MACOS_PROFILE_NAME" \
               OTHER_CODE_SIGN_FLAGS="--timestamp"
           fi
+      - name: The app holds no pseudo-locale
+        run: .github/scripts/pseudo-locale-gate.py --built "$RUNNER_TEMP/Sunrise.xcarchive/Products"
       - name: Export the archive
         env:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
@@ -2112,6 +2114,10 @@ jobs:
             SUNRISE_PROFILE_SunriseiOS="$IOS_PROFILE_NAME" \
             SUNRISE_PROFILE_SunriseWidgetsiOS="$IOS_WIDGETS_PROFILE_NAME" \
             SUNRISE_PROFILE_SunriseShare="$IOS_SHARE_PROFILE_NAME"
+      # Before the upload: App Store Connect keeps what it accepted.
+      - name: The app holds no pseudo-locale
+        if: env.CONFIGURED == 'true'
+        run: .github/scripts/pseudo-locale-gate.py --built "$RUNNER_TEMP/SunriseiOS.xcarchive/Products"
       # `destination: upload` is the whole upload mechanism. `xcrun altool` is
       # retired, and `xcodebuild -exportArchive` with an App Store Connect API
       # key is its supported replacement: it exports, signs and transfers in
@@ -2299,6 +2305,7 @@ jobs:
           # A build without the bundle still succeeds and runs the
           # `localStorage` stub; a release must not ship that silently.
           test -f apps/web/dist/wasm/sunrise_core_wasm_bg.wasm
+          .github/scripts/pseudo-locale-gate.py --built apps/web/dist
       # A prerelease tag goes to a preview alias, never to production.
       - name: Deploy to Cloudflare Pages
         if: steps.pages.outputs.configured == 'true'

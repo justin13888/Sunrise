@@ -18,7 +18,7 @@ struct FocusActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Focus", systemImage: "timer")
+                    Label(L10n.Focus.activity, systemImage: "timer")
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.orange)
                 }
@@ -36,7 +36,7 @@ struct FocusActivityWidget: Widget {
             } compactLeading: {
                 Image(systemName: "timer")
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Focus")
+                    .accessibilityLabel(L10n.Focus.activity)
             } compactTrailing: {
                 FocusActivityClock(state: context.state)
                     .monospacedDigit()
@@ -45,7 +45,7 @@ struct FocusActivityWidget: Widget {
             } minimal: {
                 Image(systemName: "timer")
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Focus")
+                    .accessibilityLabel(L10n.Focus.activity)
             }
         }
     }
@@ -62,7 +62,7 @@ struct FocusActivityLockScreen: View {
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.endsAt == nil ? "Focusing" : "Focusing · time left")
+                Text(state.endsAt == nil ? L10n.Focus.activityRunning : L10n.Focus.activityTimeLeft)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(state.title)

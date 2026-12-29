@@ -6,8 +6,10 @@
     "main": "generated/messages.ts",
     "types": "generated/messages.ts",
     "exports": {
-        ".": "./generated/messages.ts"
+        ".": "./generated/messages.ts",
+        "./pseudo": "./generated/pseudo.ts"
     },
+    "sideEffects": false,
     "scripts": {
         "typecheck": "tsc --noEmit",
         "build": "bun run build.ts",

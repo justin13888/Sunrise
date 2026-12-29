@@ -88,6 +88,7 @@ struct RestoreFromCodeView: View {
                 .font(.callout)
                 .foregroundStyle(.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            // i18n-exempt: recovery words, which are English in every language
             TextField("abandon ability able …", text: $model.text, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(4 ... 8)

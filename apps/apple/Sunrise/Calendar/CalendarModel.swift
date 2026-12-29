@@ -421,7 +421,9 @@ final class CalendarModel {
             var anchor: BlockItem?
             if row.recurs, reach == .allEvents {
                 guard case let .blocks(stored) = try await bridge.query(.entityById(id: row.block.id)),
-                      let first = stored.first else { throw BindingError.Core(message: "no such block") }
+                      let first = stored.first else {
+                    throw BindingError.Core(message: L10n.Calendar.noSuchBlock)
+                }
                 anchor = first.block
             }
             guard let command = try Self.updateCommand(

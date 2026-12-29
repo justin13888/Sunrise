@@ -55,7 +55,12 @@ struct StartFocusIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.start_focus.description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_focus", table: "Localizable"),
-        searchKeywords: ["focus", "pomodoro", "timer", "deep work"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.focus", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.pomodoro", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.timer", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.deep_work", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is
@@ -154,7 +159,12 @@ struct EndFocusIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.end_focus.description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_focus", table: "Localizable"),
-        searchKeywords: ["focus", "stop", "end", "timer"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.focus", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.stop", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.end", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.timer", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is

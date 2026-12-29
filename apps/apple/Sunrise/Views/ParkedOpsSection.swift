@@ -12,14 +12,14 @@ struct ParkedOpsSection: View {
     @State private var model = ParkedOpsModel()
 
     var body: some View {
-        Section("Diagnostics") {
+        Section(L10n.ParkedChanges.section) {
             switch model.rows {
             case nil:
-                LabeledContent("Changes waiting for an update") {
-                    Text(model.errorMessage ?? "Checking…").foregroundStyle(.muted)
+                LabeledContent(L10n.ParkedChanges.waiting) {
+                    Text(model.errorMessage ?? L10n.ParkedChanges.checking).foregroundStyle(.muted)
                 }
             case let rows? where rows.isEmpty:
-                LabeledContent("Changes waiting for an update", value: "None")
+                LabeledContent(L10n.ParkedChanges.waiting, value: L10n.ParkedChanges.none)
                     .foregroundStyle(.muted)
             case let rows?:
                 ForEach(rows) { row in

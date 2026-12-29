@@ -201,7 +201,7 @@ async fn join(
     let payload = run
         .seam_mut()
         .take_joined()
-        .ok_or("the pairing finished without handing this device a vault")?;
+        .ok_or_else(strings::pair::no_vault_handed_over)?;
 
     let core = pair::adopt(vault_dir, payload).await?;
     let device = sunrise_client_core::ids::hex_id(&core.device_id());

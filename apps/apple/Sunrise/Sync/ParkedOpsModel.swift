@@ -31,7 +31,7 @@ final class ParkedOpsModel {
         do {
             let result = try await bridge.query(.parkedOpsSummary)
             guard case let .parkedOps(counts) = result else {
-                errorMessage = "The core answered the parked-change count with something else."
+                errorMessage = L10n.ParkedChanges.unexpectedAnswer
                 return
             }
             rows = counts.map(Self.row)
@@ -50,11 +50,11 @@ final class ParkedOpsModel {
 
     nonisolated static func label(forReason reason: String) -> String {
         switch reason {
-        case "unknown_kind": "From a newer version of Sunrise"
-        case "newer_schema": "Written in a newer format"
-        case "replay_refused": "Refused after an update"
-        case "schema_fp_mismatch": "Read differently by this version of Sunrise"
-        case "too_deep": "Nested deeper than this version of Sunrise reads"
+        case "unknown_kind": L10n.ParkedChanges.unknownKind
+        case "newer_schema": L10n.ParkedChanges.newerSchema
+        case "replay_refused": L10n.ParkedChanges.replayRefused
+        case "schema_fp_mismatch": L10n.ParkedChanges.schemaMismatch
+        case "too_deep": L10n.ParkedChanges.tooDeep
         default: reason
         }
     }
@@ -65,11 +65,6 @@ final class ParkedOpsModel {
     /// whose document schema version (`DOC_SCHEMA_V`) differs opens the vault
     /// (ADR-0045 §3, §4), so an update that keeps the schema retries nothing.
     nonisolated static func caption(for rows: [Row]) -> String {
-        if rows.isEmpty {
-            return "Every change this device has received has been applied."
-        }
-        return "Changes another device made that this one keeps but cannot apply yet. "
-            + "Nothing is lost: they are tried again when an update of Sunrise "
-            + "changes the format this device reads."
+        rows.isEmpty ? L10n.ParkedChanges.captionNone : L10n.ParkedChanges.caption
     }
 }

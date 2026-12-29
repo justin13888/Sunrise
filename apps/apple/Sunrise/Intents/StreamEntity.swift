@@ -8,7 +8,9 @@ import Foundation
 /// The id is the only field this app can promise will still mean the same
 /// thing then. The name is for a human to recognise, never to address by.
 struct StreamEntity: AppEntity, Equatable {
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Stream")
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(
+        name: LocalizedStringResource("intents.stream_type", table: "Localizable")
+    )
     static let defaultQuery = StreamEntityQuery()
 
     /// The core's `EntityRef`.
