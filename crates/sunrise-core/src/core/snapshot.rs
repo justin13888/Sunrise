@@ -283,6 +283,20 @@ impl Core {
         row.unwrap()
     }
 
+    /// Whether a member said that `key` comes after a revocation this device lacks.
+    pub(crate) fn is_early(&self, key: &[u8; 32]) -> bool {
+        let id = sunrise_crypto::stream_key_id(&sunrise_crypto::StreamKey::from_bytes(*key));
+        let sql = "SELECT stream_id, epoch FROM stream_keys WHERE key_id = ?1";
+        let mut db = self.db.lock();
+        db.with_tx(|tx| {
+            let (stream, epoch): (Vec<u8>, u32) =
+                tx.query_row(sql, [&id[..]], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let stream = crate::bytes::to16(&stream).unwrap();
+            crate::keychain::Keychain::is_early_tx(tx, &stream, epoch, id)
+        })
+        .unwrap()
+    }
+
     /// Write a digest of `stream`, due or not.
     pub(crate) fn publish_digest(&self, stream: [u8; 16]) {
         let mut db = self.db.lock();

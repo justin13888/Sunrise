@@ -71,19 +71,19 @@ impl Storm {
         asked.forget_sent_to(&revoked.device_id());
         revoked.republish_cert();
         read_all_meta(revoked, asked, &[]).await;
-        let (mut old, mut new) = (0, 0);
+        let joined = self.account.devices.len() > deaf.devices;
+        let mut new = 0;
         for key in all_keys(self.core(self.account.founder)) {
             let sealed = asked.sealed_to(&key, &revoked.device_id());
-            if deaf.before.contains(&key) {
-                old += sealed;
-            } else {
+            if !deaf.before.contains(&key) {
                 new += sealed;
+            } else if sealed == 0 {
+                // A device that joined was sent the old keys as well, by members
+                // that name the revocation. `deaf` then holds those back too.
+                assert!(asked.is_early(&key), "it kept an old key back for nothing");
+                assert!(joined, "it did not answer the certificate");
             }
         }
-        // A device that joined was sent the old keys as well, by members that name
-        // the revocation. `deaf` then holds those back too.
-        let joined = self.account.devices.len() > deaf.devices;
-        assert!(old > 0 || joined, "it did not answer the certificate");
         assert_eq!(new, 0, "new keys for the revoked device");
     }
 }
