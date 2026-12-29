@@ -192,6 +192,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Keyboard/RowSight.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/ScreenCommands.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/StoredBindings.swift": SHELL,
+    "apps/apple/Sunrise/Keyboard/TrayRowHolders.swift": SHELL,
     "apps/apple/Sunrise/Keyboard/VimMode.swift": SHELL,
     "apps/apple/Sunrise/Menu/MenuBarModel.swift": SHELL,
     "apps/apple/Sunrise/Notes/NoteEditorBlock.swift": moving("note_blocks::EditorBlock"),

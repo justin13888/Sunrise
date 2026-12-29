@@ -150,6 +150,64 @@ struct RowKeyboardTests {
         window.isHidden = true
     }
 
+    /// A field lets go before its screen goes, and one under a sheet is left
+    /// alone: the screen behind may change while somebody types.
+    @Test
+    func theFieldLetsGoBeforeItsScreenGoes() async throws {
+        let window = try window()
+        let (keyboard, field) = (RowKeyboard(window: window), UITextField())
+        let root = try #require(window.rootViewController)
+        root.view.addSubview(field)
+        #expect(field.becomeFirstResponder())
+        keyboard.leaveField()
+        #expect(!field.isFirstResponder)
+
+        let sheet = UIViewController()
+        root.present(sheet, animated: false)
+        #expect(await until { sheet.view.window != nil })
+        let typed = UITextField()
+        sheet.view.addSubview(typed)
+        #expect(typed.becomeFirstResponder())
+        keyboard.leaveField()
+        #expect(typed.isFirstResponder)
+        window.isHidden = true
+    }
+
+    /// Rows of the tray, as the calendar has them.
+    private struct TrayRows: View {
+        let holders: TrayRowHolders
+        @FocusState private var focus: String?
+
+        var body: some View {
+            VStack {
+                ForEach(["tray.a", "tray.b"], id: \.self) { row in
+                    Text(verbatim: row)
+                        .heldInTray(as: row, by: holders)
+                        .modifier(PlanningKeys(focus: $focus, id: row) { _ in false })
+                }
+            }
+        }
+    }
+
+    /// A row of the tray takes the keyboard from UIKit, whatever SwiftUI makes
+    /// of the focus it is asked to set, which iOS 27 can put off for good
+    /// (#1636). That a key then reaches the row is `PadCommandUITests` to show.
+    @Test
+    func aTrayRowTakesTheKeyboardByItself() async throws {
+        let (window, holders) = (try window(), TrayRowHolders())
+        window.rootViewController = UIHostingController(rootView: TrayRows(holders: holders))
+        try await Task.sleep(for: .milliseconds(500))
+        var held: [UIView] = []
+        for row in ["tray.a", "tray.b", "tray.a"] {
+            #expect(holders.hold(row))
+            held.append(try #require(Self.firstResponder(in: window), "\(row)"))
+        }
+        #expect(held[0] !== held[1] && held[0] === held[2], "each row has its own")
+        #expect(!holders.hold("tray.gone"))
+        #expect(Self.firstResponder(in: window) === held[2], "a row that is not there takes nothing")
+        window.isHidden = true
+    }
+
     /// A field `PaneFocus` does not name, as the inspector's title is, ends the
     /// hand-off. One in another window does not.
     @Test

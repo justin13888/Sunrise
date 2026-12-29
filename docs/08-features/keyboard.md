@@ -104,6 +104,12 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   A view behind the list on screen (`RowHolder`) takes the keyboard for them
   through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
   set.
+  Each row of the calendar's tray has one of its own (`TrayRowHolders`), for
+  the same reason.
+- **A field lets go before its tab does.** On iOS a command that changes the tab
+  takes the keyboard from the field first. A field that goes off screen with the
+  keyboard can leave iOS 27 with an animation that never ends, and no focus is
+  set after that.
 
 ## Per-platform default keymaps
 

@@ -90,6 +90,13 @@ final class RowKeyboard: NSObject {
         holder?.becomeFirstResponder()
     }
 
+    /// Make the field that has the keyboard let go, before its screen goes. One
+    /// that goes with it can leave an animation of UIKit's that never ends
+    /// (``TrayRowHolders``). Not under a sheet, whose field stays.
+    func leaveField() {
+        if !isCovered { window?.endEditing(true) }
+    }
+
     /// Whether a hand-off is still trying.
     var isHandingOff: Bool { handOff != nil }
 

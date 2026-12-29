@@ -257,14 +257,12 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// The sheet of shortcuts takes the keyboard from the tray's row, and gives
     /// it back as it closes: the next Place is the row's again (#1631).
     ///
-    /// The capture field gives up the keyboard first. On iPadOS 27.0 a view key
-    /// pressed from it can leave the window without a first responder for good,
-    /// and then no row takes the keyboard, sheet or not (#1636).
+    /// ⌘5 comes straight from the capture field, which still has the keyboard.
+    /// On iPadOS 27.0 that could leave no row able to take it (#1636).
     func testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet() throws {
         openVault()
         showInbox()
         capture("Renew passport")
-        dismissKeyboard()
         openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
@@ -276,6 +274,37 @@ final class PadCommandUITests: PadKeyboardTestCase {
 
         let apply = app.buttons["calendar-tray.apply"]
         XCTAssertTrue(pressing(until: { apply.exists }, { pressReturn() }), "Return planned the task")
+    }
+
+    /// ↓ walks past the foot of the tray, and the row it reaches is on screen
+    /// and is the one Return places.
+    func testDownWalksTheTrayPastItsFoot() throws {
+        openVault()
+        showInbox()
+        let titles = (1...26).map { "Task \($0)" }
+        // Not `capture`, which waits to see each: they do not fit the Inbox.
+        let field = app.textFields["capture.field"]
+        field.tap()
+        for title in titles {
+            field.typeText(title + "\n")
+            let taken = waitUntil(timeout: 5) { !((field.value as? String) ?? "").contains("Task") }
+            XCTAssertTrue(taken, "\(title) was captured")
+        }
+        openTray()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(tray.appears(within: 10))
+        let rows = app.descendants(matching: .any).matching(identifier: "calendar-tray.task")
+        XCTAssertTrue(rows.firstMatch.appears(within: 10))
+        let last = titles.map(trayRow).filter { !($0.exists && $0.isHittable) }
+        XCTAssertFalse(last.isEmpty, "some rows are past the foot")
+        for _ in titles { app.typeKey(.downArrow, modifierFlags: []) }
+        let scrolled = waitUntil(timeout: 5) { last.contains { $0.exists && $0.isHittable } }
+        XCTAssertTrue(scrolled, "the tray scrolled")
+
+        pressReturn()
+        let apply = app.buttons["calendar-tray.apply"]
+        XCTAssertTrue(apply.appears(within: 10), "Return planned the last row")
+        XCTAssertTrue(apply.isHittable)
     }
 
     /// The same by dragging the row onto the grid.

@@ -315,6 +315,7 @@ struct VaultTabs: View {
     /// link arriving three screens deep lands on what it named.
     private func show(_ destination: Destination) {
         let route = TabRoute.route(to: destination)
+        if route.tab != tab { keyboard.leaveField() }
         tab = route.tab
         switch route.tab {
         case .today: todayPath = route.path
