@@ -46,6 +46,16 @@ impl OccurrenceView {
         self.held.contains(task) || self.catchup.lapsed.contains(task)
     }
 
+    /// The occurrences shown elsewhere than they are stored.
+    pub(in crate::engine) fn moved(&self) -> impl Iterator<Item = EntityRef> + '_ {
+        self.moved.keys().copied()
+    }
+
+    /// `task` with the plan and deadlines a view shows it at.
+    pub(in crate::engine) fn as_shown(&self, task: Task) -> Task {
+        self.moved.get(&task.id).cloned().unwrap_or(task)
+    }
+
     /// `tasks` as a view shows them.
     pub(in crate::engine) fn apply(&self, tasks: &mut Vec<Task>) {
         tasks.retain(|t| !self.hides(&t.id));

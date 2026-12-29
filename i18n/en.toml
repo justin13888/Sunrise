@@ -403,8 +403,9 @@ remind_me = "Remind me"
 # Picker choices for that lead time.
 lead_at_time = "At the scheduled time"
 lead_minutes = "{minutes, plural, one {# minute before} other {# minutes before}}"
-# Caption under the lead-time picker: which setting wins.
-lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
+# Caption under the lead-time picker: which setting wins, and that a task or a
+# routine's task planned for a whole day is not reminded any earlier by it.
+lead_caption = "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this. A task planned for a whole day has no time to count back from: its reminder comes at your morning time."
 # Label beside the number of reminders the system is holding right now.
 scheduled_now = "Scheduled now"
 # Label beside the number of reminders that could not be scheduled, over the
@@ -1504,9 +1505,9 @@ starts = "Starts"
 # time follows the reader from zone to zone.
 timezone = "Time zone"
 floating = "Wherever I am"
-# Picker: what the routine does during a context shift, such as a trip, and its
-# choices. "Use local time" moves the routine to the trip's time zone.
-shift_policy = "During a context shift"
+# Picker: what the routine does during time away (`apple.time_away`), and its
+# choices. "Use local time" moves the routine to the time zone of the time away.
+shift_policy = "During time away"
 shift_pause = "Pause"
 shift_tz = "Use local time"
 shift_skip = "Skip"
@@ -1533,9 +1534,10 @@ early_deadline = "This is before the task starts, at {time}. Pick a later time o
 # At the top of the editor when the routine has no coming task to edit alone.
 only_routine = "This changes the whole routine. You can change a single task once it is made."
 # In the editor when saving was refused, because {count} of the person's other
-# devices run a version of Sunrise that would show the routine wrongly. {names}
+# devices run a version of Sunrise that would show it wrongly: a routine, or
+# time away (`apple.time_away`), whose sheet says the same. {names}
 # lists those devices.
-update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this routine. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this routine. Update Sunrise on each of them, then save again.}}"
+update_devices = "{count, plural, one {Not saved. The version of Sunrise on {names} is too old for this. Update Sunrise there, then save again.} other {Not saved. The versions of Sunrise on {names} are too old for this. Update Sunrise on each of them, then save again.}}"
 # In that list, the devices whose names are not known.
 unnamed_devices = "{count, plural, one {another device} other {# other devices}}"
 # Section holding how long each task has after the occurrence it is for.
@@ -1563,6 +1565,90 @@ create = "Create"
 # The sheet's title when making or editing a routine.
 new_routine = "New routine"
 edit_routine = "Edit routine"
+
+[apple.time_away]
+# "Time away" is what the apps call a context shift (ADR-0073): a trip, a
+# holiday, a leave. The user names it, says what to keep in view, and
+# everything else is grouped and folded until it ends. {name} is always the
+# name the user gave it, such as "Trip to Tokyo".
+title = "Time away"
+# Titles of the sheet that starts one and of the sheet that changes one.
+start_title = "Start time away"
+edit_title = "Time away"
+# The mark on screen while one runs, drawn beside a suitcase and spoken. At the
+# largest text sizes iPhone and iPad draw the name alone, and still speak the
+# whole line.
+mark = "Time away: {name}"
+# Spoken after the mark, and the Mac's tooltip: what pressing it does.
+mark_hint = "Change it or end it"
+# Beside the mark on iPhone and iPad. {when} is a date and time.
+until = "Until {when}"
+# The name field, and the example in it while empty.
+name = "Name"
+name_prompt = "Trip to Tokyo"
+# Under the title of one that runs. {when} is a date and time.
+started = "Started {when}"
+# The button that ends the one that runs, and the line under it.
+end = "End time away"
+end_caption = "Everything you set aside comes back as it was. You can undo this."
+# Toggle, and the date picker it reveals, for one that ends by itself.
+has_end = "Ends by itself"
+ends = "Ends"
+ends_in_past = "It ends before it starts."
+# Section, and the picker of the time zone the user will be in, whose first
+# choice says it does not change.
+where = "Where"
+zone = "Time zone"
+zone_same = "No change"
+zone_caption = "Routines set to use local time follow this time zone."
+# Picker of one of the user's places, and its first choice. It is a note only.
+place = "Place"
+place_none = "None"
+place_caption = "Only a note for you. It changes nothing."
+# A place that was deleted since.
+place_deleted = "Deleted place"
+# Section with the streams and contexts to go on seeing, each a folded list of
+# switches. {count} is how many are switched on.
+keep = "Keep in view"
+keep_streams = "Streams"
+keep_contexts = "Contexts"
+keep_count = "{count, plural, =0 {None} one {# chosen} other {# chosen}}"
+# Under that section: what happens to the rest, before and after a choice.
+keep_caption_none = "Choose what to keep in view, and everything else is grouped and folded in Today and in your streams. Choose nothing, and all of it stays in view."
+keep_caption = "Everything else is grouped under “{heading}”, folded. You can still open and search it, and its deadlines still remind you."
+# Under everything: what routines do.
+routines_caption = "Routines pause during time away, unless you set one otherwise when you edit it."
+# Button that starts one.
+start = "Start"
+# Heading of the folded group of tasks set aside, in Today and in a list.
+paused_for = "Paused for {name}"
+# The hint on that heading, read after whether it is open.
+paused_hint = "Shows or hides what is set aside."
+# Under a list's capture field, when what was typed went into that group.
+# {title} is the task's title, {heading} the group's heading.
+capture_note = "“{title}” is saved under “{heading}”."
+# A line shown when one ended by itself or on another device, and the button
+# beside it that opens the summary below.
+ended = "“{name}” has ended."
+see_summary = "While you were away"
+# Said when a command that changes or ends one is asked for and none runs. Also
+# the reason those menu items are greyed out.
+none_running = "No time away is running."
+# The summary after one ends: its title, when it ran, the three sections and
+# the line in place of all three when they are empty.
+summary_title = "While you were away"
+summary_window = "{name}, {start} to {end}"
+missed = "Missed"
+deadlines_passed = "Deadlines passed"
+captured = "Captured"
+summary_empty = "Nothing was missed, no deadline passed and nothing was captured."
+# In place of the summary when it cannot be read.
+summary_failed = "The summary could not be read."
+# What the Undo and Redo menu items name after the word "Undo" or "Redo",
+# lower case.
+undo_start = "start of “{name}”"
+undo_edit = "edit “{name}”"
+undo_end = "end of “{name}”"
 
 [apple.stream_editor]
 # The Stream's name field.
@@ -2045,6 +2131,16 @@ breaks_a_limit = "Against one of its preferences"
 truncated = "This plan was too large to search in full."
 # In place of Apply writing, after something changed while the plan was open.
 changed = "Something changed since this was planned. Here is the new plan."
+# In place of Apply writing, when a time in the plan passed while it was open.
+passed = "A time in this plan has passed. Apply again to use it anyway."
+# Over the plan, while time away sets tasks of today aside. {heading} is "Paused
+# for Tokyo", as the list has it. The first is while they are left out, with the
+# button that plans them; the second once they are planned, with the one that
+# leaves them out again.
+paused_out = "{count, plural, one {# task left out} other {# tasks left out}}: {heading}"
+paused_in = "{count, plural, one {# task included} other {# tasks included}}: {heading}"
+include_paused = "Plan Them Too"
+leave_paused_out = "Leave Them Out"
 # A time the user chose is one that task cannot have.
 refused = "A task cannot have the time chosen for it."
 # The menu on each row, and its items. {title} is a task's title.
@@ -2417,6 +2513,11 @@ routines = "Go to Routines"
 review = "Go to Review"
 # Opens the sheet of tasks the place the user is at satisfies.
 places = "Here Now"
+# Time away (`apple.time_away`): a sheet to start one, the sheet of the one
+# that runs, and the end of it.
+start_time_away = "Start Time Away…"
+edit_time_away = "Change Time Away…"
+end_time_away = "End Time Away"
 settings = "Settings…"
 search_in_view = "Find in This List"
 search_global = "Search Everything"
@@ -3255,12 +3356,14 @@ USAGE:
     sunrise undo | redo          reverse or replay this vault's last write
     sunrise today                list today's tasks
     sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]
-                 [--yes]         give today's tasks times in its free time:
+                 [--paused] [--yes]
+                                 give today's tasks times in its free time:
                                  those planned for today with no time, carried
                                  over, or due today, and any <id> named. Shows
                                  the plan, then asks before it writes; `undo`
                                  takes it all back. --undated lists the tasks
-                                 with no date, which are not planned
+                                 with no date, which are not planned; --paused
+                                 plans those the shift in force sets aside
     sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then
                                  the undated tasks of each stream
     sunrise inbox                list the Inbox: open tasks with no stream,
@@ -3952,7 +4055,7 @@ needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
 
 [cli.plan]
-usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]"
+usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--paused] [--yes]"
 # {time} is what followed --at <id>.
 needs_time = "`{time}` is not a time of day; give one such as `3pm` or `15:30`"
 # stdout, above the plan. {date} is the day, e.g. 2026-03-04.
@@ -3964,6 +4067,9 @@ applied = "applied; `sunrise undo` takes it back"
 not_applied = "nothing was changed"
 # stderr, when a task changed or time passed while the question was open.
 changed = "something changed since this was planned; here is the new plan"
+# stderr, in place of the line above, when the plan is the same but a time in it
+# is over: it is asked about again rather than written into the past.
+passed = "a time in this plan has passed; nothing is written unless you say so again"
 # stdout, above the tasks the plan found no time for, each followed by one of
 # the reasons below in brackets.
 did_not_fit = "Did not fit"
@@ -3981,6 +4087,9 @@ at_place = "at {place}"
 breaks_a_limit = "against one of its preferences"
 # stdout, above or in place of the tasks with no date.
 undated = "Not planned, no date"
+# stdout, after the plan. {name} is the context shift in force, which sets these
+# tasks aside.
+paused_count = "{count, plural, one {# task is paused for {name} and not planned; --paused plans it} other {# tasks are paused for {name} and not planned; --paused plans them}}"
 undated_count = "{count, plural, one {# task has no date and is not planned; --undated lists it} other {# tasks have no date and are not planned; --undated lists them}}"
 
 [cli.focus]

@@ -162,13 +162,19 @@ extension PrintDocument {
                 )
             }
             : [PrintSection(
-                heading: L10n.Print.taskCount(count: model.tasks.count),
-                rows: model.tasks.map { row(model.facets(for: $0)) }
+                heading: L10n.Print.taskCount(count: model.shown.count),
+                rows: model.shown.map { row(model.facets(for: $0)) }
             )]
+        let paused = PrintSection(
+            heading: L10n.Print.sectionCount(
+                heading: model.paused.heading, count: model.paused.tasks.count
+            ),
+            rows: model.paused.tasks.map { row(model.facets(for: $0)) }
+        )
         return PrintDocument(
             title: model.kind.title,
             subtitle: PrintStamp.date(msSinceEpoch: model.nowMs, timeZone: model.timeZone),
-            sections: sections.filter { !$0.rows.isEmpty }
+            sections: (sections + [paused]).filter { !$0.rows.isEmpty }
         )
     }
 

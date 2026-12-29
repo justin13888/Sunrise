@@ -16,6 +16,8 @@ final class TaskListModel {
     private(set) var upcoming: [UpcomingSection] = []
     /// The Unplanned section Today and Upcoming pin (``UnplannedLane``).
     private(set) var unplanned = UnplannedLane()
+    /// What time away sets aside of this list, drawn as one folded group.
+    private(set) var paused = ShiftFocus()
     /// Whether the Unplanned section is folded to its heading. One answer for
     /// Today and Upcoming, kept on this device.
     var unplannedFolded: Bool {
@@ -113,21 +115,31 @@ final class TaskListModel {
             groups = []
             upcoming = []
             unplanned = UnplannedLane(showsAll: unplanned.showsAll)
+            paused = ShiftFocus()
             errorMessage = nil
             return
         }
         do {
-            unplanned = try await UnplannedLane.read(for: kind, showingAll: unplanned.showsAll, from: bridge)
+            let shift = try await ShiftFocus.shift(for: kind, from: bridge)
+            // Every unplanned task while some may be set aside, so that the
+            // first few are the first few of the rest.
+            let lane = try await UnplannedLane.read(
+                for: kind, showingAll: unplanned.showsAll || shift != nil, from: bridge
+            )
             var result = try await bridge.query(kind.query(nowMs: nowMs))
             if case let .tasks(queried) = result, await importStoredOrder(into: queried) {
                 result = try await bridge.query(kind.query(nowMs: nowMs))
             }
             if case let .upcoming(report) = result {
+                unplanned = lane
+                paused = ShiftFocus()
                 adopt(report)
                 return
             }
             upcoming = []
             guard let queried = result.taskRows else {
+                unplanned = lane
+                paused = ShiftFocus()
                 tasks = []
                 groups = []
                 return
@@ -135,10 +147,15 @@ final class TaskListModel {
             // In the order the core returned them, which for the lists that
             // can be arranged by hand is the vault's manual order.
             let rows = FocusFilter.scoping(queried, to: focusScope)
+            let aside = try ShiftFocus.of(
+                rows + lane.tasks, under: shift, nowMs: nowMs, timeZone: timeZone
+            )
+            unplanned = shift == nil ? lane : lane.without(aside, showsAll: unplanned.showsAll)
+            paused = aside
             tasks = rows
             groups = []
             if case let .todayView(today) = result {
-                let kept = Set(rows.map(\.id))
+                let kept = Set(shown.map(\.id))
                 groups = TodayGroup.groups(of: today.filter { kept.contains($0.task.id) })
             }
             errorMessage = nil
@@ -256,35 +273,6 @@ final class TaskListModel {
         )
     }
 
-    /// The rows in the order they are drawn.
-    ///
-    /// Today is sectioned, so its screen order is the Unplanned rows and then
-    /// the sections' order, and not `tasks`'s. The keyboard moves down the
-    /// screen rather than down the query, so the cursor walks this.
-    var ordered: [TaskItem] {
-        kind.isToday ? unplannedVisible + groups.flatMap(\.tasks) : tasks
-    }
-
-    /// Resolve ids the selection is holding back into rows.
-    ///
-    /// Filtered from the list rather than looked up one at a time, so the
-    /// result is in screen order and cannot contain a row that has since left.
-    func rows(for ids: [EntityRef]) -> [TaskItem] {
-        let wanted = Set(ids)
-        return ordered.filter { wanted.contains($0.id) }
-    }
-
-    /// The streams a task can be moved into, by display name.
-    ///
-    /// Sorted here rather than in the picker: two pickers sorting it themselves
-    /// is two places for the order to differ. Localised comparison, so a vault
-    /// with an "Église" stream files it where the reader expects.
-    var streamChoices: [StreamChoice] {
-        names.streams
-            .map { StreamChoice(id: $0.key, name: $0.value) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
     // MARK: - Mutations
 
     func complete(_ task: TaskItem) async { await write(.complete, to: [task]) }
@@ -366,14 +354,14 @@ final class TaskListModel {
     }
 
     /// **Drag-to-reorder** as a `List`'s own `onMove` reports it: the rows at
-    /// `source` land at `destination`, both offsets into ``tasks``. The same
+    /// `source` land at `destination`, both offsets into ``shown``. The same
     /// `MoveTasks` write as ``reorder(_:before:)``, for iOS, where a row's
     /// drop target never receives a drag another row of the same `List`
     /// started (#1297). `false` when nothing was submitted.
     @discardableResult
     func move(from source: IndexSet, to destination: Int) async -> Bool {
         guard kind.acceptsReordering,
-              let command = ListOrder.move(from: source, to: destination, in: tasks) else { return false }
+              let command = ListOrder.move(from: source, to: destination, in: shown) else { return false }
         await place(command)
         return true
     }
@@ -475,7 +463,9 @@ final class TaskListModel {
             ).outcome.entity
         }
         guard let created else { return false }
-        if !(ordered + tasks).contains(where: { $0.id == created }),
+        if paused.contains(created) {
+            captureNote = L10n.TimeAway.captureNote(title: draft.title, heading: paused.heading)
+        } else if !(ordered + tasks).contains(where: { $0.id == created }),
            case let .task(task)? = try? await bridge.query(.entityById(id: created)) {
             let fromStream = if case .stream = kind { true } else { false }
             captureNote = captureLanding(task: task, fromStreamList: fromStream)

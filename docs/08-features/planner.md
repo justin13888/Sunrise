@@ -396,6 +396,11 @@ pub struct PlannerDay {
 | Day schedule | [ADR-0050](../11-adr/0050-preferences-and-day-schedule.md), [`../02-domain/day-schedule.md`](../02-domain/day-schedule.md) | Each planner day's **plannable window** `plannable(d)`, wake to sleep; civil midnight to midnight when unset |
 | `now`, zone | The client, per call | Past and in-progress items are fixed; `InPast` for a subject dropped into the past |
 
+A routine occurrence is read at the time a view shows it, not as it is stored:
+one a context shift re-anchors is busy where it is shown, and one a shift or the
+catch-up policy hides takes no time
+([ADR-0073](../11-adr/0073-context-shift.md) §4).
+
 A task with no estimate is placed with `default_task_duration_s`, and the
 client shows the assumed duration on its ghost.
 
@@ -544,17 +549,23 @@ the CLI plan the same tasks (`sunrise_domain::to_plan`):
   has no plan is for triage to decide;
 - apart from those, the open tasks with **no date**, newest first. They are shown
   to add from, and none is planned unless the user adds it;
+- apart from those, what a **context shift** in force sets aside
+  ([ADR-0073](../11-adr/0073-context-shift.md)), with the shift's name. These are
+  the tasks Today groups under "Paused for NAME", by the same rule, so one whose
+  hard deadline has come is in the plan. A client says how many were left out and
+  offers to plan them too;
 - each task with the names of its places.
 
 A client previews `AutoPlace` over the first list. The user leaves tasks out,
 adds undated ones, or gives one a time of their own (`pinned`), and each change
 is a new preview; Apply commits the one on screen, as one undo step. Nothing is
 written before that. Where that one is stale, Apply previews again and commits
-only if the moves are the same; if not, it shows the new plan and writes
-nothing. A selection being spread loses a task once it is completed or deleted.
+only if the moves are the same and none of them starts before now; if not, it
+shows the plan again and writes nothing. So a time set by hand that has passed is
+asked about again. A selection being spread loses a task once it is completed or deleted.
 
-- **Apple:** the morning summary's Plan My Day button, ⌘⌥P, the palette,
-  `sunrise://plan` and the morning brief's action all open the same sheet. The
+- **Apple:** the morning summary's Plan My Day button, ⌘⌥P, the
+  View menu on the Mac, the palette, `sunrise://plan` and the morning brief's action all open the same sheet. The
   undated tasks are closed at first: an inspector on the Mac, a sheet of their
   own on iPhone and iPad.
 - **CLI:** `sunrise plan` prints the plan and asks before it writes
