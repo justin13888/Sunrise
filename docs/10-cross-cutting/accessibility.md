@@ -128,9 +128,9 @@ Reduce Motion is honoured wherever the app animates: every animation goes throug
 What it does not cover yet:
 
 - **The macOS audit is not a pull-request gate.** Nor is the iOS one: CI runs `mise run ios-app` after a merge, not on a pull request. The macOS UI test target is compiled on every `mise run macos-app` but skipped there. It runs under `mise run macos-uitest`, which needs developer mode and the one-time automation grant for Xcode Helper.
-- **The iOS audit covers five screens.** Upcoming's grids are the sixth on an iPad. It does not reach Search, a stream, the task editor, Settings or the pairing sheet, and only Today is audited at `accessibility5`. It runs in light mode only.
+- **The iOS audit covers five screens.** Upcoming's grids are the sixth on an iPad. It does not reach Search, a stream, the task editor, Settings or the pairing sheet, and only Today, and on an iPad the palette and the `?` sheet, are audited at `accessibility5`. It runs in light mode only.
 - **A task row's label and actions.** Only the completion button's name is asserted. A task row is not one accessibility element and has no custom actions: Complete, Defer, Schedule and Move live only in the context menu, the swipe actions and the list's keys (`apps/apple/Sunrise/Views/TaskListView.swift`). Building them is a change to the row, not to this test, and goes to #1352 with the assertion that reads them.
-- **Not yet asserted:** Dynamic Type at `accessibility5` beyond iOS's Today, Reduce Motion and the keyboard-only walk. These are checked by hand with the [checklist template](../../qa/a11y-checklist-template.md) until tests exist for them. A calendar block's height is its duration, so at the largest sizes its title is cut to the lines that fit; VoiceOver reads its full label, and the block editor shows the title whole.
+- **Not yet asserted:** Dynamic Type at `accessibility5` beyond iOS's Today and the iPad's palette and `?` sheet, Reduce Motion and the keyboard-only walk. These are checked by hand with the [checklist template](../../qa/a11y-checklist-template.md) until tests exist for them. A calendar block's height is its duration, so at the largest sizes its title is cut to the lines that fit; VoiceOver reads its full label, and the block editor shows the title whole.
 
 ## Reduced-functionality fallbacks
 
