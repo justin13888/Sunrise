@@ -29,7 +29,8 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const WINDOWS_DAYS: [u64; 2] = [32, 366];
 
 /// How far back a reminder already due is still read: one held or snoozed is
-/// yet to fire, and one on screen stands while its candidate is here.
+/// yet to fire, and one on screen stands while its candidate is here. What was
+/// snoozed counts from the snooze, however long ago it was due.
 const LOOK_BACK_MS: u64 = 7 * DAY_MS;
 
 /// What a client knows that the vault does not.
@@ -143,7 +144,23 @@ pub(super) async fn read_inputs(
         quiet_hours: None,
         ..policy.reminders.clone()
     };
-    let plan = core.reminder_plan(now_ms.saturating_sub(LOOK_BACK_MS), horizon_ms, &due)?;
+    let since = now_ms.saturating_sub(LOOK_BACK_MS);
+    let mut plan = core.reminder_plan(since, horizon_ms, &due)?;
+    let snoozes = core.snoozes()?;
+    let is_snoozed = |i: &ReminderIntent| {
+        let key = SnoozeKey {
+            kind: NotificationKind::of_reminder(i.kind),
+            entity: Some(i.entity),
+        };
+        let until = snoozes.get(&key).filter(|z| z.of == i.occurrence);
+        until.is_some_and(|z| z.until_ms >= since.cast_signed())
+    };
+    if !snoozes.is_empty() {
+        let read: BTreeSet<_> = plan.intents.iter().map(|i| i.entity).collect();
+        let mut old = core.reminder_plan(0, since, &due)?.intents;
+        old.retain(|i| !read.contains(&i.entity) && is_snoozed(i));
+        plan.intents.append(&mut old);
+    }
     let QueryResult::DaySchedule(day) = core.query(Query::DaySchedule { at_ms: now_ms }).await?
     else {
         return Err(unexpected("day schedule"));
@@ -160,7 +177,7 @@ pub(super) async fn read_inputs(
         deadlines: core.deadline_candidates()?,
         triage: triage_queue(core).await?,
         sessions: running_sessions(core).await?,
-        snoozes: core.snoozes()?,
+        snoozes,
     })
 }
 
