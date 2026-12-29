@@ -13,7 +13,7 @@
 //! otherwise answer differently.
 
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Span, Timestamp};
 use sunrise_core::Command;
 use sunrise_domain::{shift_civil_days, SnoozeSpan, SunriseTime};
 use sunrise_id::EntityRef;
@@ -114,6 +114,79 @@ pub fn snoozed_to(
         SnoozeSpan::Tomorrow => deferred_to(scheduled_at, 1, now, reader),
         SnoozeSpan::NextWeek => deferred_to(scheduled_at, 7, now, reader),
     }
+}
+
+/// Where a snooze of a task's reminder puts both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderSnooze {
+    /// When the reminder rings again.
+    pub rings_at: Timestamp,
+    /// The task's new plan, or `None` where the reminder rings again before
+    /// the task starts, or as it does: the task then stays where it is.
+    pub moves_to: Option<SunriseTime>,
+}
+
+/// Where a snooze of `span`, pressed at `now` on the reminder of a task
+/// planned at `plan`, puts the reminder and the task. `due` is when that
+/// reminder was first due: `plan` less its lead time.
+///
+/// It always rings again, at the time picked. An hour on is that; tomorrow and
+/// next week are the reminder's own time of day on that date in `reader`, or
+/// the task's start where that is sooner. The task moves only to a later time:
+/// a reminder can ring a day before its task, and putting *it* off must not
+/// bring the task forward.
+///
+/// # Errors
+/// [`CivilError`] for a plan with no instant, or a result off the calendar.
+pub fn reminder_snoozed_to(
+    plan: &SunriseTime,
+    due: Timestamp,
+    span: SnoozeSpan,
+    now: Timestamp,
+    reader: &TimeZone,
+) -> Result<ReminderSnooze, CivilError> {
+    let instant = |at: &SunriseTime| at.to_instant(reader).map_err(CivilError::Unresolvable);
+    let start = instant(plan)?;
+    let days = match span {
+        SnoozeSpan::OneHour => {
+            let to = snoozed_to(Some(plan), span, now, reader)?;
+            let rings_at = instant(&to)?;
+            return Ok(ReminderSnooze {
+                rings_at,
+                moves_to: (rings_at > start).then_some(to),
+            });
+        }
+        SnoozeSpan::Tomorrow => 1,
+        SnoozeSpan::NextWeek => 7,
+    };
+    let off = || CivilError::Unresolvable(out_of_range(plan));
+    let day = now
+        .to_zoned(reader.clone())
+        .date()
+        .checked_add(Span::new().days(days))
+        .map_err(|_| off())?;
+    let again = day
+        .to_datetime(due.to_zoned(reader.clone()).time())
+        .to_zoned(reader.clone())
+        .map_err(|_| off())?
+        .timestamp();
+    // `deferred_to` counts on the plan's own date, which for one written in
+    // another zone can be the day before or after the reader's.
+    let mut to = deferred_to(Some(plan), days - 1, now, reader)?;
+    for n in [days, days + 1] {
+        if instant(&to)?.to_zoned(reader.clone()).date() >= day {
+            break;
+        }
+        to = deferred_to(Some(plan), n, now, reader)?;
+    }
+    let lands = instant(&to)?;
+    let moves_to = (lands > start).then_some(to);
+    let rings_at = if plan.is_all_day() {
+        again
+    } else {
+        again.min(lands.max(start))
+    };
+    Ok(ReminderSnooze { rings_at, moves_to })
 }
 
 /// The kind a time picked in a "Schedule…" sheet is written as when the

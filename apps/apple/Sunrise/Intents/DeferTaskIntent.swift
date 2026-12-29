@@ -45,10 +45,9 @@ enum DeferSpan: String, CaseIterable, AppEnum {
 /// it.
 ///
 /// **It defers the way the rest of the app defers today.** The write is
-/// `Command::DeferTaskTo`, the same one the row's Defer menu and a reminder's
-/// snooze buttons send, so the deferral count goes up exactly as it would from
-/// either. Where the task lands is the seam's `snooze_time_value`, as it is for
-/// those buttons: "tomorrow" is a date and not 86,400,000 ms, and the plan
+/// `Command::DeferTaskTo`, the same one the row's Defer menu sends, so the
+/// deferral count goes up exactly as it would from there. Where the task lands
+/// is the seam's `snooze_time_value`: "tomorrow" is a date and not 86,400,000 ms, and the plan
 /// keeps its time of day and its kind.
 struct DeferTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Defer Task"

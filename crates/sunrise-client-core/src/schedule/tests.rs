@@ -167,3 +167,40 @@ fn a_today_capture_is_planned_for_today_all_day() {
     let plan = today_capture_plan(late, &tz);
     assert_eq!(plan, SunriseTime::all_day(date(2026, 3, 7)));
 }
+
+/// The clocks go forward in the night: the reminder keeps its time of day, an
+/// hour before the task's.
+#[test]
+fn a_reminder_snoozed_until_tomorrow_keeps_its_time_of_day_across_a_change() {
+    let tz = toronto();
+    let hour = SignedDuration::from_hours(1);
+    let plan = SunriseTime::instant(sat_noon());
+    let snooze = |span| reminder_snoozed_to(&plan, sat_noon() - hour, span, sat_noon(), &tz);
+    let z = snooze(SnoozeSpan::Tomorrow).unwrap();
+    let start = z.moves_to.unwrap().resolve_in(&tz).unwrap();
+    assert_eq!(start, sat_noon() + SignedDuration::from_hours(23));
+    assert_eq!(z.rings_at, start - hour);
+    let z = snooze(SnoozeSpan::NextWeek).unwrap();
+    let start = z.moves_to.unwrap().resolve_in(&tz).unwrap();
+    assert_eq!(z.rings_at, start - hour);
+    assert_eq!(
+        start.to_zoned(tz.clone()).datetime(),
+        date(2026, 3, 14).at(12, 0, 0, 0)
+    );
+}
+
+#[test]
+fn a_reminder_of_a_plan_with_no_instant_has_nowhere_to_go() {
+    let plan = SunriseTime::Unknown {
+        kind: "lunar".into(),
+        raw: Unknowns::default(),
+    };
+    let z = reminder_snoozed_to(
+        &plan,
+        sat_noon(),
+        SnoozeSpan::OneHour,
+        sat_noon(),
+        &toronto(),
+    );
+    assert!(matches!(z, Err(CivilError::Unresolvable(_))), "{z:?}");
+}

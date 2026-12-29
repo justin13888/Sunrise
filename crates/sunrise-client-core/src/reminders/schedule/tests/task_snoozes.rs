@@ -1,0 +1,344 @@
+//! A task reminder's snooze (`docs/08-features/notifications.md` §Snooze): it
+//! rings again at the time picked, whatever the task's lead time, and moves
+//! the task only to a later time.
+
+use super::*;
+use crate::reminders::identifier;
+use jiff::civil::date;
+use sunrise_domain::{occurrence_token, Task, TaskPatch};
+
+const MIN_MS: i64 = 60_000;
+const DAY: i64 = 24 * 60;
+
+/// `minutes` from [`NOW`], which is 08:00 in Toronto.
+fn min(minutes: i64) -> i64 {
+    at(NOW) + minutes * MIN_MS
+}
+
+fn min_u(minutes: i64) -> u64 {
+    u64::try_from(min(minutes)).unwrap()
+}
+
+fn instant(minutes: i64) -> SunriseTime {
+    SunriseTime::instant(jiff::Timestamp::from_millisecond(min(minutes)).unwrap())
+}
+
+/// A task at `plan`, reminded of `lead` minutes before.
+async fn planned(core: &Core, plan: SunriseTime, lead: i64) -> EntityRef {
+    core.submit(Command::CreateTask(TaskDraft {
+        title: "Ring the bank".into(),
+        planned_at: Some(plan),
+        reminder_lead_s: Some(u32::try_from(lead * 60).unwrap()),
+        ..TaskDraft::default()
+    }))
+    .await
+    .unwrap()
+    .entity
+}
+
+async fn read(core: &Core, id: EntityRef) -> Task {
+    match core.query(Query::EntityById(id)).await.unwrap() {
+        QueryResult::Task(t) => *t,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Press `action` at `minutes` on the reminder of `id` as its plan stands, and
+/// move the task where the core says it goes, as a client does.
+async fn snooze(core: &Core, minutes: i64, id: EntityRef, action: Action) -> PressOutcome {
+    let plan = read(core, id).await.planned_at.unwrap();
+    snooze_firing(core, minutes, id, &occurrence_token(&plan), action).await
+}
+
+async fn snooze_firing(
+    core: &Core,
+    minutes: i64,
+    id: EntityRef,
+    occurrence: &str,
+    action: Action,
+) -> PressOutcome {
+    let p = Press {
+        identifier: identifier(NotificationKind::TaskReminder, Some(id), None),
+        occurrence: occurrence.to_owned(),
+        action,
+    };
+    let done = press(core, min_u(minutes), &p).await.unwrap();
+    if let PressOutcome::MoveTask(id, to) = &done {
+        let to = to.clone();
+        let id = *id;
+        core.submit(Command::DeferTaskTo { id, to }).await.unwrap();
+    }
+    done
+}
+
+/// When the reminder of `id` rings next, seen at `minutes`, in minutes.
+async fn rings(core: &Core, minutes: i64, id: EntityRef) -> Option<i64> {
+    let s = later(core, min_u(minutes)).await;
+    let mut about = s.planned.iter().filter(|n| n.entity == Some(id));
+    let next = about.next().map(|n| (n.fire_at_ms - at(NOW)) / MIN_MS);
+    assert!(about.next().is_none());
+    next
+}
+
+#[tokio::test]
+async fn a_snooze_rings_at_the_time_picked_whatever_the_lead() {
+    const HOUR: Action = Action::SnoozeOneHour;
+    const TOMORROW: Action = Action::SnoozeTomorrow;
+    // In minutes from 08:00: the task, its lead, the press, and then when it
+    // rings again and where the task is.
+    for (name, task, lead, press, action, again, stands) in [
+        ("a day ahead, an hour on", DAY, DAY, 0, HOUR, 60, DAY),
+        ("a day ahead, tomorrow", DAY, DAY, 0, TOMORROW, DAY, DAY),
+        (
+            "a day and an hour ahead",
+            DAY + 60,
+            DAY + 60,
+            0,
+            TOMORROW,
+            DAY,
+            DAY + 60,
+        ),
+        (
+            "two days ahead",
+            2 * DAY,
+            2 * DAY,
+            0,
+            TOMORROW,
+            DAY,
+            2 * DAY,
+        ),
+        ("just before midnight", 965, 10, 955, TOMORROW, 965, 965),
+        ("an hour ahead, at once", 60, 60, 0, HOUR, 60, 60),
+        ("an hour ahead, late", 60, 60, 5, HOUR, 65, 65),
+        (
+            "a day ahead, read on the day",
+            0,
+            DAY,
+            60,
+            TOMORROW,
+            DAY,
+            DAY,
+        ),
+        ("a day ahead, on the day", 0, DAY, 60, HOUR, 120, 120),
+        (
+            "an hour ahead, tomorrow",
+            120,
+            60,
+            60,
+            TOMORROW,
+            DAY + 60,
+            DAY + 120,
+        ),
+        ("at the time, an hour on", 0, 0, 0, HOUR, 60, 60),
+        ("at the time, tomorrow", 0, 0, 0, TOMORROW, DAY, DAY),
+        ("ten days ahead", 3 * DAY, 10 * DAY, 0, HOUR, 60, 3 * DAY),
+        (
+            "ten days ahead, on the day",
+            0,
+            10 * DAY,
+            60,
+            HOUR,
+            120,
+            120,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = vault(dir.path()).await;
+        let id = planned(&core, instant(task), lead).await;
+        let rang = occurrence_token(&instant(task));
+        let done = snooze(&core, press, id, action).await;
+        let moves = stands != task;
+        assert_eq!(matches!(done, PressOutcome::MoveTask(..)), moves, "{name}");
+        assert_eq!(rings(&core, press, id).await, Some(again), "{name}");
+        let t = read(&core, id).await;
+        assert_eq!(t.planned_at, Some(instant(stands)), "{name}");
+        assert_eq!(t.deferred_count, i64::from(moves), "{name}");
+        // Pressed again it does nothing, and once it has rung it is over.
+        assert_eq!(
+            snooze_firing(&core, press, id, &rang, action).await,
+            PressOutcome::Stale,
+            "{name}"
+        );
+        assert_eq!(rings(&core, again + 1, id).await, None, "{name}");
+        core.shutdown().await;
+    }
+}
+
+/// Every reminder of a task offers both, whenever it rings.
+#[tokio::test]
+async fn a_reminder_of_tomorrows_task_offers_a_snooze_until_tomorrow() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let id = planned(&core, instant(DAY + 60), DAY).await;
+    let s = plan(&core).await;
+    let n = s.planned.iter().find(|n| n.entity == Some(id)).unwrap();
+    assert_eq!(n.actions, NotificationKind::TaskReminder.actions());
+    assert!(n.actions.contains(&Action::SnoozeTomorrow));
+    core.shutdown().await;
+}
+
+/// A time somebody picked is not held for quiet hours, whether or not the task
+/// moved to it.
+#[tokio::test]
+async fn a_snoozed_task_rings_in_quiet_hours() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let window = PrefValue::TimeWindow {
+        start: jiff::civil::time(8, 30, 0, 0),
+        end: jiff::civil::time(12, 0, 0, 0),
+    };
+    set(
+        &core,
+        "notifications.quiet_hours.window",
+        window,
+        PrefTarget::Vault,
+    )
+    .await;
+    let ahead = planned(&core, instant(DAY), DAY).await;
+    let due = planned(&core, instant(0), 0).await;
+    for id in [ahead, due] {
+        snooze(&core, 0, id, Action::SnoozeOneHour).await;
+        assert_eq!(rings(&core, 0, id).await, Some(60));
+    }
+    core.shutdown().await;
+}
+
+/// A device that shows the reminder takes it down once the snooze is in its
+/// vault, and rings at the time picked.
+#[tokio::test]
+async fn a_snooze_takes_the_reminder_off_the_other_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let ahead = planned(&core, instant(DAY), DAY).await;
+    let due = planned(&core, instant(0), 60).await;
+    let shown: Vec<_> = [(ahead, DAY), (due, 0)]
+        .map(|(id, task)| DeliveredNotification {
+            identifier: identifier(NotificationKind::TaskReminder, Some(id), None),
+            occurrence: Some(occurrence_token(&instant(task))),
+        })
+        .into();
+    let request = || ScheduleRequest {
+        delivered: shown.clone(),
+        ..request(Vec::new())
+    };
+    assert!(schedule(&core, request())
+        .await
+        .unwrap()
+        .changes
+        .clear
+        .is_empty());
+    for id in [ahead, due] {
+        snooze(&core, 0, id, Action::SnoozeOneHour).await;
+    }
+    let after = schedule(&core, request()).await.unwrap();
+    assert_eq!(after.changes.clear.len(), 2);
+    core.shutdown().await;
+}
+
+/// A snooze is of one firing: a task moved since rings at its own time, and
+/// one done or deleted not at all.
+#[tokio::test]
+async fn a_task_changed_while_its_reminder_is_snoozed() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let [moved, done, deleted] = [
+        planned(&core, instant(DAY), DAY).await,
+        planned(&core, instant(DAY), DAY).await,
+        planned(&core, instant(DAY), DAY).await,
+    ];
+    for id in [moved, done, deleted] {
+        snooze(&core, 0, id, Action::SnoozeOneHour).await;
+        assert_eq!(rings(&core, 1, id).await, Some(60));
+    }
+    core.submit(Command::DeferTaskTo {
+        id: moved,
+        to: instant(3 * DAY),
+    })
+    .await
+    .unwrap();
+    core.submit(Command::CompleteTask(done)).await.unwrap();
+    core.submit(Command::DeleteTask(deleted)).await.unwrap();
+    assert_eq!(rings(&core, 1, moved).await, Some(2 * DAY));
+    assert_eq!(rings(&core, 1, done).await, None);
+    assert_eq!(rings(&core, 1, deleted).await, None);
+    core.shutdown().await;
+}
+
+/// A lead time made shorter after the snooze rang is a new time to be reminded
+/// at. The one still on screen can be snoozed in its turn.
+#[tokio::test]
+async fn a_shorter_lead_rings_after_a_snooze_that_rang() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let id = planned(&core, instant(DAY), DAY).await;
+    snooze(&core, 0, id, Action::SnoozeOneHour).await;
+    let shown = later(&core, min_u(1)).await;
+    let shown = shown.planned.iter().find(|n| n.entity == Some(id)).unwrap();
+    let patch = TaskPatch {
+        reminder_lead_s: Some(Some(30 * 60)),
+        ..TaskPatch::default()
+    };
+    core.submit(Command::UpdateTask { id, patch })
+        .await
+        .unwrap();
+    assert_eq!(
+        rings(&core, 1, id).await,
+        Some(60),
+        "the time picked is first"
+    );
+    assert_eq!(rings(&core, 61, id).await, Some(DAY - 30));
+    let again = snooze_firing(&core, 61, id, &shown.occurrence, Action::SnoozeOneHour).await;
+    assert_eq!(again, PressOutcome::Done);
+    assert_eq!(rings(&core, 62, id).await, Some(121));
+    core.shutdown().await;
+}
+
+/// The time picked is an instant, so it stays put in another zone. Once it has
+/// rung, a plan that follows the reader is due again further west.
+#[tokio::test]
+async fn a_new_time_zone_leaves_a_snooze_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let plan = SunriseTime::floating(date(2026, 6, 2).at(8, 0, 0, 0));
+    let id = planned(&core, plan, DAY).await;
+    snooze(&core, 0, id, Action::SnoozeOneHour).await;
+    core.shutdown().await;
+    drop(core);
+    let core = vault_in(dir.path(), "America/Vancouver").await;
+    assert_eq!(rings(&core, 1, id).await, Some(60));
+    assert_eq!(rings(&core, 61, id).await, Some(3 * 60));
+    assert_eq!(rings(&core, 3 * 60 + 1, id).await, None);
+    core.shutdown().await;
+}
+
+/// Tomorrow is the reader's. A task at 14:00 on 2 June in Tokyo is at 22:00 on
+/// the 1st in Los Angeles, so it goes to the 3rd there.
+#[tokio::test]
+async fn tomorrow_is_the_readers_for_a_task_of_another_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault_in(dir.path(), "America/Los_Angeles").await;
+    let in_tokyo = |day| SunriseTime::zoned(date(2026, 6, day).at(14, 0, 0, 0), "Asia/Tokyo");
+    let id = planned(&core, in_tokyo(2), 10).await;
+    // 21:50 in Los Angeles, where NOW is 05:00.
+    let rang = 17 * 60 - 10;
+    assert_eq!(rings(&core, 0, id).await, Some(rang));
+    snooze(&core, rang, id, Action::SnoozeTomorrow).await;
+    assert_eq!(read(&core, id).await.planned_at, Some(in_tokyo(3)));
+    assert_eq!(rings(&core, rang, id).await, Some(rang + DAY));
+    core.shutdown().await;
+}
+
+/// A task planned for a day has no start to ring at: it goes to the next day,
+/// and rings at the time of day it rang.
+#[tokio::test]
+async fn a_days_task_is_snoozed_to_the_next_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let id = planned(&core, SunriseTime::all_day(date(2026, 6, 1)), DAY).await;
+    assert_eq!(rings(&core, 0, id).await, Some(0));
+    snooze(&core, 5, id, Action::SnoozeTomorrow).await;
+    let next = SunriseTime::all_day(date(2026, 6, 2));
+    assert_eq!(read(&core, id).await.planned_at, Some(next));
+    assert_eq!(rings(&core, 5, id).await, Some(DAY));
+    core.shutdown().await;
+}

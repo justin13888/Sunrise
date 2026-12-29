@@ -46,7 +46,7 @@ mechanisms.
 
 | # | Kind | Trigger | Actions (besides tap-to-open) | Default | Preference keys | Delivery | Level |
 |---|---|---|---|---|---|---|---|
-| 1 | Task reminder | A task's `planned_at` time minus its resolved lead time (§Lead times); morning-brief time on the day of a date-only one. | Mark Done · Snooze 1 h · Snooze until tomorrow, unless the task is on tomorrow's date or later (§Snooze) | on | `notifications.task_reminder.enabled` | scheduled | active |
+| 1 | Task reminder | A task's `planned_at` time minus its resolved lead time (§Lead times); morning-brief time on the day of a date-only one. | Mark Done · Snooze 1 h · Snooze until tomorrow (§Snooze) | on | `notifications.task_reminder.enabled` | scheduled | active |
 | 2 | Deadline | A task's `hard_due_at`: lead time before a timed deadline (default 60 min); morning-brief time on the day of a date-only one. Never for `target_at`. | Mark Done · Defer… · Snooze 1 h | on | `notifications.deadline.enabled`, `.lead_s` | scheduled | active |
 | 3 | Routine due | A routine occurrence's `planned_at` time minus its lead time; morning-brief time on the day of a date-only one. Replaces #1 for routine tasks, never adds to it. | Mark Done · Skip · Snooze 1 h | on | `notifications.routine_due.enabled` | scheduled | active |
 | 4 | Block start | A block's start minus its lead time (default 15 min). | Start Focus · Snooze 5 min | on | `notifications.block_start.enabled` | scheduled | time-sensitive |
@@ -334,31 +334,47 @@ offline keeps showing it until then.
 
 ## Snooze
 
-A task reminder's snooze moves the task, as the list's Defer does. A reminder can
-ring the day before its task, by its lead time. "Snooze until tomorrow" is then
-not offered: the task is on tomorrow's date or a later one already, so the
-button could only leave it there or bring it forward. "In an hour" stays. The
-core decides, as of the time the reminder rings, so every client offers the
-same buttons.
-
-A press can still come, from a notification an older build put up, or after the
-time zone changed under one on screen. It writes nothing and counts no deferral.
-The system takes a notification down when its button is pressed, so the client
-puts the same reminder up again, silently, saying "Already planned for tomorrow"
-(or "for after tomorrow"), with the buttons that still do something. A task
-written in a time zone ahead can come today and be on tomorrow's date there; its
-answer is "Already on tomorrow's date in the task's time zone".
-
-Every other
-snooze moves the notification alone, and is written to the vault as
+A snoozed notification always rings again at the time picked, in quiet hours
+too. The snooze is written to the vault as
 `notifications.snoozed.<kind>[-<EntityRef>] = { of, until }`, so every device
 rings it then and not before. **+5 min** on a focus end writes one too, and
 extends what the session holds back with it.
 
+`until` is an instant, so a new time zone does not move it. "Until tomorrow" is
+the time of day the notification was due, on the reader's next date.
+
 `of` is the firing that was moved. A snooze on any other firing does nothing, so
-a task or block moved since rings at its own time. The next snooze removes
-entries that fired more than a week ago. A build that does not know the key
-keeps it and rings at the old time.
+a task or block moved since rings at its own time, and one that is done or
+deleted does not ring. Once a snooze has rung it is spent: if the same firing is
+due again, because its lead time was made shorter or the reader went west, it
+rings then as well. The next snooze removes entries that fired more than a week
+ago. A build that does not know the key keeps it and rings at the old time.
+
+### A task's reminder
+
+A reminder rings before its task by the lead time, a day before it for example.
+What its snooze does to the task depends on the time picked
+(`crates/sunrise-client-core/src/schedule.rs#reminder_snoozed_to`):
+
+- **Before the task's planned start, or at it:** the task is not touched and no
+  deferral is counted. Only the reminder is snoozed. "In an hour" on a reminder
+  that rings a day ahead leaves the task on its day.
+- **After it:** the task moves, which counts as a deferral and can be undone. "In
+  an hour" plans it for that moment. "Until tomorrow" plans it for tomorrow at
+  its own time of day. The reminder rings at the time picked, whatever the lead
+  time: the snooze names the firing the task has where it moved to.
+
+"Until tomorrow" never rings after the task's new start. If the time of day the
+reminder was due is later than that, it rings at the start. A task due at 09:00
+and reminded of an hour before is planned for 09:00 tomorrow and rings at 08:00.
+
+An older build does not read a task's snooze. It keeps the entry, shows a
+reminder it already had on screen until someone clears it, and rings a moved task
+by its lead time, once.
+
+A `sunrise://task/<id>?action=snooze_…` link, the briefs' menus and the Defer
+shortcut are deferrals, as the list's Defer is: they move the task and leave the
+reminder to its lead time.
 
 ## Actions
 
