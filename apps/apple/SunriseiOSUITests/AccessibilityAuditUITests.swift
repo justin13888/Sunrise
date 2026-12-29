@@ -329,7 +329,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private func auditScreen(for types: XCUIAccessibilityAuditType) throws -> [String] {
         let titles = floatingTabTitles
         let misreads = routinesRowMisreads
-        var issues: [Finding]
+        var issues: [AuditFinding]
         do {
             issues = try runAuditor(for: types)
         } catch let error as NSError
@@ -346,11 +346,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         return issues.map(\.text)
     }
 
-    private struct Finding {
-        let type: XCUIAccessibilityAuditType
-        let text: String
-    }
-
     /// What is audited on an iPad's sheet: everything but contrast and text the
     /// accessibility API does not know of.
     ///
@@ -362,11 +357,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private static let sheetTypes = XCUIAccessibilityAuditType.all
         .subtracting([.contrast, .elementDetection])
 
-    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [Finding] {
-        var issues: [Finding] = []
+    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [AuditFinding] {
+        var issues: [AuditFinding] = []
         try app.performAccessibilityAudit(for: types) { issue in
             if !self.acceptsIssue(issue) {
-                issues.append(Finding(type: issue.auditType, text: Self.describe(issue)))
+                issues.append(AuditFinding(issue))
             }
             return true
         }
@@ -442,15 +437,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // user interface component". Enabled, it is the palette's accent
             // with its accent text, which passes, and the exception lapses.
             if element.identifier == "capture.add" { return !element.isEnabled }
-            // Not a defect: the empty task inspector's sentence, beside the
-            // list at an iPad's regular width, at the accessibility text
-            // sizes (#1438). In the palette's muted it read 4.86:1 from the
-            // rendered pixels on iOS 26.0, #6e6e73 on #fafafa, and the auditor
-            // passed the same sentence at the default size. On iOS 27.0 the
-            // inspector is #e7e9ed and muted read 4.17:1, which was a defect:
-            // the sentence is #57575b now, 5.9:1 there (#1625).
-            if element.label == "Select a task to see its details here." { return true }
-            if isTrayHeadingMisread(element) { return true }
+            if isPanelTextMisread(element) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
@@ -509,22 +496,6 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         return true
     }
 
-    /// Not a defect: the three texts over the rows of the calendar's task tray
-    /// on an iPad, which the auditor fails for contrast whatever their colour
-    /// (#1625).
-    ///
-    /// Measured from the rendered pixels on a 13-inch iPad, in light, iOS 27.0:
-    /// the title is #000000 on #e7e9ed, 17.28:1, and the sentence under it and
-    /// the section's heading are #57575b on #e6e9ed, 5.91:1. On iOS 26.0 the tray
-    /// is lighter, #fafafa, and every ratio higher. The two in grey were the
-    /// palette's muted, a real defect at 4.16:1, and are still reported now that
-    /// they are darker.
-    private func isTrayHeadingMisread(_ element: XCUIElement) -> Bool {
-        ["Tasks to Place", "Drag one onto the calendar, or place it in the next free slot.", "Unplanned"]
-            .contains(element.label)
-            && app.descendants(matching: .any)["calendar-tray"].exists
-    }
-
     /// Not the app's: a word the software keyboard offers over its keys, and
     /// the two buttons in a sheet's navigation bar, whose text UIKit stops
     /// growing as it does the tab bar's.
@@ -542,13 +513,5 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
                 .matching(NSPredicate(format: "label == %@", element.label))
                 .firstMatch.exists
         }
-    }
-
-    private static func describe(_ issue: XCUIAccessibilityAuditIssue) -> String {
-        let element = issue.element.map { element in
-            let identifier = element.identifier.isEmpty ? "no identifier" : element.identifier
-            return "\(identifier), label \"\(element.label)\", at \(element.frame)"
-        } ?? "no element"
-        return "- \(issue.compactDescription) (\(element)): \(issue.detailedDescription)"
     }
 }
