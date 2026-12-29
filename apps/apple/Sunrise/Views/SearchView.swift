@@ -45,7 +45,14 @@ struct SearchView: View {
         }
         .navigationTitle(L10n.Search.title)
         .modifier(TaskInspector(list: model.results, selection: selection, sheets: sheets, focus: focus))
-        .task { focus.wrappedValue = .search }
+        // Not on a phone, unless asked for: its keyboard covers the tab bar, so
+        // whoever opened Search could not leave it with one tap (#1633).
+        .task { if KeyboardClass.isDesktopClass { focus.wrappedValue = .search } }
+        .task(id: model.wantsKeyboard) {
+            guard model.wantsKeyboard else { return }
+            model.wantsKeyboard = false
+            focus.wrappedValue = .search
+        }
         .task { await model.follow() }
         // A saved search recalled from the Views menu lands here with its
         // query; the menu can name the screen but not what it searched for.

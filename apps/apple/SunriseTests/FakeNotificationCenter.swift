@@ -137,7 +137,7 @@ extension ReminderScheduler {
     /// The task reminders alone: a fresh vault also has the two briefs
     /// planned, at the default 08:00 and 20:00.
     var reminders: [PlannedNotification] {
-        scheduled.filter { $0.category == ReminderCategory(.taskReminder) }
+        scheduled.filter { $0.category.kind == .taskReminder }
     }
 }
 

@@ -239,16 +239,28 @@ Retention is bounded per channel on two axes, enforced on every append:
 | Age | 30 days | The same window every other retention number here uses. A device gone longer is a re-pair, not a resync. |
 | Size | 256 MiB per channel | Bounds the disk by `channels × cap` instead of by uptime. Far above the 16 MiB memory ring, so it binds in practice only for genuinely long-abandoned devices. |
 
-Eviction under either bound raises `evicted_through` exactly as the ring does,
-so a cursor below it still produces the typed `SYNC_CURSOR_GAP`. That error is
-now rare rather than routine — and because it is durable, it is *correct*: the
-server only claims ops are gone when they actually are.
+Eviction under either bound raises `evicted_through`, so a cursor below it still
+produces the typed `SYNC_CURSOR_GAP`. That error is now rare rather than routine,
+and because it is durable, it is *correct*: the server only claims ops are gone
+when they actually are. The mark goes to the highest op the device it names has
+signed, checked against the key that device is registered with. An op the device did
+not sign raises nothing. Where the relay knows no key of the device, or cannot read the
+frame, the number the op claims is taken
+([ADR-0086 §6](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md#6-any-device-tells-it-again-which-devices-are-revoked)).
+
+The check runs under the lock of the append, and a device can send ops with bad
+signatures in its own name. So an append that has read 1024 of those stops deleting
+once it has freed as many bytes as it added, and the next one goes on. A channel does not
+grow past its size bound for it. Frames past the age bound may stay longer, and the
+delay grows with the number of bad signatures: a channel full of small ops that have
+them can take hundreds of appends, or more, to clear.
 
 ## Op write path (implemented)
 
 1. Client `OpBatch` arrives as one `POST /api/v1/sync/ops`, and the handler rebuilds the wire frame from it.
 2. Server reads each op's cleartext routing header for `(device_id, seq)`. It
-   verifies **no signature** — it holds no key that could — and enforces
+   refuses a batch with an op in another device's name, but verifies **no
+   op's signature** here (retention does, before it deletes one), and enforces
    **no quota**. Before that, the handler charges the batch's op count to the
    device's op budget and refuses `429 RATE_LIMITED` past it
    ([`api.md`](./api.md) §Rate limits), which bounds how fast a device writes,

@@ -24,7 +24,8 @@ struct CalendarTaskTray: View {
                 EmptyStateView(
                     title: L10n.Calendar.Tray.emptyTitle,
                     systemImage: AppAction.taskTray.symbol,
-                    description: L10n.Calendar.Tray.emptyMessage
+                    description: L10n.Calendar.Tray.emptyMessage,
+                    quiet: .formMuted
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -55,7 +56,7 @@ struct CalendarTaskTray: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.Calendar.Tray.title).font(.headline)
-                Text(L10n.Calendar.Tray.caption).font(.caption).foregroundStyle(.muted)
+                Text(L10n.Calendar.Tray.caption).font(.caption).foregroundStyle(.formMuted)
             }
             Spacer(minLength: 8)
             Button { tray.isOpen = false } label: {
@@ -86,7 +87,7 @@ struct CalendarTaskTray: View {
         if !tasks.isEmpty {
             Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.muted)
+                .foregroundStyle(.formMuted)
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
@@ -155,7 +156,7 @@ private struct CalendarTrayRow: View {
                     // needs all of it.
                     if !isLarge {
                         Image(systemName: "circle")
-                            .font(.caption).foregroundStyle(.muted).accessibilityHidden(true)
+                            .font(.caption).foregroundStyle(.formMuted).accessibilityHidden(true)
                     }
                     Text(task.title).lineLimit(isLarge ? nil : 3)
                 }

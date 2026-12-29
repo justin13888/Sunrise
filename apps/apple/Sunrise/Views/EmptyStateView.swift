@@ -14,11 +14,13 @@ struct EmptyStateView: View {
     let title: String
     let systemImage: String
     let description: String
+    /// The colour of its quiet parts: another where it is not on the background.
+    var quiet: ThemedColor = .muted
 
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                EmptyStateWords(title: title, systemImage: systemImage, description: description)
+                EmptyStateWords(title: title, systemImage: systemImage, description: description, quiet: quiet)
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -31,13 +33,14 @@ struct EmptyStateWords: View {
     let title: String
     let systemImage: String
     let description: String
+    var quiet: ThemedColor = .muted
 
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: systemImage)
                 .font(.largeTitle)
                 .imageScale(.large)
-                .foregroundStyle(.muted)
+                .foregroundStyle(quiet)
                 .padding(.bottom, 4)
                 .accessibilityHidden(true)
             Text(title)
@@ -45,7 +48,7 @@ struct EmptyStateWords: View {
                 .accessibilityAddTraits(.isHeader)
             Text(description)
                 .font(.callout)
-                .foregroundStyle(.muted)
+                .foregroundStyle(quiet)
         }
         .multilineTextAlignment(.center)
         .padding(24)

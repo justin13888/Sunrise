@@ -123,17 +123,6 @@ async fn has_more(
 ) -> Result<bool, MetadataError> {
     let (account_h, stream_id) = told.log;
     let (maker, seen) = (device_id_of(&told.maker_key), signed(told.seen_seq));
-    let deleted = tx
-        .query_opt(
-            "SELECT 1 FROM relay_evicted WHERE account_h = $1 AND stream_id = $2
-             AND device_id = $3 AND evicted_through > $4",
-            &[&&account_h[..], &&stream_id[..], &&maker[..], &seen],
-        )
-        .await
-        .map_err(unavailable)?;
-    if deleted.is_some() {
-        return Ok(true);
-    }
     // The lowest claim first: what is made up to get in the way is high. One at
     // a time, because together they may be the whole log.
     let frames = tx
@@ -160,5 +149,15 @@ async fn has_more(
             return Ok(true);
         }
     }
-    Ok(false)
+    // Last, because retention may delete a frame between two of these reads, and
+    // raises the number in the transaction that does.
+    let deleted = tx
+        .query_opt(
+            "SELECT 1 FROM relay_evicted WHERE account_h = $1 AND stream_id = $2
+             AND device_id = $3 AND evicted_through > $4",
+            &[&&account_h[..], &&stream_id[..], &&maker[..], &seen],
+        )
+        .await
+        .map_err(unavailable)?;
+    Ok(deleted.is_some())
 }

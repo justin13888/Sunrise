@@ -471,6 +471,7 @@ mod tests {
         for who in [&a, &b] {
             let key = (crate::account_ns::account_key(who), STREAM);
             s.relay_append(
+                who,
                 key,
                 b"frame",
                 &[],
