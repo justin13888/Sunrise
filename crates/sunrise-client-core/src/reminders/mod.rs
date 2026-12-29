@@ -93,6 +93,9 @@ pub const FOCUS_NOTE: &str = "Held for focus";
 pub const ON_TOMORROW_NOTE: &str = "Already planned for tomorrow";
 /// The same, for a task on a later date.
 pub const AFTER_TOMORROW_NOTE: &str = "Already planned for after tomorrow";
+/// The same, for a task that is on tomorrow's date in the zone it was written
+/// in, and today for the reader.
+pub const TOMORROW_ELSEWHERE_NOTE: &str = "Already on tomorrow's date in the task's time zone";
 
 /// How a wall-clock time is written on a notification.
 ///

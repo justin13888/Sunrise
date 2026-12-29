@@ -21,7 +21,8 @@ use super::ledger::NotificationLedger;
 use super::plan::{past_a_day, snoozed};
 use super::schedule::{read_inputs, read_policy, Inputs};
 use super::sources::{is_dated, Candidate};
-use super::{identifier, ClockStyle, PlannedNotification, AFTER_TOMORROW_NOTE, ON_TOMORROW_NOTE};
+use super::{identifier, ClockStyle, PlannedNotification};
+use super::{AFTER_TOMORROW_NOTE, ON_TOMORROW_NOTE, TOMORROW_ELSEWHERE_NOTE};
 
 /// How long a snooze is kept after it fired, for a device that was offline to
 /// read; older ones are dropped by the next snooze.
@@ -134,10 +135,10 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
 /// The task whose plan the caller moves by `span`, or the answer where a
 /// snooze until tomorrow has nowhere to move it ([`past_a_day`]).
 ///
-/// The button is not offered there, but one rings with it: a build from before
-/// that rule scheduled it, or it was read a day or more before its task and
-/// pressed on the eve. The OS takes a notification down as its button is
-/// pressed, so to do nothing would look like a snooze that worked.
+/// The button is not offered there, but one can be on screen with it: a build
+/// from before that rule scheduled it, or the time zone changed after it rang.
+/// The OS takes a notification down as its button is pressed, so to do nothing
+/// would look like a snooze that worked.
 fn snooze_task(inputs: &Inputs, c: Candidate, span: SnoozeSpan) -> PressOutcome {
     let Some(id) = c.entity else {
         return PressOutcome::Stale;
@@ -159,15 +160,19 @@ fn snooze_task(inputs: &Inputs, c: Candidate, span: SnoozeSpan) -> PressOutcome 
 
 /// The reminder `c` again, now and without a sound, saying which day its task
 /// is on, with the buttons that still do something.
+///
+/// The day is the reader's. [`past_a_day`] goes by the plan's own date, and a
+/// task written in a zone ahead can be on tomorrow's date there and still come
+/// today: it is said to be neither tomorrow nor later.
 fn answer(inputs: &Inputs, mut c: Candidate) -> PlannedNotification {
     let day = |at: Timestamp| at.to_zoned(inputs.tz.clone()).date();
     let plan = c.plan.as_ref().and_then(|plan| plan.resolve_in(&inputs.tz));
-    let is_tomorrow = plan.map(day) == day(inputs.now).tomorrow().ok();
+    let days = plan.and_then(|at| day(at).since(day(inputs.now)).ok());
     c.actions = c.kind.other_actions().to_vec();
-    let note = if is_tomorrow {
-        ON_TOMORROW_NOTE
-    } else {
-        AFTER_TOMORROW_NOTE
+    let note = match days.map(|span| span.get_days()) {
+        Some(..=0) => TOMORROW_ELSEWHERE_NOTE,
+        Some(1) => ON_TOMORROW_NOTE,
+        _ => AFTER_TOMORROW_NOTE,
     };
     PlannedNotification {
         level: InterruptionLevel::Passive,

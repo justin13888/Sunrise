@@ -341,12 +341,13 @@ button could only leave it there or bring it forward. "In an hour" stays. The
 core decides, as of the time the reminder rings, so every client offers the
 same buttons.
 
-A press can still come, from a notification an older build put up, or one that
-rang two days before its task and was read on the eve. It writes nothing and
-counts no deferral. The system takes a notification down when its button is
-pressed, so the client puts the same reminder up again, silently, saying
-"Already planned for tomorrow" (or "for after tomorrow"), with the buttons that
-still do something.
+A press can still come, from a notification an older build put up, or after the
+time zone changed under one on screen. It writes nothing and counts no deferral.
+The system takes a notification down when its button is pressed, so the client
+puts the same reminder up again, silently, saying "Already planned for tomorrow"
+(or "for after tomorrow"), with the buttons that still do something. A task
+written in a time zone ahead can come today and be on tomorrow's date there; its
+answer is "Already on tomorrow's date in the task's time zone".
 
 Every other
 snooze moves the notification alone, and is written to the vault as

@@ -17,11 +17,16 @@ fn now() -> u64 {
 }
 
 async fn vault(dir: &std::path::Path) -> Core {
+    vault_in(dir, "America/Toronto").await
+}
+
+/// The vault in `dir`, on a device in `zone`.
+async fn vault_in(dir: &std::path::Path, zone: &str) -> Core {
     Core::open(
         CoreConfig::with_clock(
             dir.to_path_buf(),
             "test",
-            Arc::new(crate::host::HostClock::new(now, "America/Toronto")),
+            Arc::new(crate::host::HostClock::new(now, zone)),
             Arc::new(sunrise_core::SystemRng),
         ),
         Unlock::DevicePaired {
@@ -555,6 +560,88 @@ async fn a_snooze_until_tomorrow_never_brings_a_task_forward() {
         panic!("the press moved the task or was dropped");
     };
     assert_eq!(said.body, "Already planned for after tomorrow");
+    core.shutdown().await;
+}
+
+/// A task written in another zone is on that zone's date. Its date can be
+/// tomorrow's while it is today here, and the answer says neither that it is
+/// tomorrow nor later.
+#[tokio::test]
+async fn a_task_on_tomorrows_date_elsewhere_is_answered_as_such() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault_in(dir.path(), "America/Los_Angeles").await;
+    let stream = task_in(&core, "Work", 0).await.0;
+    // 22:00 on 1 June in Los Angeles.
+    let civil = jiff::civil::date(2026, 6, 2).at(14, 0, 0, 0);
+    let task = core
+        .submit(Command::CreateTask(TaskDraft {
+            title: "Call Tokyo".into(),
+            stream_id: Some(stream),
+            planned_at: Some(SunriseTime::zoned(civil, "Asia/Tokyo")),
+            reminder_lead_s: Some(600),
+            ..TaskDraft::default()
+        }))
+        .await
+        .unwrap()
+        .entity;
+    let planned = plan(&core).await;
+    let rang = about_tasks(&planned)
+        .into_iter()
+        .find(|n| n.entity == Some(task))
+        .unwrap();
+    assert_eq!(rang.fire_at_ms, at(NOW) + (17 * 60 - 10) * 60_000);
+    assert_eq!(rang.actions, [Action::MarkDone, Action::SnoozeOneHour]);
+    let now_ms = u64::try_from(rang.fire_at_ms).unwrap();
+    let PressOutcome::Answer(said) = pressed(&core, now_ms, rang, Action::SnoozeTomorrow).await
+    else {
+        panic!("the press was dropped");
+    };
+    assert_eq!(
+        said.body,
+        "Already on tomorrow's date in the task's time zone"
+    );
+    core.shutdown().await;
+}
+
+/// The buttons are those for when it rings. Quiet hours carry a reminder due at
+/// 23:55 to 03:00 on its task's own day, where tomorrow is another day.
+#[tokio::test]
+async fn a_reminder_quiet_hours_carry_past_midnight_offers_tomorrow() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let window = PrefValue::TimeWindow {
+        start: jiff::civil::time(22, 0, 0, 0),
+        end: jiff::civil::time(3, 0, 0, 0),
+    };
+    let key = "notifications.quiet_hours.window";
+    set(&core, key, window, PrefTarget::Vault).await;
+    // 00:05 in Toronto.
+    task_led(&core, "Work", 16 * 60 + 5, 10).await;
+    let plan = plan(&core).await;
+    let rings = about_tasks(&plan)[0];
+    assert_eq!(rings.fire_at_ms, at(NOW) + 19 * 60 * 60_000);
+    assert!(rings.actions.contains(&Action::SnoozeTomorrow));
+    core.shutdown().await;
+}
+
+/// A new time zone moves midnight, so the reminder the OS holds is replaced by
+/// one with the other buttons, at the same instant.
+#[tokio::test]
+async fn a_new_time_zone_replaces_a_reminder_whose_buttons_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    // 00:05 on 2 June in Toronto, 21:05 on 1 June in Vancouver.
+    task_led(&core, "Work", 16 * 60 + 5, 10).await;
+    let east = plan(&core).await;
+    core.shutdown().await;
+    drop(core);
+    let core = vault_in(dir.path(), "America/Vancouver").await;
+    let west = schedule(&core, request(held(&east))).await.unwrap();
+    let (before, after) = (about_tasks(&east)[0], about_tasks(&west)[0]);
+    assert!(!before.actions.contains(&Action::SnoozeTomorrow));
+    assert!(after.actions.contains(&Action::SnoozeTomorrow));
+    assert_eq!(before.fire_at_ms, after.fire_at_ms);
+    assert!(west.changes.replace.contains(after));
     core.shutdown().await;
 }
 
