@@ -390,6 +390,7 @@ fn a_sponsor_refuses_a_request_that_answers_another_accounts_offer() {
             joiner.request(),
             BTreeMap::new(),
             BTreeSet::new(),
+            None,
             1_700_000_000_000,
         )
         .unwrap_err();
@@ -402,6 +403,7 @@ fn a_sponsor_refuses_a_request_that_answers_another_accounts_offer() {
         joiner.request(),
         BTreeMap::new(),
         BTreeSet::new(),
+        None,
         1_700_000_000_000,
     )
     .expect("the account that made the offer grants it");

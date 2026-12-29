@@ -291,6 +291,10 @@ impl Engine {
                 )? {
                     learned.push((k.stream_id, k.epoch));
                 }
+                // It is sealed to this identity, whoever else the publisher sealed it
+                // to. Where that turns out to have been replaced to shut a device out,
+                // nothing is written under it.
+                self.keychain.record_bundled_identity(tx, k, &publisher)?;
             }
             // A restored device that holds `ID_S_priv` re-seals any epoch it
             // now holds and a re-seal request names, as it would on learning

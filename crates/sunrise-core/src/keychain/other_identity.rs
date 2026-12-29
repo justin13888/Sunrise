@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
-use sunrise_crypto::STREAM_KEY_ID_LEN;
+use sunrise_crypto::{stream_key_id, BundledKey, STREAM_KEY_ID_LEN};
 
 use super::rows::insert_identity_name;
 use super::Keychain;
@@ -190,6 +190,22 @@ impl Keychain {
         }
         let key = (&stream, epoch, &key_id[..]);
         insert_identity_name(tx, key, &self.device_id, &self.identity_id())
+    }
+
+    /// Record that `publisher` sealed the key to this device's account identity, in a
+    /// key bundle this device opened.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn record_bundled_identity(
+        &self,
+        tx: &Transaction<'_>,
+        k: &BundledKey,
+        publisher: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        let key_id = stream_key_id(&k.key);
+        let key = (&k.stream_id, k.epoch, &key_id[..]);
+        insert_identity_name(tx, key, publisher, &self.identity_id())
     }
 
     /// Whether a device believed here says a key goes with `identity`.

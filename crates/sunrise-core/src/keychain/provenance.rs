@@ -416,7 +416,7 @@ impl Keychain {
     /// Who made the key, where this device did or whoever did told it so. What
     /// anybody else says of it is not passed on: a device cut off later could
     /// have said it, and it would then be believed as this device's word.
-    fn key_maker_tx(
+    pub(super) fn key_maker_tx(
         &self,
         tx: &Transaction<'_>,
         stream_id: &[u8; 16],

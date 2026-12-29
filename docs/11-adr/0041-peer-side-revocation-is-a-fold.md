@@ -654,8 +654,11 @@ has heard everything.
   Stream before it replaces the identity, so those epochs are sealed to the old one too.
   They are minted again with the next write.
 - *A key that names nothing is written under as before*: one from a build before
-  `DOC_SCHEMA_V` 41, a pairing grant or a key bundle. No Stream gets an epoch for the
-  upgrade.
+  `DOC_SCHEMA_V` 41, or from a pairing grant such a build gave. No Stream gets an epoch
+  for the upgrade. A key from a key bundle names nothing either, but the bundle is of one
+  account identity, and the reader records that identity for each key in it. A restored
+  vault then stops writing under those keys once it hears that the identity was replaced
+  to shut a device out.
 - *It stays in the key bundle.* A restore needs it to read what was written.
 
 Leaving out what comes after a missing revocation was the other choice. It is wrong in
@@ -725,9 +728,9 @@ op.
   epoch it would write under first. The grant then carries one key per epoch, up
   to that one: one of the account's where there is one. On the vault-meta stream
   planted keys are left out. A Stream whose live key is damaged is left out as
-  above, and the pairing goes through. Nor has it a field for what a key comes
-  after
-  ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
+  above, and the pairing goes through.
+  What the sponsor was told of a key and lacks itself goes with the grant, by the
+  section below.
   Leaving out every key known only from a grant was tried. No device then says that
   the others have those keys, so each paired device mints an epoch of its own on its
   first revocation.
@@ -754,6 +757,63 @@ op.
   migration reads one.
 - *A rotation* seals only the key it just minted. *A snapshot* carries no key,
   and is written only under an epoch this device would write under.
+
+#### What a grant and a bundle say of their keys
+
+A sponsor that lacks a revocation, or the account's next identity, was told of either by
+the envelope that brought it the key. Its grant used to drop that. The joiner then
+answered the removed device's certificate with the key, and sealed the key to the old
+identity in its own key bundle, where a removed founding device opens it
+([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
+
+So the grant carries it (`KeyStatements`, grant field 5): for each key the revocations
+the sponsor was told of and lacks, and the account identities it was told the key goes
+with and does not know. The joiner stores each as the sponsor's word, as if the sponsor
+had sent it the key in an envelope. The rules above then hold for the joiner as they do
+for its sponsor, and for whoever the joiner pairs.
+
+- *The sponsor's own revocations are not repeated.* The joiner adopts those (§5).
+- *A key with no word on its identity goes with the one the joiner is paired under.* The
+  sponsor would seal it to that one. Should that identity be replaced to shut a device
+  out, the joiner stops writing under the key, as its sponsor does.
+- *A key made for an identity its maker had not moved to* names sixteen zero bytes and
+  the maker, since the grant does not say who holds a key.
+- *What the sponsor has from a key bundle alone* is named with the bundle's publisher. The
+  joiner stores the key as that publisher's and not as its sponsor's.
+- *It is a claim and is not checked.* A sponsor hands over every key of the account, so a
+  false word is the least it can do with them. The joiner refuses a grant that speaks
+  in the joiner's own name.
+- *Too much to carry is made coarser and never dropped.* A grant has one size limit. A
+  sponsor told of so much that the grant would not fit says all of it of all the keys,
+  up to 64 revocations with each removed device once before any is there twice. A key
+  then waits for its maker where it need not.
+- *An older build on either side ignores the field.* An older sponsor sends none, and
+  says nothing of its keys.
+
+**The key bundle cannot say it.** `core-v0.2.0` refuses a bundle with a field or a version
+it does not know, and replaces a pinned one it refuses. A bundle that said more would
+be lost to the next device of that build. So the reader leaves the keys to the one that
+knows:
+
+> **The rule.** A device does not answer a certificate with a key it has from a key
+> bundle alone, while the bundle's publisher is a member and has said nothing else of
+> the key.
+
+- The publisher holds every key it bundled and applies the same certificate. It answers,
+  unless it was told to keep the key.
+- It ends when the publisher sends the key in an envelope, which says what it comes
+  after, and when the publisher is cut off here. What another device says does not end
+  it: that can be the removed one.
+- A withdrawal still sends every key, as the user's word.
+- If the publisher is gone and nobody removed it, a new device lacks the key until
+  another member with the key answers. Removing the lost device ends it.
+
+The other way would be to leave a key out of the bundle where a revocation is missing.
+"Which account identity a key goes with" says why that is wrong.
+
+**The recovery code needs nothing.** It carries only the vault-meta genesis keys. Every
+device ever admitted holds those, the removed ones too, so there is nobody to keep them
+from.
 
 #### A Stream nobody writes to
 
@@ -869,20 +929,18 @@ an epoch more than 64 above its highest.
   1. An older build does, as above, and so does any device for a key it has from such
      a build alone. Such a build also writes under a key made for an identity since
      replaced, and the others write under one that it made.
-  2. A restored vault does for the keys of its bundle, which names nothing. So it does
-     for those of the file a restore replaced, where that is from before migration
-     0069. It writes under such a key too, until a device that knows better mints
-     above.
-  3. A joiner does for the keys of its grant, which names neither, where its sponsor
-     had not heard of the revocation or of the replacement: to the removed device when
-     that asks, and to the old identity in the joiner's own bundle
-     ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
-  4. Any device does for a removed device that was not among the 64 named.
-  5. Any device does for a key of which only devices it has cut off since said
-     what it goes with.
+  2. A vault restored from a backup does for the keys of the file it replaced, where
+     that is from before migration 0069. It writes under such a key too, until a device
+     that knows better mints above. The relay also has to hold back what the key's
+     maker sent, since that names both.
+  3. Any device does for a removed device that was not among the 64 named.
+  4. Any device does for a key of which only devices it has cut off since said
+     what it goes with. A key from the bundle of a device cut off since is one.
 
-  In 2 and 3 the relay also has to hold back what the key's maker sent, since that
-  names both. In 1 it does not.
+  A vault restored from the recovery code does not hand on the keys of its bundle, and
+  does not write under them once it has the replacement of the identity they were
+  sealed to. A paired device does what its sponsor would. Neither was so before
+  [#1614](https://github.com/justin13888/Sunrise/issues/1614).
 - *A device that is itself revoked* and has not heard that it was taken back. It
   may not mint, so what it writes to the vault-meta stream goes under the epoch
   the others share, also where another device it knows is cut off reads that.

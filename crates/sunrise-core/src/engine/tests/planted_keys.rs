@@ -291,13 +291,13 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     }
     absorb(a, &lone, 0, &StreamKey::from_bytes([5; 32]));
 
-    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     assert_eq!(keys[&lone].last_key_value().map(|(e, _)| *e), Some(below));
     let stream = EntityRef::new(EntityKind::Stream, lone);
     a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
         .unwrap();
 
-    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     for (stream, epoch, key) in &planted {
         let carried = keys[stream].values().any(|k| k == key.as_bytes());
         assert_eq!(carried, *stream == lone, "epoch {epoch}");
@@ -310,7 +310,7 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     assert_eq!(live(&META_STREAM), Some((meta, *meta_key.as_bytes())));
     assert_eq!(live(&lone).unwrap().0, below + 4);
     assert!(!keys[&lone].contains_key(&0));
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), keys);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, keys);
 }
 
 /// Damage the wrap of every key `n` holds at `(stream, epoch)`, as a corrupt
@@ -337,13 +337,13 @@ fn a_pairing_grant_leaves_out_a_stream_whose_live_key_is_damaged() {
     let mut n = account(2);
     let lone = [0x77; 16];
     let a = &mut n[A];
-    let whole = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let whole = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     writes_under(a, lone);
     let stream = EntityRef::new(EntityKind::Stream, lone);
     a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
         .unwrap();
     damage(a, lone, 2);
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), whole);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, whole);
 }
 
 /// A damaged vault-meta key is left out alone. Without the genesis key the
@@ -352,12 +352,12 @@ fn a_pairing_grant_leaves_out_a_stream_whose_live_key_is_damaged() {
 fn a_pairing_grant_carries_the_vault_meta_keys_that_open() {
     let mut n = b_and_r_revoked();
     let a = &mut n[A];
-    let mut want = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let mut want = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     let live = writes_under(a, META_STREAM).0;
     damage(a, META_STREAM, live);
     want.get_mut(&META_STREAM).unwrap().remove(&live).unwrap();
     assert!(want[&META_STREAM].contains_key(&1));
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), want);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, want);
 }
 
 /// The key bundle has a key R delivered only to read with, whichever device the

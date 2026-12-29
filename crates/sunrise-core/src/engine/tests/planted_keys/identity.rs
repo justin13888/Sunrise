@@ -157,6 +157,76 @@ fn a_bundle_for_the_old_identity_has_no_key_of_the_new_one() {
     }
 }
 
+/// **Nor in the bundle of a device it is paired with** (#1614): the joiner has the keys
+/// from a grant, and is sent none of what names the new identity.
+#[test]
+fn a_joiner_bundles_no_key_its_sponsor_was_told_goes_with_another_identity() {
+    for kept in [KeptBack::RevocationAndTransition, KeptBack::Transition] {
+        let mut n = with_a_restored_vault();
+        let live = removed_unheard(&mut n, kept);
+        let j = joiner(&mut n[C], 12);
+        n.push(j);
+        let new = n.len() - 1;
+        let got = in_the_bundle_of(&mut n, new, LAPTOP);
+        assert!(!got.is_empty(), "it bundles what the account had before");
+        for (stream, key) in &live {
+            assert!(holds(&n[new], *stream, key), "the grant has it");
+            let leaked = got.contains(&(*stream, stream_key_id(&key.1)));
+            assert!(!leaked, "{kept:?}: the laptop reads {stream:?}");
+        }
+    }
+}
+
+/// **The same for the key the replacement is sealed under**, which names no identity.
+/// The grant says who made it, so the joiner knows what it goes with once it has the
+/// replacement and nothing else.
+#[test]
+fn a_joiner_knows_whose_next_identity_a_key_goes_with() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    replaces_the_identity(&mut n);
+    let (epoch, key_id) = of_the_replacement(&n);
+    hears_up_to_the_replacement(&mut n, C, true);
+    let j = joiner(&mut n[C], 12);
+    n.push(j);
+    let new = n.len() - 1;
+    let named = (META_STREAM, key_id);
+    assert_eq!(
+        n[new].e.keychain.stream_keys_at(&META_STREAM, epoch).len(),
+        1
+    );
+    assert!(!in_the_bundle_of(&mut n, new, LAPTOP).contains(&named));
+
+    // The zero bytes stand for N's identity and not for the sponsor's, which is what
+    // they would be taken for if the grant did not say who made the key.
+    let sql = "SELECT made_by FROM stream_key_origins WHERE key_id = ?1 AND named_by = ?2";
+    let by = n[C].id();
+    let args = params![&key_id[..], &by[..]];
+    let maker: Vec<u8> = n[new].db.conn().query_row(sql, args, |r| r.get(0)).unwrap();
+    assert_eq!(maker, n[N].id());
+}
+
+/// **A key a sponsor holds is one it seals to the identity it is under.** Where that was
+/// replaced to shut a device out, a joiner that learns so writes under none of them, though
+/// it was sent nothing its sponsor wrote.
+#[test]
+fn a_joiner_does_not_write_under_a_key_of_an_identity_since_replaced() {
+    let mut n = with_a_restored_vault();
+    let stream = [0x5a; 16];
+    let old = writes_under(&mut n[C], stream);
+    let j = joiner(&mut n[C], 12);
+    n.push(j);
+    let new = n.len() - 1;
+    assert_eq!(writes_under(&mut n[new], stream), old);
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    replaces_the_identity(&mut n);
+    pass_but(&mut n, new, &[]);
+    let (epoch, _) = writes_under(&mut n[new], stream);
+    assert!(epoch > old.0, "it mints above");
+}
+
 /// **It is left out until this device learns of the identity, and no longer.** The
 /// revocation is still missing then.
 #[test]

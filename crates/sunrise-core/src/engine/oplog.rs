@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::{stream_key_id, StreamKey};
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
+use sunrise_pairing::KeyStatements;
 use sunrise_storage::{Db, OpLog, Outbox};
 // `open_op_row` is the only user and is `#[cfg(test)]`.
 use super::chain::{fold_chain, hash_of_stored, set_op_hash, writer_links};
@@ -770,24 +771,7 @@ impl Engine {
             {
                 continue;
             }
-            // A withdrawal is the user's word that the device is a member. A
-            // certificate is only the device's own. Neither says anything of a
-            // revocation of this very device that somebody else made.
-            let early = Keychain::is_early_tx(tx, &stream_id, epoch, key_id)?;
-            let leaves_out = match scope {
-                BackfillScope::Missing => {
-                    early
-                        || self
-                            .keychain
-                            .maker_is_unheard_tx(tx, &stream_id, epoch, key_id, device_id)?
-                }
-                BackfillScope::All => {
-                    early
-                        && Keychain::unheard_revoked_tx(tx, &stream_id, epoch, key_id)?
-                            .contains(device_id)
-                }
-            };
-            if leaves_out {
+            if self.is_kept_from(tx, (stream_id, epoch, key_id), device_id, scope)? {
                 continue;
             }
             let seal_under = genesis.as_ref().filter(|_| stream_id == META_STREAM);
@@ -833,6 +817,35 @@ impl Engine {
             sent += 1;
         }
         Ok(sent)
+    }
+
+    /// Whether a backfill leaves this key to a device that knows more of it.
+    ///
+    /// A withdrawal is the user's word that the device is a member. A certificate is
+    /// only the device's own. Neither says anything of a revocation of this very device
+    /// that somebody else made.
+    fn is_kept_from(
+        &self,
+        tx: &Transaction<'_>,
+        (stream_id, epoch, key_id): ([u8; 16], u32, [u8; 8]),
+        device_id: &[u8; 16],
+        scope: BackfillScope,
+    ) -> rusqlite::Result<bool> {
+        let early = Keychain::is_early_tx(tx, &stream_id, epoch, key_id)?;
+        Ok(match scope {
+            BackfillScope::Missing => {
+                early
+                    || Keychain::left_to_its_publisher_tx(tx, (stream_id, epoch, key_id))?.is_some()
+                    || self
+                        .keychain
+                        .maker_is_unheard_tx(tx, &stream_id, epoch, key_id, device_id)?
+            }
+            BackfillScope::All => {
+                early
+                    && Keychain::unheard_revoked_tx(tx, &stream_id, epoch, key_id)?
+                        .contains(device_id)
+            }
+        })
     }
 
     /// The keys a backfill sends ([`Keychain::keys_to_pass_on_tx`]), after
@@ -968,16 +981,22 @@ impl Engine {
     /// the sponsor does this, for one pairing, so it is one mint per Stream. A
     /// Stream left without a live key is left out of the grant.
     ///
+    /// With them, what this device was told of a key and lacks itself
+    /// ([`Keychain::granted_statements_tx`]).
+    ///
     /// # Errors
     /// Storage failures.
     pub(crate) fn pairing_stream_keys(
         &self,
         db: &mut Db,
-    ) -> Result<PairingStreamKeys, sunrise_storage::DbError> {
+    ) -> Result<(PairingStreamKeys, KeyStatements), sunrise_storage::DbError> {
         let now_ms = self.clock.now_ms();
         db.with_tx(|tx| {
             self.mint_missing_epochs(tx, &BTreeSet::new(), now_ms)?;
-            self.keychain.pairing_stream_keys_tx(tx)
+            let keys = self.keychain.pairing_stream_keys_tx(tx)?;
+            let known = self.known_identities(tx)?;
+            let said = self.keychain.granted_statements_tx(tx, &known, &keys)?;
+            Ok((keys, said))
         })
     }
 

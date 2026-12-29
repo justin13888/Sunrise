@@ -98,13 +98,19 @@ pub(in crate::engine::tests) fn joiner(sponsor: &mut Node, seed: u8) -> Node {
         db: db_root(ROOT),
     };
     let bounds = crate::engine::read_bounds_for_pairing(sponsor.db.conn()).unwrap();
-    for (stream, epochs) in sponsor.e.pairing_stream_keys(&mut sponsor.db).unwrap() {
+    let (keys, said) = sponsor.e.pairing_stream_keys(&mut sponsor.db).unwrap();
+    for (stream, epochs) in &keys {
         for (epoch, key) in epochs {
-            absorb(&mut n, &stream, epoch, &StreamKey::from_bytes(key));
+            let source = crate::keychain::granted_source(Some(&said), stream, *epoch);
+            absorb_from(&mut n, stream, *epoch, &StreamKey::from_bytes(*key), source);
         }
     }
-    n.db.with_tx(|tx| crate::engine::adopt_sponsor_read_bounds(tx, &bounds, T0))
-        .unwrap();
+    let identity = sponsor.e.keychain.identity_id();
+    n.db.with_tx(|tx| {
+        crate::engine::adopt_sponsor_read_bounds(tx, &bounds, T0)?;
+        Keychain::record_granted_statements(tx, &keys, &said, &identity)
+    })
+    .unwrap();
     n.e.publish_device_cert(&mut n.db).unwrap();
     trust(&n.e, &mut n.db, &sponsor.e);
     n
@@ -116,12 +122,13 @@ pub(in crate::engine::tests) fn absorb(
     epoch: u32,
     key: &StreamKey,
 ) {
+    absorb_from(n, stream, epoch, key, KeySource::Pairing);
+}
+
+fn absorb_from(n: &mut Node, stream: &[u8; 16], epoch: u32, key: &StreamKey, source: KeySource) {
     let (kc, rng) = (&n.e.keychain, n.e.rng.as_ref());
-    n.db.with_tx(|tx| {
-        let source = KeySource::Pairing;
-        kc.absorb_stream_key(tx, stream, epoch, key, source, rng, T0)
-    })
-    .unwrap();
+    n.db.with_tx(|tx| kc.absorb_stream_key(tx, stream, epoch, key, source, rng, T0))
+        .unwrap();
 }
 
 /// An account of a founder and `n - 1` paired devices, in the order they

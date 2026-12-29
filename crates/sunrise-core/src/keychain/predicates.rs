@@ -126,3 +126,19 @@ pub(super) const MADE_BY_A_MEMBER: &str = "(k.source IN ('local', 'legacy', 'rec
     WHERE m.stream_id = k.stream_id AND m.epoch = k.epoch AND m.key_id = k.key_id
       AND NOT EXISTS (
           SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (m.named_by, m.made_by))))";
+
+/// Over a `stream_key_holders` row aliased `p`, that of a device which sent this one
+/// the key `k`: it is another device, is not cut off, and has said nothing of the key
+/// but in a key bundle, which names neither what a key comes after nor who made it.
+pub(super) const GAVE_IT_SILENTLY: &str = "(p.holder_device_id = p.named_by
+    AND p.stream_id = k.stream_id AND p.epoch = k.epoch AND p.key_id = k.key_id
+    AND p.named_by NOT IN (SELECT device_id FROM local_identity)
+    AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = p.named_by)
+    AND NOT EXISTS (
+        SELECT 1 FROM stream_key_origins o
+        WHERE o.stream_id = k.stream_id AND o.epoch = k.epoch AND o.key_id = k.key_id
+          AND o.named_by = p.named_by)
+    AND NOT EXISTS (
+        SELECT 1 FROM stream_key_holders h
+        WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
+          AND h.named_by = p.named_by AND h.holder_device_id != p.named_by))";

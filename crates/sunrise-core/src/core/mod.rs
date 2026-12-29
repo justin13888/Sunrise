@@ -1192,7 +1192,7 @@ impl Core {
         // The read bound travels with the keys, so the joiner starts with
         // this device's bound rather than none (#282). Read under the same
         // lock the keys are held under, from the table the engine owns.
-        let (stream_keys, read_bounds) = {
+        let ((stream_keys, statements), read_bounds) = {
             let mut db = self.db.lock();
             (
                 self.engine.pairing_stream_keys(&mut db)?,
@@ -1203,6 +1203,7 @@ impl Core {
             request,
             stream_keys,
             read_bounds,
+            Some(statements),
             self.now_ms(),
         )?)
     }
@@ -1233,8 +1234,7 @@ impl Core {
 
     /// Run a whole pairing against this vault in one process.
     ///
-    /// See [`crate::keychain::Keychain::pair_device_in_process`]: the same four
-    /// calls a real driver makes, with no transport between them. Test support,
+    /// The same four calls a real driver makes, with no transport between them. Test support,
     /// and the seam `sunrise-e2e` builds its two-replica fixtures on.
     ///
     /// # Errors
@@ -1247,18 +1247,10 @@ impl Core {
         seed_s: [u8; 32],
         seed_d: [u8; 32],
     ) -> Result<sunrise_pairing::PairingPayload, CoreError> {
-        self.ensure_open()?;
-        let mut db = self.db.lock();
-        // Read again below, once every Stream has an epoch to hand over.
-        self.engine.pairing_stream_keys(&mut db)?;
-        Ok(self.engine.keychain().pair_device_in_process(
-            &db,
-            nickname,
-            platform,
-            seed_s,
-            seed_d,
-            self.now_ms(),
-        )?)
+        let offer = self.export_pairing_offer()?;
+        let joiner = sunrise_pairing::PairingJoiner::new(offer, nickname, platform, seed_s, seed_d);
+        let grant = self.issue_pairing_grant(joiner.request())?;
+        Ok(joiner.accept(grant).map_err(KeychainError::from)?)
     }
 
     /// This device's name, as its own cert carries it and every replica's

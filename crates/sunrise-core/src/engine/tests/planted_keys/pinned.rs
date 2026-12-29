@@ -1,5 +1,7 @@
-//! A pinned key bundle and the keys nobody counts any more (#1639, ADR-0069 §3).
+//! A pinned key bundle and the keys nobody counts any more (#1639), and what a bundle
+//! cannot say of its keys (#1614). ADR-0069 §2 and ADR-0041 §Decision 4.
 
+use super::early::sent_out_of_order;
 use super::identity::{decides, pin, pins, Pin};
 use super::unheard::{holds, rotate};
 use super::*;
@@ -240,6 +242,98 @@ fn a_bundle_has_few_of_the_keys_a_removed_device_makes_up() {
         plant(r, a, PRIVATE_DOMAIN_BYTES, live - 1, &key);
     }
     assert!(plan_of(&mut n[A]).keys.len() <= before + 4);
+}
+
+/// **A vault restored from the code answers for no key it has from the bundle alone.** Its
+/// publisher was told that the keys come after a revocation it lacks, and a bundle cannot
+/// say so (#1614). Nor does a device paired with that vault.
+#[test]
+fn a_restored_vault_leaves_its_bundles_keys_to_the_publisher() {
+    let mut n = account(5);
+    let live = sent_out_of_order(&mut n);
+    let bundle = pins(&mut n, C);
+    // The restored vault trusts the members it knows, R among them.
+    let trusts = |n: &[Node], who: &mut Node| {
+        for from in n {
+            trust(&who.e, &mut who.db, &from.e);
+        }
+    };
+    let mut restored = restored_from(&bundle);
+    trusts(&n, &mut restored);
+    let mut paired = joiner(&mut restored, 12);
+    trusts(&n, &mut paired);
+    let asks = |n: &mut [Node], who: &mut Node| {
+        n[R].publish_cert();
+        deliver(&n[R].e, &n[R].db, &who.e, &mut who.db, false);
+        live.iter()
+            .filter(|(_, (_, key))| super::early::sealed_to(who, key, &n[R]) > 0)
+            .count()
+    };
+    for who in [&mut restored, &mut paired] {
+        for (stream, key) in &live {
+            assert!(holds(who, *stream, key));
+        }
+        assert_eq!(asks(&mut n, who), 0);
+        // What a device that wants the keys says of them changes nothing.
+        for (stream, (epoch, key)) in &live {
+            let lie = InnerOp::KeyEnvelope(KeyEnvelopePayload {
+                stream_id: *stream,
+                epoch: *epoch,
+                recipient: Recipient::Device([0xdd; 16]),
+                key_id: stream_key_id(key),
+                hpke_ciphertext: vec![0; 80],
+                held_by: vec![KeyHolder {
+                    device_id: n[R].id(),
+                }],
+                after: Vec::new(),
+                identity: None,
+            });
+            let genesis = n[R].e.keychain.stream_keys_at(&META_STREAM, 1)[0].clone();
+            let Node { e, db } = &mut n[R];
+            db.with_tx(|tx| e.emit_control_op(tx, &lie, T0, Some(&(1, genesis))))
+                .unwrap();
+        }
+        assert_eq!(asks(&mut n, who), 0);
+    }
+
+    // The vault writes under both.
+    restored.write("under the key of the bundle");
+    restored.publish_cert();
+    // Once the publisher is removed there is nobody to leave them to, and B gets them. A
+    // removes it. It removed R before that, which says that it made the keys.
+    let Node { e, db } = &mut n[A];
+    trust(e, db, &restored.e);
+    let c_id = n[C].id();
+    n[A].revoke(c_id);
+    deliver(&n[A].e, &n[A].db, &restored.e, &mut restored.db, false);
+    for gone in [C, R] {
+        let id = n[gone].id();
+        assert!(restored.e.is_read_bounded(restored.db.conn(), &id).unwrap());
+    }
+    n[B].publish_cert();
+    deliver(&n[B].e, &n[B].db, &restored.e, &mut restored.db, false);
+    let sealed = live
+        .iter()
+        .map(|(_, (_, key))| super::early::sealed_to(&restored, key, &n[B]) > 0);
+    assert_eq!(sealed.collect::<Vec<_>>(), [true, true]);
+}
+
+/// **Nor does it write under one once the identity of the bundle is replaced** to shut a
+/// device out: the bundle was sealed to that identity, and so its keys were.
+#[test]
+fn a_restored_vault_writes_under_no_key_of_a_bundle_for_a_replaced_identity() {
+    let mut n = account(3);
+    let stream = [0x5a; 16];
+    let old = writes_under(&mut n[A], stream);
+    let bundle = pins(&mut n, A);
+    let mut restored = restored_from(&bundle);
+    assert_eq!(writes_under(&mut restored, stream), old);
+    let shut_out = restored.e.keychain.identity_id();
+    restored
+        .db
+        .with_tx(|tx| Keychain::set_shut_out_identities_tx(tx, &[shut_out].into()))
+        .unwrap();
+    assert!(writes_under(&mut restored, stream).0 > old.0);
 }
 
 /// **A pin with a key nobody counts, where another device has one of the account's, is
