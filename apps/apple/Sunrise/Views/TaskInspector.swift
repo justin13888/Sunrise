@@ -83,15 +83,7 @@ struct TaskInspector: ViewModifier {
                 // holds as it goes away.
                 .id(task.id)
             } else {
-                // `EmptyStateView` rather than `ContentUnavailableView`, whose
-                // description is the system's grey: at the largest text
-                // sizes the iPad audit measured it under 4.5:1 here (#1438).
-                EmptyStateView(
-                    title: L10n.TaskEditor.inspectorEmptyTitle,
-                    systemImage: AppAction.toggleInspector.symbol,
-                    description: L10n.TaskEditor.inspectorEmpty,
-                    quiet: .formMuted
-                )
+                Self.nothingSelected
             }
         }
         // VoiceOver names the panel, so a user moving out of the list knows
@@ -99,6 +91,18 @@ struct TaskInspector: ViewModifier {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L10n.TaskEditor.inspector)
         .accessibilityIdentifier("task-inspector")
+    }
+
+    /// `EmptyStateView` rather than `ContentUnavailableView`, whose description
+    /// is the system's grey: at the largest text sizes the iPad audit measured
+    /// it under 4.5:1 here (#1438).
+    static var nothingSelected: some View {
+        EmptyStateView(
+            title: L10n.TaskEditor.inspectorEmptyTitle,
+            systemImage: AppAction.toggleInspector.symbol,
+            description: L10n.TaskEditor.inspectorEmpty,
+            quiet: .formMuted
+        )
     }
 }
 
