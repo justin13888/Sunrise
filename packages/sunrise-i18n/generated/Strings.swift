@@ -13,6 +13,11 @@ enum L10n {
     /// `String(format:locale:arguments:)` is what resolves a plural
     /// substitution: the looked-up format carries the variations with it.
     fileprivate static func tr(_ key: String, _ args: CVarArg...) -> String {
+        #if DEBUG
+            if let pseudo = PseudoLocale.current {
+                return String(format: pseudo.format(for: key), locale: Locale(identifier: "en"), arguments: args)
+            }
+        #endif
         let format = Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
         return String(format: format, locale: Locale.current, arguments: args)
     }
@@ -190,6 +195,8 @@ enum L10n {
         static func withdrawAwaitsUpdate(count: Int) -> String {
             L10n.tr("apple.devices.withdraw_awaits_update", count)
         }
+        /// Sunrise device
+        static var fallbackName: String { L10n.tr("apple.devices.fallback_name") }
     }
 
     enum Account {
@@ -554,6 +561,8 @@ enum L10n {
         static func unusableIdentifier(id: String) -> String {
             L10n.tr("apple.vaults.unusable_identifier", id)
         }
+        /// this vault has no key on this device
+        static var noKeyHere: String { L10n.tr("apple.vaults.no_key_here") }
     }
 
     enum Identity {
@@ -1228,6 +1237,16 @@ enum L10n {
         static var readOnlyAll: String { L10n.tr("apple.sync.read_only_all") }
         /// Some items in this vault use features a newer version of Sunrise added. You can still read and sync them.
         static var readOnlySome: String { L10n.tr("apple.sync.read_only_some") }
+        /// No relay is configured.
+        static var offNoRelay: String { L10n.tr("apple.sync.off_no_relay") }
+        /// A relay URL must start with http:// or https://.
+        static var offNotHttp: String { L10n.tr("apple.sync.off_not_http") }
+        /// A relay URL must start with http:// or https://. Sync moved from WebSocket to HTTP; drop the /sync path too.
+        static var offWebSocket: String { L10n.tr("apple.sync.off_web_socket") }
+        /// Sync is off because the Keychain would not read this device's relay id: {error}
+        static func offKeychain(error: String) -> String {
+            L10n.tr("apple.sync.off_keychain", error)
+        }
     }
 
     enum SyncHealth {
@@ -1645,6 +1664,12 @@ enum L10n {
         static var actionCancel: String { L10n.tr("apple.calendar.action_cancel") }
         /// A repeating block cannot be merged. Adjust its times instead.
         static var noteMergeRepeating: String { L10n.tr("apple.calendar.note_merge_repeating") }
+        /// no such block
+        static var noSuchBlock: String { L10n.tr("apple.calendar.no_such_block") }
+        /// subject
+        static var ghostSubject: String { L10n.tr("apple.calendar.ghost_subject") }
+        /// rippled
+        static var ghostRippled: String { L10n.tr("apple.calendar.ghost_rippled") }
 
         enum Tray {
             /// Tasks to Place
@@ -2652,6 +2677,14 @@ enum L10n {
         static var statInterruptions: String { L10n.tr("apple.focus.stat_interruptions") }
         /// Estimates run
         static var statEstimates: String { L10n.tr("apple.focus.stat_estimates") }
+        /// Focus
+        static var activity: String { L10n.tr("apple.focus.activity") }
+        /// Focusing
+        static var activityRunning: String { L10n.tr("apple.focus.activity_running") }
+        /// Focusing · time left
+        static var activityTimeLeft: String { L10n.tr("apple.focus.activity_time_left") }
+        /// Focus session
+        static var activityUntitled: String { L10n.tr("apple.focus.activity_untitled") }
     }
 
     enum SavedViews {
@@ -3992,6 +4025,13 @@ enum L10n {
         static var noTasks: String { L10n.tr("apple.snapshots.no_tasks") }
     }
 
+    enum Purpose {
+        /// Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent.
+        static var camera: String { L10n.tr("apple.purpose.camera") }
+        /// Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored.
+        static var location: String { L10n.tr("apple.purpose.location") }
+    }
+
     enum About {
         /// About
         static var title: String { L10n.tr("apple.about.title") }
@@ -4029,6 +4069,79 @@ enum L10n {
         static var diagnosticsPrompt: String { L10n.tr("apple.about.diagnostics_prompt") }
         /// The diagnostics could not be exported
         static var diagnosticsFailed: String { L10n.tr("apple.about.diagnostics_failed") }
+    }
+
+    enum ParkedChanges {
+        /// Diagnostics
+        static var section: String { L10n.tr("apple.parked_changes.section") }
+        /// Changes waiting for an update
+        static var waiting: String { L10n.tr("apple.parked_changes.waiting") }
+        /// Checking…
+        static var checking: String { L10n.tr("apple.parked_changes.checking") }
+        /// None
+        static var none: String { L10n.tr("apple.parked_changes.none") }
+        /// The core answered the parked-change count with something else.
+        static var unexpectedAnswer: String { L10n.tr("apple.parked_changes.unexpected_answer") }
+        /// From a newer version of Sunrise
+        static var unknownKind: String { L10n.tr("apple.parked_changes.unknown_kind") }
+        /// Written in a newer format
+        static var newerSchema: String { L10n.tr("apple.parked_changes.newer_schema") }
+        /// Refused after an update
+        static var replayRefused: String { L10n.tr("apple.parked_changes.replay_refused") }
+        /// Read differently by this version of Sunrise
+        static var schemaMismatch: String { L10n.tr("apple.parked_changes.schema_mismatch") }
+        /// Nested deeper than this version of Sunrise reads
+        static var tooDeep: String { L10n.tr("apple.parked_changes.too_deep") }
+        /// Every change this device has received has been applied.
+        static var captionNone: String { L10n.tr("apple.parked_changes.caption_none") }
+        /// Changes another device made that this one keeps but cannot apply yet. Nothing is lost: they are tried again when an update of Sunrise changes the format this device reads.
+        static var caption: String { L10n.tr("apple.parked_changes.caption") }
+    }
+
+    enum ShareSheet {
+        /// Adding to Sunrise…
+        static var adding: String { L10n.tr("apple.share_sheet.adding") }
+        /// Added to your Inbox
+        static var added: String { L10n.tr("apple.share_sheet.added") }
+        /// Sunrise files it the next time you open the app.
+        static var addedDetail: String { L10n.tr("apple.share_sheet.added_detail") }
+        /// Not added
+        static var notAdded: String { L10n.tr("apple.share_sheet.not_added") }
+        /// Done
+        static var done: String { L10n.tr("apple.share_sheet.done") }
+        /// Sunrise could not reach its shared storage on this device.
+        static var noStorage: String { L10n.tr("apple.share_sheet.no_storage") }
+        /// There was no text, link or image to add.
+        static var nothingUsable: String { L10n.tr("apple.share_sheet.nothing_usable") }
+        /// “{name}” is larger than the 100 MB an attachment can be.
+        static func tooLarge(name: String) -> String {
+            L10n.tr("apple.share_sheet.too_large", name)
+        }
+        /// “{name}” is empty, so there is nothing to attach.
+        static func empty(name: String) -> String {
+            L10n.tr("apple.share_sheet.empty", name)
+        }
+        /// Image {number, number}
+        static func imageName(number: Int) -> String {
+            L10n.tr("apple.share_sheet.image_name", number)
+        }
+    }
+
+    enum SharedCapture {
+        /// Shared image
+        static var image: String { L10n.tr("apple.shared_capture.image") }
+        /// Shared images ({count, number})
+        static func images(count: Int) -> String {
+            L10n.tr("apple.shared_capture.images", count)
+        }
+        /// Not attached: “{name}” was empty.
+        static func empty(name: String) -> String {
+            L10n.tr("apple.shared_capture.empty", name)
+        }
+        /// Not attached: “{name}” is larger than the 100 MB an attachment can be.
+        static func tooLarge(name: String) -> String {
+            L10n.tr("apple.shared_capture.too_large", name)
+        }
     }
 
     enum Widget {
@@ -4407,6 +4520,8 @@ enum L10n {
         static var taskType: String { L10n.tr("intents.task_type") }
         /// Task
         static var taskParameter: String { L10n.tr("intents.task_parameter") }
+        /// Stream
+        static var streamType: String { L10n.tr("intents.stream_type") }
 
         enum CaptureTask {
             /// Capture Task
@@ -4540,6 +4655,135 @@ enum L10n {
             static var endFocus: String { L10n.tr("intents.shortcuts.end_focus") }
         }
 
+        enum Keywords {
+            /// add
+            static var add: String { L10n.tr("intents.keywords.add") }
+            /// agenda
+            static var agenda: String { L10n.tr("intents.keywords.agenda") }
+            /// area
+            static var area: String { L10n.tr("intents.keywords.area") }
+            /// capture
+            static var capture: String { L10n.tr("intents.keywords.capture") }
+            /// check off
+            static var checkOff: String { L10n.tr("intents.keywords.check_off") }
+            /// complete
+            static var complete: String { L10n.tr("intents.keywords.complete") }
+            /// deep work
+            static var deepWork: String { L10n.tr("intents.keywords.deep_work") }
+            /// defer
+            static var `defer`: String { L10n.tr("intents.keywords.defer") }
+            /// done
+            static var done: String { L10n.tr("intents.keywords.done") }
+            /// due
+            static var due: String { L10n.tr("intents.keywords.due") }
+            /// end
+            static var end: String { L10n.tr("intents.keywords.end") }
+            /// finish
+            static var finish: String { L10n.tr("intents.keywords.finish") }
+            /// focus
+            static var focus: String { L10n.tr("intents.keywords.focus") }
+            /// inbox
+            static var inbox: String { L10n.tr("intents.keywords.inbox") }
+            /// later
+            static var later: String { L10n.tr("intents.keywords.later") }
+            /// list
+            static var list: String { L10n.tr("intents.keywords.list") }
+            /// open
+            static var `open`: String { L10n.tr("intents.keywords.open") }
+            /// pomodoro
+            static var pomodoro: String { L10n.tr("intents.keywords.pomodoro") }
+            /// postpone
+            static var postpone: String { L10n.tr("intents.keywords.postpone") }
+            /// project
+            static var project: String { L10n.tr("intents.keywords.project") }
+            /// snooze
+            static var snooze: String { L10n.tr("intents.keywords.snooze") }
+            /// stop
+            static var stop: String { L10n.tr("intents.keywords.stop") }
+            /// stream
+            static var stream: String { L10n.tr("intents.keywords.stream") }
+            /// summary
+            static var summary: String { L10n.tr("intents.keywords.summary") }
+            /// task
+            static var task: String { L10n.tr("intents.keywords.task") }
+            /// timer
+            static var timer: String { L10n.tr("intents.keywords.timer") }
+            /// today
+            static var today: String { L10n.tr("intents.keywords.today") }
+            /// todo
+            static var todo: String { L10n.tr("intents.keywords.todo") }
+            /// tomorrow
+            static var tomorrow: String { L10n.tr("intents.keywords.tomorrow") }
+            /// triage
+            static var triage: String { L10n.tr("intents.keywords.triage") }
+            /// unsorted
+            static var unsorted: String { L10n.tr("intents.keywords.unsorted") }
+        }
+
+        enum DeferTask {
+            /// Defer Task
+            static var title: String { L10n.tr("intents.defer_task.title") }
+            /// Pushes a Sunrise task out by an hour, to tomorrow, or to next week.
+            static var description: String { L10n.tr("intents.defer_task.description") }
+            /// Which task do you want to defer?
+            static var taskPrompt: String { L10n.tr("intents.defer_task.task_prompt") }
+            /// Until
+            static var until: String { L10n.tr("intents.defer_task.until") }
+            /// Deferred “{title}” for an hour.
+            static func deferredOneHour(title: String) -> String {
+                L10n.tr("intents.defer_task.deferred_one_hour", title)
+            }
+            /// Deferred “{title}” to tomorrow.
+            static func deferredTomorrow(title: String) -> String {
+                L10n.tr("intents.defer_task.deferred_tomorrow", title)
+            }
+            /// Deferred “{title}” to next week.
+            static func deferredNextWeek(title: String) -> String {
+                L10n.tr("intents.defer_task.deferred_next_week", title)
+            }
+        }
+
+        enum DeferSpan {
+            /// Defer Until
+            static var typeName: String { L10n.tr("intents.defer_span.type_name") }
+            /// In an hour
+            static var oneHour: String { L10n.tr("intents.defer_span.one_hour") }
+            /// Tomorrow
+            static var tomorrow: String { L10n.tr("intents.defer_span.tomorrow") }
+            /// Next week
+            static var nextWeek: String { L10n.tr("intents.defer_span.next_week") }
+        }
+
+        enum StreamSummary {
+            /// Get Stream Summary
+            static var title: String { L10n.tr("intents.stream_summary.title") }
+            /// Says how many tasks are open in a Sunrise stream, and names the first few.
+            static var description: String { L10n.tr("intents.stream_summary.description") }
+            /// Which stream?
+            static var streamPrompt: String { L10n.tr("intents.stream_summary.stream_prompt") }
+            /// Nothing is open in {stream}.
+            static func none(stream: String) -> String {
+                L10n.tr("intents.stream_summary.none", stream)
+            }
+            /// {count, plural, one {# task open in {stream}: {titles}.} other {# tasks open in {stream}: {titles}.}}
+            static func `open`(count: Int, stream: String, titles: String) -> String {
+                L10n.tr("intents.stream_summary.open", count, stream, titles)
+            }
+            /// {count, plural, one {# task open in {stream}: {titles}, and {rest, number} more.} other {# tasks open in {stream}: {titles}, and {rest, number} more.}}
+            static func openAndMore(count: Int, stream: String, titles: String, rest: Int) -> String {
+                L10n.tr("intents.stream_summary.open_and_more", count, stream, titles, rest)
+            }
+        }
+
+        enum FocusFilter {
+            /// Set Sunrise Streams
+            static var title: String { L10n.tr("intents.focus_filter.title") }
+            /// Shows only the chosen streams in Today, and mutes reminders from the other streams, while this Focus is on.
+            static var description: String { L10n.tr("intents.focus_filter.description") }
+            /// Streams
+            static var streams: String { L10n.tr("intents.focus_filter.streams") }
+        }
+
         enum Failure {
             /// Sunrise reported an open vault with nothing behind it. Reopen Sunrise and try again.
             static var vaultUnavailable: String { L10n.tr("intents.failure.vault_unavailable") }
@@ -4602,3 +4846,25 @@ enum L10n {
         static var productName: String { L10n.tr("common.product_name") }
     }
 }
+
+#if DEBUG
+    /// The pseudo-locale: every message accented, lengthened and bracketed, or
+    /// that text running from the right. Debug builds only, and never negotiated:
+    /// the `SunrisePseudoLocale` default switches it on
+    /// (`-SunrisePseudoLocale accented` at launch).
+    enum PseudoLocale: String, CaseIterable, Sendable {
+        case accented
+        case rtl
+
+        static let defaultsKey = "SunrisePseudoLocale"
+        static let table = "Pseudo"
+
+        /// What this process was launched with.
+        static let current = UserDefaults.standard.string(forKey: defaultsKey).flatMap(PseudoLocale.init)
+
+        /// The format string for a catalog key.
+        func format(for key: String) -> String {
+            Bundle.main.localizedString(forKey: "\(rawValue).\(key)", value: nil, table: Self.table)
+        }
+    }
+#endif

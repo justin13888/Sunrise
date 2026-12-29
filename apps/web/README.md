@@ -14,4 +14,7 @@ bun run --filter @sunrise/web dev       # dev server
 mise run web-e2e                        # Playwright end-to-end tests
 ```
 
+`?pseudo=accented` or `?pseudo=rtl` on the dev server's address shows the
+[pseudo-locale](../../docs/10-cross-cutting/i18n.md#pseudo-locale).
+
 A Cloudflare Pages deploy is wired up (`wrangler.toml`) but not enabled.

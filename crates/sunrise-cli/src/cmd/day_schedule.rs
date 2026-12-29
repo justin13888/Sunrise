@@ -90,7 +90,11 @@ async fn show(ctx: &Ctx<'_>, date: Option<&str>) -> CmdResult {
         }
     }
     for (n, w) in &day.schedule.month_day {
-        println!("{:<12} {}", format!("day {}", month_day_name(*n)), span(*w));
+        println!(
+            "{:<12} {}",
+            strings::day_schedule::day_of_month(&month_day_name(*n)),
+            span(*w)
+        );
     }
     for (d, o) in &day.schedule.date {
         let text = match o {
@@ -272,7 +276,7 @@ async fn clear(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
                 target: PrefTarget::Vault,
             })
             .await?;
-        println!("{key} cleared");
+        println!("{}", strings::prefs::cleared(&key));
     }
     Ok(())
 }

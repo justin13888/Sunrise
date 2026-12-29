@@ -141,27 +141,60 @@ export function selectArm(
     return parts;
 }
 
+/** A language tag's lower-cased subtags, or none for what is not one. */
+function subtags(tag: string): string[] {
+    const parts = tag.toLowerCase().replaceAll("_", "-").split("-");
+    return parts.every((p) => /^[a-z0-9]{1,8}$/.test(p)) ? parts : [];
+}
+
+function scriptOf(parts: readonly string[]): string | undefined {
+    return parts.slice(1).find((p) => /^[a-z]{4}$/.test(p));
+}
+
 /**
  * The catalog locale to serve for a list of requested locales, in the
  * requester's preference order (`navigator.languages`, say).
  *
- * An exact tag wins, then the requested tag's language subtag, then the
- * catalog's source locale. Matching is case-insensitive, as BCP 47 is.
+ * For each request in turn: the exact tag, then the tag with its last subtags
+ * dropped one by one (`zh-Hant-TW`, `zh-Hant`, `zh`), then any catalog locale
+ * in the same language that does not name another script (`pt-BR` for
+ * `pt-PT`). When no request finds one, the catalog's source locale. Matching
+ * is case-insensitive, as BCP 47 is, and what is not a tag is skipped.
+ *
+ * `rt::negotiate` in the CLI is this function in Rust. The Apple apps ask
+ * Foundation, which answers the same for the cases in
+ * `test/fixtures/negotiation.json`, the ones all three are tested on. It
+ * knows more than this rule about old and alternative codes and about
+ * scripts; `docs/10-cross-cutting/i18n.md` §Locale negotiation has the list.
  */
 export function negotiate(
     available: readonly string[],
     requested: readonly string[],
     source: string,
 ): string {
-    const lower = new Map(available.map((tag) => [tag.toLowerCase(), tag]));
-    for (const tag of requested) {
-        const exact = lower.get(tag.toLowerCase());
-        if (exact !== undefined) {
-            return exact;
+    const held = available.map((tag) => ({ tag, parts: subtags(tag) }));
+    for (const request of requested) {
+        const wanted = subtags(request);
+        for (let n = wanted.length; n > 0; n--) {
+            const prefix = wanted.slice(0, n).join("-");
+            const hit = held.find(({ parts }) => parts.join("-") === prefix);
+            if (hit !== undefined) {
+                return hit.tag;
+            }
         }
-        const language = lower.get(tag.split("-")[0]?.toLowerCase() ?? "");
-        if (language !== undefined) {
-            return language;
+        const script = scriptOf(wanted);
+        const sibling = held.find(({ parts }) => {
+            const theirs = scriptOf(parts);
+            return (
+                parts[0] === wanted[0] &&
+                wanted.length > 0 &&
+                (script === undefined ||
+                    theirs === undefined ||
+                    script === theirs)
+            );
+        });
+        if (sibling !== undefined) {
+            return sibling.tag;
         }
     }
     return source;

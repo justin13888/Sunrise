@@ -36,6 +36,9 @@ install to `~/Library/Logs/Sunrise/installs.log`.
 commit in the bundle (`tools/apple-build-stamp.sh`); Settings › About shows both and copies them for a
 bug report.
 
+`SUNRISE_PSEUDO=accented` or `=rtl` before either shows the
+[pseudo-locale](../../docs/10-cross-cutting/i18n.md#pseudo-locale).
+
 `mise run macos-open` generates the Xcode project and opens it. Every Apple task, and what each one
 does *not* do, is listed in [`docs/07-clients/mobile-ios.md`](../../docs/07-clients/mobile-ios.md#the-apple-tasks).
 The macOS build and UI tests are covered in [`docs/07-clients/desktop.md`](../../docs/07-clients/desktop.md#build).

@@ -293,7 +293,7 @@ final class RecurrenceField {
     /// other field must neither be blocked by that nor replace the rule.
     private let held: (text: String, rule: Recurrence)?
 
-    init(text: String = "every day") {
+    init(text: String = "every day") { // i18n-exempt: grammar the core parses
         self.held = nil
         self.text = text
         reparse()

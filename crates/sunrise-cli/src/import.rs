@@ -485,13 +485,13 @@ fn row(line: usize, obj: &Map<String, Value>) -> Result<Row, Problem> {
             .collect::<Result<_, _>>()
             .map_err(|_| Problem::WrongType {
                 field: "contexts",
-                expected: "list of strings",
+                expected: "list of strings", // i18n-exempt: a JSON type, as the import format names it
             })?,
         Some(_) => {
             return Err(Problem::WrongType {
                 field: "contexts",
-                expected: "list of strings",
-            })
+                expected: "list of strings", // i18n-exempt: a JSON type, as the import format names it
+            });
         }
     };
     Ok(Row {

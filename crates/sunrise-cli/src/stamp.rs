@@ -30,6 +30,7 @@ pub fn version_text() -> String {
 /// [`version_text`] for any build.
 fn version_lines(version: &str, commit: &str, dirty: bool, storage_v: u16) -> String {
     let dirty = if dirty { " (dirty)" } else { "" };
+    // i18n-exempt: read by a script and pasted into a bug report
     format!("sunrise {version}\ncommit {commit}{dirty}\nstorage_v {storage_v}\n")
 }
 

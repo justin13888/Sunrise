@@ -93,7 +93,11 @@ async fn list(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         );
         if c.class == ConflictClass::DependencyCycle {
             // The winner is the edge the rule sets aside: kept, not shown.
-            println!("  set aside  {}", write_line(&c.winner));
+            println!(
+                "  {}  {}",
+                strings::conflicts::set_aside(),
+                write_line(&c.winner)
+            );
             let names: Vec<String> = c.cycle.iter().map(EntityRef::to_str).collect();
             println!("  cycle  {}", names.join(" -> "));
             continue;
@@ -104,9 +108,10 @@ async fn list(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         }
         for e in &c.edited_while_deleted {
             println!(
-                "  edited while deleted  {}  by {}  ({})",
+                "  {}  {}  {}  ({})",
+                strings::conflicts::edited_while_deleted(),
                 short(&e.version),
-                &hex16(&e.device)[..8],
+                strings::conflicts::by(&hex16(&e.device)[..8]),
                 e.fields.join(", ")
             );
         }

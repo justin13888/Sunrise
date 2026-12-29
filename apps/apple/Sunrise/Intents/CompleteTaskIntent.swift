@@ -22,7 +22,12 @@ struct CompleteTaskIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.complete_task.description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
-        searchKeywords: ["done", "finish", "complete", "check off"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.done", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.finish", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.complete", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.check_off", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is

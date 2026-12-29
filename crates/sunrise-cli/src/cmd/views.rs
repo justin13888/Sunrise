@@ -143,7 +143,7 @@ pub(super) async fn views(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 strings::undo::edit(&v.name),
             )
             .await?;
-            println!("renamed  {name} -> {to}");
+            println!("{}  {name} -> {to}", strings::views::renamed());
             Ok(())
         }
         Some("delete") => {
@@ -193,8 +193,9 @@ async fn save(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let [name, view] = words.as_slice() else {
         return Err(strings::views::save_usage().into());
     };
-    let kind = parse_view_kind(view)
-        .ok_or_else(|| strings::views::bad_spec(&format!("unknown view {view:?}")))?;
+    let kind = parse_view_kind(view).ok_or_else(|| {
+        strings::views::bad_spec(&strings::views::unknown_view(&format!("{view:?}")))
+    })?;
     let mut filter = ViewFilter::default();
     if let Some(list) = flag_value(args, "--contexts") {
         for c in list.split(',').map(str::trim).filter(|c| !c.is_empty()) {
@@ -219,7 +220,13 @@ async fn save(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     }
     let sort = flag_value(args, "--sort").map_or(ViewSort::Default, |s| ViewSort::from_raw(&s));
     if sort.is_unknown() {
-        return Err(strings::views::bad_spec(&format!("unknown sort {:?}", sort.as_str())).into());
+        return Err(
+            strings::views::bad_spec(&strings::views::unknown_sort(&format!(
+                "{:?}",
+                sort.as_str()
+            )))
+            .into(),
+        );
     }
     let existing = live_views(ctx).await?.into_iter().find(|v| &v.name == name);
     let saved = if let Some(v) = existing {

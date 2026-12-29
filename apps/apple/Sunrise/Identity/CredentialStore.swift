@@ -41,6 +41,7 @@ struct StoredCredentials: Codable, Equatable, Sendable {
 extension StoredCredentials: CustomStringConvertible, CustomDebugStringConvertible {
     var description: String {
         "StoredCredentials(accessToken: <redacted>, refreshToken: "
+            // i18n-exempt: a debugger's and a log's view of the value
             + "\(refreshToken == nil ? "nil" : "<redacted>"), expiresAtMs: \(expiresAtMs))"
     }
 

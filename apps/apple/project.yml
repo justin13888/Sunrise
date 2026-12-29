@@ -168,6 +168,10 @@ settings:
       SUNRISE_DATA_DIRECTORY: Sunrise
       SUNRISE_CONFIG_DIRECTORY: sunrise
       SUNRISE_DISPLAY_NAME: Sunrise
+      # The pseudo-locale's strings, listed as a resource of every target
+      # below, are left out of a Release build. No target may set this again:
+      # its value would replace this one. `mise run pseudo-locale` holds both.
+      EXCLUDED_SOURCE_FILE_NAMES: Pseudo.xcstrings
 
 # Builds `out/SunriseCore.xcframework` + `out/swift/sunrise_core_bindings.swift`,
 # but only when there is something to build.
@@ -299,6 +303,14 @@ targets:
       - path: ../../packages/sunrise-i18n/generated/Strings.swift
         group: Generated
       - path: ../../packages/sunrise-i18n/generated/Localizable.xcstrings
+        group: Generated
+        buildPhase: resources
+      - path: ../../packages/sunrise-i18n/generated/Pseudo.xcstrings
+        group: Generated
+        buildPhase: resources
+      # The permission prompts in the user's language; the settings below hold
+      # the same English, which is what the keys must exist for.
+      - path: ../../packages/sunrise-i18n/generated/InfoPlist.xcstrings
         group: Generated
         buildPhase: resources
     dependencies:
@@ -572,6 +584,14 @@ targets:
       - path: ../../packages/sunrise-i18n/generated/Localizable.xcstrings
         group: Generated
         buildPhase: resources
+      - path: ../../packages/sunrise-i18n/generated/Pseudo.xcstrings
+        group: Generated
+        buildPhase: resources
+      # The permission prompts in the user's language; the settings below hold
+      # the same English, which is what the keys must exist for.
+      - path: ../../packages/sunrise-i18n/generated/InfoPlist.xcstrings
+        group: Generated
+        buildPhase: resources
     dependencies:
       - target: SunriseFFI
       - framework: ../../out/SunriseCore.xcframework
@@ -730,6 +750,9 @@ targets:
       - path: ../../packages/sunrise-i18n/generated/Localizable.xcstrings
         group: Generated
         buildPhase: resources
+      - path: ../../packages/sunrise-i18n/generated/Pseudo.xcstrings
+        group: Generated
+        buildPhase: resources
     dependencies:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
@@ -777,6 +800,9 @@ targets:
       - path: ../../packages/sunrise-i18n/generated/Localizable.xcstrings
         group: Generated
         buildPhase: resources
+      - path: ../../packages/sunrise-i18n/generated/Pseudo.xcstrings
+        group: Generated
+        buildPhase: resources
     dependencies:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
@@ -817,6 +843,14 @@ targets:
     platform: iOS
     sources:
       - path: Share
+      - path: ../../packages/sunrise-i18n/generated/Strings.swift
+        group: Generated
+      - path: ../../packages/sunrise-i18n/generated/Localizable.xcstrings
+        group: Generated
+        buildPhase: resources
+      - path: ../../packages/sunrise-i18n/generated/Pseudo.xcstrings
+        group: Generated
+        buildPhase: resources
     dependencies:
       - sdk: UIKit.framework
       - sdk: SwiftUI.framework
@@ -890,6 +924,9 @@ targets:
     platform: macOS
     sources:
       - path: SunriseTests
+      - path: ../../packages/sunrise-i18n/test/fixtures/negotiation.json
+        group: SunriseTests
+        buildPhase: resources
     dependencies:
       - target: Sunrise
     settings:
@@ -932,6 +969,9 @@ targets:
     platform: iOS
     sources:
       - path: SunriseTests
+      - path: ../../packages/sunrise-i18n/test/fixtures/negotiation.json
+        group: SunriseTests
+        buildPhase: resources
     dependencies:
       - target: SunriseiOS
     settings:

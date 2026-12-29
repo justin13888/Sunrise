@@ -8,8 +8,8 @@ use sunrise_domain::{NoteBody, Task, TaskPatch};
 use sunrise_id::EntityRef;
 
 use super::{
-    context_names, files, has, place_names, positionals, read_task, split_task_ids, stream_names,
-    task_id, unresolved_note, Archived, CmdResult, Ctx, LiveNames,
+    context_names, count, files, has, place_names, positionals, read_task, split_task_ids,
+    stream_names, task_id, unresolved_note, Archived, CmdResult, Ctx, LiveNames,
 };
 
 /// Print a task list, one `[x] id  title` row each, and how many files a task
@@ -223,8 +223,8 @@ pub(super) async fn show(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         "lateness   {}{}",
         lateness.state.as_str(),
         lateness.since.map_or_else(String::new, |at| format!(
-            " since {}",
-            when::describe(&at.into(), &reader)
+            " {}",
+            strings::show::since(&when::describe(&at.into(), &reader))
         ))
     );
     println!("deferred   {}", t.deferred_count);
@@ -273,6 +273,7 @@ fn blocker_line(b: &sunrise_core::BlockerRow) -> String {
         strings::show::blocker_closed()
     };
     let title = b.title.clone().unwrap_or_else(strings::show::blocker_gone);
+    // i18n-exempt: a row label, as `show`'s others are
     format!("waits on   {}  {state}  {title}", b.task.to_str())
 }
 
@@ -480,7 +481,11 @@ pub(super) async fn retitle(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     .await?;
     // Both titles, because the whole point of the command is that the old one
     // was wrong and a silent success would have to be checked with a `search`.
-    println!("{}  {title}  (was {:?})", id.to_str(), before.title);
+    println!(
+        "{}  {title}  ({})",
+        id.to_str(),
+        strings::retitle::was(&format!("{:?}", before.title))
+    );
     Ok(())
 }
 
@@ -563,7 +568,7 @@ pub(super) async fn defer(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     ctx.submit(one_or_bulk(items), strings::undo::defer(&titles.join(", ")))
         .await?;
     for (id, shown) in shown {
-        println!("{}  deferred to {shown}", id.to_str());
+        println!("{}  {}", id.to_str(), strings::defer::deferred_to(&shown));
     }
     Ok(())
 }
@@ -611,7 +616,7 @@ pub(super) async fn schedule(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         let shown = value
             .as_ref()
             .map_or_else(|| "-".to_owned(), |v| when::describe(v, &reader));
-        println!("{}  scheduled {shown}", id.to_str());
+        println!("{}  {}", id.to_str(), strings::schedule::scheduled(&shown));
     }
     Ok(())
 }
@@ -768,10 +773,10 @@ pub(super) async fn next(ctx: &Ctx<'_>, start: bool) -> CmdResult {
     for (i, r) in rows.iter().enumerate() {
         let marker = if i == 0 && start { "▶" } else { " " };
         println!(
-            "{marker} {}  {:<40} unblocks {}{}",
+            "{marker} {}  {:<40} {}{}",
             r.task.id.to_str(),
             r.task.title,
-            r.unblocks,
+            strings::focus::unblocks(count(r.unblocks)),
             files::mark(&counts, r.task.id)
         );
     }
@@ -810,7 +815,11 @@ pub(super) async fn focus(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     energy: None,
                 }))
                 .await?;
-            println!("{}  focus session started", res.entity.to_str());
+            println!(
+                "{}  {}",
+                res.entity.to_str(),
+                strings::focus::session_started()
+            );
             Ok(())
         }
     }
@@ -851,7 +860,11 @@ async fn end_focus(core: &Core, rest: &[String]) -> CmdResult {
         .await?;
         // Minutes, because a focus session is reported in minutes everywhere
         // else and a millisecond count is not a thing anyone reads.
-        println!("{}  focused {}m", id.to_str(), r.focused_ms / 60_000);
+        println!(
+            "{}  {}",
+            id.to_str(),
+            strings::focus::focused(&(r.focused_ms / 60_000).to_string())
+        );
     }
     Ok(())
 }

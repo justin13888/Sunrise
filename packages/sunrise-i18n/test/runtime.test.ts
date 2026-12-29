@@ -21,6 +21,7 @@ import {
     formatParts,
     negotiate,
 } from "../src/runtime";
+import negotiation from "./fixtures/negotiation.json";
 
 describe("formatParts", () => {
     const tasks = parseMessage(
@@ -81,6 +82,14 @@ describe("negotiate and direction", () => {
         expect(negotiate(["en", "pt"], ["pt-PT", "en"], "en")).toBe("pt");
         expect(negotiate(["en", "pl"], ["de-DE", "fr"], "en")).toBe("en");
         expect(negotiate(["en"], [], "en")).toBe("en");
+    });
+
+    // The CLI and the Apple apps run the same cases.
+    it.each(negotiation.cases)("chooses as every client does: $name", ({
+        requested,
+        chosen,
+    }) => {
+        expect(negotiate(negotiation.available, requested, "en")).toBe(chosen);
     });
 
     it("knows which languages are written right to left", () => {

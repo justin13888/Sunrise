@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Compile `i18n/*.toml` into the four committed files under `generated/`.
+ * Compile `i18n/*.toml` into the committed files under `generated/`.
  *
  * `mise run i18n` is this script. The outputs are committed for the reason the
  * design tokens' are (ADR-0029 §2): Xcode compiles `Strings.swift` and
@@ -15,15 +15,23 @@ import { argv, exit } from "node:process";
 import { fileURLToPath } from "node:url";
 import { type Catalog, CatalogError, loadCatalog } from "./src/catalog";
 import { emitRust } from "./src/emit-rust";
-import { emitSwift, emitXcstrings } from "./src/emit-swift";
-import { emitTs } from "./src/emit-ts";
+import {
+    emitInfoPlistXcstrings,
+    emitPseudoXcstrings,
+    emitSwift,
+    emitXcstrings,
+} from "./src/emit-swift";
+import { emitPseudoTs, emitTs } from "./src/emit-ts";
 
 /** Every output, as `(filename, emitter)`. The drift test reads the same list. */
 export const OUTPUTS: ReadonlyArray<
     readonly [string, (catalog: Catalog) => string]
 > = [
     ["messages.ts", emitTs],
+    ["pseudo.ts", emitPseudoTs],
     ["Localizable.xcstrings", emitXcstrings],
+    ["InfoPlist.xcstrings", emitInfoPlistXcstrings],
+    ["Pseudo.xcstrings", emitPseudoXcstrings],
     ["Strings.swift", emitSwift],
     ["strings.rs", emitRust],
 ];
