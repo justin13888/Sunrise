@@ -200,7 +200,8 @@ struct RowKeyboardTests {
     /// keyboard away after each key, and what was put off is done then.
     @Test
     func aPlaceIsFocusedWhileAHardwareKeyboardIsAttached() async throws {
-        guard #available(iOS 27, *) else { return } // iOS 26 keeps no focus in this window.
+        // A phone has no focus system, and puts nothing off.
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         try Self.attachKeyboard(true)
         defer { try? Self.attachKeyboard(false) }
         let window = try window()
