@@ -14,7 +14,7 @@ final class AuditRetryTests: XCTestCase {
     private func runs(ending ends: [Error?]) -> (Int, Bool) {
         var runs = 0
         do {
-            try onceMoreIfTheAuditTimedOut {
+            try onceMoreIfTheAuditTimedOut(after: 0) {
                 defer { runs += 1 }
                 if let error = ends[runs] { throw error }
             }
@@ -36,7 +36,7 @@ final class AuditRetryTests: XCTestCase {
     /// What the first run found is still there after the second.
     func testAFindingOfTheRunThatTimedOutIsKept() throws {
         var found: [String] = []
-        try onceMoreIfTheAuditTimedOut {
+        try onceMoreIfTheAuditTimedOut(after: 0) {
             guard found.isEmpty else { return }
             found.append("text is clipped")
             throw error(-56)

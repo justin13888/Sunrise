@@ -741,7 +741,10 @@ jobs:
     # A chosen set of the UI tests, on an iPad (#1546): `ipad_tests` in the same
     # task as `ios-app`'s, which `SUNRISE_IOS_PASS` narrows to this pass. It
     # repeats that job's eleven-minute build, on a second macOS runner, because
-    # the two passes in one job took about 80 of its 90 minutes. Not a required
+    # the two passes in one job took about 80 of its 90 minutes. Its simulator
+    # also boots during the build here. After the iPhone's pass it was tested as
+    # soon as it had booted, on a runner still so busy that an accessibility
+    # audit ran out of time twice (run 52589081352). Not a required
     # check: the ruleset names `ios-app`, which had this pass before.
     runs-on: macos-26
     # About 30 minutes: the build is eleven and the tests are fifteen.
