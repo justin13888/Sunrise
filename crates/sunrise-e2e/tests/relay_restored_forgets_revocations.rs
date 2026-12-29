@@ -28,7 +28,7 @@ use sunrise_server::relay::FrameHead;
 use sunrise_server::relay_log::{account_key, DurableCaps};
 use sunrise_server::store::NewDevice;
 use sunrise_server::{MetadataStore, ServerConfig, StaticVerifier, Store, Subject};
-use sunrise_sync::{ReinstateOutcome, SseTransport, Transport};
+use sunrise_sync::{ReinstateOutcome, SseTransport, ToldRevocation, Transport};
 use sunrise_wire_protocol::{
     encode_frame, FrameFlags, Hello, MsgKind, OpBatchPayload, REQUIRED_CLIENT_BITS,
     REQUIRED_SERVER_BITS,
@@ -405,7 +405,7 @@ async fn a_revoked_device_cannot_hold_its_revocation_up() {
     let now_ms = SystemClock.now_ms();
     relay
         .sqlite()
-        .relay_append(key, &frame, &head, 1, None, 0, now_ms, caps)
+        .relay_append(&relay.account, key, &frame, &head, 1, None, 0, now_ms, caps)
         .unwrap();
     world.back_up();
     revoke(&a, &b).await;
@@ -427,6 +427,63 @@ async fn a_revoked_device_cannot_hold_its_revocation_up() {
     for core in [b, c] {
         close(core).await;
     }
+    relay.stop().await;
+}
+
+/// A took its revocation of B back, and C tells of it as it knew it before. The
+/// relay believes the ops A's client sealed, in its log and once retention has
+/// deleted them, so B stays. It is the test that fails where the relay's check of a
+/// signature is no longer that of `sunrise-crypto`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_op_the_teller_has_not_read_keeps_the_device_in() {
+    let (_world, relay, [a, b, c]) = World::new().await;
+    let key = (account_key(&relay.account), [0; 16]);
+    let head_of_a = || relay.sqlite().relay_device_heads(key).unwrap()[&a.device_id()];
+    revoke(&a, &b).await;
+    wait_until("the relay is told", || relay.refuses(&b)).await;
+    wait_pending_zero(&a, TIMEOUT).await;
+    let mut told = ToldRevocation {
+        device_id: b.device_id(),
+        device_key: Some(b.device_signing_pub()),
+        revoked_by: a.device_signing_pub(),
+        revoked_at_ms: SystemClock.now_ms(),
+        stream_id: [0; 16],
+        maker: a.device_id(),
+        seen_seq: head_of_a(),
+    };
+    withdraw(&a, &b).await;
+    wait_until("the relay lets it in", || !relay.refuses(&b)).await;
+    wait_pending_zero(&a, TIMEOUT).await;
+    assert!(
+        head_of_a() > told.seen_seq,
+        "the withdrawal is an op of A's"
+    );
+
+    // Closed, so that A writes nothing more.
+    let mut by_c = relay.transport_of(&c);
+    for core in [&a, &b, &c] {
+        core.shutdown().await;
+    }
+    assert!(!by_c.tell_revocation(&told).await.expect("an answer"));
+    assert!(!relay.refuses(&b));
+
+    let caps = DurableCaps {
+        max_bytes: 1,
+        ..DurableCaps::default()
+    };
+    let now_ms = SystemClock.now_ms();
+    relay
+        .sqlite()
+        .relay_append(&relay.account, key, b"last", &[], 0, None, 0, now_ms, caps)
+        .unwrap();
+    assert_eq!(relay.sqlite().relay_len(key).unwrap(), 1);
+    assert!(!by_c.tell_revocation(&told).await.expect("an answer"));
+    assert!(!relay.refuses(&b));
+
+    // Nothing else kept it in.
+    told.seen_seq = head_of_a();
+    assert!(by_c.tell_revocation(&told).await.expect("an answer"));
+    assert!(relay.refuses(&b));
     relay.stop().await;
 }
 

@@ -253,7 +253,7 @@ fn to_id(v: &[u8]) -> Option<[u8; 16]> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{big, cursors, head, store, ACC, KEY};
+    use super::super::test_support::{big, cursors, head, store, ACC, KEY, NOBODY};
     use super::super::DurableCaps;
     use super::*;
 
@@ -262,6 +262,7 @@ mod tests {
         let s = store();
         for seq in 1..=3 {
             s.relay_append(
+                NOBODY,
                 KEY,
                 &[u8::try_from(seq).unwrap(); 8],
                 &head(seq),
@@ -283,9 +284,9 @@ mod tests {
     #[test]
     fn a_replayed_frame_carries_the_op_count_it_was_stored_with() {
         let s = store();
-        s.relay_append(KEY, b"three", &head(1), 3, None, 0, 1000, big())
+        s.relay_append(NOBODY, KEY, b"three", &head(1), 3, None, 0, 1000, big())
             .unwrap();
-        s.relay_append(KEY, b"opaque", &[], 0, None, 0, 1000, big())
+        s.relay_append(NOBODY, KEY, b"opaque", &[], 0, None, 0, 1000, big())
             .unwrap();
         let (frames, _) = s.relay_replay_after(KEY, 0, &HashMap::new()).unwrap();
         assert_eq!(frames.iter().map(|f| f.n_ops).collect::<Vec<_>>(), [3, 0]);
@@ -296,6 +297,7 @@ mod tests {
         let s = store();
         for seq in 1..=5 {
             s.relay_append(
+                NOBODY,
                 KEY,
                 &[u8::try_from(seq).unwrap(); 8],
                 &head(seq),
@@ -315,10 +317,10 @@ mod tests {
     #[test]
     fn channels_do_not_bleed_into_each_other() {
         let s = store();
-        s.relay_append(KEY, b"mine", &head(1), 1, None, 0, 1000, big())
+        s.relay_append(NOBODY, KEY, b"mine", &head(1), 1, None, 0, 1000, big())
             .unwrap();
         let other = (ACC, [0x99; 16]);
-        s.relay_append(other, b"theirs", &head(1), 1, None, 0, 1000, big())
+        s.relay_append(NOBODY, other, b"theirs", &head(1), 1, None, 0, 1000, big())
             .unwrap();
         let (frames, _) = s.relay_replay(KEY, &HashMap::new()).unwrap();
         assert_eq!(frames, vec![b"mine".to_vec()]);
@@ -333,6 +335,7 @@ mod tests {
         };
         for seq in 1..=5 {
             s.relay_append(
+                NOBODY,
                 KEY,
                 &[u8::try_from(seq).unwrap(); 8],
                 &head(seq),
@@ -365,6 +368,7 @@ mod tests {
         };
         for seq in 1..=5 {
             s.relay_append(
+                NOBODY,
                 KEY,
                 &[u8::try_from(seq).unwrap(); 8],
                 &head(seq),
@@ -376,7 +380,7 @@ mod tests {
             )
             .unwrap();
         }
-        s.relay_append(KEY, b"opaque", &[], 0, None, 0, 1000, caps)
+        s.relay_append(NOBODY, KEY, b"opaque", &[], 0, None, 0, 1000, caps)
             .unwrap();
         // The cases below reach a gap, or the comparison proves nothing about
         // the gap half.
@@ -404,7 +408,7 @@ mod tests {
     fn an_unparseable_frame_is_never_filtered_out() {
         let s = store();
         // No heads: the relay could not read the routing header.
-        s.relay_append(KEY, b"opaque", &[], 0, None, 0, 1000, big())
+        s.relay_append(NOBODY, KEY, b"opaque", &[], 0, None, 0, 1000, big())
             .unwrap();
         let (frames, _) = s.relay_replay(KEY, &cursors(u64::MAX)).unwrap();
         assert_eq!(

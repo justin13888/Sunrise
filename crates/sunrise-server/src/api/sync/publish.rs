@@ -361,6 +361,7 @@ async fn append(
         .store
         .relay_append_from(
             session.conn,
+            &session.account_id,
             key,
             frame,
             heads,

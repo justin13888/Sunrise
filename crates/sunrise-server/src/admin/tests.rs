@@ -244,6 +244,14 @@ async fn declare(h: &Harness, device: &(String, ed25519_dalek::SigningKey), appl
     .assert_status(StatusCode::NO_CONTENT);
 }
 
+/// One frame in the relay log of `channel`, which is `account_id`'s.
+fn store_frame(h: &Harness, account_id: &str, channel: crate::relay::StreamKey) {
+    let caps = h.state.durable_caps;
+    h.db()
+        .relay_append(account_id, channel, b"op", &[], 0, None, 1, T0_MS, caps)
+        .unwrap();
+}
+
 /// **The whole deletion, end to end.** An account with devices, a push
 /// token, relay frames, a channel in the in-memory ring, and both a committed
 /// blob and an unfinished upload is deleted through the two routes; nothing
@@ -260,19 +268,8 @@ async fn a_deleted_account_is_erased_completely_after_the_grace_period() {
         .upsert_push_token(&device_id, "apns", "tok", T0_MS)
         .unwrap();
     let account_h = crate::account_ns::account_key(&account_id);
-    h.db()
-        .relay_append(
-            (account_h, [0x11; 16]),
-            b"ciphertext",
-            &[],
-            0,
-            None,
-            1,
-            T0_MS,
-            h.state.durable_caps,
-        )
-        .unwrap();
     let own_channel = (account_h, [0x11; 16]);
+    store_frame(&h, &account_id, own_channel);
     let other_channel = ([0xEE; 16], [0x11; 16]);
     for channel in [own_channel, other_channel] {
         h.state

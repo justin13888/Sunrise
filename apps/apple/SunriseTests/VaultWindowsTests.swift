@@ -23,20 +23,49 @@ struct VaultWindowsTests: ShellTesting {
         let root = window(showing: RootView(session: session, surfaces: surfaces))
         #expect(try await eventually { surfaces.windows.openAnother != nil })
         let snapshot = window(showing: Text(verbatim: "A snapshot"))
-        #expect(snapshot.canBecomeMain && isInFront(snapshot, of: root))
+        #expect(snapshot.canBecomeMain)
+        #expect(await OwnWindows.comesInFront(snapshot, of: root))
 
         surfaces.follow(try #require(URL(string: "sunrise://triage")))
-        #expect(isInFront(root, of: snapshot), "a link")
+        #expect(await OwnWindows.comesInFront(root, of: snapshot), "a link")
 
         snapshot.makeKeyAndOrderFront(nil)
+        #expect(await OwnWindows.comesInFront(snapshot, of: root))
         #expect(surfaces.windows.bringForward(), "a menu item")
-        #expect(isInFront(root, of: snapshot))
+        #expect(await OwnWindows.comesInFront(root, of: snapshot))
 
         root.contentView = nil
         root.close()
         snapshot.close()
         surfaces.detach()
         await vault.bridge.shutdown()
+    }
+
+    /// Of two vault windows the one used last comes forward, whichever was made
+    /// first. While a full-screen app is in front, `orderedWindows` does not
+    /// tell which that is (#1626): here it keeps the order they were made in.
+    @Test
+    func theVaultWindowUsedLastComesForward() async throws {
+        let windows = VaultWindows()
+        let both = ["First", "Second"].map { window(showing: Text(verbatim: $0)) }
+        both.forEach(windows.add)
+        let stale: @convention(block) (NSApplication) -> [NSWindow] = { _ in both }
+        let method = try #require(
+            class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.orderedWindows))
+        )
+        let real = method_setImplementation(method, imp_implementationWithBlock(stale))
+        defer { method_setImplementation(method, real) }
+        let snapshot = window(showing: Text(verbatim: "A snapshot"))
+        for (used, other) in [(both[0], both[1]), (both[1], both[0])] {
+            used.makeKeyAndOrderFront(nil)
+            snapshot.makeKeyAndOrderFront(nil)
+            #expect(await OwnWindows.comesInFront(used, of: other))
+            #expect(await OwnWindows.comesInFront(snapshot, of: used))
+            #expect(windows.bringForward())
+            #expect(await OwnWindows.comesInFront(used, of: snapshot), "\(used.windowNumber)")
+            #expect(await OwnWindows.comesInFront(snapshot, of: other), "\(other.windowNumber)")
+        }
+        (both + [snapshot]).forEach { $0.close() }
     }
 
     /// With only a snapshot's window open a tap opens a vault window, and what
@@ -67,13 +96,6 @@ struct VaultWindowsTests: ShellTesting {
         window.contentView = NSHostingView(rootView: content)
         window.makeKeyAndOrderFront(nil)
         return window
-    }
-
-    private func isInFront(_ window: NSWindow, of other: NSWindow) -> Bool {
-        let order = NSApplication.shared.orderedWindows
-        guard let first = order.firstIndex(of: window),
-              let second = order.firstIndex(of: other) else { return false }
-        return first < second
     }
 }
 #endif

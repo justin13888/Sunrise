@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import Sunrise
@@ -51,6 +51,60 @@ struct SymbolBindingTests {
         #expect(mine.symbolBindings(in: [.block]).map(\.action) == [.planLater])
         #expect(Keymap.standard.symbolBindings(in: [.block]).isEmpty)
     }
+
+    /// A row of the calendar's tray registers its own commands, and the
+    /// calendar around it has the `?`. With `/` for Place, the row's commands
+    /// name the `?` as well, first, so it is `?` whichever set iOS asks first.
+    /// (A planning key cannot be `/`: vim has it where those work.)
+    @Test
+    func aSlashOfARowsOwnBringsTheQuestionMarkAroundIt() throws {
+        let slot = try #require(KeySlot.byID["tray.placeTask"])
+        let mine = Keymap(overrides: [slot: [press("/")]])
+        let keys = mine.symbolBindings(in: [slot.scope], within: [.window])
+        #expect(keys.map(\.chord) == [press("?"), press("/")])
+        #expect(keys.map(\.action) == [.cheatSheet, slot.action])
+        #expect(keys.map(\.scope) == [.window, slot.scope])
+        #expect(Keymap.standard.symbolBindings(in: [slot.scope], within: [.window]).isEmpty)
+    }
+
+    #if os(iOS)
+    /// Holds what a view inside sets of symbol commands is told of them.
+    @MainActor
+    private final class Told { var keys: SymbolKeysAround? }
+
+    private struct Reader: View {
+        let told: Told
+        @Environment(\.symbolKeysAround) private var around
+
+        var body: some View {
+            Color.clear.onAppear { told.keys = around }
+        }
+    }
+
+    /// The `?` a row registers for the calendar around it runs the calendar's
+    /// command, through any set in between, and the row's own key the row's.
+    @Test @MainActor
+    func aSymbolRunsWhereItsScopeIs() async throws {
+        let told = Told()
+        var ran: [String] = []
+        func commands(_ scope: KeyScope) -> SymbolKeyCommands {
+            SymbolKeyCommands(scopes: [scope], isLive: true) { ran.append("\(scope) \($0)") }
+        }
+        let stage = Stage {
+            Reader(told: told)
+                .modifier(commands(.tray)).modifier(commands(.block)).modifier(commands(.window))
+        }
+        defer { stage.close() }
+        #expect(await Stage.eventually { told.keys != nil })
+        let keys = try #require(told.keys)
+        #expect(keys.scopes == [.tray, .block, .window])
+
+        let place = try #require(KeySlot.byID["tray.placeTask"])
+        let mine = Keymap(overrides: [place: [press("/")]])
+        for binding in mine.symbolBindings(in: [.tray], within: [.block, .window]) { keys.perform(binding) }
+        #expect(ran == ["window \(AppAction.cheatSheet)", "tray \(place.action)"])
+    }
+    #endif
 }
 
 /// Chord normalisation, which is where a layout-dependent bug would live.

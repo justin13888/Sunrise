@@ -101,6 +101,9 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   take the keyboard at once, so the window asks for them for up to two seconds.
   There is one such hand-off for each window, and it ends when a field takes the
   keyboard or another command runs.
+  A view behind the list on screen (`RowHolder`) takes the keyboard for them
+  through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
+  set.
 
 ## Per-platform default keymaps
 

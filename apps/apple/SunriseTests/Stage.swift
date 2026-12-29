@@ -8,10 +8,29 @@ import SwiftUI
 final class Stage {
     let window: PlatformWindow
 
-    init(width: CGFloat = 400, height: CGFloat = 400, @ViewBuilder _ content: () -> some View) {
+    #if os(macOS)
+    /// A window that says how many pixels a point is, whatever its screen has.
+    private final class ScaledWindow: NSWindow {
+        var scale: CGFloat?
+        override var backingScaleFactor: CGFloat { scale ?? super.backingScaleFactor }
+    }
+    #endif
+
+    /// `scale` is for a test that reads pixels: a Mac's screen, and CI's, can
+    /// have one to a point, where a thin stroke is blended with what is behind it.
+    init(
+        width: CGFloat = 400,
+        height: CGFloat = 400,
+        scale: CGFloat? = nil,
+        @ViewBuilder _ content: () -> some View
+    ) {
         #if os(macOS)
         let frame = CGRect(x: 100, y: 100, width: width, height: height)
-        window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let scaled = ScaledWindow(
+            contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false
+        )
+        scaled.scale = scale
+        window = scaled
         window.isReleasedWhenClosed = false
         // The test host is not the app in front, so no window of it is active.
         let view = NSHostingView(rootView: content().environment(\.appearsActive, true))

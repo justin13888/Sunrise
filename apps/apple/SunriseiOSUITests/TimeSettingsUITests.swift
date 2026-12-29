@@ -4,6 +4,15 @@ import XCTest
 /// (#1488): what the Mac could already set, reached the way iOS reaches it.
 @MainActor
 final class TimeSettingsUITests: SunriseUITestCase {
+    /// In a time zone where it is noon or a little later, so that no test here
+    /// runs over midnight: the hours of today are not listed tomorrow (#1629).
+    override func setUp() async throws {
+        let offset = 12 - Int(Date().timeIntervalSince1970) / 3600 % 24
+        // These names count westward: Etc/GMT-5 is five hours ahead of UTC.
+        app.launchEnvironment["TZ"] = "Etc/GMT\(offset > 0 ? "-" : "+")\(abs(offset))"
+        try await super.setUp()
+    }
+
     /// A home zone is found by its city, chosen with a tap, and shown on the
     /// calendar beside the local hours while this device is somewhere else.
     func testAHomeZoneIsSearchedForAndShownOnTheCalendar() throws {
@@ -56,7 +65,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
         openSettingsOnAnyDevice()
         let monday = app.switches["day-schedule.2"].firstMatch
         reveal(monday, named: "Monday's switch")
-        monday.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        activate(monday.switches.firstMatch, named: "Monday's switch")
         XCTAssertTrue(waitUntil(timeout: 10) { monday.value as? String == "1" }, "switched on")
         XCTAssertTrue(
             app.buttons["day-schedule.wake"].firstMatch.appears(within: 10),
@@ -112,7 +121,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
         XCTAssertTrue(now.label.contains("Usual schedule"), "today has nothing of its own: \(now.label)")
         let hours = app.switches["day-schedule.date-has-hours"].firstMatch
         XCTAssertEqual(hours.value as? String, "1", "a new entry starts with hours")
-        hours.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        activate(hours.switches.firstMatch, named: "the switch for hours")
         XCTAssertTrue(waitUntil(timeout: 10) { hours.value as? String == "0" }, "switched off")
         activate(app.buttons["Save"].firstMatch, named: "the sheet's Save button")
         let added = app.descendants(matching: .any).matching(
