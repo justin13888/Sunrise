@@ -8,9 +8,12 @@ here, on a tree shaped as `xcresulttool` prints one.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("xcresult-failures.py")
 SPEC = importlib.util.spec_from_file_location("xcresult_failures", SCRIPT)
@@ -55,6 +58,24 @@ class Passed(unittest.TestCase):
         wrong = ["Audit/testBrowse: Skipped", "Audit/testCalendar: Failed"]
         self.assertEqual(SUBJECT.not_passed(ran, ["Audit"]), wrong)
         self.assertEqual(SUBJECT.not_passed(ran, ["Audit/testBrowse"]), wrong[:1])
+
+    def test_the_exit_status_says_so(self) -> None:
+        """The task reads nothing else: 0 when every name passed, and 1 if not."""
+        ran = report(testBrowse="Passed", testCalendar="Failed", testFocus="Skipped")
+        for name, status in [
+            ("testBrowse", 0),
+            ("testCalendar", 1),
+            ("testFocus", 1),
+            ("testGone", 1),
+        ]:
+            asked = ["xcresult-failures.py", "a.xcresult", "--passed", f"Audit/{name}"]
+            with (
+                self.subTest(name),
+                mock.patch.object(SUBJECT, "load", return_value=ran),
+                contextlib.redirect_stderr(io.StringIO()) as said,
+            ):
+                self.assertEqual(SUBJECT.main(asked), status)
+                self.assertEqual(name in said.getvalue(), status == 1)
 
 
 if __name__ == "__main__":

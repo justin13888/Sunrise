@@ -83,7 +83,7 @@ struct TaskRowView: View {
                     }
                     Text(title)
                         .strikethrough(facets.isDone)
-                        .foregroundStyle(facets.isDone ? ink.muted : AnyShapeStyle(.primary))
+                        .foregroundStyle(facets.isDone ? ink.muted : ink.text)
                         .modifier(TaskRowText(
                             value: Self.spokenValue(facets, isTicked: isTicked),
                             isSelected: isTicked || isCursor
