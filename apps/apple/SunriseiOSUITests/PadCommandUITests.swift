@@ -254,6 +254,30 @@ final class PadCommandUITests: PadKeyboardTestCase {
         XCTAssertTrue(apply.exists, "and did not write the plan, as Place does then")
     }
 
+    /// The sheet of shortcuts takes the keyboard from the tray's row, and gives
+    /// it back as it closes: the next Place is the row's again (#1631).
+    ///
+    /// The capture field gives up the keyboard first. On iPadOS 27.0 a view key
+    /// pressed from it can leave the window without a first responder for good,
+    /// and then no row takes the keyboard, sheet or not (#1636).
+    func testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet() throws {
+        openVault()
+        showInbox()
+        capture("Renew passport")
+        dismissKeyboard()
+        openTray()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
+        XCTAssertTrue(
+            pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .shift) }),
+            "? opened the sheet"
+        )
+        closeCheatSheet()
+
+        let apply = app.buttons["calendar-tray.apply"]
+        XCTAssertTrue(pressing(until: { apply.exists }, { pressReturn() }), "Return planned the task")
+    }
+
     /// The same by dragging the row onto the grid.
     func testATaskIsDraggedFromTheTray() throws {
         openVault()

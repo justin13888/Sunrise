@@ -316,17 +316,34 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// the screen, so what it found is dropped and the iPad counters it spent
     /// are restored before the second run. A second timeout fails the test,
     /// as one did before.
+    ///
+    /// Text that did not grow is measured once more, by that type alone, and
+    /// only what the second run finds is reported. The auditor steps the text
+    /// size down and up and reads the screen after each step, and an app on a
+    /// busy machine has not always drawn the new size by then. CI run
+    /// 52443743751 failed all five texts of the `?` sheet at accessibility5 so,
+    /// though its recording shows each of them following every step. The same
+    /// five fail here with the app's process stopped nine tenths of the time,
+    /// on a settled sheet as on one just opened, and never without. Text of a
+    /// fixed size fails both runs.
     private func auditScreen(for types: XCUIAccessibilityAuditType) throws -> [String] {
         let titles = floatingTabTitles
         let misreads = routinesRowMisreads
+        var issues: [AuditFinding]
         do {
-            return try runAuditor(for: types)
+            issues = try runAuditor(for: types)
         } catch let error as NSError
             where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
             floatingTabTitles = titles
             routinesRowMisreads = misreads
-            return try runAuditor(for: types)
+            issues = try runAuditor(for: types)
         }
+        if issues.contains(where: { $0.type == .dynamicType }) {
+            floatingTabTitles = titles
+            issues.removeAll { $0.type == .dynamicType }
+            issues += try runAuditor(for: .dynamicType)
+        }
+        return issues.map(\.text)
     }
 
     /// What is audited on an iPad's sheet: everything but contrast and text the
@@ -340,11 +357,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private static let sheetTypes = XCUIAccessibilityAuditType.all
         .subtracting([.contrast, .elementDetection])
 
-    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [String] {
-        var issues: [String] = []
+    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [AuditFinding] {
+        var issues: [AuditFinding] = []
         try app.performAccessibilityAudit(for: types) { issue in
             if !self.acceptsIssue(issue) {
-                issues.append(Self.describe(issue))
+                issues.append(AuditFinding(issue))
             }
             return true
         }
@@ -420,18 +437,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // user interface component". Enabled, it is the palette's accent
             // with its accent text, which passes, and the exception lapses.
             if element.identifier == "capture.add" { return !element.isEnabled }
-            // Not a defect: the empty task inspector's sentence, beside the
-            // list at an iPad's regular width, at the accessibility text
-            // sizes (#1438). It is `EmptyStateView`'s description, in the
-            // palette's muted colour; measured from the rendered pixels at
-            // accessibility5, it reads 4.86:1, muted #6e6e73 on the
-            // inspector's #fafafa, and the auditor passes the same sentence
-            // at the default size and Today's own empty state drawn the same
-            // way beside it.
-            // The task tray's, in the same column and colours: 4.86:1 as well.
-            if ["Select a task to see its details here.",
-                "Drag one onto the calendar, or place it in the next free slot."]
-                .contains(element.label) { return true }
+            if isPanelTextMisread(element) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
@@ -507,13 +513,5 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
                 .matching(NSPredicate(format: "label == %@", element.label))
                 .firstMatch.exists
         }
-    }
-
-    private static func describe(_ issue: XCUIAccessibilityAuditIssue) -> String {
-        let element = issue.element.map { element in
-            let identifier = element.identifier.isEmpty ? "no identifier" : element.identifier
-            return "\(identifier), label \"\(element.label)\", at \(element.frame)"
-        } ?? "no element"
-        return "- \(issue.compactDescription) (\(element)): \(issue.detailedDescription)"
     }
 }

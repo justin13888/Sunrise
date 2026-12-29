@@ -39,6 +39,8 @@ pub struct ReminderIntent {
     /// when that is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred_from: Option<Timestamp>,
+    /// The time it was planned from: when the thing itself happens.
+    pub at: SunriseTime,
     /// Which firing of it this is: [`occurrence_token`] of the time it was
     /// planned from. Changes when that time does, and not with the zone.
     pub occurrence: String,
@@ -189,6 +191,7 @@ pub fn plan_reminders_reported(
             fire_at,
             title: c.title.clone(),
             deferred_from: (fire_at != raw).then_some(raw),
+            at: c.at.clone(),
             occurrence: occurrence_token(&c.at),
             occurrence_key: c.occurrence_key.clone(),
         });
