@@ -24,7 +24,8 @@
 //! The only thing ever parsed out of them is the per-op routing head
 //! (`device_id`, `seq`) via [`sunrise_cbor::decode_envelope_header`], which
 //! reads the envelope's cleartext routing fields and never touches the
-//! ciphertext field. Storing opaque bytes it already relays is not a new
+//! ciphertext field, and the envelope's signature, which retention checks
+//! before it deletes an op ([`crate::op_sig`]). Storing opaque bytes it already relays is not a new
 //! privilege: `docs/06-server/overview.md` lists reading op *contents* as the
 //! non-responsibility, and durable encrypted op storage as an explicit
 //! responsibility.
@@ -42,7 +43,8 @@
 //!
 //! Deleting under either bound raises `evicted_through` exactly as the ring
 //! does, so a cursor below it still produces the typed `SYNC_CURSOR_GAP`. The
-//! error does not go away; it stops being routine.
+//! error does not go away; it stops being routine. An op the device it names did
+//! not sign raises nothing (ADR-0086 §6).
 
 use rusqlite::params;
 
@@ -111,6 +113,8 @@ mod test_support {
     pub(super) const STREAM: [u8; 16] = [0x11; 16];
     pub(super) const DEV: [u8; 16] = [0x22; 16];
     pub(super) const KEY: StreamKey = (ACC, STREAM);
+    /// An account no device is registered on, so that no op can be checked.
+    pub(super) const NOBODY: &str = "nobody";
 
     pub(super) fn store() -> Store {
         Store::open(None).unwrap()

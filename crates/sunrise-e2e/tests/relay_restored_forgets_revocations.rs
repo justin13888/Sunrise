@@ -405,7 +405,7 @@ async fn a_revoked_device_cannot_hold_its_revocation_up() {
     let now_ms = SystemClock.now_ms();
     relay
         .sqlite()
-        .relay_append(key, &frame, &head, 1, None, 0, now_ms, caps)
+        .relay_append(&relay.account, key, &frame, &head, 1, None, 0, now_ms, caps)
         .unwrap();
     world.back_up();
     revoke(&a, &b).await;

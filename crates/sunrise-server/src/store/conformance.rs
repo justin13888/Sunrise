@@ -285,6 +285,7 @@ impl MetadataStore for Unreachable {
     }
     async fn relay_append(
         &self,
+        _: &str,
         _: StreamKey,
         _: &[u8],
         _: &[FrameHead],
@@ -320,6 +321,8 @@ impl MetadataStore for Unreachable {
 
 pub(super) const NOW: u64 = 1_704_067_200_000;
 const DEV: [u8; 16] = [0x22; 16];
+/// An account with no devices, so that no op can be checked.
+const NOBODY: &str = "nobody";
 
 pub(super) fn subject(sub: &str) -> Subject {
     Subject::new("https://idp.example", sub)
@@ -363,6 +366,8 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     standing::an_older_revocation_does_not_undo_a_withdrawal(store).await;
     standing::a_device_the_relay_forgot_cannot_register_again(store).await;
     standing::a_withdrawal_that_was_deleted_still_counts(store).await;
+    standing::a_forged_op_that_was_deleted_does_not_count(store).await;
+    standing::what_cannot_be_checked_is_still_a_gap(store).await;
     rename::a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;
@@ -500,6 +505,7 @@ async fn relay_log_is_ordered_and_deduplicated(store: &dyn MetadataStore) {
     for seq in 1..=3u8 {
         store
             .relay_append(
+                NOBODY,
                 key,
                 &[seq; 8],
                 &head(seq.into()),
@@ -513,7 +519,17 @@ async fn relay_log_is_ordered_and_deduplicated(store: &dyn MetadataStore) {
             .unwrap();
     }
     store
-        .relay_append(other, b"theirs", &head(1), 1, None, 0, NOW, unbounded())
+        .relay_append(
+            NOBODY,
+            other,
+            b"theirs",
+            &head(1),
+            1,
+            None,
+            0,
+            NOW,
+            unbounded(),
+        )
         .await
         .unwrap();
     let (frames, gaps) = store
@@ -543,6 +559,7 @@ async fn relay_log_is_ordered_and_deduplicated(store: &dyn MetadataStore) {
     let ops_h = [7u8; 32];
     let first = store
         .relay_append(
+            NOBODY,
             key,
             b"batch",
             &head(4),
@@ -556,6 +573,7 @@ async fn relay_log_is_ordered_and_deduplicated(store: &dyn MetadataStore) {
         .unwrap();
     let again = store
         .relay_append(
+            NOBODY,
             key,
             b"batch",
             &head(4),
@@ -586,7 +604,17 @@ async fn the_size_bound_evicts_oldest_first(store: &dyn MetadataStore) {
     };
     for seq in 1..=5u8 {
         store
-            .relay_append(bounded, &[seq; 8], &head(seq.into()), 1, None, 0, NOW, caps)
+            .relay_append(
+                NOBODY,
+                bounded,
+                &[seq; 8],
+                &head(seq.into()),
+                1,
+                None,
+                0,
+                NOW,
+                caps,
+            )
             .await
             .unwrap();
     }
@@ -719,7 +747,17 @@ async fn erasure_is_whole_and_touches_no_other_account(store: &dyn MetadataStore
             .await
             .unwrap();
         store
-            .relay_append(channel, b"frame", &head(1), 1, None, 0, NOW, unbounded())
+            .relay_append(
+                NOBODY,
+                channel,
+                b"frame",
+                &head(1),
+                1,
+                None,
+                0,
+                NOW,
+                unbounded(),
+            )
             .await
             .unwrap();
         channels.push((d, channel));

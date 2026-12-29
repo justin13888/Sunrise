@@ -94,6 +94,7 @@ impl Restored {
         self.state
             .store
             .relay_append(
+                &account,
                 key,
                 &frame,
                 &head,

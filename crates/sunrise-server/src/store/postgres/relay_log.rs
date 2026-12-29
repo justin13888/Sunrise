@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use tokio_postgres::Transaction;
 
 use super::{signed, unavailable, unsigned, PgStore};
+use crate::op_sig::{keys_by_id, signed_through};
 use crate::relay::{ConnId, CursorGap, FrameHead, StreamKey};
 use crate::relay_log::{Appended, DurableCaps, Replay, ReplayFrame};
 use crate::store::tx::op;
@@ -106,6 +107,7 @@ impl PgStore {
     pub(super) async fn relay_append_from(
         &self,
         from: ConnId,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -193,7 +195,7 @@ impl PgStore {
             .await
             .map_err(unavailable)?;
         }
-        let evicted = evict(&tx, key, now_ms, caps).await?;
+        let evicted = evict(&tx, account_id, key, now_ms, caps).await?;
         tx.execute(
             "SELECT pg_notify($1, $2)",
             &[&self.connect().notify(), &notice(key, frame_id)],
@@ -423,10 +425,11 @@ impl PgStore {
 }
 
 /// Enforce both retention bounds for one channel, as `relay_log::append`'s
-/// `evict` does, raising `evicted_through` for every device a deleted frame
+/// `evict` does, raising `evicted_through` for what the deleted frames
 /// carried, and return how many frames went.
 async fn evict(
     tx: &Transaction<'_>,
+    account_id: &str,
     key: StreamKey,
     now_ms: u64,
     caps: DurableCaps,
@@ -463,21 +466,75 @@ async fn evict(
     if doomed.is_empty() {
         return Ok(0);
     }
-    // A frame with no readable head raises no watermark, as on SQLite.
-    tx.execute(
-        "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
-         SELECT $1, $2, device_id, MAX(max_seq) FROM relay_frame_heads
-          WHERE frame_id = ANY($3) GROUP BY device_id
-         ON CONFLICT (account_h, stream_id, device_id) DO UPDATE SET
-           evicted_through = GREATEST(relay_evicted.evicted_through, EXCLUDED.evicted_through)",
-        &[&account_h, &stream_id, &doomed],
-    )
-    .await
-    .map_err(unavailable)?;
+    raise_watermarks(tx, account_id, key, &doomed).await?;
     tx.execute("DELETE FROM relay_frames WHERE id = ANY($1)", &[&doomed])
         .await
         .map_err(unavailable)?;
     Ok(doomed.len() as u64)
+}
+
+/// `relay_log::append`'s `raise_watermarks`: the highest op of each device that
+/// the `doomed` frames hold, without what the device did not sign.
+async fn raise_watermarks(
+    tx: &Transaction<'_>,
+    account_id: &str,
+    (account_h, stream_id): StreamKey,
+    doomed: &[i64],
+) -> Result<(), MetadataError> {
+    // The highest first, so that all but one frame of an honest device is
+    // answered without being read.
+    let heads = tx
+        .query(
+            "SELECT device_id, max_seq, frame_id FROM relay_frame_heads
+             WHERE frame_id = ANY($1) ORDER BY max_seq DESC",
+            &[&doomed],
+        )
+        .await
+        .map_err(unavailable)?;
+    let devices = tx
+        .query(
+            "SELECT device_pub_s FROM devices WHERE account_id = $1",
+            &[&account_id],
+        )
+        .await
+        .map_err(unavailable)?;
+    let keys = keys_by_id(devices.iter().map(|r| r.get(0)));
+    let mut through: HashMap<Vec<u8>, i64> = HashMap::new();
+    for head in heads {
+        let (device, seq): (Vec<u8>, i64) = (head.get(0), head.get(1));
+        if through.get(&device).is_some_and(|t| *t >= seq) {
+            continue;
+        }
+        let held = match to_id(&device).and_then(|id| keys.get(&id)) {
+            None => Some(seq),
+            Some(key) => {
+                let frame = tx
+                    .query_one(
+                        "SELECT bytes FROM relay_frames WHERE id = $1",
+                        &[&head.get::<_, i64>(2)],
+                    )
+                    .await
+                    .map_err(unavailable)?;
+                signed_through(frame.get(0), &stream_id, key, unsigned(seq)).map(signed)
+            }
+        };
+        if let Some(held) = held {
+            let highest = through.entry(device).or_insert(held);
+            *highest = held.max(*highest);
+        }
+    }
+    for (device, seq) in through {
+        tx.execute(
+            "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (account_h, stream_id, device_id) DO UPDATE SET
+               evicted_through = GREATEST(relay_evicted.evicted_through, EXCLUDED.evicted_through)",
+            &[&&account_h[..], &&stream_id[..], &device, &seq],
+        )
+        .await
+        .map_err(unavailable)?;
+    }
+    Ok(())
 }
 
 /// The ring's filtering rule: skipped only when it has heads and every one is

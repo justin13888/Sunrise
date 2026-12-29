@@ -38,6 +38,7 @@ fn unbounded() -> DurableCaps {
 fn append(store: &Store, seq: u64) {
     store
         .relay_append(
+            "nobody",
             CHANNEL,
             &seq.to_be_bytes(),
             &[FrameHead {

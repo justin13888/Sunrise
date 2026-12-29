@@ -1,7 +1,11 @@
 //! A revocation told again by a device that did not make it (ADR-0086 §6), and
 //! the question that comes before it.
 
-use super::{new_device, subject, unbounded, DEV, NOW};
+use std::collections::HashMap;
+
+use base64::Engine as _;
+
+use super::{new_device, subject, unbounded, NOW};
 use crate::account_ns::account_key;
 use crate::op_sig::device_id_of;
 use crate::op_sig::tests::{frame, op};
@@ -60,7 +64,7 @@ async fn in_log(
     let frame = frame(META, vec![op(META, maker, max_seq, by)]);
     let log = (account_key(account), META);
     store
-        .relay_append(log, &frame, &head, 1, None, 0, NOW, unbounded())
+        .relay_append(account, log, &frame, &head, 1, None, 0, NOW, unbounded())
         .await
         .unwrap();
 }
@@ -159,31 +163,133 @@ pub(super) async fn an_older_revocation_does_not_undo_a_withdrawal(store: &dyn M
     }
 }
 
-/// Retention deleted the withdrawal, and what is left of it is a number.
-pub(super) async fn a_withdrawal_that_was_deleted_still_counts(store: &dyn MetadataStore) {
-    let account = &account(store, "retold-deleted").await;
-    store.register_device(account, &phone(), NOW).await.unwrap();
-    let maker = device_id_of(&laptop().verifying_key().to_bytes());
-    in_log(store, account, maker, 5, &laptop()).await;
+/// Have retention delete all that is in the log, by an op that no head is of.
+async fn delete_the_log(store: &dyn MetadataStore, account: &str) {
     let log = (account_key(account), META);
-    let head = [FrameHead {
-        device_id: DEV,
-        max_seq: 1,
-    }];
     let caps = DurableCaps {
         max_bytes: 1,
         max_age_ms: u64::MAX,
     };
     store
-        .relay_append(log, b"op", &head, 1, None, 0, NOW, caps)
+        .relay_append(account, log, b"op", &[], 0, None, 0, NOW, caps)
         .await
         .unwrap();
     assert_eq!(store.relay_len(log).await.unwrap(), 1);
-    for (seen_seq, want) in [(4, Retold::Behind), (5, Retold::Revoked(1))] {
+}
+
+/// How far retention is said to have deleted each device's ops, to a reader that
+/// has none, which is also how far the log is said to have reached.
+async fn deleted(store: &dyn MetadataStore, account: &str) -> HashMap<[u8; 16], u64> {
+    let log = (account_key(account), META);
+    let (_, gaps) = store
+        .relay_replay_after(log, 0, &HashMap::new())
+        .await
+        .unwrap();
+    let gaps = gaps
+        .into_iter()
+        .map(|gap| (gap.device_id, gap.evicted_through))
+        .collect();
+    assert_eq!(store.relay_device_heads(log).await.unwrap(), gaps);
+    gaps
+}
+
+/// Register the laptop under its real key, and return its id in the log.
+async fn register_laptop(store: &dyn MetadataStore, account: &str) -> [u8; 16] {
+    let public = laptop().verifying_key().to_bytes();
+    let device = NewDevice {
+        device_pub_s: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public),
+        ..new_device("laptop")
+    };
+    store.register_device(account, &device, NOW).await.unwrap();
+    device_id_of(&public)
+}
+
+/// Retention deleted the withdrawal, and what is left of it is a number. That
+/// number counts whether or not the relay knew the laptop's key.
+pub(super) async fn a_withdrawal_that_was_deleted_still_counts(store: &dyn MetadataStore) {
+    for (name, known) in [("retold-deleted", true), ("retold-unchecked", false)] {
+        let account = &account(store, name).await;
+        store.register_device(account, &phone(), NOW).await.unwrap();
+        let maker = device_id_of(&laptop().verifying_key().to_bytes());
+        if known {
+            register_laptop(store, account).await;
+        }
+        in_log(store, account, maker, 5, &laptop()).await;
+        delete_the_log(store, account).await;
+        for (seen_seq, want) in [(4, Retold::Behind), (5, Retold::Revoked(1))] {
+            let told = told(account, seen_seq);
+            let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+            assert_eq!(again.unwrap(), want, "{name}");
+        }
+    }
+}
+
+/// The phone put ops in the laptop's name in the log, and retention deleted them
+/// with the laptop's own: one alone in its frame, and one beside an op the laptop
+/// did write. Only what the laptop wrote is left.
+pub(super) async fn a_forged_op_that_was_deleted_does_not_count(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-forged").await;
+    store.register_device(account, &phone(), NOW).await.unwrap();
+    let maker = register_laptop(store, account).await;
+    let phone = SigningKey::from_bytes(&[8; 32]);
+    in_log(store, account, maker, 1 << 40, &phone).await;
+    delete_the_log(store, account).await;
+    assert!(deleted(store, account).await.is_empty(), "nothing is lost");
+
+    in_log(store, account, maker, 6, &laptop()).await;
+    in_log(store, account, maker, 1 << 41, &phone).await;
+    let ops = vec![
+        op(META, maker, 5, &laptop()),
+        op(META, maker, 1 << 42, &phone),
+        // The laptop's, of another stream.
+        op([4; 16], maker, 1 << 43, &laptop()),
+    ];
+    let head = [FrameHead {
+        device_id: maker,
+        max_seq: 1 << 43,
+    }];
+    let log = (account_key(account), META);
+    store
+        .relay_append(
+            account,
+            log,
+            &frame(META, ops),
+            &head,
+            3,
+            None,
+            0,
+            NOW,
+            unbounded(),
+        )
+        .await
+        .unwrap();
+    delete_the_log(store, account).await;
+    assert_eq!(deleted(store, account).await, [(maker, 6)].into());
+    for (seen_seq, want) in [(5, Retold::Behind), (6, Retold::Revoked(1))] {
         let told = told(account, seen_seq);
         let again = store.revoke_devices_again(account, &told, NOW + 1).await;
         assert_eq!(again.unwrap(), want);
     }
+}
+
+/// A frame the relay cannot read, and an op of a device whose key it does not
+/// know, may have been honest: a reader that lacks them is told so.
+pub(super) async fn what_cannot_be_checked_is_still_a_gap(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-unread").await;
+    let maker = register_laptop(store, account).await;
+    in_log(store, account, [9; 16], 3, &laptop()).await;
+    let head = [FrameHead {
+        device_id: maker,
+        max_seq: 4,
+    }];
+    let log = (account_key(account), META);
+    store
+        .relay_append(account, log, b"sealed", &head, 1, None, 0, NOW, unbounded())
+        .await
+        .unwrap();
+    delete_the_log(store, account).await;
+    let want = [(maker, 4), ([9; 16], 3)].into();
+    assert_eq!(deleted(store, account).await, want);
 }
 
 /// The backup is older than the device's registration: it is kept out by its id

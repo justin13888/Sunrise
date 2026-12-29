@@ -358,6 +358,7 @@ pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
     #[allow(clippy::too_many_arguments)]
     async fn relay_append(
         &self,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -379,6 +380,7 @@ pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
     async fn relay_append_from(
         &self,
         from: crate::relay::ConnId,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -389,8 +391,10 @@ pub trait MetadataStore: BlobRemovals + Send + Sync + std::fmt::Debug {
         caps: DurableCaps,
     ) -> Result<Appended, MetadataError> {
         let _ = from;
-        self.relay_append(key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps)
-            .await
+        self.relay_append(
+            account_id, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
+        )
+        .await
     }
     /// [`Store::relay_replay_after`].
     async fn relay_replay_after(
@@ -777,6 +781,7 @@ impl MetadataStore for Store {
 
     async fn relay_append(
         &self,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -787,7 +792,7 @@ impl MetadataStore for Store {
         caps: DurableCaps,
     ) -> Result<Appended, MetadataError> {
         Ok(Self::relay_append(
-            self, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
+            self, account_id, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
         )?)
     }
     async fn relay_replay_after(

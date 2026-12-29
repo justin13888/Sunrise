@@ -541,6 +541,7 @@ async fn erasing_an_account_beside_its_appends_does_not_deadlock() {
                     let ops_h = [stream ^ u8::try_from(n).unwrap(); 32];
                     store
                         .relay_append(
+                            "acc-erase",
                             (account_h, [stream; 16]),
                             &[0; 40],
                             &head,

@@ -13,7 +13,9 @@ after an unreadable restore this shows and stops fetching around, and
 revocation any device may now tell the relay again.
 **Built by** [#1467](https://github.com/justin13888/Sunrise/issues/1467), which
 took over [#1469](https://github.com/justin13888/Sunrise/issues/1469), and by
-[#1593](https://github.com/justin13888/Sunrise/issues/1593) (§6 and §7).
+[#1593](https://github.com/justin13888/Sunrise/issues/1593) (§6 and §7), and
+[#1632](https://github.com/justin13888/Sunrise/issues/1632) (what retention keeps, in
+§6).
 
 ## Context
 
@@ -181,14 +183,33 @@ and leave the revoked device served. Three things rule that out:
 - **The revoking device is never behind.** It knows what it wrote, so what it tells is
   taken as it is.
 
-Of an op that retention deleted only the number is left, and it cannot be checked. It
-is believed, because the op may have been the withdrawal. One that a relay without
-this rule took and has since deleted can still make the others look behind. A device
-that has not read past a gap that nobody can fill is behind for good as well. In
-both cases the revoking device puts it right when it connects. If it never does, the
-device has to be revoked again from another one. Until then it is served, and both
-sides say so in their logs (`srv.device.revocation_behind`,
+Of an op that retention deleted only the number is left, and it is believed, because
+the op may have been the withdrawal. So the signature is checked before the op goes:
+retention keeps the highest number the named device signed, under the key that device
+is registered with here, and leaves out an op it did not sign. Where the relay cannot
+check, because it knows no key of the device or cannot read the frame, it keeps the
+number as it is claimed. The same number tells a device that it missed ops retention
+deleted, and to leave a real one out would hide that loss.
+
+What is believed without a check is then:
+
+- A number of a device that had no row here when its op was deleted. A relay that
+  requires signed requests has a row of every device it took an op from under this rule,
+  so this is left of an older relay, or of one that does not require them.
+- A number kept before retention checked. The op is gone, so nothing can tell it from an
+  honest one. It stays as it is, a forged one too, and still makes the others look
+  behind.
+
+A device that has not read past a gap that nobody can fill is behind for good as well.
+In each of these cases the revoking device puts it right when it connects. If it never
+does, the device has to be revoked again from another one. Until then it is served, and
+both sides say so in their logs (`srv.device.revocation_behind`,
 `sync.device.revoke_behind`).
+
+Rejected: a second number, for the checked ones only, so that a claim which cannot be
+checked shows a gap but holds no revocation up. It needs a migration, and it would undo a
+withdrawal by a device the relay does not know. The numbers from before could only be
+put with the unchecked ones, where an honest withdrawal among them no longer counts.
 
 A false number did harm elsewhere too, and the same rule ends it. §1 compares these
 numbers with what a device has seen, so one could hide that the relay lost something,

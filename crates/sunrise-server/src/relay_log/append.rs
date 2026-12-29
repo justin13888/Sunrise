@@ -1,8 +1,11 @@
 //! Appending a frame: batch deduplication and the two retention bounds, applied
 //! in one transaction.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, OptionalExtension};
 
+use crate::op_sig::{keys_by_id, signed_through};
 use crate::relay::{FrameHead, StreamKey};
 use crate::store::{Store, StoreError};
 
@@ -85,6 +88,9 @@ impl Store {
     /// deliberately not part of the key — see the `relay_batches` comment in
     /// `relay_log::SCHEMA` for why keying on it loses data.
     ///
+    /// `account_id` is the account `key` is filed under. Retention checks what it
+    /// deletes against the keys of that account's devices.
+    ///
     /// `n_ops` is how many ops the frame carries, stored beside it so a
     /// replay can count what it delivers without decoding the frame.
     ///
@@ -94,6 +100,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn relay_append(
         &self,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -171,7 +178,7 @@ impl Store {
         // budget the eviction enforces. The cascade takes the batch rows of
         // whatever it deletes, which is what keeps the dedup window and the
         // retention window the same window.
-        let evicted = evict(&tx, account_h, stream_id, now_ms, caps)?;
+        let evicted = evict(&tx, account_id, key, now_ms, caps)?;
         tx.commit()?;
         Ok(Appended::Fresh {
             first_seen_ms: now_ms,
@@ -182,12 +189,11 @@ impl Store {
 }
 
 /// Enforce both retention bounds for one channel, raising `evicted_through`
-/// for every device carried by a frame that is deleted, and return how many
-/// frames went.
+/// for what the deleted frames carried, and return how many frames went.
 fn evict(
     tx: &rusqlite::Transaction<'_>,
-    account_h: [u8; 16],
-    stream_id: [u8; 16],
+    account_id: &str,
+    (account_h, stream_id): StreamKey,
     now_ms: u64,
     caps: DurableCaps,
 ) -> Result<u64, StoreError> {
@@ -235,40 +241,91 @@ fn evict(
         }
     }
 
+    raise_watermarks(tx, account_id, (account_h, stream_id), &doomed)?;
     let evicted = doomed.len() as u64;
     for id in doomed {
-        let heads: Vec<(Vec<u8>, i64)> = {
-            let mut s =
-                tx.prepare("SELECT device_id, max_seq FROM relay_frame_heads WHERE frame_id = ?1")?;
-            let rows = s
-                .query_map(params![id], |r| {
-                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows
-        };
-        for (dev, seq) in heads {
-            // An op the relay could not parse contributes no head, so deleting
-            // it raises no watermark — the same "fail toward over-delivery"
-            // choice the ring makes.
-            tx.execute(
-                "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(account_h, stream_id, device_id) DO UPDATE SET
-                   evicted_through = MAX(evicted_through, excluded.evicted_through)",
-                params![&account_h[..], &stream_id[..], dev, seq],
-            )?;
-        }
         tx.execute("DELETE FROM relay_frames WHERE id = ?1", params![id])?;
     }
     Ok(evicted)
+}
+
+/// Raise `evicted_through` to the highest op of each device that the `doomed`
+/// frames hold, leaving out what the device did not sign (ADR-0086 §6).
+///
+/// The watermark tells a reader what it missed, and `revoke_devices_again` that
+/// a device wrote more than the caller has read. A made-up number is false to
+/// both. Where the relay cannot check, for want of the device's key or of a
+/// readable frame, the claimed number stands: a reader has to be told of a loss
+/// that may be real.
+///
+/// An op the relay could not parse contributes no head, so deleting it raises
+/// no watermark, the same "fail toward over-delivery" choice the ring makes.
+fn raise_watermarks(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    (account_h, stream_id): StreamKey,
+    doomed: &[i64],
+) -> Result<(), StoreError> {
+    if doomed.is_empty() {
+        return Ok(());
+    }
+    let mut heads: Vec<(i64, Vec<u8>, i64)> = Vec::new();
+    let mut heads_of =
+        tx.prepare("SELECT max_seq, device_id FROM relay_frame_heads WHERE frame_id = ?1")?;
+    for id in doomed {
+        for head in heads_of.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, *id)))? {
+            heads.push(head?);
+        }
+    }
+    // The highest first, so that all but one frame of an honest device is
+    // answered without being read.
+    heads.sort_unstable_by(|a, b| b.cmp(a));
+    let keys = {
+        let mut stmt = tx.prepare("SELECT device_pub_s FROM devices WHERE account_id = ?1")?;
+        let rows = stmt.query_map(params![account_id], |r| r.get(0))?;
+        keys_by_id(rows.collect::<Result<Vec<String>, _>>()?)
+    };
+    let mut bytes_of = tx.prepare("SELECT bytes FROM relay_frames WHERE id = ?1")?;
+    let mut through: HashMap<Vec<u8>, i64> = HashMap::new();
+    for (seq, device, frame) in heads {
+        if through.get(&device).is_some_and(|t| *t >= seq) {
+            continue;
+        }
+        let key = <[u8; 16]>::try_from(&device[..])
+            .ok()
+            .and_then(|id| keys.get(&id));
+        let held = match key {
+            None => Some(seq),
+            Some(key) => bytes_of
+                .query_row(params![frame], |r| {
+                    let bytes = r.get_ref(0)?.as_blob()?;
+                    let claimed = u64::try_from(seq).unwrap_or(0);
+                    Ok(signed_through(bytes, &stream_id, key, claimed))
+                })?
+                .map(|seq| i64::try_from(seq).unwrap_or(i64::MAX)),
+        };
+        if let Some(held) = held {
+            let highest = through.entry(device).or_insert(held);
+            *highest = held.max(*highest);
+        }
+    }
+    for (device, seq) in through {
+        tx.execute(
+            "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_h, stream_id, device_id) DO UPDATE SET
+               evicted_through = MAX(evicted_through, excluded.evicted_through)",
+            params![&account_h[..], &stream_id[..], device, seq],
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
-    use super::super::test_support::{big, cursors, head, store, DEV, KEY};
+    use super::super::test_support::{big, cursors, head, store, DEV, KEY, NOBODY};
     use super::*;
 
     #[test]
@@ -283,6 +340,7 @@ mod tests {
         for seq in 1..=5 {
             let appended = s
                 .relay_append(
+                    NOBODY,
                     KEY,
                     &[u8::try_from(seq).unwrap(); 8],
                     &head(seq),
@@ -317,10 +375,10 @@ mod tests {
             max_bytes: u64::MAX,
             max_age_ms: 1000,
         };
-        s.relay_append(KEY, b"old", &head(1), 1, None, 0, 1_000, caps)
+        s.relay_append(NOBODY, KEY, b"old", &head(1), 1, None, 0, 1_000, caps)
             .unwrap();
         // Far enough past the bound that the first frame is out of window.
-        s.relay_append(KEY, b"new", &head(2), 1, None, 0, 10_000, caps)
+        s.relay_append(NOBODY, KEY, b"new", &head(2), 1, None, 0, 10_000, caps)
             .unwrap();
         assert_eq!(s.relay_len(KEY).unwrap(), 1);
         let (_, gaps) = s.relay_replay(KEY, &HashMap::new()).unwrap();
@@ -335,9 +393,9 @@ mod tests {
             max_bytes: 8,
             max_age_ms: u64::MAX,
         };
-        s.relay_append(KEY, b"opaque12", &[], 0, None, 0, 1000, caps)
+        s.relay_append(NOBODY, KEY, b"opaque12", &[], 0, None, 0, 1000, caps)
             .unwrap();
-        s.relay_append(KEY, b"opaque34", &[], 0, None, 0, 1000, caps)
+        s.relay_append(NOBODY, KEY, b"opaque34", &[], 0, None, 0, 1000, caps)
             .unwrap();
         let (_, gaps) = s.relay_replay(KEY, &HashMap::new()).unwrap();
         assert!(
@@ -353,7 +411,7 @@ mod tests {
             max_bytes: 1,
             max_age_ms: u64::MAX,
         };
-        s.relay_append(KEY, &[7u8; 64], &head(1), 1, None, 0, 1000, caps)
+        s.relay_append(NOBODY, KEY, &[7u8; 64], &head(1), 1, None, 0, 1000, caps)
             .unwrap();
         assert_eq!(s.relay_len(KEY).unwrap(), 1);
     }
@@ -374,28 +432,68 @@ mod tests {
         let b: [u8; 32] = [0xbb; 32];
 
         assert!(matches!(
-            s.relay_append(KEY, &[1u8; 16], &head(1), 1, Some(&a), 1, 1000, caps)
-                .unwrap(),
+            s.relay_append(
+                NOBODY,
+                KEY,
+                &[1u8; 16],
+                &head(1),
+                1,
+                Some(&a),
+                1,
+                1000,
+                caps
+            )
+            .unwrap(),
             Appended::Fresh { .. }
         ));
         assert!(matches!(
-            s.relay_append(KEY, &[1u8; 16], &head(1), 1, Some(&a), 1, 1000, caps)
-                .unwrap(),
+            s.relay_append(
+                NOBODY,
+                KEY,
+                &[1u8; 16],
+                &head(1),
+                1,
+                Some(&a),
+                1,
+                1000,
+                caps
+            )
+            .unwrap(),
             Appended::Duplicate { .. }
         ));
 
         // 16-byte frames under a 20-byte budget: appending B evicts A.
         assert!(matches!(
-            s.relay_append(KEY, &[3u8; 16], &head(3), 1, Some(&b), 2, 2000, caps)
-                .unwrap(),
+            s.relay_append(
+                NOBODY,
+                KEY,
+                &[3u8; 16],
+                &head(3),
+                1,
+                Some(&b),
+                2,
+                2000,
+                caps
+            )
+            .unwrap(),
             Appended::Fresh { .. }
         ));
         assert_eq!(s.relay_len(KEY).unwrap(), 1, "the budget holds one frame");
 
         assert!(
             matches!(
-                s.relay_append(KEY, &[1u8; 16], &head(1), 1, Some(&a), 1, 3000, caps)
-                    .unwrap(),
+                s.relay_append(
+                    NOBODY,
+                    KEY,
+                    &[1u8; 16],
+                    &head(1),
+                    1,
+                    Some(&a),
+                    1,
+                    3000,
+                    caps
+                )
+                .unwrap(),
                 Appended::Fresh { .. }
             ),
             "a batch whose frame retention deleted must be storable again"
@@ -408,7 +506,17 @@ mod tests {
         let s = store();
         let h: [u8; 32] = [0xcc; 32];
         let first = s
-            .relay_append(KEY, b"batch", &head(1), 1, Some(&h), 1, 1_000, big())
+            .relay_append(
+                NOBODY,
+                KEY,
+                b"batch",
+                &head(1),
+                1,
+                Some(&h),
+                1,
+                1_000,
+                big(),
+            )
             .unwrap();
         assert_eq!(
             first,
@@ -422,7 +530,17 @@ mod tests {
         // A reconnect re-drains the outbox under a fresh counter, so the same
         // ops arrive again as batch 1 of a new session.
         let again = s
-            .relay_append(KEY, b"batch", &head(1), 1, Some(&h), 1, 9_000, big())
+            .relay_append(
+                NOBODY,
+                KEY,
+                b"batch",
+                &head(1),
+                1,
+                Some(&h),
+                1,
+                9_000,
+                big(),
+            )
             .unwrap();
         assert_eq!(
             again,
@@ -439,7 +557,7 @@ mod tests {
         let s = store();
         for _ in 0..3 {
             assert!(matches!(
-                s.relay_append(KEY, b"same", &[], 0, None, 0, 1000, big())
+                s.relay_append(NOBODY, KEY, b"same", &[], 0, None, 0, 1000, big())
                     .unwrap(),
                 Appended::Fresh { .. }
             ));
