@@ -11,8 +11,8 @@ import XCTest
 /// Not at once, for the runner is still as slow then. In CI run 52589081352 both
 /// runs of the iPad's first audit ran out of time within 30 s, four minutes
 /// after its simulator had booted; 40 s later the next audit there took 6 s.
-/// Smaller audits would not help: nine tenths of the time goes on stepping the
-/// text size, which one type alone needs as much as all of them.
+/// Smaller audits help little there: nine tenths of the time goes on stepping
+/// the text size, which one type alone needs as much as all of them.
 ///
 /// A finding is no error. The auditor hands it to a handler, which `audit`
 /// keeps outside itself, so what the first run found still fails the test,

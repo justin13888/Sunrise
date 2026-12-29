@@ -217,13 +217,18 @@ final class TimeAwayUITests: SunriseUITestCase {
         add(picture)
     }
 
+    /// In two parts, since XCTest stops one after about 15 s. The first audit
+    /// after a launch takes some seconds more than the same one later, and the
+    /// clipped text nearly all the rest: on CI the sheet took 13 to 15 s in one.
     private func audit(_ screen: String) throws {
         picture(screen)
-        let types: XCUIAccessibilityAuditType = [.sufficientElementDescription, .hitRegion, .textClipped]
-        try onceMoreIfTheAuditTimedOut {
-            try app.performAccessibilityAudit(for: types) { issue in
-                XCTFail("\(screen): \(issue.compactDescription) \(issue.element?.debugDescription ?? "")")
-                return true
+        let quick: XCUIAccessibilityAuditType = [.sufficientElementDescription, .hitRegion]
+        for types in [quick, .textClipped] {
+            try onceMoreIfTheAuditTimedOut {
+                try app.performAccessibilityAudit(for: types) { issue in
+                    XCTFail("\(screen): \(issue.compactDescription) \(issue.element?.debugDescription ?? "")")
+                    return true
+                }
             }
         }
     }
