@@ -35,25 +35,34 @@ extension TriageModel {
             Task { await deferToNextFreeSlot(ids) }
         case .deferToDate:
             // Tomorrow, the day a deferral is most often to.
-            Task {
-                let now = await openDatePicker()
-                deferDate = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
-                deferHasTime = false
-                prompt = .deferTo(ids)
+            ask {
+                let now = await self.openDatePicker()
+                guard !Task.isCancelled else { return }
+                self.deferDate = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+                self.deferHasTime = false
+                self.prompt = .deferTo(ids)
             }
         case .keep:
             Task { await keep(ids) }
         case .never:
             Task { await exempt(ids) }
         case .alreadyDone:
-            Task {
-                doneAt = await openDatePicker()
-                prompt = .alreadyDone(ids)
+            ask {
+                let now = await self.openDatePicker()
+                guard !Task.isCancelled else { return }
+                self.doneAt = now
+                self.prompt = .alreadyDone(ids)
             }
         case .drop:
             reason = ""
             prompt = .drop(ids)
         }
+    }
+
+    /// Ask once the clock is read, unless the queue has closed by then.
+    private func ask(_ question: @escaping @MainActor () async -> Void) {
+        asking?.cancel()
+        asking = Task { await question() }
     }
 }
 
