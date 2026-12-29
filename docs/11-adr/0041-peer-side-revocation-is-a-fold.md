@@ -613,15 +613,15 @@ count, so where that was the only one the zero bytes stop counting.
   written to the vault-meta stream under that key is not in a restore from the recovery
   code before that. If the maker had pinned a bundle with that key, the others leave the
   pin in place, since it has a key theirs lack, and none of their later keys reaches a
-  pinned bundle either. A restore then lacks everything written under those. The maker
+  pinned bundle either. They cannot do better, because they cannot tell such a bundle
+  from the account's next one: replacing it would lose the only copy, and the two sides
+  would replace each other's in turn. The rule by which a device replaces its own bundle
+  (ADR-0069 §3) does not help either, since the maker still needs the key. A restore then lacks everything written under those. The maker
   ends it by replacing the identity again. If it is lost, removing it ends it
   ([recovery.md](../03-crypto/recovery.md)).
 - *A false word on who made a key* does the same to a key that names sixteen zero bytes:
   a member says that another one made it, and that one never replaces the identity. It
-  ends when either of the two is removed. A pinned bundle that has a key nobody wrote
-  under of the device removed is not replaced even then
-  ([#1639](https://github.com/justin13888/Sunrise/issues/1639)), which goes for any
-  removal. A later key is not held back by the false word, but reaches the pinned bundle
+  ends when either of the two is removed. A later key is not held back by the false word, but reaches the pinned bundle
   only from a device that has the first one in its own, as its maker does. A member could already do as much by naming an identity nobody has.
 
 The other direction is a device that has not heard and makes a key. It seals that to the
@@ -732,8 +732,12 @@ op.
   the others have those keys, so each paired device mints an epoch of its own on its
   first revocation.
 - *The key bundle* carries the account's keys up to the counted epoch, and at
-  that epoch only those the publisher would write under. A planted key is left
-  out. One that another device passed on to read with counts as that device's,
+  that epoch only those the publisher would write under. A planted key goes in to
+  read with, where the bundle has a key of the account's at a higher epoch: a bundle is
+  one piece, so its reader never writes under the lower one. On the vault-meta stream it
+  goes in only at an epoch where the account has no key. At most four at an
+  epoch, and 4096 in all, so that a cut-off device cannot fill the bundle. One that
+  another device passed on to read with counts as that device's,
   and is always below the epoch it was sent with. A publisher that has not heard
   of the revocation includes planted keys, and so does a sponsor. Neither a grant
   nor a bundle says who holds a key. So while the reader has a device cut off it

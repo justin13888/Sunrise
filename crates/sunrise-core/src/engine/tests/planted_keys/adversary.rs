@@ -850,7 +850,12 @@ fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
             .with_tx(|tx| {
                 let mut keys = Vec::new();
                 let known = e.known_identities(tx)?;
-                for k in e.keychain.account_stream_keys_tx(tx, &known).unwrap() {
+                for k in e
+                    .keychain
+                    .account_stream_keys_tx(tx, &known)
+                    .unwrap()
+                    .carried
+                {
                     let at = [(k.epoch, k.key.clone())];
                     if !theirs.contains(&stream_key_id(&k.key))
                         || !written_under(tx, &k.stream_id, &at, Author::NotCutOff)?.is_empty()

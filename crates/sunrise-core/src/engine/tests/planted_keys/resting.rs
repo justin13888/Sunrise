@@ -6,10 +6,11 @@
 //! the next. The bundle and the snapshots leave it out for the same reason, and
 //! a relay keeps the ops themselves for thirty days.
 
+use super::identity::{pin, Pin};
 use super::unheard::minted;
 use super::*;
 use crate::engine::{PinnedKeyBundle, SnapshotApplied};
-use crate::key_bundle_sync::{decide, Decision};
+use crate::key_bundle_sync::{settle as settle_pin, Decision};
 use std::collections::BTreeMap;
 use sunrise_domain::StreamDraft;
 
@@ -75,7 +76,7 @@ impl Node {
 /// last snapshot record of each Stream.
 #[derive(Default)]
 struct Trimmed {
-    bundle: Option<Vec<u8>>,
+    bundle: Option<Pin>,
     records: BTreeMap<[u8; 16], Vec<u8>>,
 }
 
@@ -91,13 +92,19 @@ impl Trimmed {
             }
         }
         let plan = n.e.key_bundle_plan(&mut n.db).unwrap().unwrap();
-        let publishes = self.bundle.as_ref().is_none_or(|pinned| {
-            let judged = n.e.judge_pinned_key_bundle(&n.db, pinned).unwrap();
-            assert!(matches!(judged, PinnedKeyBundle::Valid(_)));
-            decide(&plan.manifest, &judged) == Decision::Replace
-        });
-        if publishes {
-            self.bundle = Some(n.e.seal_key_bundle(&plan).unwrap());
+        let (decision, plan) = match self.bundle.as_ref() {
+            None => (Decision::Replace, plan),
+            Some(pinned) => {
+                let judged = n.e.judge_pinned_key_bundle(&n.db, pinned).unwrap();
+                assert!(matches!(
+                    judged,
+                    PinnedKeyBundle::Valid(_) | PinnedKeyBundle::Own(_)
+                ));
+                settle_pin(&plan, &judged, &pinned.digest)
+            }
+        };
+        if decision == Decision::Replace {
+            self.bundle = Some(pin(n, &plan));
         }
     }
 

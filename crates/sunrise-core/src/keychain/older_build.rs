@@ -57,7 +57,10 @@ impl Keychain {
 
     /// What it bundles: every key it would write under, at any epoch.
     pub(super) fn older_bundle_sql(&self) -> Option<String> {
-        let sql = format!("SELECT stream_id, epoch, key_id, 1 FROM stream_keys k WHERE {WRITABLE}");
+        let sql = format!(
+            "SELECT stream_id, epoch, key_id, 1, 1 FROM stream_keys k WHERE {WRITABLE}
+             ORDER BY stream_id, rowid"
+        );
         self.is_older_build().then_some(sql)
     }
 

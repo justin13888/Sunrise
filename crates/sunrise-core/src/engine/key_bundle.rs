@@ -23,7 +23,7 @@ use sunrise_storage::Db;
 use super::{Engine, EngineError};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
-use crate::keychain::{KeySource, KeychainError, GENESIS_EPOCH};
+use crate::keychain::{AccountKeys, KeySource, KeychainError, GENESIS_EPOCH};
 
 /// The highest epoch a bundle may name. Rotation adds one per revocation, so
 /// no account comes near it; it stops a hostile bundle from absorbing an epoch
@@ -33,12 +33,90 @@ const MAX_BUNDLE_EPOCH: u32 = 1 << 24;
 /// What this replica would publish as the account's key bundle.
 #[derive(Debug, Clone)]
 pub(crate) struct KeyBundlePlan {
-    /// Every key it may write under.
+    /// Every key it may write under, and those to read with below them
+    /// (`Keychain::account_stream_keys_tx`).
     pub(crate) keys: Vec<BundledKey>,
     /// Their manifest.
     pub(crate) manifest: Vec<ManifestEntry>,
-    /// The manifest's digest, which the relay stores beside the pin.
+    /// A digest of which keys they are ([`digest_of`]), which the relay stores beside
+    /// the pin.
     pub(crate) digest: [u8; 32],
+    /// What this replica holds and leaves out.
+    left_out: AccountKeys,
+}
+
+/// A digest of which keys a bundle has, which the relay stores beside the pin as its
+/// `manifest_digest`.
+///
+/// The manifest in the bundle only counts them, and its format is fixed: `core-v0.2.0`
+/// refuses one with a field it does not know. Two bundles with as many keys at each
+/// epoch, and not the same ones, are told apart by this. A build that put a digest of
+/// the counts there finds this one unknown, and reads the bundle.
+fn digest_of(keys: &[BundledKey]) -> [u8; 32] {
+    let mut ids: Vec<Vec<u8>> = keys
+        .iter()
+        .map(|k| {
+            let at = [&k.stream_id[..], &k.epoch.to_be_bytes()].concat();
+            [&at[..], &sunrise_crypto::stream_key_id(&k.key)].concat()
+        })
+        .collect();
+    ids.sort_unstable();
+    let digest = sunrise_crypto::derive_key("sunrise.key_bundle.keys.v1", &ids.concat(), 32);
+    digest.try_into().unwrap_or_default()
+}
+
+impl KeyBundlePlan {
+    fn of(mut ours: AccountKeys) -> Self {
+        let keys = std::mem::take(&mut ours.carried);
+        let manifest = sunrise_crypto::manifest_of(&keys);
+        let digest = digest_of(&keys);
+        Self {
+            keys,
+            manifest,
+            digest,
+            left_out: ours,
+        }
+    }
+
+    /// The plan for replacing a bundle this device itself pinned, whose manifest is
+    /// `pinned`, where that has keys this one leaves out (issue #1639). `None` where it
+    /// may have one that would be lost.
+    ///
+    /// A manifest only counts. But a device keeps every key it was given, so it holds
+    /// all that is in a bundle it made, and knows what each is:
+    ///
+    /// * One known now only from devices that are cut off is dropped. Nobody else
+    ///   replaces this bundle, and no later key would reach the pinned one.
+    /// * One said since to go with an account identity this device does not know is
+    ///   kept. It is sealed to the identity of this bundle already. A member that lies
+    ///   would otherwise have it taken out, and nothing else to restore it from.
+    ///
+    /// Where a count leaves open which of them the bundle has, it stays.
+    pub(crate) fn over_its_own(&self, pinned: &[ManifestEntry]) -> Option<Self> {
+        let mut keys = self.keys.clone();
+        for p in pinned {
+            let at = (p.stream_id, p.epoch);
+            let here = |k: &&BundledKey| (k.stream_id, k.epoch) == at;
+            let mine = self.keys.iter().filter(here).count();
+            if usize::try_from(p.keys).is_ok_and(|n| n <= mine) {
+                continue;
+            }
+            let held = self.left_out.held.get(&at).copied().unwrap_or(0);
+            // Fewer than it has where the vault was restored from an older copy.
+            if p.keys > held || self.left_out.owed.contains(&at) {
+                return None;
+            }
+            let elsewhere: Vec<_> = self.left_out.of_another.iter().filter(here).collect();
+            if !elsewhere.is_empty() && p.keys != held {
+                return None;
+            }
+            keys.extend(elsewhere.into_iter().cloned());
+        }
+        Some(Self::of(AccountKeys {
+            carried: keys,
+            ..AccountKeys::default()
+        }))
+    }
 }
 
 /// What this replica makes of the bundle the relay pins.
@@ -47,6 +125,8 @@ pub(crate) enum PinnedKeyBundle {
     /// A bundle of this account by a device in good standing here, with its
     /// manifest.
     Valid(Vec<ManifestEntry>),
+    /// One this device pinned itself, so every key in it is here.
+    Own(Vec<ManifestEntry>),
     /// Not one to keep: malformed, of another identity, forged, or published
     /// by a device this replica has bounded. Named for the log.
     Refused(&'static str),
@@ -106,15 +186,9 @@ impl Engine {
                 .map(Some)
                 .map_err(crate::keychain::sqlite_from)
         })?;
-        Ok(keys.filter(|k| !k.is_empty()).map(|keys| {
-            let manifest = sunrise_crypto::manifest_of(&keys);
-            let digest = sunrise_crypto::manifest_digest(&manifest);
-            KeyBundlePlan {
-                keys,
-                manifest,
-                digest,
-            }
-        }))
+        Ok(keys
+            .filter(|k| !k.carried.is_empty())
+            .map(KeyBundlePlan::of))
     }
 
     /// Seal `plan` into a key bundle signed by this device.
@@ -155,7 +229,12 @@ impl Engine {
         if self.is_revoked(db.conn(), &publisher)? || self.is_read_bounded(db.conn(), &publisher)? {
             return Ok(PinnedKeyBundle::Refused("publisher_bounded"));
         }
-        Ok(PinnedKeyBundle::Valid(verified.header().manifest.clone()))
+        let manifest = verified.header().manifest.clone();
+        Ok(if publisher == self.keychain.device_id() {
+            PinnedKeyBundle::Own(manifest)
+        } else {
+            PinnedKeyBundle::Valid(manifest)
+        })
     }
 
     /// Absorb a key bundle: verify it under the identity in force, open it

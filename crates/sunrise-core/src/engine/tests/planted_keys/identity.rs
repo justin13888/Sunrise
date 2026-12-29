@@ -10,7 +10,8 @@ use super::super::super::oplog::EnvelopeRecipients;
 use super::passed_on::own_meta_ops;
 use super::unheard::holds;
 use super::*;
-use crate::key_bundle_sync::{decide, Decision};
+use crate::engine::key_bundle::KeyBundlePlan;
+use crate::key_bundle_sync::{settle as settle_pin, Decision};
 
 /// The founding device, which holds `ID_D_priv`.
 const LAPTOP: usize = FOUNDER;
@@ -526,15 +527,37 @@ fn a_removed_device_settles_no_key_it_says_it_made() {
 }
 
 /// What `who` does about the bundle `pinned`.
-fn decides(n: &mut [Node], who: usize, pinned: &[u8]) -> Decision {
+pub(super) fn decides(n: &mut [Node], who: usize, pinned: &Pin) -> Decision {
     let judged = n[who].e.judge_pinned_key_bundle(&n[who].db, pinned);
-    decide(&plan_of(&mut n[who]).manifest, &judged.unwrap())
+    settle_pin(&plan_of(&mut n[who]), &judged.unwrap(), &pinned.digest).0
+}
+
+/// A key bundle as the relay pins it.
+#[derive(PartialEq, Eq)]
+pub(super) struct Pin {
+    pub(super) bytes: Vec<u8>,
+    pub(super) digest: [u8; 32],
+}
+
+impl std::ops::Deref for Pin {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// `plan`, as `by` pins it.
+pub(super) fn pin(by: &Node, plan: &KeyBundlePlan) -> Pin {
+    Pin {
+        bytes: by.e.seal_key_bundle(plan).unwrap(),
+        digest: plan.digest,
+    }
 }
 
 /// The bundle `who` would pin.
-fn pins(n: &mut [Node], who: usize) -> Vec<u8> {
+pub(super) fn pins(n: &mut [Node], who: usize) -> Pin {
     let plan = plan_of(&mut n[who]);
-    n[who].e.seal_key_bundle(&plan).unwrap()
+    pin(&n[who], &plan)
 }
 
 /// `who` mints the next vault-meta epoch and everybody hears of it. Returns the key.

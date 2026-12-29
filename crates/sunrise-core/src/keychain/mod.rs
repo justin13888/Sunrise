@@ -137,6 +137,7 @@
 //! `to16`, `to32` and `to64` live in `crate::bytes` and are re-exported here
 //! for the callers that still name them through this module.
 
+mod bundled;
 mod crypto;
 mod device;
 mod early;
@@ -179,6 +180,7 @@ use zeroize::Zeroize;
 pub use held_shares::HeldShare;
 pub(crate) use held_shares::{drop_held_share, held_shares, HoldShareKey};
 
+pub(crate) use bundled::AccountKeys;
 use crypto::{
     device_aad, device_dh_aad, unwrap_identity, unwrap_secret, wrap_device_secrets, wrap_identity,
 };

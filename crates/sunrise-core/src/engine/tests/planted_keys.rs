@@ -22,6 +22,7 @@ mod identity;
 mod limits;
 mod older_build;
 mod passed_on;
+mod pinned;
 mod resting;
 mod unheard;
 
@@ -359,10 +360,10 @@ fn a_pairing_grant_carries_the_vault_meta_keys_that_open() {
     assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), want);
 }
 
-/// The key bundle leaves out a key R delivered, whichever honest device the
-/// publisher had it from, and one below the genesis.
+/// The key bundle has a key R delivered only to read with, whichever device the
+/// publisher had it from, and none below the genesis.
 #[test]
-fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
+fn a_key_bundle_has_a_planted_key_only_below_what_the_account_writes_under() {
     let mut n = b_and_r_revoked();
     let (epoch, honest) = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
     let planted = ground_below(&honest, 0x5a);
@@ -393,11 +394,14 @@ fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
         .clone()
         .all(|k| k.key != planted || k.epoch < highest.0));
 
+    // A knows who sent it, and passes it on below what the account writes under.
     let plan = plan_of(&mut n[A]);
-    assert!(
-        plan.keys.iter().all(|k| k.key != planted),
-        "A knows who sent it"
-    );
+    let mut private = plan
+        .keys
+        .iter()
+        .filter(|k| k.stream_id == PRIVATE_DOMAIN_BYTES);
+    assert!(private.clone().any(|k| k.key == planted));
+    assert!(private.all(|k| k.key != planted || k.epoch < highest.0));
 }
 
 /// **A bundle an older build published with a key below the genesis still
