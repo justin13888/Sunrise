@@ -220,9 +220,11 @@ final class TimeAwayUITests: SunriseUITestCase {
     private func audit(_ screen: String) throws {
         picture(screen)
         let types: XCUIAccessibilityAuditType = [.sufficientElementDescription, .hitRegion, .textClipped]
-        try app.performAccessibilityAudit(for: types) { issue in
-            XCTFail("\(screen): \(issue.compactDescription) \(issue.element?.debugDescription ?? "")")
-            return true
+        try onceMoreIfTheAuditTimedOut {
+            try app.performAccessibilityAudit(for: types) { issue in
+                XCTFail("\(screen): \(issue.compactDescription) \(issue.element?.debugDescription ?? "")")
+                return true
+            }
         }
     }
 }

@@ -307,15 +307,9 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// One full run of the auditor: the issues it found that
     /// ``acceptsIssue(_:)`` does not accept.
     ///
-    /// A run the auditor gives up on as out of time is run once more, from
-    /// the start. "Audit failed to complete in time" (code -56) is the
-    /// auditor's verdict on its own run, not a finding about the screen, and
-    /// the caller cannot set its limit. CI run 49247268315 threw it on Browse
-    /// after about 18 s of auditing; the passing run before it took 17 s on
-    /// the same kind of runner. A run cut short has reported only part of
-    /// the screen, so what it found is dropped and the iPad counters it spent
-    /// are restored before the second run. A second timeout fails the test,
-    /// as one did before.
+    /// A run the auditor gives up on as out of time is made once more, from the
+    /// start (``onceMoreIfTheAuditTimedOut(_:)``), with the iPad counters the
+    /// first run spent given back. What the first found counts too.
     ///
     /// Text that did not grow is measured once more, by that type alone, and
     /// only what the second run finds is reported. The auditor steps the text
@@ -329,21 +323,19 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private func auditScreen(for types: XCUIAccessibilityAuditType) throws -> [String] {
         let titles = floatingTabTitles
         let misreads = routinesRowMisreads
-        var issues: [AuditFinding]
-        do {
-            issues = try runAuditor(for: types)
-        } catch let error as NSError
-            where error.domain == Self.auditErrorDomain && error.code == Self.auditTimedOut {
+        var issues: [AuditFinding] = []
+        try onceMoreIfTheAuditTimedOut {
             floatingTabTitles = titles
             routinesRowMisreads = misreads
-            issues = try runAuditor(for: types)
+            try runAuditor(for: types, into: &issues)
         }
         if issues.contains(where: { $0.type == .dynamicType }) {
             floatingTabTitles = titles
             issues.removeAll { $0.type == .dynamicType }
-            issues += try runAuditor(for: .dynamicType)
+            try onceMoreIfTheAuditTimedOut { try runAuditor(for: .dynamicType, into: &issues) }
         }
-        return issues.map(\.text)
+        var seen: Set<String> = []
+        return issues.map(\.text).filter { seen.insert($0).inserted }
     }
 
     /// What is audited on an iPad's sheet: everything but contrast and text the
@@ -357,21 +349,16 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     private static let sheetTypes = XCUIAccessibilityAuditType.all
         .subtracting([.contrast, .elementDetection])
 
-    private func runAuditor(for types: XCUIAccessibilityAuditType) throws -> [AuditFinding] {
-        var issues: [AuditFinding] = []
+    private func runAuditor(for types: XCUIAccessibilityAuditType, into issues: inout [AuditFinding]) throws {
+        var found: [AuditFinding] = []
+        defer { issues += found }
         try app.performAccessibilityAudit(for: types) { issue in
             if !self.acceptsIssue(issue) {
-                issues.append(AuditFinding(issue))
+                found.append(AuditFinding(issue))
             }
             return true
         }
-        return issues
     }
-
-    /// The error XCTest throws when the auditor runs out of time: "Audit
-    /// failed to complete in time".
-    private static let auditErrorDomain = "com.apple.xcode.xctest.accessibilityAudit"
-    private static let auditTimedOut = -56
 
     /// Whether a clip the auditor reports with no element is accepted: set by
     /// the Browse audit alone (``acceptsIssue(_:)`` says why).
