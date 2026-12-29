@@ -162,8 +162,10 @@ export function resolveServerUrl(inputs: ServerUrlInputs): ServerUrlResolution {
     let offered: string | null = null;
     if (inputs.linked !== null) {
         if (linked === null) {
+            // i18n-exempt: only the console says why a link was ignored
             refused = `not an https relay origin: ${inputs.linked.slice(0, 80)}`;
         } else if (stored !== null && linked !== stored) {
+            // i18n-exempt: as above
             refused = `this browser already uses ${stored}`;
             offered = linked;
         }

@@ -98,32 +98,84 @@ pub mod rt {
         }
     }
 
-    /// The catalog locale for `requested` tags in preference order: an exact
-    /// match, then the tag's language, then the source locale.
+    /// The catalog locale for `requested` tags in preference order.
     ///
     /// POSIX spellings are accepted as the environment writes them —
     /// `pl_PL.UTF-8`, `ar_EG@latn` — since that is where the CLI's come from.
     #[must_use]
     pub fn negotiate<'a>(requested: impl IntoIterator<Item = &'a str>) -> &'static str {
-        let source = LOCALES.first().copied().unwrap_or("en");
+        negotiate_among(LOCALES, requested)
+    }
+
+    /// The one of `available` to serve for `requested`: for each tag in turn,
+    /// the exact one, then the tag with its last subtags dropped one by one,
+    /// then any in the same language that does not name another script; and
+    /// the source locale, `available`'s first, when no tag finds one.
+    ///
+    /// `negotiate` in `packages/sunrise-i18n/src/runtime.ts` is the same rule,
+    /// and `test/fixtures/negotiation.json` there holds the cases every client
+    /// is tested on.
+    pub(super) fn negotiate_among<'a, 'l>(
+        available: &[&'l str],
+        requested: impl IntoIterator<Item = &'a str>,
+    ) -> &'l str {
+        let held: Vec<(&'l str, Vec<String>)> =
+            available.iter().map(|tag| (*tag, subtags(tag))).collect();
         for raw in requested {
-            let tag = raw
-                .split(['.', '@'])
-                .next()
-                .unwrap_or_default()
-                .replace('_', "-");
-            if tag.is_empty() || tag == "C" || tag == "POSIX" {
+            let tag = raw.split(['.', '@']).next().unwrap_or_default();
+            if tag == "C" || tag == "POSIX" {
                 continue;
             }
-            if let Some(hit) = LOCALES.iter().find(|l| l.eq_ignore_ascii_case(&tag)) {
-                return hit;
+            let wanted = subtags(tag);
+            let Some(language) = wanted.first() else {
+                continue;
+            };
+            for n in (1..=wanted.len()).rev() {
+                if let Some((hit, _)) = held.iter().find(|(_, parts)| parts[..] == wanted[..n]) {
+                    return hit;
+                }
             }
-            let language = tag.split('-').next().unwrap_or_default();
-            if let Some(hit) = LOCALES.iter().find(|l| l.eq_ignore_ascii_case(language)) {
+            let script = script_of(&wanted);
+            let sibling = held.iter().find(|(_, parts)| {
+                let theirs = script_of(parts);
+                parts.first() == Some(language)
+                    && (script.is_none() || theirs.is_none() || script == theirs)
+            });
+            if let Some((hit, _)) = sibling {
                 return hit;
             }
         }
-        source
+        available.first().copied().unwrap_or("en")
+    }
+
+    /// A language tag's lower-cased subtags, or none for what is not one.
+    fn subtags(tag: &str) -> Vec<String> {
+        let parts: Vec<String> = tag.split(['-', '_']).map(str::to_ascii_lowercase).collect();
+        let valid =
+            |p: &String| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric());
+        if parts.iter().all(valid) {
+            parts
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn script_of(parts: &[String]) -> Option<&str> {
+        parts
+            .iter()
+            .skip(1)
+            .find(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_alphabetic()))
+            .map(String::as_str)
+    }
+
+    /// The values of the three POSIX variables that say a language, in their
+    /// precedence, an empty one skipped as POSIX says it is.
+    pub(super) fn requested(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|name| var(name))
+            .filter(|value| !value.is_empty())
+            .collect()
     }
 
     /// The catalog locale this process speaks, negotiated once from the
@@ -133,11 +185,7 @@ pub mod rt {
     pub fn locale() -> &'static str {
         static LOCALE: OnceLock<&'static str> = OnceLock::new();
         LOCALE.get_or_init(|| {
-            let vars: Vec<String> = ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .filter_map(|v| std::env::var(v).ok())
-                .filter(|v| !v.is_empty())
-                .collect();
+            let vars = requested(|name| std::env::var(name).ok());
             negotiate(vars.iter().map(String::as_str))
         })
     }
@@ -187,6 +235,61 @@ mod tests {
         assert_eq!(rt::negotiate(["zz_ZZ.UTF-8", "zz@latn"]), "en");
         assert_eq!(rt::negotiate(["zz", "EN-gb"]), "en");
         assert_eq!(rt::negotiate([]), "en");
+    }
+
+    /// The cases the web client and the Apple apps are tested on too.
+    #[test]
+    fn negotiation_chooses_as_every_client_does() {
+        let shared: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../packages/sunrise-i18n/test/fixtures/negotiation.json"
+        ))
+        .unwrap();
+        let tags = |v: &serde_json::Value| -> Vec<String> {
+            serde_json::from_value(v.clone()).expect("a list of tags")
+        };
+        let available = tags(&shared["available"]);
+        let available: Vec<&str> = available.iter().map(String::as_str).collect();
+        let cases = shared["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let requested = tags(&case["requested"]);
+            assert_eq!(
+                rt::negotiate_among(&available, requested.iter().map(String::as_str)),
+                case["chosen"].as_str().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+        // The environment's own spellings, which no other client is given.
+        for (posix, want) in [
+            ("pl_PL.UTF-8", "pl"),
+            ("ar_EG@latn", "ar"),
+            ("C.UTF-8", "en"),
+            ("POSIX", "en"),
+        ] {
+            assert_eq!(rt::negotiate_among(&available, [posix]), want, "{posix}");
+        }
+    }
+
+    #[test]
+    fn the_environment_is_read_in_posix_precedence() {
+        let env = |set: &'static [(&str, &str)]| {
+            rt::requested(move |name| {
+                set.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| (*v).to_owned())
+            })
+        };
+        assert_eq!(
+            env(&[
+                ("LANG", "en_US"),
+                ("LC_ALL", "pl_PL"),
+                ("LC_MESSAGES", "ar")
+            ]),
+            ["pl_PL", "ar", "en_US"]
+        );
+        assert_eq!(env(&[("LC_ALL", ""), ("LANG", "pl_PL")]), ["pl_PL"]);
+        assert!(env(&[]).is_empty());
     }
 
     /// The generated functions select their arms by the rules above, and
