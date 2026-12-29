@@ -114,6 +114,33 @@ fn a_removed_device_gains_nothing_by_revoking_its_remover() {
     }
 }
 
+/// **Nor from a device C paired before that**, which writes under the keys. It has them
+/// from the grant, and only C's word on what they come after. R revokes C as well.
+#[test]
+fn a_removed_device_gains_nothing_by_revoking_a_sponsor() {
+    let mut n = account(6);
+    let live = removed_and_unheard(&mut n, false);
+    let mut paired = joiner(&mut n[C], 12);
+    for from in &n {
+        trust(&paired.e, &mut paired.db, &from.e);
+    }
+    paired.write("under A's new key");
+    for (stream, key) in &live {
+        assert_eq!(writes_under(&mut paired, *stream), *key);
+    }
+    for who in [A, C] {
+        let id = n[who].id();
+        n[R].revoke(id);
+    }
+    n[R].publish_cert();
+    deliver(&n[R].e, &n[R].db, &paired.e, &mut paired.db, false);
+    for who in [A, C] {
+        let heard = paired.e.is_read_bounded(paired.db.conn(), &n[who].id());
+        assert!(heard.unwrap());
+    }
+    assert_kept_from_r(&n, &live, &paired, "paired before R revoked");
+}
+
 /// **Nor by revoking it before its keys arrive.** A's envelope says what they come after,
 /// and is heard though A is cut off here by then.
 #[test]
@@ -127,8 +154,23 @@ fn a_key_that_comes_after_its_maker_was_revoked_is_kept_too() {
     n[R].revoke(a_id);
     pass(&mut n, R, C);
     assert!(n[C].e.is_read_bounded(n[C].db.conn(), &a_id).unwrap());
-    all_but_the_reason(&mut n, A, C);
+    // Only its own copy: the ones for the others say the same.
+    let c_id = n[C].id();
+    for op in own_meta_ops(&n[A]) {
+        let inner = n[A].e.keychain.open_op(&op).unwrap();
+        if let Ok(InnerOp::KeyEnvelope(p)) = crate::inner_op::decode_inner_op(&inner) {
+            if p.recipient == Recipient::Device(c_id) {
+                let Node { e, db } = &mut n[C];
+                let _ = e.apply_remote_all(db, &op);
+            }
+        }
+    }
     assert!(holds(&n[C], META_STREAM, &live[0].1));
+    let sql = "SELECT count(*) FROM stream_key_revocations
+               WHERE key_id = ?1 AND device_id = ?2 AND named_by = ?3";
+    let args = rusqlite::params![&stream_key_id(&live[0].1 .1)[..], &r_id[..], &a_id[..]];
+    let said: i64 = n[C].db.conn().query_row(sql, args, |r| r.get(0)).unwrap();
+    assert_eq!(said, 1);
     // Something a member wrote under it, for which C passes it on.
     n[B].publish_cert();
     let op = last_meta_op(&n[B]);

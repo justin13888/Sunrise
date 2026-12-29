@@ -27,6 +27,21 @@ pub(super) fn restored_from(bundle: &[u8]) -> Node {
     n
 }
 
+/// `to` is sent what A wrote to the vault-meta stream, where `is_sent` says so.
+fn hears_of_a(n: &mut [Node], to: usize, is_sent: fn(&InnerOp) -> bool) {
+    for op in super::passed_on::own_meta_ops(&n[A]) {
+        let inner = n[A].e.keychain.open_op(&op).unwrap();
+        if is_sent(&crate::inner_op::decode_inner_op(&inner).unwrap()) {
+            let Node { e, db } = &mut n[to];
+            let _ = e.apply_remote_all(db, &op);
+        }
+    }
+}
+
+const fn is_a_revocation(op: &InnerOp) -> bool {
+    matches!(op, InnerOp::DeviceRevoke(_))
+}
+
 /// Every member's decision on `pinned`.
 fn all_decide(n: &mut [Node], members: &[usize], pinned: &Pin) -> Vec<Decision> {
     members.iter().map(|who| decides(n, *who, pinned)).collect()
@@ -93,14 +108,7 @@ fn whoever_pinned_a_planted_key_takes_it_out_again() {
         }
         // B gets A's keys and not the revocation, as a relay can arrange it.
         let live = writes_under(&mut n[A], stream);
-        for op in super::passed_on::own_meta_ops(&n[A]) {
-            let inner = n[A].e.keychain.open_op(&op).unwrap();
-            let kind = crate::inner_op::decode_inner_op(&inner).unwrap();
-            if !matches!(kind, InnerOp::DeviceRevoke(_)) {
-                let Node { e, db } = &mut n[B];
-                let _ = e.apply_remote_all(db, &op);
-            }
-        }
+        hears_of_a(&mut n, B, |op| !is_a_revocation(op));
         assert!(holds(&n[B], stream, &live));
         let planted = StreamKey::from_bytes([0x5a; 32]);
         let (r, b) = two(&mut n, R, B);
@@ -229,16 +237,45 @@ fn a_false_identity_takes_no_key_out_of_a_pin() {
 /// bundle has a few.
 #[test]
 fn a_bundle_has_few_of_the_keys_a_removed_device_makes_up() {
-    let mut n = b_and_r_revoked();
-    rotate(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    let (live, _) = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    let before = plan_of(&mut n[A]).keys.len();
-    for i in 0..20 {
-        let (r, a) = two(&mut n, R, A);
-        let key = StreamKey::from_bytes([i + 1; 32]);
-        plant(r, a, PRIVATE_DOMAIN_BYTES, live - 1, &key);
+    // On the vault-meta stream it has none beside a key of the account's.
+    for (stream, most) in [(PRIVATE_DOMAIN_BYTES, 4), (META_STREAM, 0)] {
+        let mut n = b_and_r_revoked();
+        rotate(&mut n[A], stream);
+        let (live, _) = writes_under(&mut n[A], stream);
+        let before = plan_of(&mut n[A]).keys.len();
+        for i in 0..20 {
+            let (r, a) = two(&mut n, R, A);
+            let key = StreamKey::from_bytes([i + 1; 32]);
+            plant(r, a, stream, live - 1, &key);
+        }
+        assert_eq!(n[A].e.keychain.stream_keys_at(&stream, live - 1).len(), 21);
+        assert_eq!(plan_of(&mut n[A]).keys.len(), before + most, "{stream:?}");
     }
-    assert!(plan_of(&mut n[A]).keys.len() <= before + 4);
+}
+
+/// **A key a device leaves out only for now stays in its pin.** The account's live key is
+/// known to R, which is removed, so the next bundle has it once there is one above it.
+/// Until then the pin has the only copy.
+#[test]
+fn a_pin_keeps_a_key_that_is_left_out_for_now() {
+    let mut n = account(5);
+    rotate(&mut n[B], PRIVATE_DOMAIN_BYTES);
+    let live = writes_under(&mut n[B], PRIVATE_DOMAIN_BYTES);
+    settle(&mut n);
+    let pinned = pins(&mut n, B);
+    let r_id = n[R].id();
+    n[A].revoke(r_id);
+    hears_of_a(&mut n, B, is_a_revocation);
+    let later = writes_under(&mut n[B], [0x77; 16]);
+    assert_eq!(decides(&mut n, B, &pinned), Decision::Wait);
+
+    // It writes, and so mints.
+    assert!(writes_under(&mut n[B], PRIVATE_DOMAIN_BYTES).0 > live.0);
+    writes_under(&mut n[B], META_STREAM);
+    let pinned = replaces(&mut n, B, &pinned).expect("it has all of them now");
+    let restored = restored_from(&pinned);
+    assert!(holds(&restored, PRIVATE_DOMAIN_BYTES, &live));
+    assert!(holds(&restored, [0x77; 16], &later));
 }
 
 /// **A vault restored from the code answers for no key it has from the bundle alone.** Its
@@ -332,18 +369,23 @@ fn a_restored_vault_writes_under_no_key_of_a_bundle_for_a_replaced_identity() {
 fn a_pin_with_as_many_keys_and_not_the_same_ones_is_replaced() {
     let mut n = account(5);
     let r_id = n[R].id();
-    let (live, _) = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    // B alone has the key R makes for the next epoch, and pins it.
+    n[A].revoke(r_id);
+    // A makes a key for the next epoch, and the relay keeps from B that and why.
+    let made = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
+    hears_of_a(&mut n, B, |op| {
+        let is_the_key =
+            matches!(op, InnerOp::KeyEnvelope(p) if p.stream_id == PRIVATE_DOMAIN_BYTES);
+        !is_a_revocation(op) && !is_the_key
+    });
+    // R makes one for the same epoch, which B alone has and pins.
     let planted = StreamKey::from_bytes([0x5a; 32]);
     let (r, b) = two(&mut n, R, B);
-    plant(r, b, PRIVATE_DOMAIN_BYTES, live + 1, &planted);
+    plant(r, b, PRIVATE_DOMAIN_BYTES, made.0, &planted);
+    let before = plan_of(&mut n[B]);
     let bundle = pins(&mut n, B);
-    // A makes one for the same epoch.
-    rotate(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    let made = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
-    assert_eq!(made.0, live + 1);
-    n[A].revoke(r_id);
-    settle_with(&mut n, false);
+    hears_of_a(&mut n, B, |_| true);
+    let after = plan_of(&mut n[B]);
+    assert_eq!(before.manifest, after.manifest, "the counts do not tell");
     let pinned = replaces(&mut n, B, &bundle).expect("B can tell");
     let restored = restored_from(&pinned);
     assert!(holds(&restored, PRIVATE_DOMAIN_BYTES, &made));

@@ -220,10 +220,18 @@ fn a_joiner_does_not_write_under_a_key_of_an_identity_since_replaced() {
     n.push(j);
     let new = n.len() - 1;
     assert_eq!(writes_under(&mut n[new], stream), old);
+    // N knows it, and so gives it the key the replacement is sealed under.
+    let (from, to) = two(&mut n, new, N);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
     let laptop = n[LAPTOP].id();
     n[N].revoke(laptop);
     replaces_the_identity(&mut n);
-    pass_but(&mut n, new, &[]);
+    // The revocation alone would have it mint.
+    pass_but(&mut n, new, &["device.revoke"]);
+    assert_eq!(
+        n[new].e.keychain.identity_id(),
+        n[N].e.keychain.identity_id()
+    );
     let (epoch, _) = writes_under(&mut n[new], stream);
     assert!(epoch > old.0, "it mints above");
 }
