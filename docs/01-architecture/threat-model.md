@@ -50,7 +50,7 @@ status: accepted
   4. An account that has removed more than 64 devices: a key names 64 of them, the latest first.
   5. A key of which only devices removed since had said what it goes with.
 
-  In the first three the server also has to hold back what the keys' makers sent. A new device can also be left waiting for a key, if the server never delivers the revocation it names and every device that has it is gone.
+  In the second and third the server also has to hold back what the keys' makers sent, and in the first it does not. A new device can also be left waiting for a key, if the server never delivers the revocation it names and every device that has it is gone.
 - Observe metadata (op counts, timestamps, device IDs, sync IPs).
 - Serve a known-old snapshot to a specific device (rollback). Mitigation: clients track high-water-mark of op log root in tamper-evident structure.
 - Tell a caller that already holds a bearer whether that bearer is currently valid. Three status codes do this deliberately — the pre-lookup `AUTH_DEVICE_SIG_INVALID`, `AUTH_SIGNUP_DISABLED`'s `403`, and the two bootstrap routes (`POST /accounts`, `POST /devices`), which accept a bearer with no device binding because a device cannot sign before it exists. Nothing about the *account* is disclosed: which accounts exist, which devices are on one, and whether a named device id is one of them all stay `AUTH_TOKEN_INVALID`. Accepted rather than closed — see [ADR-0035](../11-adr/0035-bearer-validity-oracle-accepted.md) and [`../06-server/auth.md`](../06-server/auth.md) §Device binding.

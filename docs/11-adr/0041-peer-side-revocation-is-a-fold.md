@@ -854,8 +854,8 @@ an epoch more than 64 above its highest.
   5. Any device does for a key of which only devices it has cut off since said
      what it goes with.
 
-  In 1, 2 and 3 the relay also has to hold back what the key's maker sent, since that
-  names both.
+  In 2 and 3 the relay also has to hold back what the key's maker sent, since that
+  names both. In 1 it does not.
 - *A device that is itself revoked* and has not heard that it was taken back. It
   may not mint, so what it writes to the vault-meta stream goes under the epoch
   the others share, also where another device it knows is cut off reads that.
