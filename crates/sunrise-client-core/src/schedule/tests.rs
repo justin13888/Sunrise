@@ -175,7 +175,9 @@ fn a_reminder_snoozed_until_tomorrow_keeps_its_time_of_day_across_a_change() {
     let tz = toronto();
     let hour = SignedDuration::from_hours(1);
     let plan = SunriseTime::instant(sat_noon());
-    let snooze = |span| reminder_snoozed_to(&plan, sat_noon() - hour, span, sat_noon(), &tz);
+    let days = DaySchedule::default();
+    let due = sat_noon() - hour;
+    let snooze = |span| reminder_snoozed_to(&plan, due, span, sat_noon(), &tz, &days, 0);
     let z = snooze(SnoozeSpan::Tomorrow).unwrap();
     let start = z.moves_to.unwrap().resolve_in(&tz).unwrap();
     assert_eq!(start, sat_noon() + SignedDuration::from_hours(23));
@@ -201,6 +203,8 @@ fn a_reminder_of_a_plan_with_no_instant_has_nowhere_to_go() {
         SnoozeSpan::OneHour,
         sat_noon(),
         &toronto(),
+        &DaySchedule::default(),
+        0,
     );
     assert!(matches!(z, Err(CivilError::Unresolvable(_))), "{z:?}");
 }

@@ -15,7 +15,7 @@
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Span, Timestamp};
 use sunrise_core::Command;
-use sunrise_domain::{shift_civil_days, SnoozeSpan, SunriseTime};
+use sunrise_domain::{deadline_fire_at, shift_civil_days, DaySchedule, SnoozeSpan, SunriseTime};
 use sunrise_id::EntityRef;
 
 use crate::civil::{value_at, CivilError, TimeKind};
@@ -132,9 +132,14 @@ pub struct ReminderSnooze {
 ///
 /// It always rings again, at the time picked. An hour on is that; tomorrow and
 /// next week are the reminder's own time of day on that date in `reader`, or
-/// the task's start where that is sooner. The task moves only to a later time:
-/// a reminder can ring a day before its task, and putting *it* off must not
-/// bring the task forward.
+/// the task's start where that is sooner. One planned for a day has the brief
+/// of the day it goes to instead (`morning_offset_s` after waking in
+/// `schedule`), as it would have if it had been planned for that day. The task
+/// moves only to a later time: a reminder can ring a day before its task, and
+/// putting *it* off must not bring the task forward.
+///
+/// It never rings before the moved task's own reminder is due, which would
+/// then ring as well.
 ///
 /// # Errors
 /// [`CivilError`] for a plan with no instant, or a result off the calendar.
@@ -144,6 +149,8 @@ pub fn reminder_snoozed_to(
     span: SnoozeSpan,
     now: Timestamp,
     reader: &TimeZone,
+    schedule: &DaySchedule,
+    morning_offset_s: i32,
 ) -> Result<ReminderSnooze, CivilError> {
     let instant = |at: &SunriseTime| at.to_instant(reader).map_err(CivilError::Unresolvable);
     let start = instant(plan)?;
@@ -182,9 +189,17 @@ pub fn reminder_snoozed_to(
     let lands = instant(&to)?;
     let moves_to = (lands > start).then_some(to);
     let rings_at = if plan.is_all_day() {
-        again
+        let at = moves_to.as_ref().unwrap_or(plan);
+        deadline_fire_at(schedule, at, reader, 0, morning_offset_s)
+            .filter(|brief| *brief > now)
+            .unwrap_or(again)
     } else {
-        again.min(lands.max(start))
+        // The same time of day can be a later moment for the moved task: the
+        // clocks went back between its reminder and its start.
+        let own = lands
+            .checked_sub(start.duration_since(due))
+            .map_err(|_| off())?;
+        again.max(own).min(lands.max(start))
     };
     Ok(ReminderSnooze { rings_at, moves_to })
 }

@@ -357,7 +357,8 @@ What its snooze does to the task depends on the time picked
 (`crates/sunrise-client-core/src/schedule.rs#reminder_snoozed_to`):
 
 - **Before the task's planned start, or at it:** the task is not touched and no
-  deferral is counted. Only the reminder is snoozed. "In an hour" on a reminder
+  deferral is counted, for a move to the time it already has is no move. Only
+  the reminder is snoozed, which adds no step to undo. "In an hour" on a reminder
   that rings a day ahead leaves the task on its day.
 - **After it:** the task moves, which counts as a deferral and can be undone. "In
   an hour" plans it for that moment. "Until tomorrow" plans it for tomorrow at
@@ -367,14 +368,27 @@ What its snooze does to the task depends on the time picked
 "Until tomorrow" never rings after the task's new start. If the time of day the
 reminder was due is later than that, it rings at the start. A task due at 09:00
 and reminded of an hour before is planned for 09:00 tomorrow and rings at 08:00.
+It never rings before the moved task's own reminder is due either, or that one
+would ring after it. So a task planned for a day rings with tomorrow's brief, at
+the time that has tomorrow.
+
+A task whose own `hard` constraints refuse the later time
+([`scheduling-constraints.md`](../02-domain/scheduling-constraints.md)) stays
+where it is, and only its reminder is snoozed.
+
+Two devices that snooze the same reminder while offline keep the later snooze.
+If the earlier one moved the task and the later one did not, that snooze names a
+firing the task no longer has. The task stays where it was moved to, and rings
+only if its own reminder is still to come.
 
 An older build does not read a task's snooze. It keeps the entry, shows a
 reminder it already had on screen until someone clears it, and rings a moved task
 by its lead time, once.
 
-A `sunrise://task/<id>?action=snooze_…` link, the briefs' menus and the Defer
-shortcut are deferrals, as the list's Defer is: they move the task and leave the
-reminder to its lead time.
+All of this is for the buttons of the reminder itself, which act on the
+reminder. A `sunrise://task/<id>?action=snooze_…` link, the briefs' menus and the
+Defer shortcut act on the task, as the list's Defer does: they move it and leave
+its reminder to the lead time, which can have passed by then.
 
 ## Actions
 
@@ -387,8 +401,8 @@ same result. **Defer…** and **Move Open Tasks to Tomorrow** are deferrals: eac
 writes `planned_at` and `+1` on `deferred_count` per task, the same ops as
 `Command::Triage` with `Defer` ([ADR-0047](../11-adr/0047-deadlines-and-lateness.md)
 §4). An action the OS cannot show as a button remains reachable from the view
-the notification opens. **Mark Done**, **Skip** and a task's snooze can be undone
-like the same act in a list.
+the notification opens. **Mark Done**, **Skip** and a snooze that moved its task
+can be undone like the same act in a list.
 
 ## Settings → Notifications
 

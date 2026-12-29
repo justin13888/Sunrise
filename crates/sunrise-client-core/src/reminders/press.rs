@@ -12,8 +12,9 @@
 use jiff::{SignedDuration, Timestamp};
 use sunrise_core::{Command, Core, CoreError, FocusStartDraft, Query, QueryResult};
 use sunrise_domain::{
-    occurrence_token, FocusKind, NotificationAction as Action, NotificationKind, OccurrenceKey,
-    PrefTarget, PrefValue, SessionLength, SnoozeKey, SnoozeSpan, SunriseTime, TaskState,
+    occurrence_token, violations_by_severity, FocusKind, NotificationAction as Action,
+    NotificationKind, OccurrenceKey, PlannedFor, PrefTarget, PrefValue, SessionLength, SnoozeKey,
+    SnoozeSpan, SunriseTime, TaskState,
 };
 use sunrise_id::EntityRef;
 
@@ -143,7 +144,9 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
 /// ([`reminder_snoozed_to`]).
 ///
 /// The snooze names the firing the task has once it is moved. That is written
-/// first: until the move follows it names no firing, and does nothing.
+/// first: until the move follows it names no firing, and does nothing. A task
+/// whose own `hard` constraints refuse that time stays where it is, and only
+/// its reminder is snoozed.
 async fn snooze_task(
     core: &Core,
     inputs: &Inputs,
@@ -153,9 +156,31 @@ async fn snooze_task(
     let Some((id, plan)) = c.entity.zip(c.plan.as_ref()) else {
         return Ok(PressOutcome::Stale);
     };
-    let Ok(z) = reminder_snoozed_to(plan, c.due, span, inputs.now, &inputs.tz) else {
+    let Ok(mut z) = reminder_snoozed_to(
+        plan,
+        c.due,
+        span,
+        inputs.now,
+        &inputs.tz,
+        &inputs.schedule,
+        inputs.policy.morning_offset_s,
+    ) else {
         return Ok(PressOutcome::Stale);
     };
+    if let Some(to) = &z.moves_to {
+        let Some(t) = task(core, id).await? else {
+            return Ok(PressOutcome::Stale);
+        };
+        let refused =
+            PlannedFor::new(Some(to), t.routine_id.is_some(), &inputs.tz).is_some_and(|at| {
+                !violations_by_severity(&t.scheduling_constraints, &at)
+                    .0
+                    .is_empty()
+            });
+        if refused {
+            z.moves_to = None;
+        }
+    }
     let of = z.moves_to.as_ref().map(occurrence_token);
     snooze(core, inputs, c, of.as_deref(), z.rings_at).await?;
     Ok(z.moves_to
