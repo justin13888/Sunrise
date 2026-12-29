@@ -46,7 +46,8 @@ enum SharedCapture {
         } else if let url = capture.url {
             title = clipped(linkTitle(url))
         } else {
-            title = capture.images.count > 1 ? "Shared images (\(capture.images.count))" : "Shared image"
+            title = capture.images.count > 1
+                ? L10n.SharedCapture.images(count: capture.images.count) : L10n.SharedCapture.image
         }
         if let url = capture.url {
             body.append(.paragraph(inline: [.link(href: url.absoluteString, label: url.absoluteString)]))
@@ -77,8 +78,8 @@ enum SharedCapture {
     /// the user looks for the image and so where they learn it is not coming.
     static func notice(_ name: String, _ refusal: Refusal) -> String {
         switch refusal {
-        case .empty: "Not attached: “\(name)” was empty."
-        case .tooLarge: "Not attached: “\(name)” is larger than the 100 MB an attachment can be."
+        case .empty: L10n.SharedCapture.empty(name: name)
+        case .tooLarge: L10n.SharedCapture.tooLarge(name: name)
         }
     }
 
@@ -88,7 +89,7 @@ enum SharedCapture {
     /// refuse it on every open, so it is fitted rather than refused.
     static func attachmentName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "Shared image" }
+        guard !trimmed.isEmpty else { return L10n.SharedCapture.image }
         let limit = PendingCapture.maxImageNameLength
         guard trimmed.unicodeScalars.count > limit else { return trimmed }
         let ext = (trimmed as NSString).pathExtension

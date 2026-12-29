@@ -24,7 +24,7 @@ struct ShownFocusActivity: Equatable, Sendable {
 /// reach it without ActivityKit.
 enum FocusActivityPlan {
     /// What a title-less session is called on the Lock Screen.
-    static let untitled = "Focus session"
+    static var untitled: String { L10n.Focus.activityUntitled }
 
     /// The activity a session should have, or `nil` for none.
     ///

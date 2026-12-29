@@ -13,7 +13,7 @@ use sunrise_core::{Command, Core, Query, QueryResult};
 use sunrise_domain::Task;
 use sunrise_id::{EntityKind, EntityRef};
 
-use super::{files, CmdResult, Ctx};
+use super::{count, files, CmdResult, Ctx};
 
 /// `review [daily|save [note...]]`.
 pub(super) async fn review(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
@@ -63,24 +63,28 @@ async fn weekly(ctx: &Ctx<'_>) -> CmdResult {
         return Ok(());
     }
     println!(
-        "completed {}  deferred {}  dropped {}  created {}  reopened {}",
-        w.totals.completed,
-        w.totals.deferred,
-        w.totals.dropped,
-        w.totals.created,
-        w.totals.reopened
+        "{}",
+        strings::review::totals(
+            count(w.totals.completed),
+            count(w.totals.deferred),
+            count(w.totals.dropped),
+            count(w.totals.created),
+            count(w.totals.reopened),
+        )
     );
     for s in &w.streams {
         println!(
-            "  {:<24} {} done · {} deferred · {} untouched",
+            "  {:<24} {}",
             s.name,
-            s.completed.len(),
-            s.deferred.len(),
-            s.created_untouched.len()
+            strings::review::stream(
+                count(s.completed.len()),
+                count(s.deferred.len()),
+                count(s.created_untouched.len()),
+            )
         );
     }
     if !w.slipped.is_empty() {
-        println!("slipped:");
+        println!("{}:", strings::review::slipped());
         for t in &w.slipped {
             println!("  {}", section_row(t, &counts));
         }

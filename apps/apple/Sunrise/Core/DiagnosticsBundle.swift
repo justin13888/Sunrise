@@ -28,7 +28,7 @@ struct DiagnosticsBundle: Sendable {
     }
 
     /// The archive's top-level folder, and where the log files go inside it.
-    static let rootFolder = "Sunrise Diagnostics"
+    static let rootFolder = "Sunrise Diagnostics" // i18n-exempt: a folder name
     static let logsFolder = "logs"
 
     let sections: [Section]

@@ -258,6 +258,7 @@ async function withoutWorker(env: WorkerEnv, reason: string): Promise<Vault> {
 async function openWorkerVault(): Promise<Vault> {
     const env = globalThis as WorkerEnv;
     if (!supportsWorkerCore(env)) {
+        // i18n-exempt: a diagnostic, shown inside `vault.unavailable_reason`
         return withoutWorker(env, "this browser cannot host the core");
     }
     const worker = new Worker(new URL("./core.worker.ts", import.meta.url), {
@@ -277,6 +278,7 @@ async function openWorkerVault(): Promise<Vault> {
             // Before the worker has said anything this is the answer; after
             // it, no reply is coming for what is in flight, so say so rather
             // than hang.
+            // i18n-exempt: a diagnostic, as above
             const reason = `web core worker: ${event.message}`;
             resolve({ kind: "failed", reason });
             for (const waiter of calls.values()) {

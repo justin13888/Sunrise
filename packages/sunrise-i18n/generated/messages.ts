@@ -19,6 +19,7 @@ const catalog: Catalog = {
         "common.product_name": [{ kind: "text", value: "Sunrise" }],
         "web.app.title": [{ kind: "text", value: "Sunrise — Web" }],
         "web.app.empty": [{ kind: "text", value: "Nothing on the list." }],
+        "web.app.list_failed": [{ kind: "text", value: "Today's list could not be read. Reload the page to try again. (" }, { kind: "arg", name: "reason" }, { kind: "text", value: ")" }],
         "web.app.description": [{ kind: "text", value: "Local-first, end-to-end encrypted productivity" }],
         "web.app.open_settings": [{ kind: "text", value: "Settings" }],
         "web.settings.title": [{ kind: "text", value: "Settings" }],
@@ -94,18 +95,17 @@ const catalog: Catalog = {
     },
 };
 
-/**
- * The typed messages for the best catalog locale among `requested`, in the
- * requester's preference order — `navigator.languages` in a browser.
- */
-export function createMessages(requested: readonly string[]) {
-    const locale = negotiate(locales, requested, sourceLocale);
-    const f = createFormatter(catalog, sourceLocale, locale);
+/** The accessor tree over `f`, for a locale already chosen. */
+export function messagesOver(
+    f: ReturnType<typeof createFormatter>,
+    locale: string,
+    dir: "ltr" | "rtl",
+) {
     return {
         /** The catalog locale chosen, for `<html lang>`. */
         locale,
         /** Its writing direction, for `<html dir>`. */
-        dir: direction(locale),
+        dir,
         common: {
             /** Sunrise */
             productName: (): string => f("common.product_name"),
@@ -116,6 +116,9 @@ export function createMessages(requested: readonly string[]) {
                 title: (): string => f("web.app.title"),
                 /** Nothing on the list. */
                 empty: (): string => f("web.app.empty"),
+                /** Today's list could not be read. Reload the page to try again. ({reason}) */
+                listFailed: (args: { readonly reason: string }): string =>
+                    f("web.app.list_failed", args),
                 /** Local-first, end-to-end encrypted productivity */
                 description: (): string => f("web.app.description"),
                 /** Settings */
@@ -286,6 +289,19 @@ export function createMessages(requested: readonly string[]) {
             },
         },
     };
+}
+
+/**
+ * The typed messages for the best catalog locale among `requested`, in the
+ * requester's preference order — `navigator.languages` in a browser.
+ */
+export function createMessages(requested: readonly string[]) {
+    const locale = negotiate(locales, requested, sourceLocale);
+    return messagesOver(
+        createFormatter(catalog, sourceLocale, locale),
+        locale,
+        direction(locale),
+    );
 }
 
 /** The accessor tree `createMessages` returns. */

@@ -26,13 +26,13 @@ enum ShareReceiver {
         var errorDescription: String? {
             switch self {
             case .noAppGroup:
-                "Sunrise could not reach its shared storage on this device."
+                L10n.ShareSheet.noStorage
             case .nothingUsable:
-                "There was no text, link or image to add."
+                L10n.ShareSheet.nothingUsable
             case let .imageTooLarge(name):
-                "“\(name)” is larger than the 100 MB an attachment can be."
+                L10n.ShareSheet.tooLarge(name: name)
             case let .imageEmpty(name):
-                "“\(name)” is empty, so there is nothing to attach."
+                L10n.ShareSheet.empty(name: name)
             }
         }
     }
@@ -140,7 +140,7 @@ enum ShareReceiver {
                 do {
                     let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
                     let base = suggested.map { ($0 as NSString).deletingPathExtension }
-                        ?? "Image \(index + 1)"
+                        ?? L10n.ShareSheet.imageName(number: index + 1)
                     let name = "\(base).\(ext)"
                     // A size the file system will not report is left to the
                     // app, which reads the bytes and refuses the same two.

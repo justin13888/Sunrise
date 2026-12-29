@@ -490,6 +490,18 @@ run = ".github/scripts/orphan-crate-gate.py"
 description = "Reject non-view logic in Swift that is not on the shrinking allowlist (the CI gate, run locally)"
 run = ".github/scripts/swift-logic-gate.py"
 
+# Reads the three clients for words a person would see that are not in
+# `i18n/en.toml`. A few seconds over the whole tree.
+[tasks.hardcoded-text]
+description = "Reject text shown to a person that is not in the string catalog (the CI gate, run locally)"
+run = ".github/scripts/hardcoded-text-gate.py"
+
+# The pseudo-locale is for development builds: this reads that the sources keep
+# it there. `.github/scripts/pseudo-locale-gate.py --built <dir>` reads a build.
+[tasks.pseudo-locale]
+description = "Reject a source tree whose release builds would hold the pseudo-locale (the CI gate, run locally)"
+run = ".github/scripts/pseudo-locale-gate.py"
+
 [tasks.publish-gate]
 description = "Reject a publishable crate or package, an app-train version that disagrees, or a uniffi version the binding generator and its runtime disagree on (the CI gate, run locally)"
 run = ".github/scripts/publish-gate.py"
@@ -582,7 +594,7 @@ rustfmt --check --edition 2021 packages/sunrise-ui-tokens/generated/tokens.rs
 '''
 
 # The string catalog, in the design tokens' shape (ADR-0054, after ADR-0029):
-# `i18n/*.toml` compiles into four committed files under
+# `i18n/*.toml` compiles into the committed files under
 # `packages/sunrise-i18n/generated/` — `messages.ts` for the web client and the
 # docs site, `Strings.swift` and `Localizable.xcstrings` for the Apple apps,
 # `strings.rs` for the CLI — because Xcode and `cargo build` cannot run Bun.
@@ -1536,6 +1548,8 @@ xcodebuild build \\
   CODE_SIGNING_ALLOWED=NO \\
   $stamp
 app="../../out/dd/Build/Products/Debug/Sunrise.app"
+# `SUNRISE_PSEUDO=accented` or `=rtl` shows the pseudo-locale, as in `ios-run`.
+pseudo="$(../../tools/apple-pseudo-args.sh)"
 # `open`, never `"$app/Contents/MacOS/Sunrise"`. Executing the binary directly
 # starts the process without registering it with the window server as a
 # foreground app: it runs, it opens no window, and it looks exactly like a hang.
@@ -1547,9 +1561,11 @@ if [ -n "$usage_vault" ]; then
   # `-n`, so a second scratch run is a second instance rather than a no-op
   # against the one already open. Two `Core::open`s on one directory are
   # refused by the vault lock, which is why each run wants its own directory.
-  open -n "$app" --args -sunrise-ui-test-vault "$vault"
+  # shellcheck disable=SC2086 # one argument per word
+  open -n "$app" --args -sunrise-ui-test-vault "$vault" $pseudo
 else
-  open "$app"
+  # shellcheck disable=SC2086 # one argument per word
+  open "$app" --args $pseudo
 fi
 """
 
@@ -1587,7 +1603,11 @@ xcrun simctl boot "$ios_sim" 2>/dev/null || true
 open -a Simulator
 xcrun simctl bootstatus "$ios_sim" -b
 xcrun simctl install "$ios_sim" "$app"
-xcrun simctl launch "$ios_sim" "$bundle_id"
+# `SUNRISE_PSEUDO=accented` or `=rtl` shows the pseudo-locale: every catalog
+# message lengthened and bracketed, or that and the layout mirrored.
+pseudo="$(../../tools/apple-pseudo-args.sh)"
+# shellcheck disable=SC2086 # one argument per word
+xcrun simctl launch --terminate-running-process "$ios_sim" "$bundle_id" $pseudo
 echo
 echo "To start again from first run:  xcrun simctl uninstall '$ios_sim' $bundle_id"
 """

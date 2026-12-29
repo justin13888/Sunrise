@@ -298,7 +298,9 @@ struct PlanGhostView: View {
                     .offset(x: laneFrame(placed.after).x, y: top(of: after))
                     .accessibilityElement()
                     .accessibilityIdentifier("calendar-ghost")
-                    .accessibilityValue(ghost.role == .subject ? "subject" : "rippled")
+                    .accessibilityValue(
+                        ghost.role == .subject ? L10n.Calendar.ghostSubject : L10n.Calendar.ghostRippled
+                    )
             }
         }
         .allowsHitTesting(false)

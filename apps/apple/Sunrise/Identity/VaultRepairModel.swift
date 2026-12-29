@@ -169,12 +169,13 @@ final class VaultRepairModel {
         )
         var lines = [
             build,
-            "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
-            "Open failure: \(problem)",
-            "Error: \(message)",
-            "Offered: \(remedies.map { "\($0)" }.joined(separator: ", "))"
+            "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)", // i18n-exempt: a plain report
+            "Open failure: \(problem)", // i18n-exempt: a plain report
+            "Error: \(message)", // i18n-exempt: a plain report
+            "Offered: \(remedies.map { "\($0)" }.joined(separator: ", "))" // i18n-exempt: a plain report
         ]
         if let failure {
+            // i18n-exempt: a plain report
             lines.append("Last remedy: \(failure.remedy) did not work: \(failure.reason)")
         }
         return lines.joined(separator: "\n")

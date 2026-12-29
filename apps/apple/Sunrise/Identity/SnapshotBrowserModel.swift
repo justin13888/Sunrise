@@ -95,7 +95,7 @@ extension SessionModel {
     /// vault's own root, beside the open vault.
     func openSnapshot(_ id: String) async throws -> CoreBridge {
         guard let root = try rootStore.load() else {
-            throw BindingError.Core(message: "this vault has no key on this device")
+            throw BindingError.Core(message: L10n.Vaults.noKeyHere)
         }
         return try await CoreBridge.openSnapshot(
             directory: location.directory,

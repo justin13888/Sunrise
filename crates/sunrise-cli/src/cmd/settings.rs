@@ -158,7 +158,7 @@ pub(super) async fn prefs(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     target: target(spec.scope, device),
                 })
                 .await?;
-            println!("{key} cleared");
+            println!("{}", strings::prefs::cleared(key));
             Ok(())
         }
         Some(other) => Err(strings::prefs::unknown_verb(other).into()),

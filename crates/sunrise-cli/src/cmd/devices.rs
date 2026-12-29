@@ -506,9 +506,10 @@ pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             // belong together. The identity in force is a key, not a name.
             println!("account   {}", hex16(&st.genesis_identity_id));
             println!("current   {}", hex16(&st.current_identity_id));
+            // i18n-exempt: a row label, which a script reads and i18n/en.toml leaves alone
             println!("rotations {}", st.transitions);
             println!(
-                "this device {}",
+                "this device {}", // i18n-exempt: a row label, as above
                 if st.this_device_is_current {
                     strings::identity::speaks()
                 } else {

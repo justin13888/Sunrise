@@ -12,12 +12,20 @@ enum DeferSpan: String, CaseIterable, AppEnum {
     case tomorrow
     case nextWeek
 
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Defer Until")
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(
+        name: LocalizedStringResource("intents.defer_span.type_name", table: "Localizable")
+    )
 
     static let caseDisplayRepresentations: [DeferSpan: DisplayRepresentation] = [
-        .oneHour: "In an hour",
-        .tomorrow: "Tomorrow",
-        .nextWeek: "Next week"
+        .oneHour: DisplayRepresentation(
+            title: LocalizedStringResource("intents.defer_span.one_hour", table: "Localizable")
+        ),
+        .tomorrow: DisplayRepresentation(
+            title: LocalizedStringResource("intents.defer_span.tomorrow", table: "Localizable")
+        ),
+        .nextWeek: DisplayRepresentation(
+            title: LocalizedStringResource("intents.defer_span.next_week", table: "Localizable")
+        )
     ]
 
     var snoozeSpan: SnoozeSpan {
@@ -28,12 +36,12 @@ enum DeferSpan: String, CaseIterable, AppEnum {
         }
     }
 
-    /// The words a dialog ends with.
-    var phrase: String {
+    /// What the dialog says once the task called `title` was put off.
+    func deferred(_ title: String) -> String {
         switch self {
-        case .oneHour: "for an hour"
-        case .tomorrow: "to tomorrow"
-        case .nextWeek: "to next week"
+        case .oneHour: L10n.Intents.DeferTask.deferredOneHour(title: title)
+        case .tomorrow: L10n.Intents.DeferTask.deferredTomorrow(title: title)
+        case .nextWeek: L10n.Intents.DeferTask.deferredNextWeek(title: title)
         }
     }
 }
@@ -50,12 +58,21 @@ enum DeferSpan: String, CaseIterable, AppEnum {
 /// is the seam's `snooze_time_value`: "tomorrow" is a date and not 86,400,000 ms, and the plan
 /// keeps its time of day and its kind.
 struct DeferTaskIntent: AppIntent {
-    static let title: LocalizedStringResource = "Defer Task"
+    static let title: LocalizedStringResource = LocalizedStringResource(
+        "intents.defer_task.title",
+        table: "Localizable"
+    )
 
     static let description = IntentDescription(
-        "Pushes a Sunrise task out by an hour, to tomorrow, or to next week.",
-        categoryName: "Tasks",
-        searchKeywords: ["defer", "postpone", "snooze", "later", "tomorrow"]
+        LocalizedStringResource("intents.defer_task.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.defer", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.postpone", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.snooze", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.later", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.tomorrow", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward; see ``CaptureTaskIntent``.
@@ -65,10 +82,18 @@ struct DeferTaskIntent: AppIntent {
         Summary("Defer \(\.$task) \(\.$span)")
     }
 
-    @Parameter(title: "Task", requestValueDialog: "Which task do you want to defer?")
+    @Parameter(
+        title: LocalizedStringResource("intents.task_parameter", table: "Localizable"),
+        requestValueDialog: IntentDialog(
+            LocalizedStringResource("intents.defer_task.task_prompt", table: "Localizable")
+        )
+    )
     var task: TaskEntity
 
-    @Parameter(title: "Until", default: .tomorrow)
+    @Parameter(
+        title: LocalizedStringResource("intents.defer_task.until", table: "Localizable"),
+        default: .tomorrow
+    )
     var span: DeferSpan
 
     init() {}
@@ -118,7 +143,7 @@ struct DeferTaskIntent: AppIntent {
             return Deferred(
                 task: TaskEntity(item),
                 to: to,
-                message: "Deferred “\(item.title)” \(span.phrase)."
+                message: span.deferred(item.title)
             )
         } catch {
             throw IntentError.wrapping(error)

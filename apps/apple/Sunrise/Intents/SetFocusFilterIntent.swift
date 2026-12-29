@@ -18,16 +18,16 @@ import Foundation
 /// no Focus filter and the Mac shell does not re-read Today when the scope
 /// changes. Shipping the intent there would offer a filter that half works.
 struct SunriseFocusFilter: SetFocusFilterIntent {
-    static let title: LocalizedStringResource = "Set Sunrise Streams"
-
-    static let description = IntentDescription(
-        """
-        Shows only the chosen streams in Today, and mutes reminders from the \
-        other streams, while this Focus is on.
-        """
+    static let title: LocalizedStringResource = LocalizedStringResource(
+        "intents.focus_filter.title",
+        table: "Localizable"
     )
 
-    @Parameter(title: "Streams")
+    static let description = IntentDescription(
+        LocalizedStringResource("intents.focus_filter.description", table: "Localizable")
+    )
+
+    @Parameter(title: LocalizedStringResource("intents.focus_filter.streams", table: "Localizable"))
     var streams: [StreamEntity]?
 
     init() {}
@@ -39,7 +39,7 @@ struct SunriseFocusFilter: SetFocusFilterIntent {
     /// What Settings prints under the filter.
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
-            title: "Sunrise",
+            title: LocalizedStringResource("common.product_name", table: "Localizable"),
             subtitle: "\(Self.summary(of: streams?.map(\.name) ?? []))"
         )
     }

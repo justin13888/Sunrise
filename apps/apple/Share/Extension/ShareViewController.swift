@@ -70,23 +70,23 @@ struct ShareStatusView: View {
         VStack(spacing: 16) {
             switch status.phase {
             case .saving:
-                ProgressView("Adding to Sunrise…")
+                ProgressView(L10n.ShareSheet.adding)
             case .saved:
-                Label("Added to your Inbox", systemImage: "tray.and.arrow.down")
+                Label(L10n.ShareSheet.added, systemImage: "tray.and.arrow.down")
                     .font(.headline)
-                Text("Sunrise files it the next time you open the app.")
+                Text(L10n.ShareSheet.addedDetail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             case let .failed(message):
-                Label("Not added", systemImage: "exclamationmark.triangle")
+                Label(L10n.ShareSheet.notAdded, systemImage: "exclamationmark.triangle")
                     .font(.headline)
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button("Done", action: done)
+            Button(L10n.ShareSheet.done, action: done)
                 .buttonStyle(.borderedProminent)
                 .disabled(status.phase == .saving)
                 .accessibilityIdentifier("share.done")

@@ -3257,6 +3257,28 @@
         }
       }
     },
+    "apple.calendar.ghost_rippled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rippled"
+          }
+        }
+      }
+    },
+    "apple.calendar.ghost_subject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "subject"
+          }
+        }
+      }
+    },
     "apple.calendar.keep_both": {
       "extractionState": "manual",
       "localizations": {
@@ -3352,6 +3374,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Next"
+          }
+        }
+      }
+    },
+    "apple.calendar.no_such_block": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no such block"
           }
         }
       }
@@ -5215,6 +5248,17 @@
         }
       }
     },
+    "apple.devices.fallback_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise device"
+          }
+        }
+      }
+    },
     "apple.devices.gated_reason": {
       "extractionState": "manual",
       "localizations": {
@@ -5893,6 +5937,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Withdrew your removal of %1$@, but it is still removed."
+          }
+        }
+      }
+    },
+    "apple.focus.activity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus"
+          }
+        }
+      }
+    },
+    "apple.focus.activity_running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focusing"
+          }
+        }
+      }
+    },
+    "apple.focus.activity_time_left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focusing · time left"
+          }
+        }
+      }
+    },
+    "apple.focus.activity_untitled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus session"
           }
         }
       }
@@ -10292,6 +10380,138 @@
         }
       }
     },
+    "apple.parked_changes.caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes another device made that this one keeps but cannot apply yet. Nothing is lost: they are tried again when an update of Sunrise changes the format this device reads."
+          }
+        }
+      }
+    },
+    "apple.parked_changes.caption_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every change this device has received has been applied."
+          }
+        }
+      }
+    },
+    "apple.parked_changes.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.newer_schema": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Written in a newer format"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.replay_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refused after an update"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.schema_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read differently by this version of Sunrise"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.too_deep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nested deeper than this version of Sunrise reads"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.unexpected_answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The core answered the parked-change count with something else."
+          }
+        }
+      }
+    },
+    "apple.parked_changes.unknown_kind": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From a newer version of Sunrise"
+          }
+        }
+      }
+    },
+    "apple.parked_changes.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes waiting for an update"
+          }
+        }
+      }
+    },
     "apple.places.add": {
       "extractionState": "manual",
       "localizations": {
@@ -11671,6 +11891,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Weekly Review"
+          }
+        }
+      }
+    },
+    "apple.purpose.camera": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent."
+          }
+        }
+      }
+    },
+    "apple.purpose.location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored."
           }
         }
       }
@@ -15085,6 +15327,160 @@
         }
       }
     },
+    "apple.share_sheet.added": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added to your Inbox"
+          }
+        }
+      }
+    },
+    "apple.share_sheet.added_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise files it the next time you open the app."
+          }
+        }
+      }
+    },
+    "apple.share_sheet.adding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adding to Sunrise…"
+          }
+        }
+      }
+    },
+    "apple.share_sheet.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "apple.share_sheet.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is empty, so there is nothing to attach."
+          }
+        }
+      }
+    },
+    "apple.share_sheet.image_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image %1$lld"
+          }
+        }
+      }
+    },
+    "apple.share_sheet.no_storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise could not reach its shared storage on this device."
+          }
+        }
+      }
+    },
+    "apple.share_sheet.not_added": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not added"
+          }
+        }
+      }
+    },
+    "apple.share_sheet.nothing_usable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There was no text, link or image to add."
+          }
+        }
+      }
+    },
+    "apple.share_sheet.too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is larger than the 100 MB an attachment can be."
+          }
+        }
+      }
+    },
+    "apple.shared_capture.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: “%1$@” was empty."
+          }
+        }
+      }
+    },
+    "apple.shared_capture.image": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared image"
+          }
+        }
+      }
+    },
+    "apple.shared_capture.images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared images (%1$lld)"
+          }
+        }
+      }
+    },
+    "apple.shared_capture.too_large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: “%1$@” is larger than the 100 MB an attachment can be."
+          }
+        }
+      }
+    },
     "apple.sharing.accept": {
       "extractionState": "manual",
       "localizations": {
@@ -16269,6 +16665,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Checking…"
+          }
+        }
+      }
+    },
+    "apple.sync.off_keychain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync is off because the Keychain would not read this device's relay id: %1$@"
+          }
+        }
+      }
+    },
+    "apple.sync.off_no_relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No relay is configured."
+          }
+        }
+      }
+    },
+    "apple.sync.off_not_http": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A relay URL must start with http:// or https://."
+          }
+        }
+      }
+    },
+    "apple.sync.off_web_socket": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A relay URL must start with http:// or https://. Sync moved from WebSocket to HTTP; drop the /sync path too."
           }
         }
       }
@@ -20394,6 +20834,17 @@
         }
       }
     },
+    "apple.vaults.no_key_here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this vault has no key on this device"
+          }
+        }
+      }
+    },
     "apple.vaults.open_vault": {
       "extractionState": "manual",
       "localizations": {
@@ -21186,6 +21637,127 @@
         }
       }
     },
+    "intents.defer_span.next_week": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next week"
+          }
+        }
+      }
+    },
+    "intents.defer_span.one_hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In an hour"
+          }
+        }
+      }
+    },
+    "intents.defer_span.tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tomorrow"
+          }
+        }
+      }
+    },
+    "intents.defer_span.type_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer Until"
+          }
+        }
+      }
+    },
+    "intents.defer_task.deferred_next_week": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deferred “%1$@” to next week."
+          }
+        }
+      }
+    },
+    "intents.defer_task.deferred_one_hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deferred “%1$@” for an hour."
+          }
+        }
+      }
+    },
+    "intents.defer_task.deferred_tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deferred “%1$@” to tomorrow."
+          }
+        }
+      }
+    },
+    "intents.defer_task.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pushes a Sunrise task out by an hour, to tomorrow, or to next week."
+          }
+        }
+      }
+    },
+    "intents.defer_task.task_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which task do you want to defer?"
+          }
+        }
+      }
+    },
+    "intents.defer_task.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Defer Task"
+          }
+        }
+      }
+    },
+    "intents.defer_task.until": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until"
+          }
+        }
+      }
+    },
     "intents.end_focus.complete_title": {
       "extractionState": "manual",
       "localizations": {
@@ -21395,6 +21967,39 @@
         }
       }
     },
+    "intents.focus_filter.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows only the chosen streams in Today, and mutes reminders from the other streams, while this Focus is on."
+          }
+        }
+      }
+    },
+    "intents.focus_filter.streams": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streams"
+          }
+        }
+      }
+    },
+    "intents.focus_filter.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Sunrise Streams"
+          }
+        }
+      }
+    },
     "intents.focus_length.estimate": {
       "extractionState": "manual",
       "localizations": {
@@ -21435,6 +22040,347 @@
           "stringUnit": {
             "state": "translated",
             "value": "Until it is done"
+          }
+        }
+      }
+    },
+    "intents.keywords.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "add"
+          }
+        }
+      }
+    },
+    "intents.keywords.agenda": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agenda"
+          }
+        }
+      }
+    },
+    "intents.keywords.area": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "area"
+          }
+        }
+      }
+    },
+    "intents.keywords.capture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "capture"
+          }
+        }
+      }
+    },
+    "intents.keywords.check_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "check off"
+          }
+        }
+      }
+    },
+    "intents.keywords.complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "complete"
+          }
+        }
+      }
+    },
+    "intents.keywords.deep_work": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deep work"
+          }
+        }
+      }
+    },
+    "intents.keywords.defer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "defer"
+          }
+        }
+      }
+    },
+    "intents.keywords.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "done"
+          }
+        }
+      }
+    },
+    "intents.keywords.due": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "due"
+          }
+        }
+      }
+    },
+    "intents.keywords.end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "end"
+          }
+        }
+      }
+    },
+    "intents.keywords.finish": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "finish"
+          }
+        }
+      }
+    },
+    "intents.keywords.focus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "focus"
+          }
+        }
+      }
+    },
+    "intents.keywords.inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "inbox"
+          }
+        }
+      }
+    },
+    "intents.keywords.later": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "later"
+          }
+        }
+      }
+    },
+    "intents.keywords.list": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "list"
+          }
+        }
+      }
+    },
+    "intents.keywords.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "open"
+          }
+        }
+      }
+    },
+    "intents.keywords.pomodoro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pomodoro"
+          }
+        }
+      }
+    },
+    "intents.keywords.postpone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "postpone"
+          }
+        }
+      }
+    },
+    "intents.keywords.project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "project"
+          }
+        }
+      }
+    },
+    "intents.keywords.snooze": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "snooze"
+          }
+        }
+      }
+    },
+    "intents.keywords.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stop"
+          }
+        }
+      }
+    },
+    "intents.keywords.stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stream"
+          }
+        }
+      }
+    },
+    "intents.keywords.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "summary"
+          }
+        }
+      }
+    },
+    "intents.keywords.task": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "task"
+          }
+        }
+      }
+    },
+    "intents.keywords.timer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "timer"
+          }
+        }
+      }
+    },
+    "intents.keywords.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "today"
+          }
+        }
+      }
+    },
+    "intents.keywords.todo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "todo"
+          }
+        }
+      }
+    },
+    "intents.keywords.tomorrow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tomorrow"
+          }
+        }
+      }
+    },
+    "intents.keywords.triage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "triage"
+          }
+        }
+      }
+    },
+    "intents.keywords.unsorted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unsorted"
           }
         }
       }
@@ -21604,6 +22550,116 @@
         }
       }
     },
+    "intents.stream_summary.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Says how many tasks are open in a Sunrise stream, and names the first few."
+          }
+        }
+      }
+    },
+    "intents.stream_summary.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is open in %1$@."
+          }
+        }
+      }
+    },
+    "intents.stream_summary.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task open in %2$@: %3$@."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks open in %2$@: %3$@."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "intents.stream_summary.open_and_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task open in %2$@: %3$@, and %4$lld more."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks open in %2$@: %3$@, and %4$lld more."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "intents.stream_summary.stream_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which stream?"
+          }
+        }
+      }
+    },
+    "intents.stream_summary.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Stream Summary"
+          }
+        }
+      }
+    },
     "intents.stream_tile.intent_description": {
       "extractionState": "manual",
       "localizations": {
@@ -21638,6 +22694,17 @@
       }
     },
     "intents.stream_tile.stream_type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stream"
+          }
+        }
+      }
+    },
+    "intents.stream_type": {
       "extractionState": "manual",
       "localizations": {
         "en": {

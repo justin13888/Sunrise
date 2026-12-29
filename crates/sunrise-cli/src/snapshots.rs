@@ -18,6 +18,7 @@ use crate::i18n::strings;
 #[must_use]
 pub fn line(s: &Snapshot) -> String {
     format!(
+        // i18n-exempt: the record above
         "{}  {}  {}  storage_v={}  {} bytes  sha256={}",
         s.id,
         s.meta.kind.as_str(),

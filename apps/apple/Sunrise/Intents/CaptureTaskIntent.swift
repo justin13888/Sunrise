@@ -40,7 +40,13 @@ struct CaptureTaskIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.capture_task.description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_capture", table: "Localizable"),
-        searchKeywords: ["task", "todo", "capture", "inbox", "add"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.task", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.todo", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.capture", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.inbox", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.add", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is

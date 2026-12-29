@@ -30,7 +30,7 @@ enum SyncPlan: Equatable {
     init(relayURL: String, accessToken: String?, relayDeviceID: String? = nil) {
         let url = relayURL.trimmed
         guard !url.isEmpty else {
-            self = .off(reason: "No relay is configured.")
+            self = .off(reason: L10n.Sync.offNoRelay)
             return
         }
         // `http`, not `ws`: ADR-0023 replaced the WebSocket with an SSE
@@ -40,10 +40,8 @@ enum SyncPlan: Equatable {
         // connect is the difference between a setting a user can fix and a
         // relay that never comes up.
         guard url.hasPrefix("http://") || url.hasPrefix("https://") else {
-            let hint = url.hasPrefix("ws://") || url.hasPrefix("wss://")
-                ? " Sync moved from WebSocket to HTTP; drop the /sync path too."
-                : ""
-            self = .off(reason: "A relay URL must start with http:// or https://.\(hint)")
+            let wasWebSocket = url.hasPrefix("ws://") || url.hasPrefix("wss://")
+            self = .off(reason: wasWebSocket ? L10n.Sync.offWebSocket : L10n.Sync.offNotHttp)
             return
         }
         // An empty string is not the same as no token: the seam passes it
@@ -86,8 +84,7 @@ enum SyncPlan: Equatable {
                 return
             }
             self = .off(
-                reason: "Sync is off because the Keychain would not read this device's relay id: "
-                    + refusal.localizedDescription
+                reason: L10n.Sync.offKeychain(error: refusal.localizedDescription)
             )
         }
     }

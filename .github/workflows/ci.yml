@@ -1038,6 +1038,9 @@ jobs:
         run: bun run --filter @sunrise/web build
       - name: The build default reaches the bundle
         run: grep -rqF 'https://relay.invalid' apps/web/dist/assets
+      - name: The pseudo-locale does not
+        # `import.meta.env.DEV` is what drops it from a production build.
+        run: .github/scripts/pseudo-locale-gate.py --built apps/web/dist
 
   # The web client in headless Chromium (#1257): the built page, the real
   # `core.worker.ts`, the `sunrise-core-wasm` bundle and real OPFS together.
@@ -2302,7 +2305,7 @@ jobs:
           rustfmt --check --edition 2021 packages/sunrise-ui-tokens/generated/tokens.rs
 
   # The string catalog's drift gate, in the design tokens' shape (ADR-0054,
-  # after ADR-0029): the four files under `packages/sunrise-i18n/generated/`
+  # after ADR-0029): the files under `packages/sunrise-i18n/generated/`
   # are inputs to Xcode and to the CLI's `cargo build`, neither of which can
   # run the generator. `strings.rs` needs no compile step here: the CLI
   # `include!`s it, so the `rust` job compiles and lints it.
@@ -2452,6 +2455,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Exit-code contract
         run: python3 .github/scripts/test_swift_logic_gate.py
+
+  hardcoded-text:
+    name: Hard-coded text gate
+    runs-on: ubuntu-latest
+    # Two standard-library Python scripts over the checkout. Seconds of work.
+    timeout-minutes: 5
+    # Without an `if:`, so it runs on pull requests: a literal nobody can
+    # translate is cheapest to move while its author still has it open.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Reject text that is not in the string catalog
+        run: .github/scripts/hardcoded-text-gate.py
+      - name: Exit-code contract
+        run: python3 .github/scripts/test_hardcoded_text_gate.py
+
+  pseudo-locale:
+    name: Pseudo-locale gate
+    runs-on: ubuntu-latest
+    # Two standard-library Python scripts over the checkout. Seconds of work.
+    timeout-minutes: 5
+    # The gate and its contract in one job. Without an `if:`, so both run on
+    # pull requests: the release builds this protects are not built until a
+    # tag, which is too late to learn that one holds it.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Reject sources whose release builds would hold the pseudo-locale
+        run: .github/scripts/pseudo-locale-gate.py
+      - name: Exit-code contract
+        run: python3 .github/scripts/test_pseudo_locale_gate.py
 
   publish-gate:
     name: Publish gate
