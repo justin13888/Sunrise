@@ -495,7 +495,8 @@ fn shares_a_planted_key(told: &[(Vec<KnownRevocation>, Option<[u8; 16]>)]) -> [b
 }
 
 /// **Where C passes a planted key on to whoever lacks it, it leaves out the device named
-/// as revoked, and an account identity the key does not go with.**
+/// as revoked.** One that goes with an account identity C does not know it passes on to
+/// nobody: whoever that one shut out can have certified itself here since (#1640).
 #[test]
 fn a_shared_key_goes_to_nobody_it_is_said_to_be_kept_from() {
     let r_id = account(4)[R].id();
@@ -510,7 +511,7 @@ fn a_shared_key_goes_to_nobody_it_is_said_to_be_kept_from() {
     let revoked = (vec![known], None);
     assert_eq!(shares_a_planted_key(&[revoked]), [false, true, true]);
     let elsewhere = (Vec::new(), Some([7; 16]));
-    assert_eq!(shares_a_planted_key(&[elsewhere]), [true, true, false]);
+    assert_eq!(shares_a_planted_key(&[elsewhere]), [false, false, false]);
 }
 
 /// **An upgrade reads what the build before it ignored.** C took the founder's keys as

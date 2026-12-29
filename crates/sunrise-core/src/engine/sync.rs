@@ -596,8 +596,13 @@ impl Engine {
                             // while the sender is believed. A key sealed to a
                             // device this one has cut off, or planted by one and
                             // passed on, is then not written under here.
-                            self.keychain
-                                .record_envelope(tx, p, &env.device_id, env.seq)?;
+                            self.keychain.record_envelope(
+                                tx,
+                                p,
+                                &env.device_id,
+                                env.seq,
+                                !absorbed.is_empty(),
+                            )?;
                         }
                         self.resend_to_released(tx, &awaited, now_ms);
                         self.share_what_was_written_under(tx, &bounded, now_ms);

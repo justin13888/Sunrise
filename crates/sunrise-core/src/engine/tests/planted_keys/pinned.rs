@@ -20,12 +20,9 @@ fn replaces(n: &mut [Node], who: usize, pinned: &Pin) -> Option<Pin> {
 }
 
 /// A vault restored from the recovery code, with `bundle` and nothing else.
-fn restored_from(bundle: &[u8]) -> Node {
+pub(super) fn restored_from(bundle: &[u8]) -> Node {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let mut n = Node {
-        e: engine_random_keys(ROOT, [9; 32], clock),
-        db: db_root(ROOT),
-    };
+    let mut n = Node::new(engine_random_keys(ROOT, [9; 32], clock));
     n.e.apply_key_bundle(&mut n.db, bundle).unwrap();
     n
 }
@@ -296,22 +293,15 @@ fn a_restored_vault_leaves_its_bundles_keys_to_the_publisher() {
         assert_eq!(asks(&mut n, who), 0);
     }
 
-    // The vault writes under both.
+    // The vault writes under both. Once it removes the publisher itself there is nobody
+    // to leave them to, and the members get them. R, which says that it made the keys,
+    // is removed as well.
     restored.write("under the key of the bundle");
     restored.publish_cert();
-    // Once the publisher is removed there is nobody to leave them to, and B gets them. A
-    // removes it. It removed R before that, which says that it made the keys.
-    let Node { e, db } = &mut n[A];
-    trust(e, db, &restored.e);
-    let c_id = n[C].id();
-    n[A].revoke(c_id);
-    deliver(&n[A].e, &n[A].db, &restored.e, &mut restored.db, false);
-    for gone in [C, R] {
+    for gone in [R, C] {
         let id = n[gone].id();
-        assert!(restored.e.is_read_bounded(restored.db.conn(), &id).unwrap());
+        restored.revoke(id);
     }
-    n[B].publish_cert();
-    deliver(&n[B].e, &n[B].db, &restored.e, &mut restored.db, false);
     let sealed = live
         .iter()
         .map(|(_, (_, key))| super::early::sealed_to(&restored, key, &n[B]) > 0);

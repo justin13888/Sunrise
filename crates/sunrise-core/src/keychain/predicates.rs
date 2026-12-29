@@ -58,6 +58,60 @@ macro_rules! known_origin {
 
 pub(super) const BELIEVED: &str = believed!();
 
+/// Over the device id `$id`: this device itself revoked it, at its own user's word.
+macro_rules! removed_here {
+    ($($id:literal),+) => {
+        concat!(
+            "EXISTS (
+    SELECT 1 FROM device_revoke_ops m JOIN local_identity l ON l.device_id = m.sender
+    WHERE m.kind = 'revoke' AND m.revoked_device_id = ",
+            $($id,)+
+            ")"
+        )
+    };
+}
+
+/// Over a row `$r` that says what a key comes after, goes with or was made by: it
+/// counts for keeping the key from somebody.
+///
+/// It does while whoever said it is not cut off here. It goes on doing so once that
+/// device is, where the device gave this one the key: a device that was removed can
+/// revoke the one that removed it, and would otherwise be handed the keys made to shut
+/// it out (issue #1640). A key from a grant or a bundle names no giver, so there
+/// whoever spoke of it counts. It stops where this device made the revocation itself.
+macro_rules! keeps_its_word {
+    ($r:literal) => {
+        concat!(
+            "(NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = ",
+            $r,
+            ".named_by) OR (NOT ",
+            $crate::keychain::predicates::removed_here!($r, ".named_by"),
+            " AND (EXISTS (
+    SELECT 1 FROM stream_key_holders d
+    WHERE d.stream_id = ",
+            $r,
+            ".stream_id AND d.epoch = ",
+            $r,
+            ".epoch AND d.key_id = ",
+            $r,
+            ".key_id AND d.holder_device_id = ",
+            $r,
+            ".named_by AND d.named_by = ",
+            $r,
+            ".named_by) OR EXISTS (
+    SELECT 1 FROM stream_keys g
+    WHERE g.stream_id = ",
+            $r,
+            ".stream_id AND g.epoch = ",
+            $r,
+            ".epoch AND g.key_id = ",
+            $r,
+            ".key_id AND g.source IN ('pairing', 'bundle')))))"
+        )
+    };
+}
+pub(super) use {keeps_its_word, removed_here};
+
 /// The key came with a pairing grant or a key bundle, which say nothing of who
 /// holds it. Whoever gave it holds it too.
 pub(super) const GRANTED: &str = "(k.source IN ('pairing', 'bundle'))";
@@ -128,12 +182,16 @@ pub(super) const MADE_BY_A_MEMBER: &str = "(k.source IN ('local', 'legacy', 'rec
           SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (m.named_by, m.made_by))))";
 
 /// Over a `stream_key_holders` row aliased `p`, that of a device which sent this one
-/// the key `k`: it is another device, is not cut off, and has said nothing of the key
-/// but in a key bundle, which names neither what a key comes after nor who made it.
-pub(super) const GAVE_IT_SILENTLY: &str = "(p.holder_device_id = p.named_by
+/// the key `k`: it is another device, was not removed by this one, and has said nothing
+/// of the key but in a key bundle, which names neither what a key comes after nor who
+/// made it.
+pub(super) const GAVE_IT_SILENTLY: &str = concat!(
+    "(p.holder_device_id = p.named_by
     AND p.stream_id = k.stream_id AND p.epoch = k.epoch AND p.key_id = k.key_id
     AND p.named_by NOT IN (SELECT device_id FROM local_identity)
-    AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = p.named_by)
+    AND NOT ",
+    removed_here!("p.named_by"),
+    "
     AND NOT EXISTS (
         SELECT 1 FROM stream_key_origins o
         WHERE o.stream_id = k.stream_id AND o.epoch = k.epoch AND o.key_id = k.key_id
@@ -141,4 +199,5 @@ pub(super) const GAVE_IT_SILENTLY: &str = "(p.holder_device_id = p.named_by
     AND NOT EXISTS (
         SELECT 1 FROM stream_key_holders h
         WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
-          AND h.named_by = p.named_by AND h.holder_device_id != p.named_by))";
+          AND h.named_by = p.named_by AND h.holder_device_id != p.named_by))"
+);

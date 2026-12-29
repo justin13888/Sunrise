@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{params, Transaction};
 use sunrise_crypto::STREAM_KEY_ID_LEN;
 
+use super::predicates::keeps_its_word;
 use super::Keychain;
 use crate::bytes::to16;
 use crate::control_op::{KeyEnvelopePayload, KnownRevocation};
@@ -23,7 +24,7 @@ use crate::control_op::{KeyEnvelopePayload, KnownRevocation};
 /// records from one.
 pub(crate) const MAX_KNOWN_REVOCATIONS: usize = 64;
 
-/// Over a `stream_key_revocations` row aliased `r`: it is believed, and this
+/// Over a `stream_key_revocations` row aliased `r`: it counts, and this
 /// device lacks the revocation. It has it where it bounds the device's reads, and
 /// where it knows that the revocation was withdrawn. Having seen it is not enough:
 /// where this device does not believe it, whoever named it did.
@@ -32,8 +33,10 @@ pub(crate) const MAX_KNOWN_REVOCATIONS: usize = 64;
 /// identity signed, and withdraw one of them (ADR-0058 §6). Only a withdrawal of the
 /// same kind counts. One named with no revoker is withdrawn by whoever is not cut
 /// off, since nobody can say who would have to.
-const UNHEARD: &str = "(
-    NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = r.named_by)
+const UNHEARD: &str = concat!(
+    "(",
+    keeps_its_word!("r"),
+    "
     AND NOT EXISTS (SELECT 1 FROM device_read_bounds b WHERE b.device_id = r.device_id)
     AND NOT EXISTS (
         SELECT 1 FROM device_revoke_ops w
@@ -42,7 +45,8 @@ const UNHEARD: &str = "(
           AND CASE WHEN r.revoked_by = zeroblob(16)
               THEN w.sender NOT IN (SELECT device_id FROM device_read_bounds)
               ELSE w.sender = r.revoked_by
-                   AND (w.authority_identity_id IS NOT NULL) = r.by_identity END))";
+                   AND (w.authority_identity_id IS NOT NULL) = r.by_identity END))"
+);
 
 /// `(device_id, revoked_by, hlc_ms, hlc_logical, by_identity)`, as SQLite has them.
 type Row = (Vec<u8>, Option<Vec<u8>>, Option<i64>, Option<i64>, bool);

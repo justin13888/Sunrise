@@ -12,6 +12,17 @@ pub(in crate::engine::tests) struct Node {
 }
 
 impl Node {
+    /// `e` on an empty vault that says which device it is of, as opening one does.
+    pub(in crate::engine::tests) fn new(e: Engine) -> Self {
+        let db = db_root(ROOT);
+        let sql = "INSERT INTO local_identity
+                       (id, device_id, signing_secret_wrapped, cert_blob, created_at_ms)
+                   VALUES (1, ?, x'00', x'00', 0)";
+        let id = e.keychain.device_id();
+        db.conn().execute(sql, [&id[..]]).unwrap();
+        Self { e, db }
+    }
+
     pub(in crate::engine::tests) fn id(&self) -> [u8; 16] {
         self.e.keychain.device_id()
     }
@@ -75,10 +86,7 @@ impl Node {
 
 fn founder() -> Node {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let mut n = Node {
-        e: engine_random_keys(ROOT, [1; 32], clock),
-        db: db_root(ROOT),
-    };
+    let mut n = Node::new(engine_random_keys(ROOT, [1; 32], clock));
     n.e.ensure_base_epochs(&mut n.db).unwrap();
     n.e.publish_device_cert(&mut n.db).unwrap();
     n
@@ -93,10 +101,7 @@ pub(in crate::engine::tests) fn joiner(sponsor: &mut Node, seed: u8) -> Node {
         [seed; 32],
     ));
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let mut n = Node {
-        e: Engine::from_clock(clock, seeded_rng(), keychain),
-        db: db_root(ROOT),
-    };
+    let mut n = Node::new(Engine::from_clock(clock, seeded_rng(), keychain));
     let bounds = crate::engine::read_bounds_for_pairing(sponsor.db.conn()).unwrap();
     let (keys, said) = sponsor.e.pairing_stream_keys(&mut sponsor.db).unwrap();
     for (stream, epochs) in &keys {

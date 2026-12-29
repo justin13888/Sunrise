@@ -83,9 +83,9 @@ impl Keychain {
     /// publisher answers the same certificate and knows (`Self::is_early_tx`).
     ///
     /// It ends once the publisher says something of the key in an envelope, which names
-    /// that, and once the publisher is cut off. What another device says does not end it.
-    /// That can be a removed one, which this device was not told of and which wants the
-    /// key.
+    /// that, and once this device itself removes the publisher. What another device says
+    /// does not end it, its revocation of the publisher included. That can be a removed
+    /// one, which this device was not told of and which wants the key.
     ///
     /// # Errors
     /// SQLite failure.

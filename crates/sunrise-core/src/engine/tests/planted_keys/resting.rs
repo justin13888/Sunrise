@@ -111,10 +111,7 @@ impl Trimmed {
     /// A vault restored from the recovery code, from this and nothing else.
     fn recovered(&self, now_ms: u64) -> Node {
         let clock = Arc::new(FakeClock(PLMutex::new(now_ms)));
-        let mut n = Node {
-            e: engine_random_keys(ROOT, [9; 32], clock),
-            db: db_root(ROOT),
-        };
+        let mut n = Node::new(engine_random_keys(ROOT, [9; 32], clock));
         let bundle = self.bundle.as_ref().unwrap();
         n.e.apply_key_bundle(&mut n.db, bundle).unwrap();
         // The vault-meta stream's sorts first, and says who wrote the rest.

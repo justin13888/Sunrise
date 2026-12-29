@@ -21,19 +21,16 @@ const STREAMS: [[u8; 16]; 2] = [META_STREAM, PRIVATE_DOMAIN_BYTES];
 
 /// What the relay keeps from C of what N wrote.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum KeptBack {
+pub(super) enum KeptBack {
     RevocationAndTransition,
     Transition,
 }
 
 /// `account(4)` and a vault that holds the identity too, as a recovery leaves one.
-fn with_a_restored_vault() -> Vec<Node> {
+pub(super) fn with_a_restored_vault() -> Vec<Node> {
     let mut n = account(4);
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let mut restored = Node {
-        e: engine_random_keys(ROOT, [9; 32], clock),
-        db: db_root(ROOT),
-    };
+    let mut restored = Node::new(engine_random_keys(ROOT, [9; 32], clock));
     let plan = plan_of(&mut n[LAPTOP]);
     let bundle = n[LAPTOP].e.seal_key_bundle(&plan).unwrap();
     restored
@@ -106,7 +103,7 @@ fn hears_up_to_the_replacement(n: &mut [Node], to: usize, revoked: bool) {
 
 /// N removes the laptop and replaces the identity, and C is sent the keys N made
 /// then and not what `kept` says. Returns those keys.
-fn removed_unheard(n: &mut [Node], kept: KeptBack) -> Vec<([u8; 16], (u32, StreamKey))> {
+pub(super) fn removed_unheard(n: &mut [Node], kept: KeptBack) -> Vec<([u8; 16], (u32, StreamKey))> {
     let laptop = n[LAPTOP].id();
     n[N].revoke(laptop);
     let Node { e, db } = &mut n[N];
@@ -129,7 +126,11 @@ fn removed_unheard(n: &mut [Node], kept: KeptBack) -> Vec<([u8; 16], (u32, Strea
 
 /// The keys in the bundle C would pin, as whoever holds the identity C knows
 /// opens it.
-fn in_the_bundle_of(n: &mut [Node], who: usize, opens: usize) -> Vec<([u8; 16], [u8; 8])> {
+pub(super) fn in_the_bundle_of(
+    n: &mut [Node],
+    who: usize,
+    opens: usize,
+) -> Vec<([u8; 16], [u8; 8])> {
     let plan = plan_of(&mut n[who]);
     let bytes = n[who].e.seal_key_bundle(&plan).unwrap();
     let bundle = sunrise_crypto::decode_key_bundle(&bytes).unwrap();

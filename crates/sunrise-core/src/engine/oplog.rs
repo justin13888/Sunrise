@@ -517,7 +517,7 @@ impl Engine {
 
     /// The identity `key` is said to go with where this device does not know that
     /// one.
-    fn told_identity(
+    pub(super) fn told_identity(
         tx: &Transaction<'_>,
         known: &KnownIdentities,
         key: ([u8; 16], u32, [u8; 8]),
