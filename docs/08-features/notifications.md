@@ -346,8 +346,8 @@ the time of day the notification was due, on the reader's next date.
 `of` is the firing that was moved. A snooze on any other firing does nothing, so
 a task or block moved since rings at its own time, and one that is done or
 deleted does not ring. Once a snooze has rung it is spent: if the same firing is
-due again, because its lead time was made shorter or the reader went west, it
-rings then as well. The next snooze removes entries that fired more than a week
+due again, because its lead time was made shorter, the reader went west, or the
+brief a day's task rings with was moved to later, it rings then as well. The next snooze removes entries that fired more than a week
 ago. A build that does not know the key keeps it and rings at the old time.
 
 ### A task's reminder

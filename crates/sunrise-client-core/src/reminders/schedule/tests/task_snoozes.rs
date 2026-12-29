@@ -6,8 +6,8 @@ use super::*;
 use crate::reminders::identifier;
 use jiff::civil::{date, time};
 use sunrise_domain::{
-    occurrence_token, ConstraintSeverity, ScheduleConstraint, SnoozeKey, Task, TaskPatch,
-    TimeOfDayRange, Unknowns, WeekdaySet,
+    occurrence_token, ConstraintSeverity, DateRange, ScheduleConstraint, SnoozeKey, Task,
+    TaskPatch, TimeOfDayRange, Unknowns, WeekdaySet,
 };
 
 const MIN_MS: i64 = 60_000;
@@ -427,6 +427,51 @@ async fn a_task_that_may_not_move_is_still_reminded_of() {
     let done = snooze_firing(&core, 91, id, &shown.occurrence, Action::SnoozeTomorrow).await;
     assert_eq!(done, PressOutcome::MoveTask(id, instant(DAY)));
     assert_eq!(rings(&core, 91, id).await, Some(DAY));
+    core.shutdown().await;
+}
+
+/// A reminder more than a week old is not read, but for one that is snoozed: a
+/// task that may not move keeps its old plan until the snooze rings, and after.
+#[tokio::test]
+async fn a_snooze_of_a_task_a_week_overdue_still_rings() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let that_day = ScheduleConstraint {
+        time_of_day: None,
+        days_of_week: WeekdaySet::new(),
+        date_range: Some(DateRange {
+            start: date(2026, 6, 1),
+            end: Some(date(2026, 6, 1)),
+            unknown: Unknowns::new(),
+        }),
+        at_place: Vec::new(),
+        severity: ConstraintSeverity::Hard,
+        unknown: Unknowns::new(),
+    };
+    let draft = TaskDraft {
+        title: "Ring the bank".into(),
+        planned_at: Some(instant(0)),
+        scheduling_constraints: vec![that_day],
+        ..TaskDraft::default()
+    };
+    let id = core
+        .submit(Command::CreateTask(draft))
+        .await
+        .unwrap()
+        .entity;
+    let week = 7 * DAY;
+    snooze(&core, week - 30, id, Action::SnoozeOneHour).await;
+    for seen in [week - 30, week + 10] {
+        assert_eq!(rings(&core, seen, id).await, Some(week + 30));
+    }
+    // On screen, its buttons still work.
+    let shown = later(&core, min_u(week + 10)).await;
+    let shown = shown.planned.iter().find(|n| n.entity == Some(id)).unwrap();
+    let press = week + 40;
+    let done = snooze_firing(&core, press, id, &shown.occurrence, Action::SnoozeTomorrow).await;
+    assert_eq!(done, PressOutcome::Done);
+    assert_eq!(rings(&core, press, id).await, Some(week + DAY));
+    assert_eq!(rings(&core, week + DAY + 1, id).await, None);
     core.shutdown().await;
 }
 
