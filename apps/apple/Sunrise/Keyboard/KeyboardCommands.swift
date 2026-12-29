@@ -59,12 +59,12 @@ extension Keymap {
 }
 
 /// The symbol keys the views inside a ``SymbolKeyCommands`` have around them.
-private struct SymbolKeysAround {
+struct SymbolKeysAround {
     var scopes: [KeyScope] = []
     var perform: (KeyBinding) -> Void = { _ in }
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     @Entry var symbolKeysAround = SymbolKeysAround()
 }
 
