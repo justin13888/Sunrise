@@ -10,6 +10,8 @@ pub(super) struct Deaf {
     kept_back: Vec<Vec<u8>>,
     /// The keys of the account from before the revocation.
     before: BTreeSet<[u8; 32]>,
+    /// How many devices the account had then.
+    devices: usize,
     /// Whether the relay gives it the op when the storm is over.
     hears: bool,
 }
@@ -49,6 +51,7 @@ impl Storm {
             device,
             kept_back,
             before,
+            devices: self.account.devices.len(),
             hears,
         });
         self.share_meta().await;
@@ -61,7 +64,7 @@ impl Storm {
     }
 
     /// The revoked device sends its certificate again, which asks for every key
-    /// it lacks. `deaf` answers with those from before the revocation alone.
+    /// it lacks. `deaf` answers with none but those from before the revocation.
     pub(super) async fn asks_the_deaf(&self, deaf: &Deaf) {
         let (revoked, asked) = (self.core(self.revoked), self.core(deaf.device));
         // What it sent before the revocation is not taken for an answer.
@@ -77,7 +80,10 @@ impl Storm {
                 new += sealed;
             }
         }
-        assert_ne!(old, 0, "it did not answer the certificate");
+        // A device that joined was sent the old keys as well, by members that name
+        // the revocation. `deaf` then holds those back too.
+        let joined = self.account.devices.len() > deaf.devices;
+        assert!(old > 0 || joined, "it did not answer the certificate");
         assert_eq!(new, 0, "new keys for the revoked device");
     }
 }
