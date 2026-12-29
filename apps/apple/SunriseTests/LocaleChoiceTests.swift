@@ -27,7 +27,8 @@ struct LocaleChoiceTests {
 
     static let shared: Shared = {
         do {
-            let url = try #require(Bundle(for: Token.self).url(forResource: "negotiation", withExtension: "json"))
+            let bundle = Bundle(for: Token.self)
+            let url = try #require(bundle.url(forResource: "negotiation", withExtension: "json"))
             return try JSONDecoder().decode(Shared.self, from: Data(contentsOf: url))
         } catch {
             fatalError("negotiation.json: \(error)")
@@ -81,7 +82,9 @@ struct LocaleChoiceTests {
     /// The prompts the system shows are read from the plist's own table.
     @Test
     func permissionPromptsAreInTheCatalog() {
-        let camera = Bundle.main.localizedString(forKey: "NSCameraUsageDescription", value: nil, table: "InfoPlist")
+        let camera = Bundle.main.localizedString(
+            forKey: "NSCameraUsageDescription", value: nil, table: "InfoPlist"
+        )
         #expect(camera == L10n.Purpose.camera)
         #expect(Bundle.main.infoDictionary?["NSCameraUsageDescription"] as? String == camera)
     }

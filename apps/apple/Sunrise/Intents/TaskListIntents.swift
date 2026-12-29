@@ -67,7 +67,12 @@ struct TodayTasksIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.task_list.today_description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
-        searchKeywords: ["today", "agenda", "due", "list"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.today", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.agenda", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.due", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.list", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is
@@ -99,7 +104,12 @@ struct InboxTasksIntent: AppIntent {
     static let description = IntentDescription(
         LocalizedStringResource("intents.task_list.inbox_description", table: "Localizable"),
         categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
-        searchKeywords: ["inbox", "triage", "unsorted", "list"]
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.inbox", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.triage", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.unsorted", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.list", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward. Every one of these verbs is
