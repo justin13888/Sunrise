@@ -36,6 +36,7 @@ mod migrations;
 mod pairing;
 mod relay_log;
 mod sessions;
+mod standing;
 mod tls;
 mod tombstones;
 mod viewer_grants;

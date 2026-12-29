@@ -116,6 +116,16 @@ async fn a_pin_stops_being_complete_when_its_writer_is_revoked() {
     assert_covers(it.pinned().as_ref(), &[&theirs]);
 }
 
+/// A record of the Inbox by a device of another account, which a member refuses
+/// for as long as an op of the vault-meta stream could still name its writer.
+pub(super) async fn strangers_record() -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = VaultRootKey::from_bytes([0x77; 32]);
+    let unlock = Unlock::DevicePaired { root, paired: None };
+    let stranger = Core::open(make_cfg(dir.path()), unlock).await.unwrap();
+    own_inbox_record(&stranger).await
+}
+
 /// #1530, #1538: a device that is not the compactor finds an overdue pin it
 /// refuses for something the vault-meta stream may still overturn. It keeps the
 /// pin until it has read that stream and looked once more, the same day.
@@ -124,11 +134,7 @@ async fn an_overdue_unverified_pin_is_replaced_on_the_second_look() {
     let account = Account::of(2).await;
     let holder = &account.devices[1];
     write(holder, "Held").await;
-    let dir = tempfile::tempdir().unwrap();
-    let root = VaultRootKey::from_bytes([0x77; 32]);
-    let unlock = Unlock::DevicePaired { root, paired: None };
-    let stranger = Core::open(make_cfg(dir.path()), unlock).await.unwrap();
-    let theirs = own_inbox_record(&stranger).await;
+    let theirs = strangers_record().await;
     let relay = relay_pinning(Some(theirs.clone()));
     let mut it = publisher(holder, &relay);
     account.pass(8 * DAY);

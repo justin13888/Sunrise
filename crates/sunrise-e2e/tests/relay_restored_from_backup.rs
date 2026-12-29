@@ -1,5 +1,5 @@
-//! Issue #1467: a relay put back from a backup gets back what it had
-//! acknowledged since the backup was taken (ADR-0086).
+//! Issues #1467 and #1593: a relay put back from a backup gets back what it had
+//! acknowledged since the backup was taken, ops and attached files (ADR-0086).
 //!
 //! Real `Core`s and the real relay over its durable log. The relay is backed up
 //! and goes on; later it is stopped, and started on the backup.
@@ -21,6 +21,7 @@ use sunrise_e2e::{
     canonical_tasks, open_core_offline, open_paired_core, open_synced_core, spawn_relay_with,
     wait_live, wait_pending_zero, wait_tasks_converge,
 };
+use sunrise_id::EntityRef;
 use sunrise_server::store::Store;
 use sunrise_server::ServerConfig;
 use tokio::task::JoinHandle;
@@ -70,13 +71,12 @@ async fn close(core: Arc<Core>) {
     core.shutdown().await;
 }
 
-async fn create_task(core: &Core, title: &str) {
-    core.submit(Command::CreateTask(TaskDraft {
+async fn create_task(core: &Core, title: &str) -> EntityRef {
+    let created = core.submit(Command::CreateTask(TaskDraft {
         title: title.into(),
         ..Default::default()
-    }))
-    .await
-    .expect("create task");
+    }));
+    created.await.expect("create task").entity
 }
 
 async fn status(core: &Core) -> SyncStatus {
@@ -209,4 +209,48 @@ async fn a_device_gives_back_what_another_wrote_and_the_relay_lost() {
     assert_eq!(status(&c).await.missing_ops, 0, "and knows of nothing else");
     close(b).await;
     close(c).await;
+}
+
+/// A file attached after the backup. The relay has its bytes again once the
+/// device that attached it is back, so a device paired after that can read it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_restored_from_a_backup_gets_attached_files_back() {
+    let (data, backup) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let bytes = vec![7; 600 * 1024];
+
+    let (addr, relay) = relay_on(data.path()).await;
+    let a = open_synced_core(dir_a.path(), ROOT, addr, clock.clone()).await;
+    let task = create_task(&a, "with a file").await;
+    wait_live(&a, TIMEOUT).await;
+    wait_pending_zero(&a, TIMEOUT).await;
+    back_up(data.path(), backup.path());
+    let att = a
+        .attach_file(task, "plan.pdf".into(), "application/pdf".into(), &bytes)
+        .await
+        .expect("attach");
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while a.attachment_upload_pending(&att).expect("the queue") {
+        assert!(tokio::time::Instant::now() < deadline, "never uploaded");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    wait_pending_zero(&a, TIMEOUT).await;
+    close(a).await;
+    stop_relay(relay).await;
+
+    let (addr, _relay) = relay_on(backup.path()).await;
+    let a = open_synced_core(dir_a.path(), ROOT, addr, clock.clone()).await;
+    wait_repair(&a, RelayRepair::Restored).await;
+    let b = open_paired_core(dir_b.path(), &a, addr, clock.clone()).await;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    loop {
+        match b.attachment_bytes(att.id).await {
+            Ok(read) => break assert_eq!(read, bytes),
+            Err(e) => assert!(tokio::time::Instant::now() < deadline, "never came: {e}"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    close(a).await;
+    close(b).await;
 }

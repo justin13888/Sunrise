@@ -119,7 +119,7 @@ const LOST_EVERY_MS: i64 = DAY_MS;
 
 /// The live attachment rows, as `a`. An attachment whose task has not arrived
 /// yet is live: ops merge in any order.
-const LIVE_FROM: &str = "FROM attachments a
+pub(crate) const LIVE_FROM: &str = "FROM attachments a
     LEFT JOIN tasks t ON a.parent_kind = 'task' AND t.id = a.parent_id
     WHERE a.deleted = 0 AND COALESCE(t.deleted, 0) = 0";
 
@@ -663,7 +663,7 @@ fn erase(db: &mut Db, store: &BlobStore, blob_id: &[u8; 16], now_ms: i64) -> Res
 }
 
 /// The live attachment that names `blob_id`, and the blob as it names it.
-fn live_blob(
+pub(crate) fn live_blob(
     conn: &Connection,
     blob_id: &[u8; 16],
 ) -> Result<Option<(Attachment, BlobRef)>, CoreError> {

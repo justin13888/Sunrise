@@ -119,7 +119,7 @@ impl EnvelopeHeaderError {
 
 /// Read `(stream_id, device_id, seq)` out of an encoded op envelope.
 ///
-/// Verifies nothing cryptographically — a relay holds no key that could — so a
+/// Verifies nothing cryptographically: this function is given no key. So a
 /// caller must treat the result as *routing metadata asserted by the sender*,
 /// not as authenticated fact. It is safe in that role because every consequence
 /// of getting it wrong (a frame skipped, a frame replayed) is bounded by the

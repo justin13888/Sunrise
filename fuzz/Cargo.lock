@@ -2026,6 +2026,7 @@ dependencies = [
  "base64",
  "blake3",
  "bytes",
+ "ciborium",
  "deadpool-postgres",
  "ed25519-dalek",
  "futures-util",

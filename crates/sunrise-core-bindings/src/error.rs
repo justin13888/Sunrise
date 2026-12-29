@@ -133,6 +133,13 @@ pub enum BindingError {
         /// The attachment.
         id: String,
     },
+    /// The sync server has not got the bytes. They come once a device that has the
+    /// file syncs.
+    #[error("the sync server does not have the file of attachment {id}")]
+    AttachmentAbsent {
+        /// The attachment.
+        id: String,
+    },
     /// The attachment byte path failed for any other reason.
     ///
     /// Carries the core's own wording, which is written to be shown: an

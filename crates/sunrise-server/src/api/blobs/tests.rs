@@ -1,6 +1,7 @@
 //! The blob routes through the router: upload, finalize, fetch and their
 //! refusals. What a transfer resumes from is in [`resume`].
 
+mod missing;
 mod resume;
 
 use crate::api::error::codes;

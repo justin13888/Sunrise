@@ -11,9 +11,9 @@ use thiserror::Error;
 mod answers;
 
 pub use answers::{
-    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, IdentityChainPinned, KeyBundlePin,
-    KeyBundlePinned, ReinstateOutcome, RelayHeads, RemovedBlob, RemovingOp, RevokeOutcome,
-    SnapshotPin, SnapshotPinned,
+    BlobChunk, BlobCommit, BlobRemoval, BlobRestored, DeviceStanding, DeviceStandings,
+    IdentityChainPinned, KeyBundlePin, KeyBundlePinned, ReinstateOutcome, RelayHeads, RemovedBlob,
+    RemovingOp, RevokeOutcome, SnapshotPin, SnapshotPinned, ToldRevocation,
 };
 
 /// Transport-level errors.
@@ -126,6 +126,26 @@ pub trait Transport: Send + Sync {
         &mut self,
         _device_id: [u8; 16],
     ) -> Result<ReinstateOutcome, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `POST /api/v1/devices/standing`: what the relay does with each of
+    /// `devices` (ADR-0086 §6). Every device asked is in the answer.
+    ///
+    /// [`TransportError::Unsupported`] from a relay older than the route.
+    async fn device_standings(
+        &mut self,
+        _devices: &[[u8; 16]],
+    ) -> Result<DeviceStandings, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `POST /api/v1/devices/by-vault-id/{id}/revocation`: tell the relay of a
+    /// revocation again, whoever made it (ADR-0086 §6). Safe to repeat.
+    ///
+    /// `Ok(false)` changed nothing: the relay's log has an op of the device that
+    /// revoked above `seen_seq`, which may be the withdrawal.
+    async fn tell_revocation(&mut self, _told: &ToldRevocation) -> Result<bool, TransportError> {
         Err(TransportError::Unsupported)
     }
 
@@ -243,6 +263,17 @@ pub trait Transport: Send + Sync {
     /// one. Until it is said, the relay keeps every file this device might be
     /// bringing back.
     async fn blob_restores_told(&mut self, _as_of_ms: Option<u64>) -> Result<u64, TransportError> {
+        Err(TransportError::Unsupported)
+    }
+
+    /// `POST /api/v1/blobs/missing`: those of `blobs` the relay does not hold for
+    /// this account (ADR-0086 §7). It calls no removal off.
+    ///
+    /// [`TransportError::Unsupported`] from a relay older than the route.
+    async fn blobs_missing(
+        &mut self,
+        _blobs: &[[u8; 16]],
+    ) -> Result<Vec<[u8; 16]>, TransportError> {
         Err(TransportError::Unsupported)
     }
 

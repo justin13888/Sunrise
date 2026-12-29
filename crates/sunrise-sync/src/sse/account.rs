@@ -243,7 +243,7 @@ impl SseTransport {
 }
 
 /// The `code` member of a problem document, if the body is one.
-fn problem_code(bytes: &[u8]) -> Option<String> {
+pub(super) fn problem_code(bytes: &[u8]) -> Option<String> {
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|v| v.get("code").and_then(|c| c.as_str()).map(str::to_owned))
