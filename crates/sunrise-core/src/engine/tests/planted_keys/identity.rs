@@ -16,7 +16,7 @@ use crate::key_bundle_sync::{settle as settle_pin, Decision};
 /// The founding device, which holds `ID_D_priv`.
 const LAPTOP: usize = FOUNDER;
 const C: usize = B;
-const N: usize = 4;
+pub(super) const N: usize = 4;
 const STREAMS: [[u8; 16]; 2] = [META_STREAM, PRIVATE_DOMAIN_BYTES];
 
 /// What the relay keeps from C of what N wrote.
@@ -45,7 +45,7 @@ pub(super) fn with_a_restored_vault() -> Vec<Node> {
 }
 
 /// Everything N wrote but the ops of `kinds`, in its order.
-fn pass_but(n: &mut [Node], to: usize, kinds: &[&str]) {
+pub(super) fn pass_but(n: &mut [Node], to: usize, kinds: &[&str]) {
     let ops: Vec<(String, Vec<u8>)> = {
         let conn = n[N].db.conn();
         let mut stmt = conn
@@ -69,7 +69,7 @@ fn pass_but(n: &mut [Node], to: usize, kinds: &[&str]) {
 }
 
 /// The vault-meta key N sealed its last replacement of the identity under.
-fn of_the_replacement(n: &[Node]) -> (u32, [u8; 8]) {
+pub(super) fn of_the_replacement(n: &[Node]) -> (u32, [u8; 8]) {
     let sql = "SELECT t.meta_epoch FROM ops o JOIN identity_transitions t
                  ON o.device_id = t.emitter_device_id AND o.target_id = t.to_identity_id
                WHERE o.device_id = ? ORDER BY o.seq DESC LIMIT 1";
@@ -82,7 +82,7 @@ fn of_the_replacement(n: &[Node]) -> (u32, [u8; 8]) {
 
 /// `to` is sent what N wrote to the vault-meta stream before its last replacement of the
 /// identity, without any replacement, and without the revocation unless `revoked`.
-fn hears_up_to_the_replacement(n: &mut [Node], to: usize, revoked: bool) {
+pub(super) fn hears_up_to_the_replacement(n: &mut [Node], to: usize, revoked: bool) {
     let ops: Vec<Vec<u8>> = {
         let sql = "SELECT envelope FROM ops
                    WHERE device_id = ?1 AND stream_id = ?2 AND inner_kind != 'identity.transition'
@@ -310,7 +310,7 @@ fn a_missing_revocation_alone_leaves_no_key_out_of_the_bundle() {
 }
 
 /// N replaces the identity and hands the next one to no holder of the old.
-fn replaces_the_identity(n: &mut [Node]) {
+pub(super) fn replaces_the_identity(n: &mut [Node]) {
     let Node { e, db } = &mut n[N];
     let keep_recovery_code = false;
     e.apply(db, Command::RotateIdentity { keep_recovery_code })
@@ -463,7 +463,7 @@ fn a_replacement_that_carries_costs_no_stream_an_epoch() {
 
 /// N mints the vault-meta epoch a replacement of the identity starts with, and stops
 /// there. Returns the key.
-fn is_interrupted(n: &mut [Node]) -> (u32, StreamKey) {
+pub(super) fn is_interrupted(n: &mut [Node]) -> (u32, StreamKey) {
     let Node { e, db } = &mut n[N];
     db.with_tx(|tx| {
         let under = e.control_key(tx, T0)?;
@@ -481,6 +481,15 @@ fn is_interrupted(n: &mut [Node]) -> (u32, StreamKey) {
         Ok((epoch, key))
     })
     .unwrap()
+}
+
+/// Whether `n` keeps the key as one for an identity it does not know.
+fn is_for_another(n: &mut Node, key_id: [u8; 8]) -> bool {
+    let Node { e, db } = n;
+    db.with_tx(|tx| Keychain::of_another_identity_tx(tx, &e.known_identities(tx)?, None))
+        .unwrap()
+        .keys()
+        .any(|(_, _, id)| *id == key_id)
 }
 
 /// **A replacement that was interrupted and tried again leaves no key out for good**
@@ -501,30 +510,25 @@ fn a_replacement_tried_again_settles_the_key_of_the_first_try() {
     }
 }
 
-/// **Nor does a key passed on before the replacement was there**: what A says of it is
-/// said of its maker (D10).
+/// **Nor does a key passed on before the replacement was there**, as a pairing grant does:
+/// what A says of it there is said of its maker (D10).
 #[test]
 fn a_key_passed_on_early_is_its_makers_still() {
     let mut n = with_a_restored_vault();
-    let laptop = n[LAPTOP].id();
-    n[N].revoke(laptop);
-    settle_with(&mut n, false);
     let key = is_interrupted(&mut n);
     let named = (META_STREAM, stream_key_id(&key.1));
     let (restored, a) = two(&mut n, N, A);
     deliver(&restored.e, &restored.db, &a.e, &mut a.db, false);
-    // C has the key from A alone.
-    let c = n[C].id();
-    forget_sent_to(&n[A], c);
-    n[C].publish_cert();
-    let (c, a) = two(&mut n, C, A);
-    deliver(&c.e, &c.db, &a.e, &mut a.db, false);
-    deliver(&a.e, &a.db, &c.e, &mut c.db, false);
-    assert!(holds(&n[C], META_STREAM, &key), "A sent it");
-    assert!(!in_the_bundle_of(&mut n, C, N).contains(&named));
+    // The joiner has the key from A alone.
+    let paired = joiner(&mut n[A], 12);
+    n.push(paired);
+    let new = n.len() - 1;
+    assert!(holds(&n[new], META_STREAM, &key));
+    assert!(is_for_another(&mut n[new], named.1));
+    settle_with(&mut n, false);
     replaces_the_identity(&mut n);
     settle_with(&mut n, false);
-    assert!(in_the_bundle_of(&mut n, C, N).contains(&named));
+    assert!(in_the_bundle_of(&mut n, new, N).contains(&named));
 }
 
 /// **A device removed in the middle of a replacement holds nobody's bundle up.** It will
@@ -535,21 +539,11 @@ fn a_maker_that_was_removed_settles_its_key() {
     let (_, key) = is_interrupted(&mut n);
     settle_with(&mut n, false);
     // Said by a member as well, who had it from N.
-    let named = (META_STREAM, 0, stream_key_id(&key));
-    let told = |n: &mut Node| {
-        let Node { e, db } = n;
-        db.with_tx(|tx| {
-            let known = e.known_identities(tx)?;
-            Keychain::of_another_identity_tx(tx, &known, None)
-        })
-        .unwrap()
-        .keys()
-        .any(|(_, _, id)| *id == named.2)
-    };
-    assert!(told(&mut n[A]));
+    let key_id = stream_key_id(&key);
+    assert!(is_for_another(&mut n[A], key_id));
     let restored = n[N].id();
     n[A].revoke(restored);
-    assert!(!told(&mut n[A]));
+    assert!(!is_for_another(&mut n[A], key_id));
 }
 
 /// `who` says that `maker` made the vault-meta key with this id, for the identity its

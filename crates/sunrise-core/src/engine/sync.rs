@@ -603,9 +603,26 @@ impl Engine {
                                 env.seq,
                                 !absorbed.is_empty(),
                             )?;
+                            // A rotation by a device without `ID_S_priv` reached no
+                            // share recipient; a device that holds it re-seals the
+                            // epoch to the shares its re-seal request names, now it
+                            // has the key and what is said of it.
+                            if !absorbed.is_empty() {
+                                self.backfill_share_grants(tx, &p.stream_id, now_ms)?;
+                            }
                         }
                         self.resend_to_released(tx, &awaited, now_ms);
                         self.share_what_was_written_under(tx, &bounded, now_ms);
+                        if matches!(
+                            inner,
+                            InnerOp::DeviceRevoke(_)
+                                | InnerOp::DeviceRevokeByIdentity(_)
+                                | InnerOp::DeviceRevokeWithdraw(_)
+                                | InnerOp::DeviceRevokeWithdrawByIdentity(_)
+                                | InnerOp::DeviceReadBound(_)
+                        ) {
+                            self.backfill_requested_shares(tx, now_ms)?;
+                        }
                     }
                     None if newer_schema(&env) => {
                         unread = true;
@@ -908,12 +925,6 @@ impl Engine {
                     self.rng.as_ref(),
                     now_ms,
                 )?;
-                // A rotation by a device without `ID_S_priv` reached no share
-                // recipient; a device that holds it re-seals the epoch to the
-                // shares its re-seal request names, now it has the key.
-                if learned {
-                    self.backfill_share_grants(tx, &p.stream_id, now_ms)?;
-                }
                 Ok(Some(if learned {
                     vec![(p.stream_id, p.epoch)]
                 } else {

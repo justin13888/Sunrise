@@ -167,7 +167,12 @@ impl Engine {
             for (epoch, key) in &used {
                 let (seal_under, to) = (Some(&seal_under), EnvelopeRecipients::Lacking);
                 self.emit_key_envelopes_to(tx, &stream_id, *epoch, key, now_ms, seal_under, to)?;
-                self.reseal_shares(tx, &stream_id, *epoch, key, now_ms, seal_under)?;
+                // A share of the Stream can be one a removed device granted, to an identity
+                // of its own. The epoch above goes to every share this device knows of.
+                let key_id = stream_key_id(key);
+                if Keychain::unheard_revoked_tx(tx, &stream_id, *epoch, key_id)?.is_empty() {
+                    self.reseal_shares(tx, &stream_id, *epoch, key, now_ms, seal_under)?;
+                }
             }
         }
         Ok(())

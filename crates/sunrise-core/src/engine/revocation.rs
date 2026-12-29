@@ -515,6 +515,7 @@ impl Engine {
             // What this device wrote under keys the target had sent it opens for
             // the others only once they have those.
             self.share_what_was_written_under(tx, &bounded, now_ms);
+            self.backfill_requested_shares(tx, now_ms)?;
 
             // Read last, so it reflects the fold this transaction just ran.
             //
@@ -1054,7 +1055,7 @@ impl Engine {
     ///   verifies the envelope under that key before the op is decrypted or
     ///   applied, and `crates/sunrise-crypto/src/op_envelope/mod.rs#verify_envelope` is
     ///   the check itself: an Ed25519 verify over the envelope's own signed bytes.
-    /// - `crates/sunrise-core/src/engine/sync.rs:699-703#self_authenticating_signer`
+    /// - `crates/sunrise-core/src/engine/sync.rs:716-720#self_authenticating_signer`
     ///   closes the self-authenticating half, refusing a published cert
     ///   whose `body.device_id` is not `env.device_id` — so a device cannot
     ///   present another device's cert and author rows under its id.

@@ -9,8 +9,9 @@ use super::identity::{in_the_bundle_of, removed_unheard, with_a_restored_vault, 
 use super::passed_on::{all_but_the_reason, own_meta_ops};
 use super::unheard::{holds, rotate};
 use super::*;
-use crate::control_op::KnownRevocation;
+use crate::control_op::{KnownRevocation, ResealRecipient, ShareResealRequestPayload};
 use crate::engine::oplog::BackfillScope;
+use crate::engine::tests::share_grant::{work_stream, Recipient as Person};
 
 const C: usize = 4;
 const D: usize = 5;
@@ -179,6 +180,179 @@ fn a_key_that_comes_after_its_maker_was_revoked_is_kept_too() {
     n[R].publish_cert();
     pass(&mut n, R, C);
     assert_kept_from_r(&n, &live, &n[C], "sent once A was revoked");
+}
+
+/// **Nor does an identity it shared a Stream with.** The founding laptop grants its own
+/// second account a share, which a member that has not heard of the removal believes, and
+/// revokes the device that removed it. Neither a member that signs for the account nor
+/// one that has to ask for that has the later key sealed to the share.
+#[test]
+fn a_share_a_removed_device_granted_gets_no_later_key() {
+    let (laptop, restored) = (FOUNDER, 4);
+    for who in [restored, B] {
+        let mut n = with_a_restored_vault();
+        let Node { e, db } = &mut n[who];
+        let stream = work_stream(e, db);
+        settle_with(&mut n, false);
+        let id = n[laptop].id();
+        n[A].revoke(id);
+        rotate(&mut n[A], *stream.bytes());
+        let (epoch, key) = writes_under(&mut n[A], *stream.bytes());
+        all_but_the_reason(&mut n, A, who);
+        assert!(holds(&n[who], *stream.bytes(), &(epoch, key.clone())));
+        let Node { e, db } = &mut n[who];
+        let draft = TaskDraft {
+            title: "under A's new key".into(),
+            stream_id: Some(stream),
+            ..Default::default()
+        };
+        e.apply(db, Command::CreateTask(draft)).unwrap();
+
+        let own = Person::new(0x31);
+        let Node { e, db } = &mut n[laptop];
+        e.share_stream(db, stream, &own.person(), own.dh.public_bytes(), None)
+            .unwrap();
+        let a_id = n[A].id();
+        n[laptop].revoke(a_id);
+        pass(&mut n, laptop, who);
+        assert!(n[who].e.is_read_bounded(n[who].db.conn(), &a_id).unwrap());
+        let believed = n[who].e.stream_shares(&n[who].db, stream).unwrap();
+        assert_eq!(believed.len(), 1, "it believes the grant");
+        assert!(sealed_to(&n[who], &key, &n[2 + usize::from(who == B)]) > 0);
+        for op in own_meta_ops(&n[who]) {
+            let inner = n[who].e.keychain.open_op(&op).unwrap();
+            match crate::inner_op::decode_inner_op(&inner).unwrap() {
+                InnerOp::ShareGrant(p) => {
+                    let grant = sunrise_crypto::decode_share_grant(&p.grant).unwrap();
+                    assert_ne!(grant.terms().epoch, epoch, "sealed to the share");
+                }
+                InnerOp::ShareResealRequest(p) => {
+                    assert_ne!(p.key_id, stream_key_id(&key), "asked for");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The epochs `n` sealed a share of `stream` at, as whoever holds what the account
+/// signs with.
+pub(super) fn shared_at(n: &Node) -> Vec<u32> {
+    own_meta_ops(n)
+        .iter()
+        .filter_map(|op| {
+            let inner = n.e.keychain.open_op(op).unwrap();
+            match crate::inner_op::decode_inner_op(&inner) {
+                Ok(InnerOp::ShareGrant(p)) => {
+                    let grant = sunrise_crypto::decode_share_grant(&p.grant).unwrap();
+                    Some(grant.terms().epoch)
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// `n` asks whoever signs for the account to seal `key` to the share of `to`.
+pub(super) fn asks_for_a_share(
+    n: &mut Node,
+    stream: EntityRef,
+    (epoch, key): (u32, &StreamKey),
+    to: &Person,
+) {
+    let request = InnerOp::ShareResealRequest(ShareResealRequestPayload {
+        stream_id: *stream.bytes(),
+        epoch,
+        key_id: stream_key_id(key),
+        recipients: vec![ResealRecipient {
+            identity_id: to.identity_id(),
+        }],
+        unknown: sunrise_domain::Unknowns::new(),
+    });
+    let Node { e, db } = n;
+    db.with_tx(|tx| e.emit_control_op(tx, &request, T0, None))
+        .unwrap();
+}
+
+/// `to` is sent what `from` wrote to the vault-meta stream but any revocation, and any key
+/// envelope for somebody else: nothing says anything of a key before its own copy does.
+fn only_its_own_keys(n: &mut [Node], from: usize, to: usize) {
+    let me = Recipient::Device(n[to].id());
+    for op in own_meta_ops(&n[from]) {
+        let inner = n[from].e.keychain.open_op(&op).unwrap();
+        let skip = match crate::inner_op::decode_inner_op(&inner) {
+            Ok(InnerOp::KeyEnvelope(p)) => p.recipient != me,
+            Ok(InnerOp::DeviceRevoke(_) | InnerOp::DeviceRevokeByIdentity(_)) => true,
+            _ => false,
+        };
+        if !skip {
+            let Node { e, db } = &mut n[to];
+            let _ = e.apply_remote_all(db, &op);
+        }
+    }
+}
+
+/// **Nor where the removed device asks for it.** It has the id of the key from a member that
+/// had not heard either, whose own ops it still reads. The request can come before the
+/// key does.
+#[test]
+fn a_removed_device_has_no_later_key_sealed_to_its_share_by_asking() {
+    let (laptop, restored) = (FOUNDER, 4);
+    for asks_first in [false, true] {
+        let mut n = with_a_restored_vault();
+        let Node { e, db } = &mut n[restored];
+        let stream = work_stream(e, db);
+        settle_with(&mut n, false);
+        let own = Person::new(0x31);
+        let Node { e, db } = &mut n[laptop];
+        e.share_stream(db, stream, &own.person(), own.dh.public_bytes(), None)
+            .unwrap();
+        let id = n[laptop].id();
+        n[A].revoke(id);
+        rotate(&mut n[A], *stream.bytes());
+        let (epoch, key) = writes_under(&mut n[A], *stream.bytes());
+        asks_for_a_share(&mut n[laptop], stream, (epoch, &key), &own);
+        if asks_first {
+            pass(&mut n, laptop, restored);
+            only_its_own_keys(&mut n, A, restored);
+        } else {
+            all_but_the_reason(&mut n, A, restored);
+            pass(&mut n, laptop, restored);
+        }
+        let sent = &n[restored];
+        assert!(holds(sent, *stream.bytes(), &(epoch, key)));
+        assert_eq!(sent.e.stream_shares(&sent.db, stream).unwrap().len(), 1);
+        assert!(!shared_at(sent).contains(&epoch), "first: {asks_first}");
+    }
+}
+
+/// **An honest request waits for the revocation and is then answered.** A signs for nobody
+/// and asks for the share it knows of to be sealed the key it made.
+#[test]
+fn a_share_gets_the_later_key_once_the_sender_has_heard() {
+    let (laptop, restored) = (FOUNDER, 4);
+    let mut n = with_a_restored_vault();
+    let Node { e, db } = &mut n[restored];
+    let stream = work_stream(e, db);
+    let ada = Person::new(0x31);
+    e.share_stream(db, stream, &ada.person(), ada.dh.public_bytes(), None)
+        .unwrap();
+    settle_with(&mut n, false);
+    let id = n[laptop].id();
+    n[A].revoke(id);
+    let (epoch, key) = writes_under(&mut n[A], *stream.bytes());
+    all_but_the_reason(&mut n, A, restored);
+    assert!(holds(&n[restored], *stream.bytes(), &(epoch, key)));
+    assert!(
+        !shared_at(&n[restored]).contains(&epoch),
+        "it has not heard"
+    );
+    pass(&mut n, A, restored);
+    assert!(n[restored]
+        .e
+        .is_read_bounded(n[restored].db.conn(), &id)
+        .unwrap());
+    assert!(shared_at(&n[restored]).contains(&epoch), "it has");
 }
 
 /// **Nor does the account identity it holds get one**: no copy in the share, and none in

@@ -535,11 +535,14 @@ device's fold does not believe it (ADR-0078), the one that named it did.
 
 - *Nothing else waits for it.* The device reads with the key, writes under it and
   mints as before. Where the device shares a planted key with the
-  members that lack it, only the devices named as revoked are left out.
+  members that lack it, only the devices named as revoked are left out, and the people
+  the Stream is shared with. A removed device can have granted such a share, to an
+  identity of its own. They read from the epoch minted above.
 - *A withdrawal sends every other key all the same*, since it is the user's word and
   not the device's own. It says nothing of a revocation somebody else made of the
   same device. So a key that comes after one of those, which the sender lacks, is not
-  sent to that device. It gets it once that revocation is withdrawn too.
+  sent to that device. It gets it once that revocation is withdrawn too. Nor is one that
+  goes with an account identity the sender does not know (below).
 - *The device that made a key answers whatever is said of it.* So does every device
   that has the revocation.
 - *If the revocation never arrives*, this device never answers for that key, for
@@ -598,9 +601,17 @@ them must have sent such a replacement: a removed device could otherwise say tha
 made the key and replace the identity itself. A maker this device itself removed
 does not count, so where that was the only one the zero bytes stop counting.
 
-> **The rule.** A device does not seal a key to the account identity while a member
-> says that the key goes with an identity the device does not know.
+> **The rule.** A device seals a key neither to the account identity nor to another
+> device while a member says that the key goes with an identity the device does not know.
 
+Not to another device either, because whoever that identity shut out can certify a new one
+under the identity before it, with any name. No revocation names that device, and the log
+of the key's maker need not have a hole: the relay can stop just before the replacement.
+
+- *An honest device that waits for such a key* gets it from its maker, from whoever knows
+  the identity, and from this device once it does. It asks again by itself
+  ([ADR-0088](./0088-a-device-asks-again-for-a-key-it-lacks.md)). A device being paired has
+  it from its grant, with what is said of it.
 - *Who puts the key into the bundle.* The device that made it, before its session is
   live (ADR-0069 §3), and every device that knows the identity. This device does so
   once the replacement arrives, whether or not the revocation ever does.
@@ -614,9 +625,9 @@ does not count, so where that was the only one the zero bytes stop counting.
   missing. Whoever made the key sealed it to the same identity.
 - *What is left out is logged* (`core.key.left_out_of_bundle`).
 - *A replacement that was begun and never finished* keeps the key of its first step out
-  of every bundle but its maker's, until the maker tries again or is removed. What was
-  written to the vault-meta stream under that key is not in a restore from the recovery
-  code before that. If the maker had pinned a bundle with that key, the others leave the
+  of every bundle but its maker's, and no device but its maker gives it to one that lacks
+  it, until the maker tries again or is removed. What was written to the vault-meta
+  stream under that key is not in a restore from the recovery code before that. If the maker had pinned a bundle with that key, the others leave the
   pin in place, since it has a key theirs lack, and none of their later keys reaches a
   pinned bundle either. They cannot do better, because they cannot tell such a bundle
   from the account's next one: replacing it would lose the only copy, and the two sides
@@ -695,9 +706,6 @@ a pairing grant passes on. A key from a grant or a bundle names no giver, so the
 counts whoever said it. A key from a bundle alone stays with its publisher in the same way
 once the publisher is cut off.
 
-A key that goes with an identity this device does not know is not shared at all. Whoever
-was shut out by that identity can still certify itself here, under a new name.
-
 *What it costs.* A device that was rightly removed can keep a key it gave this device
 from an honest member, by naming that one, and out of the bundle, by naming an identity
 nobody has. It is bounded and it ends:
@@ -718,6 +726,39 @@ nobody has. It is bounded and it ends:
 
 The last point has a price as well. If the user of C, which has not heard, removes the
 device that removed the other one, C believes nothing that it said.
+
+#### Every place that seals a key
+
+A device seals a Stream key in the places below and in no other. Each was checked against
+three things the sender can be missing: a **revocation** the key comes after, the account
+**identity** it goes with, and the word of a device that was **cut off** since. For the
+third, "same" means that what that device said still decides, by the section above. A new
+place has to be added here, with its answers.
+
+| Place | A revocation it lacks | An identity it lacks | A speaker cut off since |
+| --- | --- | --- | --- |
+| **A new epoch**: a rotation, a revocation, a first write, a replaced identity (`emit_key_envelopes`) | Nothing is said yet of a key the sender has just made. It goes to every member the sender knows, a removed one too. Those who know better do not write under it. | The same: sealed to the old identity, and not written under by those who know better. | Does not arise. |
+| **Sharing what was written under a key** (`share_what_members_lack`) | Not to a device it names, and to no share of the Stream. | To nobody. | Same. |
+| **The answer to a certificate** (`BackfillScope::Missing`) | To nobody. | To nobody. | Same. |
+| **The answer to a request** (`BackfillScope::Asked`) | To nobody. | To nobody. | Same. |
+| **A withdrawal** (`BackfillScope::All`) | Not to a device it names. | To nobody. | Same. |
+| **The key bundle** (`account_stream_keys_tx`) | Sealed. The bundle is for the account identity, which a revocation alone does not change. | Left out. A device keeps it in a bundle it pinned itself with that key, which has given it to that identity already. | Same. |
+| **A pairing grant** (`granted_statements_tx`) | Given, with what is said of it. The user is admitting the device. | Given, with what is said of it. | Same, and the joiner has it as its sponsor's word. |
+| **Sharing a Stream with somebody** (`share_stream`) | Given: the user names the person. | The same. | The same. |
+| **The answer to a re-seal request** (`backfill_share_grants`) | To nobody until the sender has heard. Whoever asks can be the removed device, for a share it granted itself: it reads the key's id wherever a member that has not heard either names the key. | To nobody. Once the sender hears, it signs for the account no more, and whoever replaced the identity answers. | Same. |
+
+A key known from a key bundle alone comes with nothing said, so it is left to the bundle's
+publisher by the share, a certificate and a request. A withdrawal sends it all the same.
+A vault restored from the recovery code has every key from the bundle, so otherwise its
+user could bring no device back once the publisher is gone. What that leaves open is case 5 of the
+[threat model](../01-architecture/threat-model.md).
+
+A vault that holds what the account signs with also answers a re-seal request with a key it
+has from a bundle alone. It is often the only one that can, and whoever asks has to name
+the key's id. That is part of case 5 too.
+
+A restore seals nothing by itself. It takes the keys of a bundle or a file and what is
+said of them.
 
 #### What a backfill sends
 

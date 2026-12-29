@@ -10,10 +10,10 @@ use crate::engine::snapshot::SnapshotApplied;
 
 const C: usize = 4;
 const DOMAINS: [[u8; 16]; 2] = [META_STREAM, PRIVATE_DOMAIN_BYTES];
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// `who` finds that it lacks the keys at `at`, and asks. Returns for how many it did.
-fn asks(who: &mut Node, at: &[([u8; 16], u32)]) -> usize {
+pub(super) fn asks(who: &mut Node, at: &[([u8; 16], u32)]) -> usize {
     for one in at {
         who.e
             .note_lacked(*one, who.e.keychain.stream_keys_at(&one.0, one.1).len());
@@ -26,13 +26,13 @@ fn takes_op(n: &mut Node, op: &[u8]) -> Result<Vec<DomainEvent>, EngineError> {
 }
 
 /// `to` is sent the last vault-meta op `from` wrote.
-fn hears_the_last(n: &mut [Node], from: usize, to: usize) {
+pub(super) fn hears_the_last(n: &mut [Node], from: usize, to: usize) {
     let op = last_meta_op(&n[from]);
     takes_op(&mut n[to], &op).unwrap();
 }
 
 /// `ms` pass for what `n` counts of requests.
-fn waits(n: &Node, ms: i64) {
+pub(super) fn waits(n: &Node, ms: i64) {
     let sql = "UPDATE key_requests SET last_ms = MAX(0, last_ms - ?)";
     n.db.conn().execute(sql, [ms]).unwrap();
 }

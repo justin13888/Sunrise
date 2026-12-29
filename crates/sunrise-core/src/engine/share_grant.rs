@@ -81,9 +81,9 @@ use crate::control_op::{
     ShareRevokePayload,
 };
 use crate::inner_op::{decode_inner_op, InnerOp};
-use crate::keychain::KeychainError;
+use crate::keychain::{Keychain, KeychainError};
 use rusqlite::{params, params_from_iter, Connection, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_crypto::{
@@ -946,6 +946,13 @@ impl Engine {
     /// re-applying writes nothing; two holders that each see a request before
     /// either sees the other's re-seal both re-seal it, and the fold keeps
     /// the later grant.
+    ///
+    /// A key that comes after a revocation this device lacks, or goes with an identity
+    /// it does not know, is left out for now. Who asks can then be the removed device,
+    /// for a share it granted itself: it reads the key's id wherever a member that has
+    /// not heard either names the key. [`Self::backfill_requested_shares`] answers once
+    /// this device has heard. After a replacement of the identity it cannot sign for the
+    /// account any more, and whoever replaced it answers.
     pub(super) fn backfill_share_grants(
         &self,
         tx: &Transaction<'_>,
@@ -964,6 +971,7 @@ impl Engine {
             return Ok(());
         }
         let ended = fold.ended_ids();
+        let known = self.known_identities(tx)?;
         for request in self.reseal_requests(tx, stream_id).map_err(to_sql)? {
             let Some(key) = self
                 .keychain
@@ -973,6 +981,12 @@ impl Engine {
             else {
                 continue;
             };
+            let named = (*stream_id, request.epoch, request.key_id);
+            if Keychain::is_early_tx(tx, stream_id, request.epoch, request.key_id)?
+                || Self::told_identity(tx, &known, named)?.is_some()
+            {
+                continue;
+            }
             let behind: Vec<StreamShare> = fold
                 .shares
                 .iter()
@@ -993,6 +1007,32 @@ impl Engine {
                 now_ms,
                 None,
             )?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::backfill_share_grants`] for each Stream a request names, once this device
+    /// has heard of a revocation that one of their keys may have been waiting for.
+    pub(super) fn backfill_requested_shares(
+        &self,
+        tx: &Transaction<'_>,
+        now_ms: u64,
+    ) -> rusqlite::Result<()> {
+        if !self.keychain.can_rotate_identity() {
+            return Ok(());
+        }
+        let ops = self
+            .meta_ops(tx, &[SHARE_RESEAL_REQUEST_KIND])
+            .map_err(to_sql)?;
+        let streams: BTreeSet<[u8; 16]> = ops
+            .into_iter()
+            .filter_map(|(_, op)| match op {
+                InnerOp::ShareResealRequest(p) => Some(p.stream_id),
+                _ => None,
+            })
+            .collect();
+        for stream_id in &streams {
+            self.backfill_share_grants(tx, stream_id, now_ms)?;
         }
         Ok(())
     }
