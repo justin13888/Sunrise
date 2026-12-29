@@ -292,7 +292,7 @@ that cell and for no other. Stream reorder is `ForEach.onMove` writing
 ## Notification interactions
 
 - "Mark done" action button on every reminder push.
-- "Defer 1 hour" action.
+- "Snooze 1 hour" action.
 - "Snooze until tomorrow" action.
 
 These run via local OS APIs (deep links into the app for desktop; native action handlers for iOS / Android; Web Push action buttons for web).

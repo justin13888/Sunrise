@@ -253,7 +253,7 @@ async fn plan_every_kind(core: &Core, req: ScheduleRequest) -> Result<Schedule, 
             let all: Vec<(Candidate, bool)> = inputs
                 .candidates(&mut after)
                 .into_iter()
-                .map(|c| snoozed(c, &inputs.snoozes))
+                .map(|c| snoozed(c, &inputs.snoozes, now))
                 .collect();
             clear = stale(&all, &req.delivered, now);
             windows = inputs.windows();

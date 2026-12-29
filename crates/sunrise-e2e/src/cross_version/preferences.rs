@@ -21,7 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// A preference both builds know, for A to write beside the snooze.
 const KNOWN: &str = "week_start";
 
-/// Snooze a deadline on B, let A take it, write a preference of its own and
+/// Snooze a deadline and a task's reminder on B, let A take both, write a preference of its own and
 /// compact, then upgrade A. Returns the baseline's commit, or `None` in the
 /// control run.
 ///
@@ -54,10 +54,10 @@ pub async fn snooze_crossing(mode: &Mode) -> Option<String> {
 
     let inbox = EntityRef::new(EntityKind::Stream, INBOX_STREAM_BYTES);
     let task = head.create_task("due", None, inbox).await.expect("a task");
-    let key = SnoozeKey {
-        kind: NotificationKind::Deadline,
+    let keys = [NotificationKind::Deadline, NotificationKind::TaskReminder].map(|kind| SnoozeKey {
+        kind,
         entity: Some(task),
-    };
+    });
     let snooze = Snooze {
         of: "2026-03-02T09:00:00".to_owned(),
         until_ms: 1_772_445_600_000,
@@ -66,11 +66,13 @@ pub async fn snooze_crossing(mode: &Mode) -> Option<String> {
         of: snooze.of.clone(),
         until_ms: snooze.until_ms,
     };
-    head.set_preference(&key.key(), value)
-        .await
-        .expect("snooze on B");
-    // Written after the snooze and into the same key domain, so A holding it
-    // holds the snooze.
+    for key in keys {
+        head.set_preference(&key.key(), value.clone())
+            .await
+            .expect("snooze on B");
+    }
+    // Written after the snoozes and into the same key domain, so A holding it
+    // holds them.
     let after = head.create_task("after", None, inbox).await.expect("task");
     wait("the snooze to reach A", async || {
         a.task(after).await.is_some()
@@ -85,7 +87,8 @@ pub async fn snooze_crossing(mode: &Mode) -> Option<String> {
         resolved(&b, KNOWN).await == Some(monday.clone())
     })
     .await;
-    assert_eq!(b.snoozes().expect("B's snoozes").get(&key), Some(&snooze));
+    let expected = keys.map(|key| (key, snooze.clone())).into();
+    assert_eq!(b.snoozes().expect("B's snoozes"), expected);
 
     a.compact().await.expect("compact A");
     let mut logged = a.take_events().await;
@@ -94,9 +97,9 @@ pub async fn snooze_crossing(mode: &Mode) -> Option<String> {
         .await
         .expect("HEAD opens A's vault");
     assert_eq!(
-        upgraded.snoozes().expect("A's snoozes").get(&key),
-        Some(&snooze),
-        "A lost the snooze"
+        upgraded.snoozes().expect("A's snoozes"),
+        expected,
+        "A lost a snooze"
     );
     assert_eq!(resolved(&upgraded, KNOWN).await, Some(monday));
 

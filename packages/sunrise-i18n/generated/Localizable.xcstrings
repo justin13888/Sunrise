@@ -9071,6 +9071,17 @@
         }
       }
     },
+    "apple.notifications.action_snooze_hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snooze 1 Hour"
+          }
+        }
+      }
+    },
     "apple.notifications.action_start_break": {
       "extractionState": "manual",
       "localizations": {

@@ -195,14 +195,20 @@ struct RowWalkTests {
             selection.moveToEdge(.last)
             #expect(await Stage.eventually { sight.canSee(selection.cursor ?? "") })
         }
-        let middle = try #require(markers().filter { marker in
-            marker.place.map { abs($0.row.midX - 350) < 60 && $0.row.width < 200 } ?? false
-        }.min { ($0.place?.row.minY ?? 0) < ($1.place?.row.minY ?? 0) })
-        let chip = middle.row
+        let highestInTheMiddle = {
+            markers().filter { marker in
+                marker.place.map { abs($0.row.midX - 350) < 60 && $0.row.width < 200 } ?? false
+            }.min { ($0.place?.row.minY ?? 0) < ($1.place?.row.minY ?? 0) }
+        }
+        // The rows are read before they are laid out.
+        #expect(await Stage.eventually { highestInTheMiddle() != nil })
+        let chip = try #require(highestInTheMiddle()).row
         selection.focus(chip)
         #expect(await Stage.eventually { sight.canSee(chip) })
         try await Task.sleep(for: .milliseconds(200))
-        let place = try #require(markers().first { $0.row == chip }?.place)
+        let placed = { markers().first { $0.row == chip }?.place }
+        #expect(await Stage.eventually { placed() != nil })
+        let place = try #require(placed())
         let state = { "\(markers().filter { $0.row == chip }.map(\.place)), \(place)" }
 
         for start in span == 7 ? ["the chip", "the top"] : ["the chip"] {
