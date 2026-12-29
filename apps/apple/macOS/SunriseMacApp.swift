@@ -176,12 +176,21 @@ final class VaultWindows {
     /// one is closed.
     @discardableResult
     func bringForward() -> Bool {
-        let frontFirst = NSApplication.shared.orderedWindows.filter(all.contains) + all.allObjects
+        let frontFirst = NSApplication.shared.windowsFrontFirst.filter(all.contains) + all.allObjects
         guard let window = frontFirst.first(where: \.isVisible)
             ?? frontFirst.first(where: { !closed.contains($0) }) else { return false }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+}
+
+extension NSApplication {
+    /// The windows on screen, from the front to the back, on every Space.
+    /// While another app is full screen, `orderedWindows` does not follow them.
+    var windowsFrontFirst: [NSWindow] {
+        let numbers = NSWindow.windowNumbers(options: .allSpaces) ?? []
+        return numbers.compactMap { window(withWindowNumber: $0.intValue) }
     }
 }
 

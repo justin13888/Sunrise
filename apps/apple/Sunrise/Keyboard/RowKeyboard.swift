@@ -39,6 +39,9 @@ final class RowKeyboard: NSObject {
     #if os(iOS)
     @ObservationIgnored fileprivate(set) weak var window: UIWindow?
     @ObservationIgnored private var handOff: Task<Void, Never>?
+    /// What can hold the keyboard for each list, and how many came on screen.
+    @ObservationIgnored private let holders = NSHashTable<RowHolder>.weakObjects()
+    @ObservationIgnored private var turn = 0
 
     init(window: UIWindow? = nil) {
         self.window = window
@@ -67,6 +70,25 @@ final class RowKeyboard: NSObject {
 
     /// Whether something is over the rows. A sheet on its way out is not.
     var isCovered: Bool { cover.map { !$0.isBeingDismissed } ?? false }
+
+    /// The rows behind which `holder` is came on screen. If those of another
+    /// list have the keyboard, these take it over: the others are about to go.
+    fileprivate func cameOnScreen(_ holder: RowHolder) {
+        turn += 1
+        holder.turn = turn
+        let isOver = holders.allObjects.contains { $0 !== holder && $0.isFirstResponder }
+        holders.add(holder)
+        if isOver { holder.becomeFirstResponder() }
+    }
+
+    /// Give the keyboard to the list on screen, if there is one. That is the
+    /// one that came last: as tabs change, the list that goes is in the window
+    /// for a moment more.
+    fileprivate func holdRows() {
+        guard let window else { return }
+        let holder = holders.allObjects.filter { $0.window === window }.max { $0.turn < $1.turn }
+        holder?.becomeFirstResponder()
+    }
 
     /// Whether a hand-off is still trying.
     var isHandingOff: Bool { handOff != nil }
@@ -143,6 +165,40 @@ final class RowKeyboard: NSObject {
     func runs(_ action: AppAction) -> Bool { !(action.needsTheScreen && isCovered) }
 }
 
+#if os(iOS)
+/// What holds the keyboard for the rows of one list, as ``PaneFocus/rows``.
+///
+/// UIKit makes it the first responder, and SwiftUI then finds the rows focused.
+/// Asked the other way round, by setting the `FocusState`, iOS 27 often does
+/// nothing: whatever it is set to, it is `nil` again at once, and no key reaches
+/// the rows (#1599).
+final class RowHolder: UIView {
+    fileprivate weak var keyboard: RowKeyboard?
+    /// Which to come on screen this was.
+    fileprivate var turn = 0
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { keyboard?.cameOnScreen(self) }
+    }
+}
+
+/// A ``RowHolder`` behind the rows.
+struct RowHolding: UIViewRepresentable {
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
+
+    func makeUIView(context: Context) -> RowHolder { RowHolder() }
+
+    func updateUIView(_ view: RowHolder, context: Context) {
+        guard view.keyboard !== keyboard else { return }
+        view.keyboard = keyboard
+        if view.window != nil { keyboard?.cameOnScreen(view) }
+    }
+}
+#endif
+
 extension FocusState<PaneFocus?>.Binding {
     /// Move the keyboard to the rows: one assignment on the Mac, and on iOS
     /// the window's one hand-off (``RowKeyboard/handOff(read:write:)``).
@@ -150,7 +206,12 @@ extension FocusState<PaneFocus?>.Binding {
     func handToRows(by keyboard: RowKeyboard?) {
         #if os(iOS)
         if let keyboard {
-            keyboard.handOff(read: { wrappedValue }, write: { wrappedValue = $0 })
+            keyboard.handOff(read: { wrappedValue }, write: { pane in
+                // Both: the first is enough on iOS 26, and iOS 27 often
+                // ignores it.
+                wrappedValue = pane
+                if pane == .rows { keyboard.holdRows() }
+            })
             return
         }
         #endif

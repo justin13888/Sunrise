@@ -2,11 +2,11 @@ import SwiftUI
 
 /// How adding files went, for each task of an open vault.
 ///
-/// Kept by the vault and not by a task's pane: files go on being added after
-/// the editor is closed, and one that then fails (a photo iCloud cannot hand
-/// over, say) has to be told somewhere. While a task's pane is open it shows
-/// the report; after that the shell does (``unseen``), beside what an undo
-/// could not do.
+/// Kept by the vault (``AppSurfaces/attachReports``) and not by a window or a
+/// task's pane: files go on being added after the editor is closed, and one that
+/// then fails (a photo iCloud cannot hand over, say) has to be told somewhere.
+/// While a task's pane is open it shows the report; after that the shell does
+/// (``unseen``), beside what an undo could not do.
 @MainActor
 @Observable
 final class AttachReports {
@@ -65,6 +65,31 @@ final class AttachReports {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
+    /// The tasks ``unseen`` is about.
+    var unseenTasks: Set<EntityRef> {
+        Set(entries.filter { $0.value.panes <= 0 && $0.value.report?.text != nil }.keys)
+    }
+
+    /// Name each task in ``unseen`` by its title as last saved, until
+    /// cancelled. A batch knows only the title it began under, and the editor
+    /// saves a new one as it closes.
+    func followTitles(in bridge: CoreBridge) async {
+        let changes = await bridge.changes()
+        await readTitles(in: bridge)
+        for await batch in changes {
+            guard !batch.isClosed else { return }
+            await readTitles(in: bridge)
+        }
+    }
+
+    private func readTitles(in bridge: CoreBridge) async {
+        for task in unseenTasks {
+            guard let title = try? await TaskLookup.read(task, in: bridge).title,
+                  entries[task]?.title != title else { continue }
+            entries[task]?.title = title
+        }
+    }
+
     func dismissUnseen() {
         for (task, entry) in entries where entry.panes <= 0 { dismiss(task) }
     }
@@ -80,6 +105,23 @@ extension AttachmentsModel {
     func dismissReport() { reports.dismiss(task) }
     func paneOpened() { reports.paneOpened(task) }
     func paneClosed() { reports.paneClosed(task) }
+}
+
+/// What no open pane shows of the files that could not be added, over every
+/// window of the vault until one of them dismisses it.
+struct AttachReportsBanner: View {
+    let reports: AttachReports
+    let bridge: CoreBridge
+
+    var body: some View {
+        if let text = reports.unseen {
+            NoteBanner(text: text) { reports.dismissUnseen() }
+                #if os(iOS)
+                .background(.bar)
+                #endif
+                .task(id: reports.unseenTasks) { await reports.followTitles(in: bridge) }
+        }
+    }
 }
 
 private struct AttachReportsKey: EnvironmentKey {

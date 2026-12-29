@@ -30,18 +30,42 @@ extension Keymap {
     /// iOS matches a key command against that keyboard too, so Shift with its
     /// `/` key is both `?` and Shift-`/` there, and runs the first it is given.
     /// Measured on iPadOS 26.0: with vim's `/` first, `?` opened Search.
-    func symbolBindings(in scopes: [KeyScope], vim: Bool = false) -> [KeyBinding] {
+    ///
+    /// That order holds within one set of commands, and what is around a view
+    /// has a set of its own. So a `/` here brings the `?` of `outer` with it.
+    func symbolBindings(
+        in scopes: [KeyScope], vim: Bool = false, within outer: [KeyScope] = []
+    ) -> [KeyBinding] {
         var seen: Set<KeyChord> = []
         let found = ((vim ? [.vim] : []) + scopes)
             .flatMap { bindings(in: $0) }
             .filter { $0.chord.isBareSymbol && seen.insert($0.chord).inserted }
-        return found.filter { Self.shiftedInUS.contains($0.chord.key) }
+        let sharing = Set(found.compactMap { Self.shiftedOnUSKey[$0.chord.key] })
+        let around = outer.flatMap { bindings(in: $0) }.filter {
+            $0.chord.isBareSymbol && sharing.contains($0.chord.key) && seen.insert($0.chord).inserted
+        }
+        return around + found.filter { Self.shiftedInUS.contains($0.chord.key) }
             + found.filter { !Self.shiftedInUS.contains($0.chord.key) }
     }
 }
 
 extension Keymap {
     private static let shiftedInUS: Set<Character> = Set("~!@#$%^&*()_+{}|:\"<>?")
+
+    /// The symbol Shift types on each U.S. key that has a symbol without it.
+    private static let shiftedOnUSKey: [Character: Character] = Dictionary(
+        uniqueKeysWithValues: zip("`-=[]\\;',./", "~_+{}|:\"<>?")
+    )
+}
+
+/// The symbol keys the views inside a ``SymbolKeyCommands`` have around them.
+private struct SymbolKeysAround {
+    var scopes: [KeyScope] = []
+    var perform: (KeyBinding) -> Void = { _ in }
+}
+
+private extension EnvironmentValues {
+    @Entry var symbolKeysAround = SymbolKeysAround()
 }
 
 /// Hidden key commands for ``Keymap/symbolBindings(in:vim:)``, on iOS. A Mac
@@ -53,15 +77,18 @@ struct SymbolKeyCommands: ViewModifier {
     let isLive: Bool
     let perform: (AppAction) -> Void
     @Environment(\.keymap) private var keymap
+    @Environment(\.symbolKeysAround) private var around
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.background {
+        let inside = SymbolKeysAround(scopes: scopes + around.scopes, perform: run)
+        content.environment(\.symbolKeysAround, inside).background {
             if isLive, KeyboardClass.isDesktopClass {
-                ForEach(keymap.symbolBindings(in: scopes, vim: vim), id: \.chord) { binding in
+                let bindings = keymap.symbolBindings(in: scopes, vim: vim, within: around.scopes)
+                ForEach(bindings, id: \.chord) { binding in
                     // No text: an accessibility audit reads a hidden one's
                     // contrast all the same.
-                    Button { perform(binding.action) } label: { Color.clear.frame(width: 1, height: 1) }
+                    Button { run(binding) } label: { Color.clear.frame(width: 1, height: 1) }
                         .keyboardShortcut(KeyChord.shifted(binding.chord))
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -71,6 +98,14 @@ struct SymbolKeyCommands: ViewModifier {
         #else
         content
         #endif
+    }
+
+    private func run(_ binding: KeyBinding) {
+        if scopes.contains(binding.scope) || binding.scope == .vim {
+            perform(binding.action)
+        } else {
+            around.perform(binding)
+        }
     }
 }
 
@@ -107,9 +142,7 @@ struct CommandPeriod: ViewModifier {
 extension View {
     /// Let the rows hold the keyboard, as ``PaneFocus/rows``.
     ///
-    /// An iOS `List` (`asList`) refuses a `FocusState` until it is made
-    /// focusable, and leaves the keyboard where it was; Upcoming's stack is
-    /// focusable already. `.edit` is focus for keys alone, so a tap does what
+    /// On iOS a view behind them holds it (``RowHolder``), so a tap does what
     /// it did, and the row under the cursor is the focus mark.
     ///
     /// The rows' symbols, `?` and vim's `:` among them, are key commands
@@ -118,20 +151,12 @@ extension View {
     @ViewBuilder
     func holdsRowFocus(
         _ focus: FocusState<PaneFocus?>.Binding,
-        asList: Bool,
         vim: Bool,
         planning: Bool = false,
         perform: @escaping (AppAction) -> Void
     ) -> some View {
         #if os(iOS)
-        Group {
-            if asList {
-                focusable(interactions: .edit).focusEffectDisabled()
-            } else {
-                self
-            }
-        }
-        .focused(focus, equals: .rows)
+        background { RowHolding().focused(focus, equals: .rows).accessibilityHidden(true) }
         .modifier(SymbolKeyCommands(
             scopes: [.list, .window] + (planning ? [.block] : []), vim: vim,
             isLive: focus.wrappedValue == .rows, perform: perform

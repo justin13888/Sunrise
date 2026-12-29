@@ -225,6 +225,35 @@ final class PadCommandUITests: PadKeyboardTestCase {
         )
     }
 
+    /// With `/` for the tray's Place, Shift with it is still `?` on a row of
+    /// the tray, and opens the sheet rather than place the task (#1618).
+    func testPlaceSetToSlashLeavesTheQuestionMark() throws {
+        openVault()
+        change("tray.placeTask")
+        app.typeKey("/", modifierFlags: [])
+        let label = app.staticTexts["keys.tray.placeTask.label"]
+        XCTAssertTrue(waitUntil(timeout: 5) { label.exists && label.label != "↩" }, "it has another key now")
+        // A simulator takes the Mac's region, and Canada's keyboard has É there.
+        try XCTSkipIf(label.label != "/", "this keyboard types \(label.label) where a US one has /")
+        closeSettings()
+
+        showInbox()
+        capture("Renew passport")
+        let apply = app.buttons["calendar-tray.apply"]
+        openTray()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
+        XCTAssertTrue(
+            pressing(until: { apply.exists }, { app.typeKey("/", modifierFlags: []) }), "/ planned the task"
+        )
+        XCTAssertTrue(
+            pressing(until: cheatSheetIsOpen, { app.typeKey("/", modifierFlags: .shift) }),
+            "? opened the sheet"
+        )
+        closeCheatSheet()
+        XCTAssertTrue(apply.exists, "and did not write the plan, as Place does then")
+    }
+
     /// The same by dragging the row onto the grid.
     func testATaskIsDraggedFromTheTray() throws {
         openVault()
@@ -256,7 +285,8 @@ final class PadCommandUITests: PadKeyboardTestCase {
         reveal(customize, named: "Customize Shortcuts")
         activate(customize, named: "Customize Shortcuts")
         let change = app.buttons["keys.\(slot).change"]
-        for _ in 0..<20 where !(change.exists && change.isHittable) { app.swipeUp() }
+        // Slowly: a flick can carry the row past the top.
+        for _ in 0..<40 where !(change.exists && change.isHittable) { app.swipeUp(velocity: .slow) }
         activate(change, named: "Change of \(slot)")
     }
 
@@ -272,7 +302,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
         )
         let toggle = app.switches["cheatsheet.vim"]
         reveal(toggle, named: "the vim switch")
-        toggle.switches.firstMatch.tap()
+        activate(toggle.switches.firstMatch, named: "the vim switch", file: file, line: line)
         XCTAssertTrue(
             waitUntil(timeout: 5) { toggle.value as? String == "1" }, "vim mode is on", file: file, line: line
         )

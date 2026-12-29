@@ -171,6 +171,10 @@ final class UpcomingPlanner {
     /// The keyboard move in progress: whose, from which day, and how far.
     private(set) var nudge: UpcomingNudge?
 
+    /// Whether the plan on screen is one the next key acts on: a keyboard
+    /// move, or a drop that waits for Move or Cancel. A drag's is not.
+    var takesKeys: Bool { nudge != nil || awaitingDecision }
+
     private let bridge: CoreBridge
     /// Re-read the list after a write. Set by the list's model.
     @ObservationIgnored var afterWrite: (@MainActor () async -> Void)?
@@ -208,6 +212,7 @@ final class UpcomingPlanner {
             return
         }
         guard !dragging.isEmpty else { return }
+        nudge = nil // the drag's plan takes the keyboard move's place
         await preview(UpcomingRequest(tasks: dragging, target: target, generation: generation))
     }
 
@@ -220,6 +225,7 @@ final class UpcomingPlanner {
     /// `tasks` were dropped on `target`: commit the plan for it.
     func drop(_ tasks: [EntityRef], on target: UpcomingTarget, label: String) async {
         dropping = true
+        nudge = nil
         defer {
             dropping = false
             dragging = []

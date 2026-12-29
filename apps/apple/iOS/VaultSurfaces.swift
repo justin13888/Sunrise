@@ -101,10 +101,10 @@ extension VaultTabs {
                 // from the change feed, shown above every tab, and handed to
                 // the edit actions it disables.
                 .task { await models.editGate.follow(bridge) }
-                .modifier(BannersOver(models: models))
+                .modifier(BannersOver(models: models, surfaces: surfaces, bridge: bridge))
                 .modifier(ShiftSurfaces(models: models, surfaces: surfaces) { surfaces.open(.entity($0)) })
                 .environment(\.editGate, models.editGate)
-                .environment(\.attachReports, models.attachReports)
+                .environment(\.attachReports, surfaces.attachReports)
                 .following(models.time)
                 .task { await models.undo.follow() }
                 .task { await models.savedViews.load() }
@@ -265,6 +265,8 @@ extension View {
 /// the banners then cover with every button in them (#1603).
 private struct BannersOver: ViewModifier {
     let models: VaultModels
+    let surfaces: AppSurfaces
+    let bridge: CoreBridge
 
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
@@ -276,10 +278,7 @@ private struct BannersOver: ViewModifier {
                 NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
                     .background(.bar)
             }
-            if let report = models.attachReports.unseen {
-                NoteBanner(text: report) { models.attachReports.dismissUnseen() }
-                    .background(.bar)
-            }
+            AttachReportsBanner(reports: surfaces.attachReports, bridge: bridge)
             if let error = models.time.schedule.errorMessage {
                 NoteBanner(text: error) { models.time.schedule.dismissError() }
             }

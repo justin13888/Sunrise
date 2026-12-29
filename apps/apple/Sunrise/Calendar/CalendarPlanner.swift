@@ -37,7 +37,9 @@ final class CalendarPlanner {
     private(set) var planIntent: PlanIntentItem?
     /// What the gesture is, for its undo label.
     private var planGesture: PlanGesture?
-    private var pump = PlanPreviewPump<PlanRequest>()
+    private(set) var pump = PlanPreviewPump<PlanRequest>()
+    /// Who waits for the previews in flight to be over (``answer(to:gesture:)``).
+    @ObservationIgnored var waiting: [CheckedContinuation<Void, Never>] = []
     /// Bumped when a gesture ends, so a preview still in flight for it is
     /// not drawn over the grid afterwards.
     private var generation = 0
@@ -188,6 +190,7 @@ final class CalendarPlanner {
                 errorMessage = error.localizedDescription
             }
         }
+        wakeWaiting()
     }
 
     /// Commit the plan for `intent`: the diff on screen when it was solved

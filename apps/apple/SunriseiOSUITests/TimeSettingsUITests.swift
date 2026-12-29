@@ -4,6 +4,15 @@ import XCTest
 /// (#1488): what the Mac could already set, reached the way iOS reaches it.
 @MainActor
 final class TimeSettingsUITests: SunriseUITestCase {
+    /// In a time zone where it is noon or a little later, so that no test here
+    /// runs over midnight: the hours of today are not listed tomorrow (#1629).
+    override func setUp() async throws {
+        let offset = 12 - Int(Date().timeIntervalSince1970) / 3600 % 24
+        // These names count westward: Etc/GMT-5 is five hours ahead of UTC.
+        app.launchEnvironment["TZ"] = "Etc/GMT\(offset > 0 ? "-" : "+")\(abs(offset))"
+        try await super.setUp()
+    }
+
     /// A home zone is found by its city, chosen with a tap, and shown on the
     /// calendar beside the local hours while this device is somewhere else.
     func testAHomeZoneIsSearchedForAndShownOnTheCalendar() throws {

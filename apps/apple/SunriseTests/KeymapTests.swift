@@ -51,6 +51,21 @@ struct SymbolBindingTests {
         #expect(mine.symbolBindings(in: [.block]).map(\.action) == [.planLater])
         #expect(Keymap.standard.symbolBindings(in: [.block]).isEmpty)
     }
+
+    /// A row of the calendar's tray registers its own commands, and the
+    /// calendar around it has the `?`. With `/` for Place, the row's commands
+    /// name the `?` as well, first, so it is `?` whichever set iOS asks first.
+    /// (A planning key cannot be `/`: vim has it where those work.)
+    @Test
+    func aSlashOfARowsOwnBringsTheQuestionMarkAroundIt() throws {
+        let slot = try #require(KeySlot.byID["tray.placeTask"])
+        let mine = Keymap(overrides: [slot: [press("/")]])
+        let keys = mine.symbolBindings(in: [slot.scope], within: [.window])
+        #expect(keys.map(\.chord) == [press("?"), press("/")])
+        #expect(keys.map(\.action) == [.cheatSheet, slot.action])
+        #expect(keys.map(\.scope) == [.window, slot.scope])
+        #expect(Keymap.standard.symbolBindings(in: [slot.scope], within: [.window]).isEmpty)
+    }
 }
 
 /// Chord normalisation, which is where a layout-dependent bug would live.
