@@ -74,6 +74,14 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 
 **So: revocation is a read boundary everywhere, and a write boundary only at the relay.** It stops a device that pairing admitted from reading anything an informed replica writes after its cut. No *peer* stops it writing — the relay does, conditionally, and only for the relay this account uses — it does not undo the past, it does not bind the account's creator, and it does not survive that device re-certifying itself under a fresh id. "Revoke this device" is worth doing and is worth describing accurately in the UI: it cuts the device off from new content, and it does not eject it from the account.
 
+**Residual: a relay restored from a backup serves a removed device again, for a time.** The relay has forgotten every revocation made since the backup, and it is the only write boundary there is. The time ends when a device that has read the revocation connects and tells the relay, or later if that device has not read all that the revoking device wrote. If no such device connects, it does not end until the device is revoked again. Meanwhile the removed device can do what it could before it was revoked, except read what is new:
+
+- It gets what the relay sends. That is ciphertext, and it holds no key to what an informed device wrote since the revocation.
+- It can write ops in its own name, and peers apply its entity ops, as above. It cannot write in another device's name: the relay refuses the batch.
+- It can revoke the account's other devices at the relay with a `DELETE`. The relay then refuses them and records the removed device as the only one that can undo it.
+
+[ADR-0086 §6](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md#6-any-device-tells-it-again-which-devices-are-revoked) decides how the relay is told, and what can hold that up.
+
 - Optional periodic re-auth (passphrase / biometric) before plaintext is decrypted on disk.
 - OS keystore (Keychain / Keystore / TPM) for at-rest protection of device keys; unlocked only with user presence on platforms that support it. The web client has none ([A7](#a7-lost--stolen-device-with-weak-unlock)).
 
