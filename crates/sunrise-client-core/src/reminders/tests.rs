@@ -135,7 +135,7 @@ impl Case {
             ledger,
         )
         .into_iter()
-        .map(|c| snoozed(c, &self.snoozes))
+        .map(|c| snoozed(c, &self.snoozes, self.now))
         .collect()
     }
 

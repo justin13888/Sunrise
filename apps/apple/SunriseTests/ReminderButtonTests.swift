@@ -134,11 +134,10 @@ struct ReminderButtonTests {
         await vault.bridge.shutdown()
     }
 
-    /// A reminder that rings the day before its task has no "Snooze until
-    /// tomorrow" (#1623). A press from one that an older build put up with the
-    /// button writes nothing, and the reminder comes back saying why.
-    @Test
-    func aSnoozeUntilTheTasksOwnDayIsAnsweredWhereItWasPressed() async throws {
+    /// A reminder that rings before its task is put off alone: the task stays,
+    /// no deferral is counted and nothing is there to undo (#1634).
+    @Test(arguments: [NotificationAction.snoozeOneHour, .snoozeTomorrow])
+    func snoozingADayAheadLeavesTheTask(_ action: NotificationAction) async throws {
         let vault = try await TestVault()
         let name = "sunrise-tests-\(UUID().uuidString)"
         defer { discard(name) }
@@ -149,34 +148,67 @@ struct ReminderButtonTests {
             center: center
         )
 
-        // 23:40, for a task at 00:05 that is reminded of 15 minutes before.
-        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(23, 40))
+        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(12, 0))
+        let hour: Int64 = 3_600_000
         let now = Int64(await vault.bridge.nowMs())
-        let slot = now + 25 * 60_000
+        let slot = now + 48 * hour
         let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
-        await list.create(scheduledTask("Ring the bank", at: slot, leadS: 900))
+        await list.create(scheduledTask("Ring the bank", at: slot, leadS: 48 * 3600 - 60))
         await scheduler.start()
         let armed = try #require(scheduler.reminders.first)
         let offered = SystemNotificationCenter.category(armed.category).actions.map(\.identifier)
-        #expect(offered == [NotificationAction.markDone, .snoozeOneHour].map(\.identifier))
-        #expect(ReminderCategory.all.contains(armed.category))
+        #expect(offered.contains(action.identifier))
+        let undo = await vault.bridge.undoState().undoLabel
 
-        // It has rung, and it is 23:52.
         await center.fire(armed)
-        await center.removeDelivered(identifiers: [armed.identifier])
-        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(23, 52))
-        await scheduler.press(NotificationPress(of: armed, .snoozeTomorrow))
+        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(12, 5))
+        await scheduler.press(NotificationPress(of: armed, action))
 
         await list.refresh()
         #expect(list.tasks.first?.scheduledAt == .instant(at: slot))
         #expect(list.tasks.first?.deferredCount == 0)
-        let said = try #require(await center.scheduled.last)
-        #expect(said.body == "Already planned for tomorrow")
-        #expect(said.identifier == armed.identifier && said.occurrence == armed.occurrence)
-        #expect(said.level == .passive && said.postsWhenDue)
-        #expect(said.category == armed.category)
-        #expect(await center.pendingReminders == [armed.identifier], "no pass took it down again")
+        #expect(await vault.bridge.undoState().undoLabel == undo)
+        let again = try #require(scheduler.reminders.first)
+        #expect(again.identifier == armed.identifier && again.occurrence != armed.occurrence)
+        let wait = again.fireAtMs - now
+        if action == .snoozeOneHour {
+            #expect(wait == hour + 5 * 60_000)
+        } else {
+            #expect((22 * hour...26 * hour).contains(wait), "tomorrow, whatever the clocks do")
+        }
+        #expect(await center.pendingReminders == [armed.identifier])
         #expect(scheduler.problems.isEmpty)
+        await vault.bridge.shutdown()
+    }
+
+    /// Where the task has to move with it, the reminder rings at the time
+    /// picked, whatever its lead (#1634).
+    @Test
+    func anHourOnIsAnHourOnWhateverTheLead() async throws {
+        let vault = try await TestVault()
+        let name = "sunrise-tests-\(UUID().uuidString)"
+        defer { discard(name) }
+        let scheduler = ReminderScheduler(
+            bridge: vault.bridge,
+            preferences: NotificationPreferences(defaults: scratchDefaults(name)),
+            center: FakeNotificationCenter()
+        )
+
+        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(12, 0))
+        let now = Int64(await vault.bridge.nowMs())
+        let list = TaskListModel(bridge: vault.bridge, kind: .noStream)
+        await list.create(scheduledTask("Ring the bank", at: now + 3_660_000, leadS: 3600))
+        await scheduler.start()
+        let armed = try #require(scheduler.reminders.first)
+
+        await vault.bridge.fixClock(at: try SystemSurfaceFixture.moment(12, 5))
+        await scheduler.press(NotificationPress(of: armed, .snoozeOneHour))
+
+        await list.refresh()
+        let picked = now + 65 * 60_000
+        #expect(list.tasks.first?.scheduledAt == .instant(at: picked))
+        #expect(list.tasks.first?.deferredCount == 1)
+        #expect(scheduler.reminders.first?.fireAtMs == picked)
         await vault.bridge.shutdown()
     }
 

@@ -11,6 +11,10 @@ struct CalendarTaskTray: View {
     let model: CalendarModel
     var focus: FocusState<String?>.Binding
     @Environment(\.keymap) private var keymap
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
+    @State private var holders = TrayRowHolders()
+    /// A row that is to have the keyboard, until the focus is on it.
+    @State private var awaited: String?
 
     private var tray: TaskTrayModel { model.tray }
 
@@ -42,14 +46,51 @@ struct CalendarTaskTray: View {
     /// and its rows are read, and nothing says when, so it is asked for again
     /// for two seconds.
     private func takeKeyboard() async {
-        guard tray.wantsKeyboard else { return }
-        for _ in 0..<40 {
-            let first = tray.tasks.first.map { Self.focusID($0.id) }
-            if let first, focus.wrappedValue == first { break }
-            focus.wrappedValue = first
-            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+        guard tray.wantsKeyboard, let keyboard else { return }
+        await see(to: { tray.tasks.first.map { Self.focusID($0.id) } }, by: keyboard)
+        if !Task.isCancelled { tray.wantsKeyboard = false }
+    }
+
+    /// Give the keyboard to a row: by setting the focus on a Mac. On iOS it is
+    /// held, and then watched until the focus is on it (``reach(_:by:)``).
+    private func give(to row: String) {
+        if !TrayRowHolders.areUsed {
+            focus.wrappedValue = row
+        } else {
+            _ = holders.hold(row)
+            awaited = row
         }
-        tray.wantsKeyboard = false
+    }
+
+    /// Scroll to a row that was not drawn, and see that it gets the keyboard.
+    private func reach(_ row: String?, by proxy: ScrollViewProxy) async {
+        guard let row, let keyboard else { return }
+        if !holders.isHeld(row) { proxy.scrollTo(row) }
+        await see(to: { row }, by: keyboard)
+        if !Task.isCancelled { awaited = nil }
+    }
+
+    /// Ask for a row until the focus is on it. That its view is the first
+    /// responder is not enough (``TrayRowHolders/holdAgain(_:)``). It ends
+    /// sooner if the row had the keyboard and something else has it now.
+    private func see(to row: () -> String?, by keyboard: RowKeyboard) async {
+        var asks = 0
+        await keyboard.keepAsking {
+            guard let row = row() else { return false }
+            if focus.wrappedValue == row { return true }
+            if !TrayRowHolders.areUsed {
+                focus.wrappedValue = row
+            } else if holders.isHeld(row) {
+                asks += 1
+                // The focus follows within a tenth of a second when it does.
+                if asks.isMultiple(of: 3) { holders.holdAgain(row) }
+            } else if asks > 0, focus.wrappedValue != nil {
+                return true
+            } else if holders.hold(row) {
+                asks += 1
+            }
+            return false
+        }
     }
 
     private var header: some View {
@@ -73,12 +114,19 @@ struct CalendarTaskTray: View {
     }
 
     private var rows: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                section(L10n.Calendar.Tray.dated, tray.dated)
-                section(L10n.Calendar.Tray.undated, tray.undated)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    section(L10n.Calendar.Tray.dated, tray.dated)
+                    section(L10n.Calendar.Tray.undated, tray.undated)
+                }
+                .padding(8)
             }
-            .padding(8)
+            // The row with the keyboard is one that can be read.
+            .onChange(of: focus.wrappedValue) { _, row in
+                if let row, tray.tasks.contains(where: { Self.focusID($0.id) == row }) { proxy.scrollTo(row) }
+            }
+            .task(id: awaited) { await reach(awaited, by: proxy) }
         }
     }
 
@@ -93,6 +141,8 @@ struct CalendarTaskTray: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(tasks, id: \.id) { task in
                 CalendarTrayRow(task: task, model: model)
+                    .heldInTray(as: Self.focusID(task.id), by: holders)
+                    .id(Self.focusID(task.id))
                     .modifier(PlanningKeys(
                         focus: focus, id: Self.focusID(task.id), keys: CalendarModel.placingKeys
                     ) { press($0, on: task) })
@@ -112,7 +162,9 @@ struct CalendarTaskTray: View {
         let next = neighbour(of: task, by: 1) ?? neighbour(of: task, by: -1)
         guard model.press(key, placing: task) else { return false }
         // The row goes once its plan is written, and the keyboard with it.
-        if key == .commit { focus.wrappedValue = next.map { Self.focusID($0.id) } }
+        if key == .commit {
+            if let next { give(to: Self.focusID(next.id)) } else { focus.wrappedValue = nil }
+        }
         return true
     }
 
@@ -126,7 +178,7 @@ struct CalendarTaskTray: View {
         case .taskTray: tray.isOpen = false
         case .moveUp, .moveDown:
             guard let next = neighbour(of: task, by: action == .moveUp ? -1 : 1) else { return true }
-            focus.wrappedValue = Self.focusID(next.id)
+            give(to: Self.focusID(next.id))
         default: return false
         }
         return true

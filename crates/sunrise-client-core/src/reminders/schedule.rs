@@ -7,8 +7,9 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sunrise_core::{Core, CoreError, DeadlineCandidate, Query, QueryResult};
 use sunrise_domain::{
-    DaySchedule, FocusWindow, NotificationKind, ReminderIntent, ReminderSettings, Snooze,
-    SnoozeKey, UnscheduledReminder,
+    occurrence_token, plan_reminders, DaySchedule, FocusWindow, NotificationKind,
+    ReminderCandidate, ReminderIntent, ReminderKind, ReminderSettings, Snooze, SnoozeKey,
+    UnscheduledReminder,
 };
 use sunrise_id::EntityRef;
 
@@ -29,7 +30,8 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const WINDOWS_DAYS: [u64; 2] = [32, 366];
 
 /// How far back a reminder already due is still read: one held or snoozed is
-/// yet to fire, and one on screen stands while its candidate is here.
+/// yet to fire, and one on screen stands while its candidate is here. A snoozed
+/// task counts from the snooze, however long ago it was due.
 const LOOK_BACK_MS: u64 = 7 * DAY_MS;
 
 /// What a client knows that the vault does not.
@@ -143,11 +145,25 @@ pub(super) async fn read_inputs(
         quiet_hours: None,
         ..policy.reminders.clone()
     };
-    let plan = core.reminder_plan(now_ms.saturating_sub(LOOK_BACK_MS), horizon_ms, &due)?;
+    let since = now_ms.saturating_sub(LOOK_BACK_MS);
+    let mut plan = core.reminder_plan(since, horizon_ms, &due)?;
+    let snoozes = core.snoozes()?;
     let QueryResult::DaySchedule(day) = core.query(Query::DaySchedule { at_ms: now_ms }).await?
     else {
         return Err(unexpected("day schedule"));
     };
+    let beyond = snoozed_beyond(&snoozes, &plan.intents, since);
+    if !beyond.is_empty() {
+        let old = snoozed_tasks(core, &beyond).await;
+        plan.intents.extend(plan_reminders(
+            &old,
+            crate::vocab::instant_at(0),
+            crate::vocab::instant_at(horizon_ms),
+            &core.reader_zone(),
+            &day.schedule,
+            &due,
+        ));
+    }
     Ok(Inputs {
         now: crate::vocab::instant_at(now_ms),
         horizon: crate::vocab::instant_at(horizon_ms),
@@ -160,8 +176,61 @@ pub(super) async fn read_inputs(
         deadlines: core.deadline_candidates()?,
         triage: triage_queue(core).await?,
         sessions: running_sessions(core).await?,
-        snoozes: core.snoozes()?,
+        snoozes,
     })
+}
+
+/// The tasks whose reminder was snoozed to a time after `since_ms`, and that
+/// `read` does not have at the firing snoozed: one that was due longer ago, or
+/// that is done or moved. Each is one task to look up, and most plans have none.
+fn snoozed_beyond<'a>(
+    snoozes: &'a BTreeMap<SnoozeKey, Snooze>,
+    read: &[ReminderIntent],
+    since_ms: u64,
+) -> Vec<(EntityRef, &'a str)> {
+    snoozes
+        .iter()
+        .filter(|(key, z)| {
+            key.kind == NotificationKind::TaskReminder && z.until_ms >= since_ms.cast_signed()
+        })
+        .filter_map(|(key, z)| Some((key.entity?, z.of.as_str())))
+        .filter(|(id, of)| !read.iter().any(|i| i.entity == *id && i.occurrence == *of))
+        .collect()
+}
+
+/// What to remind of for each of `firings` that is still an open task's.
+async fn snoozed_tasks(core: &Core, firings: &[(EntityRef, &str)]) -> Vec<ReminderCandidate> {
+    let mut out = Vec::new();
+    for (id, of) in firings {
+        // One that another device wrote can be ahead of its task.
+        let Ok(QueryResult::Task(t)) = core.query(Query::EntityById(*id)).await else {
+            continue;
+        };
+        let Some(at) = t
+            .planned_at
+            .clone()
+            .filter(|at| t.is_open() && t.routine_id.is_none() && occurrence_token(at) == *of)
+        else {
+            continue;
+        };
+        let stream_lead_s = match t.stream_id {
+            Some(stream) => match core.query(Query::EntityById(stream)).await {
+                Ok(QueryResult::Stream(s)) => s.reminder_lead_s,
+                _ => None,
+            },
+            None => None,
+        };
+        out.push(ReminderCandidate {
+            entity: t.id,
+            kind: ReminderKind::Task,
+            at,
+            title: t.title.clone(),
+            own_lead_s: t.reminder_lead_s,
+            stream_lead_s,
+            occurrence_key: None,
+        });
+    }
+    out
 }
 
 /// Re-plan this device's notifications against `core` and say what the OS
@@ -253,7 +322,7 @@ async fn plan_every_kind(core: &Core, req: ScheduleRequest) -> Result<Schedule, 
             let all: Vec<(Candidate, bool)> = inputs
                 .candidates(&mut after)
                 .into_iter()
-                .map(|c| snoozed(c, &inputs.snoozes))
+                .map(|c| snoozed(c, &inputs.snoozes, now))
                 .collect();
             clear = stale(&all, &req.delivered, now);
             windows = inputs.windows();

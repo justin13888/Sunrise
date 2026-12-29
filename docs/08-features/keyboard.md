@@ -104,6 +104,11 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   A view behind the list on screen (`RowHolder`) takes the keyboard for them
   through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
   set.
+  Each row of the calendar's tray has one of its own (`TrayRowHolders`), for
+  the same reason. Opening the tray asks for its first row under the same rule:
+  not under a sheet, and not once a field is typed in.
+  SwiftUI can miss that such a view took the keyboard, and then no key reaches
+  the row, so the tray takes it again until the focus is on the row.
 
 ## Per-platform default keymaps
 

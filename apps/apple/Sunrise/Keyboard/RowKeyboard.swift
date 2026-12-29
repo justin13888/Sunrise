@@ -39,6 +39,8 @@ final class RowKeyboard: NSObject {
     #if os(iOS)
     @ObservationIgnored fileprivate(set) weak var window: UIWindow?
     @ObservationIgnored private var handOff: Task<Void, Never>?
+    /// How many times a field in this window has taken the keyboard.
+    @ObservationIgnored private var fieldTurn = 0
     /// What can hold the keyboard for each list, and how many came on screen.
     @ObservationIgnored private let holders = NSHashTable<RowHolder>.weakObjects()
     @ObservationIgnored private var turn = 0
@@ -105,6 +107,7 @@ final class RowKeyboard: NSObject {
     @objc private func fieldTookKeyboard(_ note: Notification) {
         guard let window, (note.object as? UIView)?.window === window,
               cover?.isBeingDismissed != true else { return }
+        fieldTurn += 1
         stop()
     }
 
@@ -159,7 +162,24 @@ final class RowKeyboard: NSObject {
     /// Nothing else can be typed into over a Mac window without a window, and
     /// so keys, of its own.
     var isCovered: Bool { window?.attachedSheet != nil || NSApp.keyWindow?.sheetParent != nil }
+
+    private let fieldTurn = 0
     #endif
+
+    /// Ask with `ask` until it has worked, for two seconds. Like the hand-off
+    /// it waits while something covers the window, and is over once a field in
+    /// the window takes the keyboard.
+    func keepAsking(_ ask: () -> Bool) async {
+        let turn = fieldTurn
+        var tries = 0
+        while tries < 40, fieldTurn == turn, !Task.isCancelled {
+            if !isCovered {
+                if ask() { return }
+                tries += 1
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
 
     /// Whether a key for `action` runs now.
     func runs(_ action: AppAction) -> Bool { !(action.needsTheScreen && isCovered) }

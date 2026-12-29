@@ -150,6 +150,41 @@ struct RowKeyboardTests {
         window.isHidden = true
     }
 
+    /// Rows of the tray, as the calendar has them.
+    private struct TrayRows: View {
+        let holders: TrayRowHolders
+        @FocusState private var focus: String?
+
+        var body: some View {
+            VStack {
+                ForEach(["tray.a", "tray.b"], id: \.self) { row in
+                    Text(verbatim: row)
+                        .heldInTray(as: row, by: holders)
+                        .modifier(PlanningKeys(focus: $focus, id: row) { _ in false })
+                }
+            }
+        }
+    }
+
+    /// A row of the tray takes the keyboard from UIKit, whatever SwiftUI makes
+    /// of the focus it is asked to set, which iOS 27 can put off for good
+    /// (#1636). That a key then reaches the row is `PadCommandUITests` to show.
+    @Test
+    func aTrayRowTakesTheKeyboardByItself() async throws {
+        let (window, holders) = (try window(), TrayRowHolders())
+        window.rootViewController = UIHostingController(rootView: TrayRows(holders: holders))
+        try await Task.sleep(for: .milliseconds(500))
+        var held: [UIView] = []
+        for row in ["tray.a", "tray.b", "tray.a"] {
+            #expect(holders.hold(row))
+            held.append(try #require(Self.firstResponder(in: window), "\(row)"))
+        }
+        #expect(held[0] !== held[1] && held[0] === held[2], "each row has its own")
+        #expect(!holders.hold("tray.gone"))
+        #expect(Self.firstResponder(in: window) === held[2], "a row that is not there takes nothing")
+        window.isHidden = true
+    }
+
     /// A field `PaneFocus` does not name, as the inspector's title is, ends the
     /// hand-off. One in another window does not.
     @Test
@@ -199,6 +234,37 @@ struct RowKeyboardTests {
         #expect(keyboard.isHandingOff)
         child.dismiss(animated: false)
         #expect(await until { focus.value == .rows })
+    }
+
+    /// What the tray asks with keeps the same rule: it waits under a sheet, and
+    /// a field that takes the keyboard ends it, so a row that comes late does
+    /// not take the keyboard from someone who types.
+    @Test
+    func askingForARowWaitsUnderASheetAndEndsAtAField() async throws {
+        let window = try window()
+        let keyboard = RowKeyboard(window: window)
+        let root = try #require(window.rootViewController)
+        var (asked, isOver) = (0, false)
+
+        root.present(UIViewController(), animated: false)
+        #expect(await until { keyboard.isCovered })
+        let waiting = Task { await keyboard.keepAsking { asked += 1; return asked == 3 }; isOver = true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(asked == 0 && !isOver)
+        root.dismiss(animated: false)
+        await waiting.value
+        #expect(asked == 3, "and no more once it worked")
+        #expect(await until { root.presentedViewController == nil })
+
+        let refused = Task { await keyboard.keepAsking { asked += 1; return false } }
+        #expect(await until { asked > 4 })
+        let field = UITextField()
+        root.view.addSubview(field)
+        NotificationCenter.default.post(name: RowKeyboard.fieldBegan[0], object: field)
+        let then = asked
+        await refused.value
+        #expect(asked == then)
+        window.isHidden = true
     }
     #endif
 }

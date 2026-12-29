@@ -8,7 +8,7 @@ use super::{extra_in, extra_out};
 /// See [`sunrise_domain::SunriseTime`]: "Tuesday morning", "09:00 New York" and
 /// "this instant" are three different answers, and a client that flattens them
 /// to one has thrown away what the user meant.
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum TimeValue {
     /// A fixed point on the timeline, zone-independent.
     Instant {

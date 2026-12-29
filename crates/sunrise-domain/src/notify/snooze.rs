@@ -1,11 +1,11 @@
 //! How far a "not now" pushes, and the snoozes every device of the account
 //! reads (`docs/08-features/notifications.md` §Snooze).
 //!
-//! A task reminder's snooze moves the task's plan, which already syncs. Every
-//! other kind's is a [`Snooze`]: an entry of the vault's preferences, one
-//! register per notification, so pressing it on one device moves that
-//! notification on all of them and a build that does not know the key keeps
-//! it. Where each span lands is `sunrise_client_core`'s.
+//! A [`Snooze`] is an entry of the vault's preferences, one register per
+//! notification, so pressing it on one device moves that notification on all of
+//! them and a build that does not know the key keeps it. A task reminder's
+//! moves the task's plan too, where it rings again after the task was to start.
+//! Where each span lands is `sunrise_client_core`'s.
 
 use crate::notify_catalog::NotificationKind;
 use crate::preferences::{pref_spec, PrefValue};
@@ -64,9 +64,9 @@ enum Subject {
 /// What `kind` is about, or `None` for one that is not snoozed here.
 const fn subject(kind: NotificationKind) -> Option<Subject> {
     match kind {
-        NotificationKind::Deadline | NotificationKind::RoutineDue => {
-            Some(Subject::Entity(EntityKind::Task))
-        }
+        NotificationKind::TaskReminder
+        | NotificationKind::Deadline
+        | NotificationKind::RoutineDue => Some(Subject::Entity(EntityKind::Task)),
         NotificationKind::BlockStart => Some(Subject::Entity(EntityKind::Block)),
         NotificationKind::FocusEnd => Some(Subject::Entity(EntityKind::FocusSession)),
         NotificationKind::WindDown | NotificationKind::WeeklyReview => Some(Subject::Day),
@@ -147,6 +147,7 @@ mod tests {
     #[test]
     fn a_key_names_one_notification_and_reads_back() {
         for (kind, entity) in [
+            (NotificationKind::TaskReminder, Some(task(1))),
             (NotificationKind::Deadline, Some(task(1))),
             (NotificationKind::RoutineDue, Some(task(2))),
             (
@@ -170,6 +171,7 @@ mod tests {
             "notifications.snoozed.deadline",
             "notifications.snoozed.wind_down-x",
             "notifications.snoozed.task_reminder",
+            "notifications.snoozed.morning_brief",
             "notifications.snoozed.nothing",
             "notifications.snoozed.deadline-tsk_x",
         ] {

@@ -36,7 +36,10 @@ re-plan takes down what no longer stands, on screen or still to come.
 **3. A snooze is a preference.** `notifications.snoozed.<kind>[-<EntityRef>]`
 holds `{ of, until }`: which firing was moved, and to when. It applies only to
 the firing it names, so a task moved since is not held back by it. A task
-reminder is the exception: snoozing one moves the task, as it always has.
+reminder's snooze also moves the task, but only to a time after its planned
+start (amended by [#1634](https://github.com/justin13888/Sunrise/issues/1634)).
+It moved the task every time before, and nothing rang again where the lead time
+was as long as the snooze.
 
 **4. An identifier says what a notification is about, never when it fires.** It
 is `sunrise.notify.<kind>`, then the entity, then the date or occurrence where
@@ -88,7 +91,8 @@ became of the work in between.
   removal reaches it. The relay refuses its next session before any op is sent,
   so one that never syncs again is not quieted by this.
 - An older build does not read a snooze. It rings at the old time, and does not
-  lose the entry.
+  lose the entry. A build that reads snoozes but not a task reminder's does the
+  same with that one.
 
 ## What would force revisiting this
 
