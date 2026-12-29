@@ -251,7 +251,9 @@ frame, the number the op claims is taken
 The check runs under the lock of the append, and a device can send ops with bad
 signatures in its own name. So an append that has read 1024 of those stops deleting
 once it has freed as many bytes as it added, and the next one goes on. A channel does not
-grow past its size bound for it. Frames past the age bound may stay for some appends more.
+grow past its size bound for it. Frames past the age bound may stay longer, and the
+delay grows with the number of bad signatures: a channel full of small ops that have
+them can take hundreds of appends, or more, to clear.
 
 ## Op write path (implemented)
 

@@ -197,7 +197,9 @@ have to take the ops past it for honest, which gives such numbers their force ba
 made up, which hides a loss. So nothing is decided about an op that was not checked: it
 stays, with its frame. An append that has read 1024 bad signatures deletes no more once it
 has freed the bytes it added, and the next one goes on from there. The log keeps its
-size, and what is past the age bound may stay a few appends longer.
+size. What is past the age bound may stay longer, and the delay grows with the number of
+bad signatures: a channel full of small ops that have them can take hundreds of appends,
+or more, to clear.
 
 What is believed without a check is then:
 
