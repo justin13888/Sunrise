@@ -30,7 +30,7 @@ Building it forces decisions the spec leaves open. They are recorded here.
 
 ## Decision
 
-### 1. One generator, in TypeScript, emitting four committed files
+### 1. One generator, in TypeScript, emitting committed files
 
 `packages/sunrise-i18n/build.ts` (`mise run i18n`) reads `i18n/*.toml` and
 writes, under `packages/sunrise-i18n/generated/`:
@@ -38,8 +38,11 @@ writes, under `packages/sunrise-i18n/generated/`:
 | File | Consumer | Carries surfaces |
 |---|---|---|
 | `messages.ts` | `apps/web`, `apps/docs` | `common`, `web`, `docs` |
+| `pseudo.ts` | `apps/web` under `vite dev` (the pseudo-locale) | `common`, `web`, `docs` |
 | `Strings.swift` | both Apple apps (typed `L10n` accessors) | `common`, `apple` |
 | `Localizable.xcstrings` | both Apple apps (the messages) | `common`, `apple` |
+| `InfoPlist.xcstrings` | both Apple apps (the system's permission prompts) | `apple.purpose` |
+| `Pseudo.xcstrings` | both Apple apps, Debug only (the pseudo-locale) | `common`, `apple` |
 | `strings.rs` | `sunrise-cli`, by `include!` | `common`, `cli` |
 
 The files are committed for ADR-0029 §2's reason: Xcode's environment has no
@@ -141,14 +144,47 @@ Each binding exposes the negotiated locale's direction (`dir` in
 `<html lang dir>` at load, and the layout it writes uses logical properties
 (`paddingInline`, not `paddingLeft`), so a right-to-left locale mirrors it.
 
+### 8. A gate holds the clients to the catalog
+
+`.github/scripts/hardcoded-text-gate.py` lexes the Swift, TypeScript and Rust
+the three clients are written in and refuses a literal a person would read,
+unless the line says why (`i18n-exempt: <reason>`). It is a lexer over the
+source, not a compiler plug-in: it takes a few seconds, needs no build, and is
+one rule for three languages. What it costs is precision, which the exceptions
+carry. **Rejected: a lint per language** (SwiftLint, Biome, a clippy lint).
+SwiftLint's rules are regular expressions over a line and cannot tell a log
+message from a label; Biome and clippy have no such rule, and three rules would
+drift.
+
+### 9. The pseudo-locale is a table, not a locale
+
+An accented, lengthened English and a right-to-left variant are generated from
+every message, for development builds. They are **not** localizations. Listed as
+one (`en-XA`, `ar-XB`), a pseudo-locale would take part in negotiation: an
+Arabic reader would be given `ar-XB`, and the app's language list in Settings
+would offer it. So each is a separate table beside the catalog, reached only by
+a switch that does not exist in a release build: `#if DEBUG` and
+`EXCLUDED_SOURCE_FILE_NAMES` on Apple, `import.meta.env.DEV` on the web.
+`.github/scripts/pseudo-locale-gate.py` checks the sources, and the built
+artifacts before they ship.
+
+**Rejected: Xcode's own pseudolanguages.** They cover the Apple apps
+alone, so the web would need its own, and the two would show different faults.
+
+### 10. What the core says stays in the core
+
+`sunrise-client-core` and `sunrise-domain` write some English sentences. They
+are not in the catalog: a message needs a locale, the core has none, and those
+sentences are joined to times the core also writes in English.
+[`i18n.md`](../10-cross-cutting/i18n.md#what-the-core-says) has the reasons.
+
+**Reverses when:** formatting per locale is built, which moves both at once.
+
 ## Consequences
 
 - **Kotlin is not emitted.** There is no Android target to compile it. It
   lands with the Android client, as `tokens.kt` does.
-- **Most strings are still literals.** This lands the pipeline and moves the
-  web client, the Apple device list, and the CLI's account, sync, focus and
-  recovery prose onto it. The remaining Apple views and CLI output are
-  [#378](https://github.com/justin13888/Sunrise/issues/378).
+- **Every client's own text is in the catalog,** and §8's gate keeps it there.
 - **A translation is a TOML file.** An `i18n/<locale>.toml` — Polish would be
   `pl.toml` — with any subset of the keys is a localization in all three
   bindings after `mise run i18n`; the

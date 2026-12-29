@@ -121,6 +121,8 @@ jobs:
             repo.command.log-redaction repo.command.file-size
             repo.command.constant-time repo.command.kynos-waiver
             repo.command.orphan-crates repo.command.swift-logic
+            repo.command.hardcoded-text
+            repo.command.pseudo-locale
             repo.command.publish-gate repo.command.proptest-persistence
             repo.command.observability-catalog repo.command.doc-comments
             repo.command.docs-links repo.command.citations
@@ -136,6 +138,8 @@ jobs:
             repo.command.contract-kynos-waiver-gate
             repo.command.contract-orphan-crate-gate
             repo.command.contract-swift-logic-gate
+            repo.command.contract-hardcoded-text-gate
+            repo.command.contract-pseudo-locale-gate
             repo.command.contract-publish-gate
             repo.command.contract-citation-gate
             repo.command.contract-doc-comment-gate
