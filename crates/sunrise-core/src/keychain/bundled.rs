@@ -21,8 +21,7 @@ use crate::engine::META_STREAM;
 /// this device had first. Such a device can make up as many as it likes.
 const MAX_PLANTED_AT_AN_EPOCH: usize = 4;
 
-/// The most it carries in all, well below what a bundle may hold
-/// ([`sunrise_crypto::MAX_BUNDLE_KEYS`]).
+/// The most it carries in all, well below what a bundle may hold.
 const MAX_PLANTED: usize = 1 << 12;
 
 /// `(stream_id, epoch)`.
