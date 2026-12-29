@@ -10,11 +10,10 @@
 use sunrise_client_core::reminders as plan;
 use sunrise_domain::{
     Delivery, InterruptionLevel, NotificationAction, NotificationAudience, NotificationKind,
-    SnoozeSpan,
 };
 use sunrise_id::EntityRef;
 
-use crate::dto::QuietWindow;
+use crate::dto::{QuietWindow, TimeValue};
 use crate::reminders::{ClockStyle, UnscheduledReminderItem};
 use crate::{BindingError, SunriseCore};
 
@@ -369,25 +368,20 @@ pub enum NotificationPressOutcome {
     /// The notification stands, and what the button does in the vault is
     /// done. What it opens is the client's to open.
     Done,
-    /// The notification no longer stands, or has still to ring: do nothing.
+    /// The notification no longer stands: do nothing.
     Stale,
-    /// The vault already says what the button asks for. Post `notification`
-    /// at once, in the place of the one pressed.
-    Answer {
-        /// What to post.
-        notification: PlannedNotificationItem,
-    },
     /// Complete this task as the lists do, so that it can be undone.
     CompleteTask {
         /// The task.
         task: EntityRef,
     },
-    /// Snooze this task as the lists do, so that it can be undone.
-    SnoozeTask {
+    /// The reminder is put off, and its task has to move with it: defer this
+    /// task as the lists do, so that it can be undone.
+    MoveTask {
         /// The task.
         task: EntityRef,
-        /// How far.
-        span: SnoozeSpan,
+        /// Its new plan, for `DeferTaskTo`.
+        to: TimeValue,
     },
     /// Skip this occurrence with `SkipRoutineOccurrence`, as the routines
     /// screen does, so that it can be undone.
@@ -472,15 +466,13 @@ impl SunriseCore {
         Ok(match plan::press(&self.inner, now_ms, &press).await? {
             plan::PressOutcome::Done => NotificationPressOutcome::Done,
             plan::PressOutcome::Stale => NotificationPressOutcome::Stale,
-            plan::PressOutcome::Answer(n) => NotificationPressOutcome::Answer {
-                notification: (*n).into(),
-            },
             plan::PressOutcome::CompleteTask(task) => {
                 NotificationPressOutcome::CompleteTask { task }
             }
-            plan::PressOutcome::SnoozeTask(task, span) => {
-                NotificationPressOutcome::SnoozeTask { task, span }
-            }
+            plan::PressOutcome::MoveTask(task, to) => NotificationPressOutcome::MoveTask {
+                task,
+                to: (&to).into(),
+            },
             plan::PressOutcome::SkipOccurrence {
                 routine,
                 key,

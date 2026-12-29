@@ -257,15 +257,10 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// The sheet of shortcuts takes the keyboard from the tray's row, and gives
     /// it back as it closes: the next Place is the row's again (#1631).
     ///
-    /// The capture field gives up the keyboard first. On iPadOS 27.0 a view key
-    /// pressed from it can leave the window without a first responder for good,
-    /// and then no row takes the keyboard, sheet or not (#1636).
+    /// ⌘5 comes straight from the capture field, which still has the keyboard.
+    /// On iPadOS 27.0 that could leave no row able to take it (#1636).
     func testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet() throws {
-        openVault()
-        showInbox()
-        capture("Renew passport")
-        dismissKeyboard()
-        openTray()
+        try openTrayStraightFromACapture(of: "Renew passport")
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
         XCTAssertTrue(
@@ -276,6 +271,43 @@ final class PadCommandUITests: PadKeyboardTestCase {
 
         let apply = app.buttons["calendar-tray.apply"]
         XCTAssertTrue(pressing(until: { apply.exists }, { pressReturn() }), "Return planned the task")
+    }
+
+    /// ↓ walks past the foot of the tray, and the row it reaches is on screen
+    /// and is the one Return places.
+    func testDownWalksTheTrayPastItsFoot() throws {
+        openVault()
+        showInbox()
+        let titles = (1...26).map { "Task \($0)" }
+        // Not `capture`, which waits to see each: they do not fit the Inbox.
+        let field = app.textFields["capture.field"]
+        field.tap()
+        for title in titles {
+            field.typeText(title + "\n")
+            let taken = waitUntil(timeout: 5) { !((field.value as? String) ?? "").contains("Task") }
+            XCTAssertTrue(taken, "\(title) was captured")
+        }
+        // Not ⌘5 from the field: the animation that can start on iPadOS 27.0
+        // (#1638) would make each of the keys below wait for two minutes.
+        dismissKeyboard()
+        openTray()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertTrue(tray.appears(within: 10))
+        let rows = app.descendants(matching: .any).matching(identifier: "calendar-tray.task")
+        XCTAssertTrue(rows.firstMatch.appears(within: 10))
+        // The newest is first, so the first captured is at the end.
+        let last = trayRow(titles[0])
+        XCTAssertTrue(trayRow(titles[25]).isHittable)
+        XCTAssertFalse(last.exists && last.isHittable, "the last row is past the foot")
+        // Four more than the steps there are: one pressed in the moment before a
+        // row has the keyboard moves nothing, and at the end neither does ↓.
+        for _ in 0..<(titles.count + 3) { app.typeKey(.downArrow, modifierFlags: []) }
+        XCTAssertTrue(waitUntil(timeout: 5) { last.exists && last.isHittable }, "the tray is at its end")
+
+        pressReturn()
+        let apply = last.descendants(matching: .button).matching(identifier: "calendar-tray.apply").firstMatch
+        XCTAssertTrue(apply.appears(within: 10), "Return planned the last row")
+        XCTAssertTrue(apply.isHittable)
     }
 
     /// The same by dragging the row onto the grid.
@@ -376,5 +408,28 @@ final class PadCommandUITests: PadKeyboardTestCase {
         })
         XCTAssertTrue(opened, "⇧⌘P opened the palette", file: file, line: line)
         return field
+    }
+}
+
+extension PadCommandUITests {
+    /// Capture a task in a new vault, then ⌘5 from the field itself, and the
+    /// tray.
+    ///
+    /// On iPadOS 27.0 that can start an animation that never ends (#1638), and
+    /// XCTest then waits a minute for it at every step: 11 minutes in all. So a
+    /// start that waited is made once more, from an empty vault. The second is
+    /// kept as it is, and what the test asserts is asked of either.
+    private func openTrayStraightFromACapture(of title: String) throws {
+        for isFirst in [true, false] {
+            openVault()
+            showInbox()
+            capture(title)
+            let began = Date.now
+            openTray()
+            guard isFirst, Date.now.timeIntervalSince(began) > 50 else { return }
+            app.terminate()
+            try FileManager.default.removeItem(at: try XCTUnwrap(scratch))
+            relaunch(adding: [])
+        }
     }
 }

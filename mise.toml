@@ -1311,6 +1311,7 @@ ipad_tests=(
   PadCommandUITests/testAPlanningKeyMovesABlock
   PadCommandUITests/testATaskIsPlacedFromTheTrayByKeyboard
   PadCommandUITests/testCommandPeriodLeavesTheCaptureField
+  PadCommandUITests/testDownWalksTheTrayPastItsFoot
   PadCommandUITests/testReturnRunsThePalettesCommand
   PadCommandUITests/testTheCalendarAnswersAQuestionMarkAndThePaletteTypesIt
   PadCommandUITests/testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet

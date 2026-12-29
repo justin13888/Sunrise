@@ -76,6 +76,9 @@ struct NotificationCatalogTests {
         }
         #expect(Set(NotificationAction.known.map(\.tag)).count == NotificationAction.known.count)
         #expect(NotificationAction(identifier: "sunrise.catalog.nonsense") == nil)
+        // It can leave the task where it is, so it does not say "Defer".
+        #expect(NotificationAction.snoozeOneHour.buttonTitle == "Snooze 1 Hour")
+        #expect(SnoozeSpan.oneHour.buttonTitle == "Defer 1 Hour")
         #expect(NotificationAction.openTriage.opensApp)
         #expect(!NotificationAction.markDone.opensApp)
         #expect(!NotificationAction.snoozeFifteenMinutes.opensApp)

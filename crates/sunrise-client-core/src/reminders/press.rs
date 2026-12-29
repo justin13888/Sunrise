@@ -12,17 +12,18 @@
 use jiff::{SignedDuration, Timestamp};
 use sunrise_core::{Command, Core, CoreError, FocusStartDraft, Query, QueryResult};
 use sunrise_domain::{
-    FocusKind, InterruptionLevel, NotificationAction as Action, NotificationKind, OccurrenceKey,
-    PrefTarget, PrefValue, SessionLength, SnoozeKey, SnoozeSpan, TaskState,
+    occurrence_token, violations_by_severity, FocusKind, NotificationAction as Action,
+    NotificationKind, OccurrenceKey, PlannedFor, PrefTarget, PrefValue, SessionLength, SnoozeKey,
+    SnoozeSpan, SunriseTime, TaskState,
 };
 use sunrise_id::EntityRef;
 
 use super::ledger::NotificationLedger;
-use super::plan::{past_a_day, snoozed};
+use super::plan::{put_off, snoozed};
 use super::schedule::{read_inputs, read_policy, Inputs};
 use super::sources::{is_dated, Candidate};
-use super::{identifier, ClockStyle, PlannedNotification};
-use super::{AFTER_TOMORROW_NOTE, ON_TOMORROW_NOTE, TOMORROW_ELSEWHERE_NOTE};
+use super::{identifier, ClockStyle};
+use crate::schedule::reminder_snoozed_to;
 
 /// How long a snooze is kept after it fired, for a device that was offline to
 /// read; older ones are dropped by the next snooze.
@@ -49,18 +50,15 @@ pub struct Press {
 pub enum PressOutcome {
     /// What the button says, or as much of it as there was to do.
     Done,
-    /// Nothing: the notification no longer stands, or has still to ring.
+    /// Nothing: the notification no longer stands.
     Stale,
-    /// Nothing in the vault, which already says what the button asks for. The
-    /// caller posts this at once in the pressed one's place, so that the press
-    /// is answered where it was made: it has the same identifier and firing,
-    /// and is taken down when that one would be.
-    Answer(Box<PlannedNotification>),
     /// The caller completes this task itself, as its lists do, through the
     /// history that can undo it.
     CompleteTask(EntityRef),
-    /// The caller moves the task's plan by this span itself, as its lists do.
-    SnoozeTask(EntityRef, SnoozeSpan),
+    /// The reminder is put off, and its task has to move with it. The caller
+    /// defers it to this plan itself, as its lists do, through the history that
+    /// can undo it.
+    MoveTask(EntityRef, SunriseTime),
     /// The caller skips this occurrence itself, as its routines screen does,
     /// through the history that can undo it.
     SkipOccurrence {
@@ -87,8 +85,17 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
     let found = inputs
         .candidates(&mut NotificationLedger::new())
         .into_iter()
-        .map(|c| (c.clone(), snoozed(c, &inputs.snoozes).0))
-        .find(|(_, c)| c.identifier == press.identifier && c.occurrence == press.occurrence);
+        .filter(|c| c.identifier == press.identifier)
+        .flat_map(|c| {
+            // One snoozed that has rung and is due again is on screen under
+            // the snooze, and rings next without it.
+            let shown = [
+                snoozed(c.clone(), &inputs.snoozes, inputs.now).0,
+                put_off(c.clone(), &inputs.snoozes).0,
+            ];
+            shown.map(|shown| (c.clone(), shown))
+        })
+        .find(|(_, c)| c.occurrence == press.occurrence);
     let Some((as_stored, as_shown)) = found else {
         return Ok(PressOutcome::Stale);
     };
@@ -102,7 +109,7 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
             } else {
                 SnoozeSpan::Tomorrow
             };
-            return Ok(snooze_task(&inputs, as_stored, span));
+            return snooze_task(core, &inputs, &as_stored, span).await;
         }
         Action::SnoozeFiveMinutes => after(SignedDuration::from_mins(5)),
         Action::SnoozeFifteenMinutes => after(SignedDuration::from_mins(15)),
@@ -128,57 +135,56 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
     let Some(until) = until else {
         return Ok(PressOutcome::Stale);
     };
-    snooze(core, &inputs, &as_stored, until).await?;
+    snooze(core, &inputs, &as_stored, None, until).await?;
     Ok(PressOutcome::Done)
 }
 
-/// The task whose plan the caller moves by `span`, or the answer where a
-/// snooze until tomorrow has nowhere to move it ([`past_a_day`]).
+/// Put the reminder `c` off by `span`, for every device of the account, and
+/// say where its task goes, for the caller to move it
+/// ([`reminder_snoozed_to`]).
 ///
-/// The button is not offered there, but one can be on screen with it: a build
-/// from before that rule scheduled it, or the time zone changed after it rang.
-/// The OS takes a notification down as its button is pressed, so to do nothing
-/// would look like a snooze that worked.
-fn snooze_task(inputs: &Inputs, c: Candidate, span: SnoozeSpan) -> PressOutcome {
-    let Some(id) = c.entity else {
-        return PressOutcome::Stale;
+/// The snooze names the firing the task has once it is moved. That is written
+/// first: until the move follows it names no firing, and does nothing. A task
+/// whose own `hard` constraints refuse that time stays where it is, and only
+/// its reminder is snoozed.
+async fn snooze_task(
+    core: &Core,
+    inputs: &Inputs,
+    c: &Candidate,
+    span: SnoozeSpan,
+) -> Result<PressOutcome, CoreError> {
+    let Some((id, plan)) = c.entity.zip(c.plan.as_ref()) else {
+        return Ok(PressOutcome::Stale);
     };
-    let now = inputs.now;
-    let stays = span == SnoozeSpan::Tomorrow
-        && c.plan
-            .as_ref()
-            .is_some_and(|plan| past_a_day(plan, now, &inputs.tz));
-    if !stays {
-        return PressOutcome::SnoozeTask(id, span);
-    }
-    // It has still to ring, for a reader who went west since it did.
-    if c.due > now {
-        return PressOutcome::Stale;
-    }
-    PressOutcome::Answer(Box::new(answer(inputs, c)))
-}
-
-/// The reminder `c` again, now and without a sound, saying which day its task
-/// is on, with the buttons that still do something.
-///
-/// The day is the reader's. [`past_a_day`] goes by the plan's own date, and a
-/// task written in a zone ahead can be on tomorrow's date there and still come
-/// today: it is said to be neither tomorrow nor later.
-fn answer(inputs: &Inputs, mut c: Candidate) -> PlannedNotification {
-    let day = |at: Timestamp| at.to_zoned(inputs.tz.clone()).date();
-    let plan = c.plan.as_ref().and_then(|plan| plan.resolve_in(&inputs.tz));
-    let days = plan.and_then(|at| day(at).since(day(inputs.now)).ok());
-    c.actions = c.kind.other_actions().to_vec();
-    let note = match days.map(|span| span.get_days()) {
-        Some(..=0) => TOMORROW_ELSEWHERE_NOTE,
-        Some(1) => ON_TOMORROW_NOTE,
-        _ => AFTER_TOMORROW_NOTE,
+    let Ok(mut z) = reminder_snoozed_to(
+        plan,
+        c.due,
+        span,
+        inputs.now,
+        &inputs.tz,
+        &inputs.schedule,
+        inputs.policy.morning_offset_s,
+    ) else {
+        return Ok(PressOutcome::Stale);
     };
-    PlannedNotification {
-        level: InterruptionLevel::Passive,
-        deferred_from_ms: None,
-        ..PlannedNotification::of(c, note, inputs.now)
+    if let Some(to) = &z.moves_to {
+        let Some(t) = task(core, id).await? else {
+            return Ok(PressOutcome::Stale);
+        };
+        let refused =
+            PlannedFor::new(Some(to), t.routine_id.is_some(), &inputs.tz).is_some_and(|at| {
+                !violations_by_severity(&t.scheduling_constraints, &at)
+                    .0
+                    .is_empty()
+            });
+        if refused {
+            z.moves_to = None;
+        }
     }
+    let of = z.moves_to.as_ref().map(occurrence_token);
+    snooze(core, inputs, c, of.as_deref(), z.rings_at).await?;
+    Ok(z.moves_to
+        .map_or(PressOutcome::Done, |to| PressOutcome::MoveTask(id, to)))
 }
 
 /// The day after `now`, at the time of day `due` had.
@@ -198,12 +204,13 @@ fn tomorrow(inputs: &Inputs, due: Timestamp) -> Option<Timestamp> {
     )
 }
 
-/// Write that `c` fires at `until` instead, for every device of the account,
-/// and drop the snoozes that fired long ago.
+/// Write that `c`, or the firing `of` it, fires at `until` instead, for every
+/// device of the account, and drop the snoozes that fired long ago.
 async fn snooze(
     core: &Core,
     inputs: &Inputs,
     c: &Candidate,
+    of: Option<&str>,
     until: Timestamp,
 ) -> Result<(), CoreError> {
     let key = SnoozeKey {
@@ -213,7 +220,7 @@ async fn snooze(
     core.submit(Command::SetPreference {
         key: key.key(),
         value: PrefValue::Snooze {
-            of: c.occurrence.clone(),
+            of: of.unwrap_or(&c.occurrence).to_owned(),
             until_ms: until.as_millisecond(),
         },
         target: PrefTarget::Vault,

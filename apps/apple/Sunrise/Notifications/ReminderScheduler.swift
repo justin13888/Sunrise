@@ -329,8 +329,8 @@ final class ReminderScheduler {
             case let .completeTask(task):
                 await perform(.complete, on: task)
                 return
-            case let .snoozeTask(task, span):
-                await perform(.snooze(span), on: task)
+            case let .moveTask(task, to):
+                await perform(.move(to), on: task)
                 return
             case let .skipOccurrence(id, key, title, at):
                 guard case let .routine(routine) = try await bridge.query(.entityById(id: id)) else { break }
@@ -341,11 +341,6 @@ final class ReminderScheduler {
                         title: title
                     )
                 )
-            case let .answer(notification):
-                writeError = nil
-                await reconcile()
-                await enqueue { await $0.answer(with: notification) }
-                return
             case .done, .stale: break
             }
             writeError = nil
@@ -353,19 +348,6 @@ final class ReminderScheduler {
             writeError = error.localizedDescription
         }
         await reconcile()
-    }
-
-    /// Post the core's answer to a button that had nothing to do, in the place
-    /// of the notification the OS took down as it was pressed. After a pass,
-    /// not before one: a request the OS has not shown yet is in no plan, and a
-    /// pass would cancel it.
-    private func answer(with item: PlannedNotificationItem) async {
-        guard !isWithdrawn else { return }
-        do {
-            try await center.schedule(PlannedNotification(item, alert: true))
-        } catch {
-            writeError = error.localizedDescription
-        }
     }
 
     /// Turn one kind of the catalog on or off, then re-plan under it.
@@ -423,10 +405,9 @@ final class ReminderScheduler {
                     nowMs: await bridge.nowMs(),
                     tz: TimeZone.current.identifier
                 )
-                _ = try await bridge.submitUndoable(
-                    .deferTaskTo(id: entity, to: to),
-                    label: L10n.Undo.deferTask(title: task.title)
-                )
+                try await put(task, off: to)
+            case let .move(to):
+                try await put(task, off: to)
             }
             writeError = nil
         } catch {
@@ -434,12 +415,21 @@ final class ReminderScheduler {
         }
         await reconcile()
     }
+
+    private func put(_ task: TaskItem, off to: TimeValue) async throws {
+        _ = try await bridge.submitUndoable(
+            .deferTaskTo(id: task.id, to: to),
+            label: L10n.Undo.deferTask(title: task.title)
+        )
+    }
 }
 
-/// What a task link does without opening anything.
+/// What a task link, or a reminder's button, does without opening anything.
 enum ReminderAction: Equatable, Sendable {
     case complete
     case snooze(SnoozeSpan)
+    /// Where the core says a snoozed reminder's task goes.
+    case move(TimeValue)
 }
 
 /// What a plan left unscheduled, and what may make the rest wrong

@@ -272,7 +272,7 @@ extension NotificationAction {
     var buttonTitle: String {
         switch self {
         case .markDone: L10n.Notifications.markDone
-        case .snoozeOneHour: L10n.Notifications.snoozeHour
+        case .snoozeOneHour: L10n.Notifications.actionSnoozeHour
         case .snoozeTomorrow: L10n.Notifications.snoozeTomorrow
         case .snoozeFiveMinutes: L10n.Notifications.actionSnoozeFiveMinutes
         case .snoozeFifteenMinutes: L10n.Notifications.actionSnoozeFifteenMinutes

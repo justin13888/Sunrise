@@ -89,7 +89,9 @@ pub struct ReminderCandidate {
 ///
 /// `since` is "now" for a caller that schedules what comes back as it is, and
 /// earlier for one that may still move it: a reminder already due and held
-/// for focus or snoozed is one of those.
+/// for focus or snoozed is one of those. So is one that rang long before
+/// `since` for a task that comes after it, by its lead time: it can still be
+/// snoozed, so it is kept.
 ///
 /// A task or a routine occurrence planned for a day has no time to count a
 /// lead from. It fires when the deadline of that day does
@@ -177,7 +179,12 @@ pub fn plan_reminders_reported(
         // The window is on the RAW fire time, before quiet hours: a
         // notification queued past the horizon is still this window's, and
         // dropping it here would lose it entirely.
-        if raw < since || raw > horizon {
+        let last = if c.kind == ReminderKind::Block {
+            raw
+        } else {
+            raw.max(happens_at)
+        };
+        if last < since || raw > horizon {
             continue;
         }
         let Some(fire_at) =
@@ -331,6 +338,30 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].entity, EntityRef::new(EntityKind::Task, [3u8; 16]));
+    }
+
+    /// One that rang before the window for a task that starts in it can still be
+    /// snoozed, so it is kept. A block's cannot be put off for so long.
+    #[test]
+    fn a_reminder_long_past_is_kept_while_its_task_is_to_come() {
+        let at = 1_772_000_000_000;
+        let mut early = candidate(1, ReminderKind::Task, at + 1_000);
+        early.own_lead_s = Some(10 * 86_400);
+        let mut block = candidate(2, ReminderKind::Block, at + 1_000);
+        block.stream_lead_s = Some(10 * 86_400);
+        let mut gone = candidate(3, ReminderKind::Task, at - 1_000);
+        gone.own_lead_s = Some(10 * 86_400);
+        let out = plan_reminders(
+            &[early, block, gone],
+            ts(at),
+            ts(at + DAY_MS),
+            &TimeZone::UTC,
+            &DaySchedule::default(),
+            &ReminderSettings::default(),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].entity, EntityRef::new(EntityKind::Task, [1u8; 16]));
+        assert_eq!(out[0].fire_at, ts(at + 1_000 - 10 * DAY_MS));
     }
 
     /// `notifications.block_start.lead_s` is the block's floor (#1484).

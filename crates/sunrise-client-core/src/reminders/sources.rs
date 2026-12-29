@@ -102,7 +102,7 @@ pub(super) struct Candidate {
     pub(super) count: Option<u32>,
     pub(super) link: String,
     pub(super) actions: Vec<NotificationAction>,
-    /// The task's plan, for a task reminder: what its snooze moves.
+    /// The task's plan, for a task reminder: what its snooze may move.
     pub(super) plan: Option<SunriseTime>,
 }
 
