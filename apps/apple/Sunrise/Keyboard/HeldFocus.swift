@@ -95,7 +95,7 @@ struct HeldFocus {
 /// The views behind the places of a ``HeldFocus``, by the place's name.
 @MainActor
 @Observable
-final class KeyboardHolders {
+final class KeyboardHolders: NSObject {
     /// The place each stand-in has the keyboard for, or had it last.
     fileprivate(set) var cursors: [String: String] = [:]
 
@@ -105,7 +105,43 @@ final class KeyboardHolders {
     /// Not on a phone, whose places are not the keyboard's (``KeyboardClass``).
     static var areUsed: Bool { KeyboardClass.isDesktopClass }
 
-    fileprivate func add(_ view: KeyboardHolder) { views.setObject(view, forKey: view.place as NSString) }
+    /// Whether a hardware keyboard is attached: UIKit has a focus system only
+    /// then. Asked through the window the views are in, for a stand-in marks a
+    /// place that may not be drawn yet.
+    private(set) var hasHardwareKeyboard = false
+    @ObservationIgnored private weak var window: UIWindow?
+
+    fileprivate func add(_ view: KeyboardHolder) {
+        views.setObject(view, forKey: view.place as NSString)
+        guard let now = view.window, now !== window else { return }
+        if window == nil {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(keyboardMayHaveChanged),
+                name: UIFocusSystem.didUpdateNotification, object: nil
+            )
+        }
+        window = now
+        keyboardMayHaveChanged()
+    }
+
+    /// UIKit says nothing public of a hardware keyboard as such. As one goes it
+    /// takes the focus away, and as one comes it asks the first responder where
+    /// the focus is to go (``KeyboardHolder/preferredFocusEnvironments``). Both
+    /// are just before the change, so look now and twice more. Traced on the
+    /// simulators of iOS 27.0 (24A434) and 26.0 (23A343).
+    @objc fileprivate nonisolated func keyboardMayHaveChanged() {
+        Task { @MainActor [weak self] in
+            for wait in [0, 100, 400] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                self?.lookForKeyboard()
+            }
+        }
+    }
+
+    private func lookForKeyboard() {
+        let isAttached = window.flatMap { UIFocusSystem.focusSystem(for: $0) } != nil
+        if hasHardwareKeyboard != isAttached { hasHardwareKeyboard = isAttached }
+    }
 
     /// Make `place` the first responder, if it is drawn. Not from under a
     /// sheet, and never from a field someone types in
@@ -113,6 +149,7 @@ final class KeyboardHolders {
     func hold(_ place: String) -> Bool {
         guard let view = views.object(forKey: place as NSString), view.place == place,
               let window = view.window else { return false }
+        lookForKeyboard()
         let top = Self.top(of: window)
         guard view.isDescendant(of: top), !(Self.firstResponder(in: top) is UITextInput) else { return false }
         return view.becomeFirstResponder()
@@ -131,11 +168,6 @@ final class KeyboardHolders {
               let window = view.window else { return false }
         return Self.firstResponder(in: window) != nil
             || UIFocusSystem.focusSystem(for: window)?.focusedItem != nil
-    }
-
-    /// UIKit has a focus system only while a hardware keyboard is attached.
-    fileprivate func hasHardwareKeyboard(at place: String) -> Bool {
-        (views.object(forKey: place as NSString)?.window).flatMap(UIFocusSystem.focusSystem) != nil
     }
 
     func letGo(_ place: String) { views.object(forKey: place as NSString)?.resignFirstResponder() }
@@ -204,14 +236,15 @@ extension View {
         // place that a view behind it took the keyboard for, and after Tab one
         // where a block would be if it were not moved to its hour.
         .focusEffectDisabled()
-        .environment(\.isKeyboardPlace, held.place == place && held.holders.hasHardwareKeyboard(at: place))
+        .environment(\.isKeyboardPlace, held.place == place && held.holders.hasHardwareKeyboard)
         #else
         focused(held.focus, equals: place)
         #endif
     }
 
     /// Mark this while its place has the hardware keyboard, on an iPad. Put it
-    /// on what is drawn, before that is moved. A Mac draws its own ring.
+    /// on what is drawn, before that is moved and after it is faded, so that the
+    /// ring keeps its contrast. A Mac draws its own ring.
     func keyboardMark() -> some View { modifier(KeyboardMark()) }
 
     /// Put the stand-in of a scroll view behind it, where it has one
@@ -273,6 +306,12 @@ final class KeyboardHolder: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { holders?.add(self) }
+    }
+
+    /// Asked of the first responder as a hardware keyboard is attached.
+    override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+        holders?.keyboardMayHaveChanged()
+        return super.preferredFocusEnvironments
     }
 }
 

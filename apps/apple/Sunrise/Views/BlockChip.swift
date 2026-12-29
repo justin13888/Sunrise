@@ -84,9 +84,9 @@ struct BlockChip: View {
         // The bottom few points resize instead of moving — the same edge every
         // calendar on this platform puts a resize on.
         .overlay(alignment: .bottom) { resizeHandle }
+        .opacity(offset == 0 && stretch == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
         .keyboardMark()
         .offset(x: lane.x, y: top + offset)
-        .opacity(offset == 0 && stretch == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
         .onTapGesture(perform: open)
         .gesture(moveGesture)
         .accessibilityElement(children: Self.childrenBehavior)

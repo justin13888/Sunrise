@@ -113,14 +113,18 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   On iPadOS 26 SwiftUI does not see that a view inside a scroll view has the
   keyboard while a hardware one is attached. There one view behind the grid, and
   one behind the tray, has it for the block or row that is marked, and passes on
-  its keys. To the person it is the same: ⌘↓ and ⌘↑ walk the blocks, and ↑ and ↓
-  the tray.
+  its keys. ⌘↓ and ⌘↑ walk the blocks, and ↑ and ↓ the tray, as on iPadOS 27.
+  Tab does not walk them on either. The system's own focus is nowhere until the
+  first Tab, which goes to a block the system picks and not on from the marked
+  one.
   While a hardware keyboard is attached, a ring marks the block or row that has
   the keyboard. The iPad app draws it, because the system draws none for a view
   that took the keyboard this way.
   On an iPad the capture field and the field of Search are asked for until they
   have the keyboard as well: iPadOS 26 ignores a request made while the screen is
   still coming.
+  All of this about iPads was tried on simulators of iPadOS 26.0 and 27.0 only,
+  not on a real iPad.
 
 ## Per-platform default keymaps
 

@@ -111,7 +111,7 @@ struct HeldFocusTests {
     /// Tell the system a hardware keyboard was attached, or taken away, and say
     /// whether one was before. Only a simulator lets an app say so, and there is
     /// no public way.
-    private static func attachKeyboard(_ isAttached: Bool) throws -> Bool {
+    static func attachKeyboard(_ isAttached: Bool) throws -> Bool {
         let path = "/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices"
         let library = dlopen(path, RTLD_LAZY)
         let set = try #require(dlsym(library, "GSEventSetHardwareKeyboardAttached"))
