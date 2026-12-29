@@ -105,12 +105,14 @@ pub(crate) fn frame_has_op_above(
 ///
 /// `claimed` is what the frame was filed under for that device, and is the
 /// answer where the frame cannot be read: it may have held honest ops, and
-/// whoever lacks them must be told.
+/// whoever lacks them must be told. `bad` is raised by the signatures that did
+/// not hold, each of which cost a check.
 pub(crate) fn signed_through(
     frame: &[u8],
     stream: &[u8; 16],
     key: &[u8; 32],
     claimed: u64,
+    bad: &mut u64,
 ) -> Option<u64> {
     let batch = decode_frame(frame).map(|(_, payload)| OpBatchPayload::decode(&payload));
     let Ok(Ok(batch)) = batch else {
@@ -127,7 +129,11 @@ pub(crate) fn signed_through(
         .collect();
     // The highest first, so that an honest frame costs one check.
     named.sort_unstable_by_key(|(seq, _)| std::cmp::Reverse(*seq));
-    let signed = named.into_iter().find(|(_, op)| signed_by(op, key));
+    let signed = named.into_iter().find(|(_, op)| {
+        let good = signed_by(op, key);
+        *bad += u64::from(!good);
+        good
+    });
     signed.map(|(seq, _)| seq)
 }
 

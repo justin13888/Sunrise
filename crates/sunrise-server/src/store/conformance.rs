@@ -368,6 +368,7 @@ pub(crate) async fn run(store: &dyn MetadataStore) {
     standing::a_withdrawal_that_was_deleted_still_counts(store).await;
     standing::a_forged_op_that_was_deleted_does_not_count(store).await;
     standing::what_cannot_be_checked_is_still_a_gap(store).await;
+    standing::bad_signatures_are_deleted_a_part_at_a_time(store).await;
     rename::a_rename_reaches_every_active_row_of_the_key(store).await;
     relay_log_is_ordered_and_deduplicated(store).await;
     the_size_bound_evicts_oldest_first(store).await;

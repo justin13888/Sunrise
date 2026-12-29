@@ -10,7 +10,8 @@ use crate::account_ns::account_key;
 use crate::op_sig::device_id_of;
 use crate::op_sig::tests::{frame, op};
 use crate::relay::FrameHead;
-use crate::relay_log::DurableCaps;
+use crate::relay_log::retention::MAX_BAD_CHECKS;
+use crate::relay_log::{Appended, DurableCaps};
 use crate::store::{
     MetadataError, MetadataStore, NewDevice, Reinstatement, Retold, RetoldRevocation, SignedBy,
     Standing,
@@ -290,6 +291,57 @@ pub(super) async fn what_cannot_be_checked_is_still_a_gap(store: &dyn MetadataSt
     delete_the_log(store, account).await;
     let want = [(maker, 4), ([9; 16], 3)].into();
     assert_eq!(deleted(store, account).await, want);
+}
+
+/// The laptop's name is on more bad signatures than one append may read. Each
+/// append leaves some, and more go where it needs the room. Its own op, the
+/// oldest, counts from the first on, and no bad one ever does.
+pub(super) async fn bad_signatures_are_deleted_a_part_at_a_time(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-junk").await;
+    let maker = register_laptop(store, account).await;
+    let log = (account_key(account), META);
+    in_log(store, account, maker, 5, &laptop()).await;
+    let phone = SigningKey::from_bytes(&[8; 32]);
+    // One op over and over: what it costs to check is the same.
+    let junk = op(META, maker, 1 << 40, &phone);
+    let head = [FrameHead {
+        device_id: maker,
+        max_seq: 1 << 40,
+    }];
+    let n_ops = MAX_BAD_CHECKS;
+    let full = frame(META, vec![junk; usize::try_from(n_ops).unwrap()]);
+    for _ in 0..5 {
+        store
+            .relay_append(account, log, &full, &head, n_ops, None, 0, NOW, unbounded())
+            .await
+            .unwrap();
+    }
+    let caps = DurableCaps {
+        max_bytes: 1,
+        max_age_ms: u64::MAX,
+    };
+    let big = vec![0; full.len() + 1];
+    // The laptop's op is a group of its own, since the frame after it is full.
+    // The big one needs two of the bad frames gone. The last append also takes
+    // the big one and the small ones before it.
+    for (bytes, evicted) in [(&b"op"[..], 2), (b"op", 1), (&big, 2), (b"op", 4)] {
+        let appended = store
+            .relay_append(account, log, bytes, &[], 0, None, 0, NOW, caps)
+            .await
+            .unwrap();
+        let Appended::Fresh { evicted: n, .. } = appended else {
+            panic!("a batch with no content key is never a duplicate");
+        };
+        assert_eq!(n, evicted);
+        let (_, gaps) = store
+            .relay_replay_after(log, 0, &HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].evicted_through, 5);
+    }
+    assert_eq!(store.relay_len(log).await.unwrap(), 1);
+    assert_eq!(deleted(store, account).await, [(maker, 5)].into());
 }
 
 /// The backup is older than the device's registration: it is kept out by its id

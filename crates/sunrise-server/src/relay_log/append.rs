@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use rusqlite::{params, OptionalExtension};
 
+use super::retention::{groups, past_bounds, Stored, Swept};
 use crate::op_sig::{keys_by_id, signed_through};
 use crate::relay::{FrameHead, StreamKey};
 use crate::store::{Store, StoreError};
@@ -189,7 +190,8 @@ impl Store {
 }
 
 /// Enforce both retention bounds for one channel, raising `evicted_through`
-/// for what the deleted frames carried, and return how many frames went.
+/// for what the deleted frames carried, and return how many frames went. Frames
+/// past a bound may stay for the next append ([`super::retention`]).
 fn evict(
     tx: &rusqlite::Transaction<'_>,
     account_id: &str,
@@ -198,59 +200,58 @@ fn evict(
     caps: DurableCaps,
 ) -> Result<u64, StoreError> {
     let cutoff = i64::try_from(now_ms.saturating_sub(caps.max_age_ms)).unwrap_or(0);
-    let mut doomed: Vec<i64> = {
+    let frames = {
         let mut s = tx.prepare(
-            "SELECT id FROM relay_frames
-             WHERE account_h = ?1 AND stream_id = ?2 AND created_ms < ?3",
-        )?;
-        let rows = s
-            .query_map(params![&account_h[..], &stream_id[..], cutoff], |r| {
-                r.get(0)
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
-
-    // Size bound: drop oldest-first until under budget. The newest frame is
-    // always kept, mirroring the ring — a single frame larger than the whole
-    // budget is still delivered rather than silently dropped on arrival.
-    {
-        let mut s = tx.prepare(
-            "SELECT id, n_bytes FROM relay_frames
+            "SELECT id, n_bytes, created_ms, n_ops FROM relay_frames
              WHERE account_h = ?1 AND stream_id = ?2 ORDER BY id",
         )?;
-        let rows = s
-            .query_map(params![&account_h[..], &stream_id[..]], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut total: u64 = rows
-            .iter()
-            .map(|(_, n)| u64::try_from(*n).unwrap_or(0))
-            .sum();
-        let mut remaining = rows.len();
-        for (id, n) in rows {
-            if total <= caps.max_bytes || remaining <= 1 {
-                break;
-            }
-            if !doomed.contains(&id) {
-                doomed.push(id);
-            }
-            total = total.saturating_sub(u64::try_from(n).unwrap_or(0));
-            remaining -= 1;
+        let rows = s.query_map(params![&account_h[..], &stream_id[..]], |r| {
+            Ok(Stored {
+                id: r.get(0)?,
+                n_bytes: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                created_ms: r.get(2)?,
+                n_ops: u64::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let past = past_bounds(&frames, cutoff, caps.max_bytes);
+    if past.is_empty() {
+        return Ok(0);
+    }
+    let added = frames.last().map_or(0, |newest| newest.n_bytes);
+    let keys = {
+        let mut stmt = tx.prepare("SELECT device_pub_s FROM devices WHERE account_id = ?1")?;
+        let rows = stmt.query_map(params![account_id], |r| r.get(0))?;
+        keys_by_id(rows.collect::<Result<Vec<String>, _>>()?)
+    };
+    let mut through = HashMap::new();
+    let mut swept = Swept::default();
+    for group in groups(&past) {
+        highest_ops(tx, &keys, &stream_id, group, &mut through, &mut swept.bad)?;
+        for frame in group {
+            tx.execute("DELETE FROM relay_frames WHERE id = ?1", params![frame.id])?;
+        }
+        swept.add(group);
+        if swept.enough(added) {
+            break;
         }
     }
-
-    raise_watermarks(tx, account_id, (account_h, stream_id), &doomed)?;
-    let evicted = doomed.len() as u64;
-    for id in doomed {
-        tx.execute("DELETE FROM relay_frames WHERE id = ?1", params![id])?;
+    for (device, seq) in through {
+        tx.execute(
+            "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_h, stream_id, device_id) DO UPDATE SET
+               evicted_through = MAX(evicted_through, excluded.evicted_through)",
+            params![&account_h[..], &stream_id[..], device, seq],
+        )?;
     }
-    Ok(evicted)
+    Ok(swept.frames)
 }
 
-/// Raise `evicted_through` to the highest op of each device that the `doomed`
-/// frames hold, leaving out what the device did not sign (ADR-0086 §6).
+/// Raise `through` to the highest op of each device that the frames of `group`
+/// hold, leaving out what the device did not sign (ADR-0086 §6), and count those
+/// in `bad`.
 ///
 /// The watermark tells a reader what it missed, and `revoke_devices_again` that
 /// a device wrote more than the caller has read. A made-up number is false to
@@ -260,33 +261,28 @@ fn evict(
 ///
 /// An op the relay could not parse contributes no head, so deleting it raises
 /// no watermark, the same "fail toward over-delivery" choice the ring makes.
-fn raise_watermarks(
+fn highest_ops(
     tx: &rusqlite::Transaction<'_>,
-    account_id: &str,
-    (account_h, stream_id): StreamKey,
-    doomed: &[i64],
+    keys: &HashMap<[u8; 16], [u8; 32]>,
+    stream_id: &[u8; 16],
+    group: &[Stored],
+    through: &mut HashMap<Vec<u8>, i64>,
+    bad: &mut u64,
 ) -> Result<(), StoreError> {
-    if doomed.is_empty() {
-        return Ok(());
-    }
     let mut heads: Vec<(i64, Vec<u8>, i64)> = Vec::new();
     let mut heads_of =
         tx.prepare("SELECT max_seq, device_id FROM relay_frame_heads WHERE frame_id = ?1")?;
-    for id in doomed {
-        for head in heads_of.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, *id)))? {
+    for frame in group {
+        for head in
+            heads_of.query_map(params![frame.id], |r| Ok((r.get(0)?, r.get(1)?, frame.id)))?
+        {
             heads.push(head?);
         }
     }
     // The highest first, so that all but one frame of an honest device is
     // answered without being read.
     heads.sort_unstable_by(|a, b| b.cmp(a));
-    let keys = {
-        let mut stmt = tx.prepare("SELECT device_pub_s FROM devices WHERE account_id = ?1")?;
-        let rows = stmt.query_map(params![account_id], |r| r.get(0))?;
-        keys_by_id(rows.collect::<Result<Vec<String>, _>>()?)
-    };
     let mut bytes_of = tx.prepare("SELECT bytes FROM relay_frames WHERE id = ?1")?;
-    let mut through: HashMap<Vec<u8>, i64> = HashMap::new();
     for (seq, device, frame) in heads {
         if through.get(&device).is_some_and(|t| *t >= seq) {
             continue;
@@ -300,7 +296,7 @@ fn raise_watermarks(
                 .query_row(params![frame], |r| {
                     let bytes = r.get_ref(0)?.as_blob()?;
                     let claimed = u64::try_from(seq).unwrap_or(0);
-                    Ok(signed_through(bytes, &stream_id, key, claimed))
+                    Ok(signed_through(bytes, stream_id, key, claimed, bad))
                 })?
                 .map(|seq| i64::try_from(seq).unwrap_or(i64::MAX)),
         };
@@ -308,15 +304,6 @@ fn raise_watermarks(
             let highest = through.entry(device).or_insert(held);
             *highest = held.max(*highest);
         }
-    }
-    for (device, seq) in through {
-        tx.execute(
-            "INSERT INTO relay_evicted (account_h, stream_id, device_id, evicted_through)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(account_h, stream_id, device_id) DO UPDATE SET
-               evicted_through = MAX(evicted_through, excluded.evicted_through)",
-            params![&account_h[..], &stream_id[..], device, seq],
-        )?;
     }
     Ok(())
 }

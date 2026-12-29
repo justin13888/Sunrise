@@ -44,12 +44,14 @@
 //! Deleting under either bound raises `evicted_through` exactly as the ring
 //! does, so a cursor below it still produces the typed `SYNC_CURSOR_GAP`. The
 //! error does not go away; it stops being routine. An op the device it names did
-//! not sign raises nothing (ADR-0086 §6).
+//! not sign raises nothing (ADR-0086 §6), and an append that meets many of those
+//! leaves the rest of what is past a bound to the next one (`retention.rs`).
 
 use rusqlite::params;
 
 mod append;
 mod replay;
+pub(crate) mod retention;
 mod schema;
 
 pub use append::{Appended, DurableCaps, DEFAULT_MAX_AGE_MS, DEFAULT_MAX_BYTES};

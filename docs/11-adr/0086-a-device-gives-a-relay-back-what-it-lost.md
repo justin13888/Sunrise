@@ -191,6 +191,14 @@ check, because it knows no key of the device or cannot read the frame, it keeps 
 number as it is claimed. The same number tells a device that it missed ops retention
 deleted, and to leave a real one out would hide that loss.
 
+The check is made under the append's lock, on SQLite the lock of the whole store, and
+a device can fill the log with bad signatures in its own name. A cap on the checks would
+have to take the ops past it for honest, which gives such numbers their force back, or for
+made up, which hides a loss. So nothing is decided about an op that was not checked: it
+stays, with its frame. An append that has read 1024 bad signatures deletes no more once it
+has freed the bytes it added, and the next one goes on from there. The log keeps its
+size, and what is past the age bound may stay a few appends longer.
+
 What is believed without a check is then:
 
 - A number of a device that had no row here when its op was deleted. A relay that
