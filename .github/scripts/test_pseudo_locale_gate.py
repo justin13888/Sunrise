@@ -142,9 +142,17 @@ class Built(GateCase):
 
     def test_a_build_without_it_passes(self):
         (self.built / "index.js").write_text('const a = "Today";')
-        # The mark's two bytes, met by chance in compiled code.
-        (self.built / "Sunrise").write_bytes(b"\x00\xe6\x27\x00\x27\xe6")
-        self.built_gate(OK, "no pseudo-localized text in 2 built files")
+        # The mark's bytes, met by chance in compiled code and in a compiled
+        # table, as offsets.
+        (self.built / "Sunrise").write_bytes(b"\xff\xe6\x27\x00\x27\xe6\xe2\x9f\xa6\x00\xff")
+        table = plistlib.dumps([str(n) for n in range(10300)], fmt=plistlib.FMT_BINARY)
+        self.assertTrue(b"\x27\xe6" in table)
+        (self.built / "A.stringsdict").write_bytes(table)
+        self.built_gate(OK, "no pseudo-localized text in 3 built files")
+
+    def test_a_table_that_cannot_be_read_is_red_not_green(self):
+        (self.built / "A.strings").write_bytes(b"bplist00\xff\xff")
+        self.built_gate(VIOLATION, "A.strings")
 
     def test_the_text_is_found_in_every_encoding_a_bundle_holds(self):
         text = "\u27e6T\u00f3\u00f3\u27e7"
@@ -153,7 +161,8 @@ class Built(GateCase):
             "assets/escaped.js": b'const a = "\\u27e6T";',
             "en.lproj/A.strings": plistlib.dumps({"a": text}, fmt=plistlib.FMT_BINARY),
             "en.lproj/B.strings": f'"a" = "{text}";'.encode("utf-16"),
-            "Sunrise": b"\x00\x01" + text.encode() + b"\xff",
+            "Sunrise": b"\x00\x01" + "\u27e6\u0162\u00f3\u00f3\u27e7".encode() + b"\xff",
+            "SunriseRTL": b"\xff" + "\u27e6\u200f\u202e\u0162".encode() + b"\xff",
         }.items():
             with self.subTest(name=name):
                 path = self.built / name

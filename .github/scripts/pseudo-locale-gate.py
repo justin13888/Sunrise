@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import plistlib
 import re
 import sys
 
@@ -48,15 +49,29 @@ SHIPPED = ("messages.ts", "Localizable.xcstrings", "Strings.swift", "strings.rs"
 
 # `OPEN` in pseudo.ts. No message of the catalog and no client uses it.
 MARK = "\u27e6"
-MARKS = {
-    "UTF-8": MARK.encode("utf-8"),
-    "UTF-16LE": MARK.encode("utf-16-le"),
-    "UTF-16BE": MARK.encode("utf-16-be"),
-    "a JavaScript escape": b"\\u27e6",
-}
-# Two bytes turn up in compiled code by chance, and a compiled strings table is
-# where UTF-16 text is.
-UTF16_ONLY_IN = {".strings", ".stringsdict", ".plist", ".loctable"}
+ESCAPED = "\\u27e6"
+# In a compiled file the mark's three bytes also turn up by chance, about once
+# in sixteen megabytes. There it counts with what follows it: two accented
+# letters, or the character that starts a right-to-left word.
+IN_BINARY = re.compile(MARK.encode() + b"(?:\xe2\x80\x8f|(?:[\xc3-\xc9][\x80-\xbf]){2})")
+
+
+def holds_mark(data: bytes) -> bool:
+    """Whether a built file's `data` holds pseudo-localized text."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return MARK in data.decode("utf-16", errors="replace")
+    if data.startswith(b"bplist"):
+        # A compiled strings table: UTF-16 between numbers, so it is parsed
+        # rather than searched for two bytes that occur in it by chance.
+        try:
+            return MARK in str(plistlib.loads(data))
+        except (plistlib.InvalidFileException, ValueError, OverflowError):
+            return True
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return IN_BINARY.search(data) is not None
+    return MARK in text or ESCAPED in text
 
 
 def release_settings(project: str) -> str:
@@ -121,13 +136,8 @@ def check_built(directory: pathlib.Path) -> tuple[int, list[str]]:
         if path.name.split(".")[0] == TABLE.split(".")[0]:
             problems.append(f"{path}: the pseudo-locale's table is in the build")
             continue
-        data = path.read_bytes()
-        for encoding, mark in MARKS.items():
-            if encoding.startswith("UTF-16") and path.suffix not in UTF16_ONLY_IN:
-                continue
-            if mark in data:
-                problems.append(f"{path}: holds pseudo-localized text ({encoding})")
-                break
+        if holds_mark(path.read_bytes()):
+            problems.append(f"{path}: holds pseudo-localized text")
     return count, problems
 
 
