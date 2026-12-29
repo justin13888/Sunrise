@@ -356,13 +356,15 @@ impl NotificationKind {
         }
     }
 
-    /// The buttons of a kind's other shape, in order: a morning brief the
+    /// The buttons of a kind's other shape, in order: a reminder of a task
+    /// that is on tomorrow's date or later already, a morning brief the
     /// triage nudge is folded into, and the end of a break rather than of a
     /// session. Empty for a kind with one shape. An OS that wants every set
     /// of buttons registered ahead (Apple's categories) registers both.
     #[must_use]
     pub const fn other_actions(self) -> &'static [NotificationAction] {
         match self {
+            Self::TaskReminder => &[A::MarkDone, A::SnoozeOneHour],
             Self::MorningBrief => &[A::PlanMyDay, A::OpenTriage],
             Self::FocusEnd => &[A::AddFiveMinutes, A::EndSession],
             _ => &[],

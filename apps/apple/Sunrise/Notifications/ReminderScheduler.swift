@@ -341,6 +341,11 @@ final class ReminderScheduler {
                         title: title
                     )
                 )
+            case let .answer(notification):
+                writeError = nil
+                await reconcile()
+                await enqueue { await $0.answer(with: notification) }
+                return
             case .done, .stale: break
             }
             writeError = nil
@@ -348,6 +353,19 @@ final class ReminderScheduler {
             writeError = error.localizedDescription
         }
         await reconcile()
+    }
+
+    /// Post the core's answer to a button that had nothing to do, in the place
+    /// of the notification the OS took down as it was pressed. After a pass,
+    /// not before one: a request the OS has not shown yet is in no plan, and a
+    /// pass would cancel it.
+    private func answer(with item: PlannedNotificationItem) async {
+        guard !isWithdrawn else { return }
+        do {
+            try await center.schedule(PlannedNotification(item, alert: true))
+        } catch {
+            writeError = error.localizedDescription
+        }
     }
 
     /// Turn one kind of the catalog on or off, then re-plan under it.

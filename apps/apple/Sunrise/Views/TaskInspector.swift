@@ -89,7 +89,8 @@ struct TaskInspector: ViewModifier {
                 EmptyStateView(
                     title: L10n.TaskEditor.inspectorEmptyTitle,
                     systemImage: AppAction.toggleInspector.symbol,
-                    description: L10n.TaskEditor.inspectorEmpty
+                    description: L10n.TaskEditor.inspectorEmpty,
+                    quiet: .formMuted
                 )
             }
         }

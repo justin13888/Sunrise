@@ -1,8 +1,9 @@
 import Foundation
 
 /// A set of buttons the OS knows by an identifier: one per kind of the
-/// catalog, and one more for a kind with another shape (a morning brief that
-/// names the triage queue, and the end of a break).
+/// catalog, and one more for a kind with another shape (a reminder of
+/// tomorrow's task, a morning brief that names the triage queue, and the end of
+/// a break).
 ///
 /// The buttons are the core's (`docs/08-features/notifications.md` §Catalog),
 /// read rather than listed here.

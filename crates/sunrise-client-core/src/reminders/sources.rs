@@ -102,6 +102,8 @@ pub(super) struct Candidate {
     pub(super) count: Option<u32>,
     pub(super) link: String,
     pub(super) actions: Vec<NotificationAction>,
+    /// The task's plan, for a task reminder: what its snooze moves.
+    pub(super) plan: Option<SunriseTime>,
 }
 
 impl Candidate {
@@ -123,6 +125,7 @@ impl Candidate {
             count: None,
             link: String::new(),
             actions: kind.actions().to_vec(),
+            plan: None,
         }
     }
 
@@ -237,13 +240,14 @@ fn days(s: &Sources<'_>) -> Vec<Date> {
 
 fn reminder(i: &ReminderIntent) -> Candidate {
     let kind = NotificationKind::of_reminder(i.kind);
-    let c = Candidate::new(
+    let mut c = Candidate::new(
         identifier(kind, Some(i.entity), i.occurrence_key.as_deref()),
         kind,
         i.occurrence.clone(),
         i.fire_at,
     )
     .about(i.entity);
+    c.plan = (i.kind == ReminderKind::Task).then(|| i.at.clone());
     match i.kind {
         ReminderKind::Block => c
             .saying(&i.title, BLOCK_STARTING)
