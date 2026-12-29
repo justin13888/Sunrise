@@ -299,7 +299,9 @@ final class PadCommandUITests: PadKeyboardTestCase {
         let last = trayRow(titles[0])
         XCTAssertTrue(trayRow(titles[25]).isHittable)
         XCTAssertFalse(last.exists && last.isHittable, "the last row is past the foot")
-        for _ in titles { app.typeKey(.downArrow, modifierFlags: []) }
+        // Four more than the steps there are: one pressed in the moment before a
+        // row has the keyboard moves nothing, and at the end neither does ↓.
+        for _ in 0..<(titles.count + 3) { app.typeKey(.downArrow, modifierFlags: []) }
         XCTAssertTrue(waitUntil(timeout: 5) { last.exists && last.isHittable }, "the tray is at its end")
 
         pressReturn()

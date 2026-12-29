@@ -13,7 +13,7 @@ struct CalendarTaskTray: View {
     @Environment(\.keymap) private var keymap
     @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
     @State private var holders = TrayRowHolders()
-    /// A row that is to have the keyboard and is not drawn yet.
+    /// A row that is to have the keyboard, until the focus is on it.
     @State private var awaited: String?
 
     private var tray: TaskTrayModel { model.tray }
@@ -47,32 +47,50 @@ struct CalendarTaskTray: View {
     /// for two seconds.
     private func takeKeyboard() async {
         guard tray.wantsKeyboard, let keyboard else { return }
-        await keyboard.keepAsking {
-            guard let first = tray.tasks.first.map({ Self.focusID($0.id) }) else { return false }
-            if focus.wrappedValue == first { return true }
-            // Not `give(to:)`: here the row is only late.
-            if !holders.hold(first), !TrayRowHolders.areUsed { focus.wrappedValue = first }
-            return false
-        }
+        await see(to: { tray.tasks.first.map { Self.focusID($0.id) } }, by: keyboard)
         if !Task.isCancelled { tray.wantsKeyboard = false }
     }
 
-    /// Give the keyboard to a row: by setting the focus on a Mac. On iOS a row
-    /// that is not drawn yet is scrolled to first (``reach(_:by:)``).
+    /// Give the keyboard to a row: by setting the focus on a Mac. On iOS it is
+    /// held, and then watched until the focus is on it (``reach(_:by:)``).
     private func give(to row: String) {
         if !TrayRowHolders.areUsed {
             focus.wrappedValue = row
         } else {
-            awaited = holders.hold(row) ? nil : row
+            _ = holders.hold(row)
+            awaited = row
         }
     }
 
-    /// Scroll to a row that was not drawn, and hold it once it is.
+    /// Scroll to a row that was not drawn, and see that it gets the keyboard.
     private func reach(_ row: String?, by proxy: ScrollViewProxy) async {
         guard let row, let keyboard else { return }
-        proxy.scrollTo(row)
-        await keyboard.keepAsking { holders.hold(row) }
+        if !holders.isHeld(row) { proxy.scrollTo(row) }
+        await see(to: { row }, by: keyboard)
         if !Task.isCancelled { awaited = nil }
+    }
+
+    /// Ask for a row until the focus is on it. That its view is the first
+    /// responder is not enough (``TrayRowHolders/holdAgain(_:)``). It ends
+    /// sooner if the row had the keyboard and something else has it now.
+    private func see(to row: () -> String?, by keyboard: RowKeyboard) async {
+        var asks = 0
+        await keyboard.keepAsking {
+            guard let row = row() else { return false }
+            if focus.wrappedValue == row { return true }
+            if !TrayRowHolders.areUsed {
+                focus.wrappedValue = row
+            } else if holders.isHeld(row) {
+                asks += 1
+                // The focus follows within a tenth of a second when it does.
+                if asks.isMultiple(of: 3) { holders.holdAgain(row) }
+            } else if asks > 0, focus.wrappedValue != nil {
+                return true
+            } else if holders.hold(row) {
+                asks += 1
+            }
+            return false
+        }
     }
 
     private var header: some View {

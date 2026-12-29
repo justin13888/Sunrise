@@ -30,10 +30,28 @@ final class TrayRowHolders {
         guard let view = views.object(forKey: id as NSString), view.window != nil else { return false }
         return view.becomeFirstResponder()
     }
+
+    /// Whether the row `id` is the first responder.
+    func isHeld(_ id: String) -> Bool { views.object(forKey: id as NSString)?.isFirstResponder ?? false }
+
+    /// Let go of the row `id` and take it again.
+    ///
+    /// SwiftUI can miss that the row became the first responder: its focus then
+    /// stays `nil` and no key reaches the row. Traced on the simulator of iOS
+    /// 26.0 (23A343), as the tray opened and also in the middle of a walk.
+    /// Asking a view that is the first responder already changes nothing: 36
+    /// more requests in three seconds did not help, and this did at once.
+    func holdAgain(_ id: String) {
+        guard isHeld(id) else { return }
+        _ = views.object(forKey: id as NSString)?.resignFirstResponder()
+        _ = hold(id)
+    }
     #else
     static let areUsed = false
 
     func hold(_ id: String) -> Bool { false }
+    func isHeld(_ id: String) -> Bool { false }
+    func holdAgain(_ id: String) {}
     #endif
 }
 
