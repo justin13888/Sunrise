@@ -49,9 +49,10 @@ What exists today:
 - `SunriseiOSUITests` — and unlike the macOS UI tests, these are **not** skipped.
   A simulator runner needs no change to the machine's security posture, so iOS is
   the platform where a tap is proved to reach the core on every build.
-- CI: an `ios-app` job on `macos-26`, downstream of the `apple-xcframework`
-  job that builds the framework it links. It runs on every trigger except
-  `pull_request`, where it is skipped. A skipped job reports a check GitHub
+- CI: an `ios-app` job on `macos-26`, and `ipad-app` beside it for the iPad
+  pass, downstream of the `apple-xcframework`
+  job that builds the framework they link. Both run on every trigger except
+  `pull_request`, where they are skipped. A skipped job reports a check GitHub
   counts as successful, so the required context is still satisfied. Before
   merge, the same `mise run ios-app` runs locally on a Mac instead (ADR-0028,
   clause 2 of "What would force revisiting this"). Four triggers
@@ -122,8 +123,8 @@ one.
 
 The first run of either `-run` task takes a minute or two, because
 `apple-xcframework` runs first; later runs take seconds. `macos-app` and
-`ios-app` are what CI's two app jobs run. CI's third Apple job builds
-`out/SunriseCore.xcframework` once and hands it to both as an artefact; locally
+`ios-app` are what CI's three app jobs run, `ios-app` once for each simulator. CI's fourth Apple job builds
+`out/SunriseCore.xcframework` once and hands it to them as an artefact; locally
 each task still builds it first, because only CI sets `SUNRISE_FFI_PREBUILT`.
 Before any build work every Apple task checks for a Mac with Xcode selected (the
 Command Line Tools alone are not enough) and the iOS Rust targets; `macos-app`
