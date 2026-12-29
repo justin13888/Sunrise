@@ -37,7 +37,10 @@ class SunriseUITestCase: XCTestCase {
             // the simulator keeps the app's defaults from one test to the
             // next, so a test that folded it would hide its rows from the
             // next; the argument domain is read before the app's own.
-            "-views.unplanned.folded", "NO"
+            "-views.unplanned.folded", "NO",
+            // The calendar's task tray closed, for the same reason: one left
+            // open was in the picture of the next audit of the calendar.
+            "-calendar.tray.open", "NO"
         ] + Self.extraLaunchArguments
         launchInFront()
     }
@@ -52,6 +55,7 @@ class SunriseUITestCase: XCTestCase {
     override func tearDown() async throws {
         app.terminate()
         if let scratch { try? FileManager.default.removeItem(at: scratch) }
+        if let launchMark { try? FileManager.default.removeItem(at: launchMark) }
         try await super.tearDown()
     }
 
@@ -74,11 +78,37 @@ class SunriseUITestCase: XCTestCase {
     /// full-screen terminal can leave the window behind it, where nothing is
     /// hittable. `activate()` asks for the front on the test's behalf. iOS
     /// launches into the foreground regardless.
-    private func launchInFront() {
-        app.launch()
+    ///
+    /// On iOS the launch is checked for having taken the test's arguments. In
+    /// CI run 51987057675 it had not: 0.7 s before the test launched the app,
+    /// `donotdisturbd` had asked for it in the background, to run its Focus
+    /// filter, and iOS gave the test that process, started with no arguments.
+    /// It opened the simulator's own vault rather than the scratch one, and a
+    /// sheet no test expects covered the tabs. The app marks a launch that has
+    /// its arguments (`UITestTouchWatch.start`), so one without is ended and
+    /// made again.
+    private func launchInFront(file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
+        app.launch()
         app.activate()
+        #else
+        guard let launchMark else { return app.launch() }
+        for _ in 0..<3 {
+            try? FileManager.default.removeItem(at: launchMark)
+            app.launch()
+            let marked = waitUntil(timeout: 10) {
+                FileManager.default.fileExists(atPath: launchMark.path(percentEncoded: false))
+            }
+            if marked { return }
+            app.terminate()
+        }
+        XCTFail("the app never started with this test's launch arguments", file: file, line: line)
         #endif
+    }
+
+    /// The file the app leaves beside ``scratch`` when it starts with it.
+    private var launchMark: URL? {
+        scratch.map { $0.deletingLastPathComponent().appending(path: $0.lastPathComponent + ".launched") }
     }
 
     // MARK: - A seeded relay
@@ -244,8 +274,22 @@ class SunriseUITestCase: XCTestCase {
         #if os(macOS)
         element.click()
         #else
+        let cancelled = cancelledTouches
         element.tap()
+        guard cancelledTouches > cancelled else { return }
+        // The simulator took the finger away before it lifted, so the app was
+        // never sent the tap (`UITestTouchWatch` says how).
+        XCTContext.runActivity(named: "The simulator cancelled the tap on \(subject): tap again") { _ in
+            element.tap()
+        }
         #endif
+    }
+
+    /// How many touches the app under test was sent and then had cancelled:
+    /// one byte each in ``launchMark``, written by `UITestTouchWatch`.
+    private var cancelledTouches: Int {
+        guard let launchMark else { return 0 }
+        return (try? Data(contentsOf: launchMark).count) ?? 0
     }
 
     /// Type into an empty field, and fail unless the field then holds exactly

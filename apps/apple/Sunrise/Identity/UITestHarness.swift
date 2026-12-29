@@ -241,6 +241,9 @@ enum UITestHarness {
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> SessionModel? {
         guard let scratch = scratchVault(arguments: arguments) else { return nil }
+        #if os(iOS)
+        UITestTouchWatch.start(scratch: scratch)
+        #endif
         if let relayURL = relay(arguments: arguments) {
             return relaySession(scratch: scratch, relayURL: relayURL, appVersion: appVersion)
         }

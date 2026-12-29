@@ -94,15 +94,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     /// text that clips or breaks only once it has grown shows up here rather
     /// than on a user's phone.
     func testTodayAtTheLargestTextSizePassesTheAudit() throws {
-        relaunch(adding: [
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
-        ])
+        relaunch(adding: ["-UIPreferredContentSizeCategoryName", Self.largest])
         // Onboarding scrolls at this size, and Create is below the fold.
         let create = app.buttons["onboarding.create"]
         XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
-        for _ in 0..<6 where !create.isHittable {
-            app.swipeUp()
-        }
+        for _ in 0..<6 where !create.isHittable { app.swipeUp() }
         createVault()
         XCTAssertTrue(app.textFields["capture.field"].appears(within: 10), "Today has its capture bar")
         try audit("Today at accessibility5")
@@ -111,10 +107,9 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
     func testCalendarPassesTheAudit() throws {
         createVault()
         open("Calendar")
-        XCTAssertTrue(
-            app.segmentedControls["calendar-toolbar"].appears(within: 10),
-            "the calendar drew its toolbar"
-        )
+        XCTAssertTrue(app.segmentedControls["calendar-toolbar"].appears(within: 10), "it drew its toolbar")
+        let tray = app.descendants(matching: .any)["calendar-tray"]
+        XCTAssertFalse(tray.appears(within: 2), "nobody opened the task tray")
         try audit("Calendar")
     }
 
@@ -141,8 +136,8 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
 
     /// Upcoming's week, two-week and month grids (#1387), each audited with a
     /// task's chip on it. An iPad only: a phone draws the agenda, which
-    /// ``testTodayPassesTheAudit()``'s rows already cover, and `ios-app`
-    /// runs an iPhone, where this skips.
+    /// ``testTodayPassesTheAudit()``'s rows already cover, so this skips
+    /// there and runs in `ios-app`'s iPad pass.
     func testOnAnIPadUpcomingsGridsPassTheAudit() throws {
         try XCTSkipUnless(
             UIDevice.current.userInterfaceIdiom == .pad,
@@ -153,8 +148,10 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         dismissKeyboard()
         // One grid's findings do not hide the next grid's.
         continueAfterFailure = true
-        // ⌘3 is Upcoming, as on the Mac.
-        press("3", .command, for: app.buttons["7 days"])
+        // By touch and not ⌘3: the simulator loses a chord now and then.
+        open("Browse")
+        let row = app.cells.containing(.staticText, identifier: "sidebar.upcoming").firstMatch
+        activate(row, named: "Browse's Upcoming row")
         let grids = ["upcoming-grid-week", "upcoming-grid-fortnight", "upcoming-grid-month"]
         let spans = ["7 days", "14 days", "30 days"]
         for (grid, span) in zip(grids, spans) {
@@ -235,6 +232,7 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
             for _ in 0..<6 where !create.isHittable { app.swipeUp() }
         }
+        spendTheFirstHardwareKey()
         createVault()
         XCTAssertTrue(app.textFields["capture.field"].appears(within: 20), "the vault opened on Today")
     }
@@ -401,10 +399,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             // floating tab bar across the top of the window (#1425). UIKit
             // sets them in text styles that do scale, then caps the bar
             // itself at the XXL text size (`maximumContentSizeCategory`),
-            // so above that the auditor sees them stop growing. The app sets
-            // neither, and the bar is the `.sidebarAdaptable` tab view's own;
-            // defaulting an iPad to the sidebar instead swaps these four for
-            // findings on the system's sidebar cells. The auditor names no
+            // so above that the auditor sees them stop growing. The app also
+            // holds them at the size the bar appeared with, because the bar can
+            // hang when it changes height (`TabContent`, #1585). Defaulting an
+            // iPad to the sidebar instead swaps these four for findings on the
+            // system's sidebar cells. The auditor names no
             // element for them. One per titled tab the bar draws, read before
             // the audit, and only this issue type.
             if issue.auditType == .dynamicType, floatingTabTitles > 0 {

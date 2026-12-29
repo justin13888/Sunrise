@@ -6,8 +6,8 @@ import XCTest
 /// The keys are typed through `typeKey`, which the simulator delivers as
 /// hardware-keyboard events: the same path a Magic Keyboard takes, and the one
 /// a `UIKeyCommand` answers. On an iPhone simulator these suites skip, because
-/// a phone leaves the palette and the cheat sheet inert by design; the
-/// `ios-app` task runs an iPhone, so they run on an iPad destination only.
+/// a phone leaves the palette and the cheat sheet inert by design. The
+/// `ios-app` task runs some of them in its iPad pass (`ipad_tests`).
 @MainActor
 class PadKeyboardTestCase: SunriseUITestCase {
     override func setUp() async throws {
@@ -16,10 +16,7 @@ class PadKeyboardTestCase: SunriseUITestCase {
             "the palette and the cheat sheet are an iPad's; a phone leaves them inert"
         )
         try await super.setUp()
-        // The simulator loses the first hardware key of a test: measured on an
-        // iPadOS 26.0 one, whatever the wait before it, and gone once another
-        // app had taken a key. So spend one where it means nothing.
-        app.typeKey(.escape, modifierFlags: [])
+        spendTheFirstHardwareKey()
     }
 
     /// Create the vault, and wait for the shell that takes the key commands.
@@ -65,5 +62,34 @@ class PadKeyboardTestCase: SunriseUITestCase {
             press()
             return waitUntil(timeout: 3, answered)
         }
+    }
+}
+
+/// Whether this run has met the alert ``SunriseUITestCase/spendTheFirstHardwareKey()``
+/// waits for.
+@MainActor private var metTheKeyboardAlert = false
+
+extension SunriseUITestCase {
+    /// Press a hardware key where it means nothing, before a test on an iPad
+    /// presses one that matters.
+    ///
+    /// The simulator loses the first hardware key of a test: measured on an
+    /// iPadOS 26.0 one, whatever the wait before it, and gone once another app
+    /// had taken a key.
+    ///
+    /// The first one a simulator ever takes can also put up a system alert,
+    /// "French (Canada) Keyboard Detected" on a Mac typing in that layout. It
+    /// comes 0.4 s after the key and goes by itself within a second, and a tap
+    /// made meanwhile is lost: it was onboarding's Create, so no vault opened
+    /// (#1546). So the first test of a run waits for it, and until it is gone.
+    func spendTheFirstHardwareKey() {
+        app.typeKey(.escape, modifierFlags: [])
+        guard !metTheKeyboardAlert else { return }
+        metTheKeyboardAlert = true
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard waitUntil(timeout: 2, { alert.exists }) else { return }
+        let refuse = alert.buttons["Not Now"]
+        if !waitUntil(timeout: 3, { !alert.exists }), refuse.exists { refuse.tap() }
+        XCTAssertTrue(waitUntil(timeout: 5) { !alert.exists }, "the system's keyboard alert has gone")
     }
 }

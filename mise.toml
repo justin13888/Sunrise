@@ -65,6 +65,10 @@ ios_target = "26.0"
 # same device.
 ios_sim = "iPhone 17 Pro"
 
+# The iPad `ios-app` runs its second, smaller pass on: the size the iPad's own
+# faults were found at.
+ipad_sim = "iPad Pro 13-inch (M5)"
+
 # --- Setup ---
 
 [tasks.setup]
@@ -849,7 +853,7 @@ run = ".github/scripts/citation-gate.py"
 #   xcodegen             on PATH
 #   swiftlint            on PATH, at the version [tools] pins
 #   rust-targets         the iOS slices installed on the pinned toolchain
-#   sim                  the `ios_sim` simulator exists
+#   sim                  the `ios_sim` and `ipad_sim` simulators exist
 #
 # It also warns, without failing, when the local Xcode's major version is not
 # the one CI builds with.
@@ -895,8 +899,11 @@ for need in ${usage_need:-}; do
           || missing "the $t target is not installed on the pinned toolchain; rustup target add $t"
       done ;;
     sim)
-      grep -qF "    $ios_sim (" <<<"$(xcrun simctl list devices available)" \
-        || missing "no available simulator named \"$ios_sim\"; install its iOS runtime in Xcode > Settings > Components" ;;
+      sims="$(xcrun simctl list devices available)"
+      for sim in "$ios_sim" "$ipad_sim"; do
+        grep -qF "    $sim (" <<<"$sims" \
+          || missing "no available simulator named \"$sim\"; install its iOS runtime in Xcode > Settings > Components"
+      done ;;
     *) missing "unknown need: $need" ;;
   esac
 done
@@ -1109,7 +1116,10 @@ fi
 # this task makes: not that the iOS app builds, but that it behaves the way the
 # Mac does everywhere the two share a model. The UI tests it also runs are
 # below. The framework is a step rather than a `depends` for the reason given
-# above `macos-app`, and the simulator is checked with the tools.
+# above `macos-app`, and the simulators are checked with the tools.
+#
+# Then a second, smaller pass runs a chosen set of UI tests on an iPad, from
+# the same build (#1546). The list of them is at the end of the task.
 [tasks.ios-app]
 description = "Generate the Xcode project, lint with swiftlint --strict, build the iOS app, and run its tests"
 dir = "apps/apple"
@@ -1128,7 +1138,8 @@ mise run apple-xcframework
 # python3 reads the JSON for the reason `apple-xcframework` gives: it is
 # already a dependency and jq is not.
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-udid=$(xcrun simctl list devices available -j | python3 -c '
+pick_sim() {
+xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
 name, sdk = sys.argv[1], tuple(int(p) for p in sys.argv[2].split(".")[:2])
 found = []
@@ -1141,8 +1152,11 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
 if not found:
     sys.exit("no available iOS simulator named %r at or below SDK %s" % (name, sys.argv[2]))
 print(max(found)[1])
-' "$ios_sim" "$sdk")
-echo "testing on $ios_sim ($udid), iOS Simulator SDK $sdk"
+' "$1" "$sdk"
+}
+udid=$(pick_sim "$ios_sim")
+ipad_udid=$(pick_sim "$ipad_sim")
+echo "testing on $ios_sim ($udid) and $ipad_sim ($ipad_udid), iOS Simulator SDK $sdk"
 
 # Boot it now, behind the lint and the build rather than in front of the
 # tests. Left to `xcodebuild test`, a cold boot is paid serially after the
@@ -1156,12 +1170,25 @@ echo "testing on $ios_sim ($udid), iOS Simulator SDK $sdk"
 #
 # `bootstatus` has no timeout of its own, so the wait below has one: a boot
 # that wedges fails the task in ten minutes, naming the device, instead of
-# eating the job's sixty and leaving no result bundle behind. The trap stops
+# eating the job's time and leaving no result bundle behind. The trap stops
 # the boot when anything earlier — lint, the build — ends the task first.
 boot_limit=600
-boot_started=$SECONDS
-xcrun simctl bootstatus "$udid" -b >/dev/null &
-boot_pid=$!
+start_boot() {
+  boot_started=$SECONDS
+  xcrun simctl bootstatus "$1" -b >/dev/null &
+  boot_pid=$!
+}
+finish_boot() {
+  while kill -0 "$boot_pid" 2>/dev/null; do
+    if [ $((SECONDS - boot_started)) -ge "$boot_limit" ]; then
+      echo "$1 had not finished booting ${boot_limit}s after it was started" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  wait "$boot_pid"
+}
+start_boot "$udid"
 trap 'kill "$boot_pid" 2>/dev/null || true' EXIT
 
 xcodegen generate --quiet
@@ -1232,14 +1259,7 @@ xcodebuild build-for-testing \\
 # How long the tests then wait on the boot is the number that says whether it
 # is still on the critical path; zero means the build covered all of it.
 built_at=$SECONDS
-while kill -0 "$boot_pid" 2>/dev/null; do
-  if [ $((SECONDS - boot_started)) -ge "$boot_limit" ]; then
-    echo "$ios_sim ($udid) had not finished booting ${boot_limit}s after it was started" >&2
-    exit 1
-  fi
-  sleep 1
-done
-wait "$boot_pid"
+finish_boot "$ios_sim ($udid)"
 echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s more for $ios_sim to finish booting"
 # Under a throwaway loopback relay, so `RestoreFromCodeUITests` runs instead
 # of skipping (#1242). The wrapper starts `sunrise-server` with a fresh data
@@ -1256,10 +1276,62 @@ status=0
   -resultBundlePath "$bundle" \\
   -quiet || status=$?
 if [ "$status" -ne 0 ]; then
-  echo "--- assertions from $bundle ---" >&2
+  echo "--- assertions on $ios_sim, from $bundle ---" >&2
   ../../.github/scripts/xcresult-failures.py "$bundle" >&2 || true
-  exit "$status"
 fi
+
+# The iPad pass: the tests of what only an iPad draws or takes, each shown to
+# pass there. Not the whole suite, which drives a phone's tab bar, and not all
+# that could run: CI's job has 90 minutes, and the iPhone's pass takes most of it.
+# `apps/apple/README.md` says what is left out. Two of those tests are off only
+# because of #1599, and belong back on this list once it is fixed:
+# PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet and
+# PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList.
+#
+# It runs after a red iPhone pass too, so one run reports both. On a CI runner,
+# whose memory is small, the iPhone is shut down first; on a laptop it may be
+# in use, so it is left alone.
+ipad_tests=(
+  AccessibilityAuditUITests/testBrowsePassesTheAudit
+  AccessibilityAuditUITests/testCalendarPassesTheAudit
+  AccessibilityAuditUITests/testOnAnIPadTheCheatSheetAtTheLargestTextSizePassesTheAudit
+  AccessibilityAuditUITests/testOnAnIPadThePaletteAtTheLargestTextSizePassesTheAudit
+  AccessibilityAuditUITests/testOnAnIPadUpcomingsGridsPassTheAudit
+  PadCommandUITests/testAKeyIsChangedInSettings
+  PadCommandUITests/testAPlanningKeyMovesABlock
+  PadCommandUITests/testATaskIsPlacedFromTheTrayByKeyboard
+  PadCommandUITests/testCommandPeriodLeavesTheCaptureField
+  PadCommandUITests/testReturnRunsThePalettesCommand
+  PadCommandUITests/testTheCalendarAnswersAQuestionMarkAndThePaletteTypesIt
+  PadKeyboardUITests/testAViewKeyWorksRightAfterACapture
+  PadKeyboardUITests/testCommandKOnSearchClearsTheQueryAndFocusesTheField
+)
+ipad_bundle="../../out/test-results/ipad.xcresult"
+rm -rf "$ipad_bundle"
+ipad_started=$SECONDS
+[ -z "${CI:-}" ] || xcrun simctl shutdown "$udid" || true
+start_boot "$ipad_udid"
+finish_boot "$ipad_sim ($ipad_udid)"
+echo "$ipad_sim booted in $((SECONDS - ipad_started))s"
+ipad_status=0
+xcodebuild test-without-building \\
+  -project Sunrise.xcodeproj \\
+  -scheme SunriseiOS \\
+  -destination "platform=iOS Simulator,id=$ipad_udid,arch=arm64" \\
+  "${ipad_tests[@]/#/-only-testing:SunriseiOSUITests/}" \\
+  -enableCodeCoverage NO \\
+  -resultBundlePath "$ipad_bundle" \\
+  -quiet || ipad_status=$?
+echo "the $ipad_sim pass took $((SECONDS - ipad_started))s, its boot included"
+if [ "$ipad_status" -ne 0 ]; then
+  echo "--- assertions on $ipad_sim, from $ipad_bundle ---" >&2
+  ../../.github/scripts/xcresult-failures.py "$ipad_bundle" >&2 || true
+else
+  # `-only-testing` is silent about a name that matches no test.
+  ../../.github/scripts/xcresult-failures.py "$ipad_bundle" --passed "${ipad_tests[@]}" || ipad_status=$?
+fi
+[ "$status" -ne 0 ] || status=$ipad_status
+exit "$status"
 """
 
 [tasks.apple-app]
@@ -1751,6 +1823,12 @@ for platform in macos ios; do
     --path "out/shots/$platform.xcresult" \\
     --output-path "out/shots/$platform" >/dev/null
   .github/scripts/name-shots.py "out/shots/$platform"
+  # `-only-testing` is silent about a name that matches no test.
+  case "$failed" in
+    *"$platform"*) ;;
+    *) .github/scripts/xcresult-failures.py "out/shots/$platform.xcresult" --passed ScreenshotWalkTests ||
+      failed="$failed $platform" ;;
+  esac
 done
 echo "out/shots/macos/*.png and out/shots/ios/*.png"
 if [ -n "$failed" ]; then

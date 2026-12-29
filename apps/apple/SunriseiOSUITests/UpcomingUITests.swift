@@ -92,13 +92,15 @@ final class UpcomingUITests: SunriseUITestCase {
 
     /// On an iPad the span chips switch between the week time-grid, the
     /// two-week grid and the month grid, today is set apart, and a task's
-    /// chip, clicked, is selected (#1387). An iPad only: `ios-app` runs an
-    /// iPhone, where these skip, as `PadKeyboardUITests` do.
+    /// chip, clicked, is selected (#1387). An iPad only, so it skips
+    /// in `ios-app`, whose iPad pass leaves it out for time: the audit of
+    /// the same grids presses the same chips.
     func testOnAnIPadTheSpanChipsSwitchBetweenTheGrids() throws {
         try XCTSkipUnless(
             UIDevice.current.userInterfaceIdiom == .pad,
             "the grids are a regular-width layout; a phone keeps the agenda"
         )
+        spendTheFirstHardwareKey()
         createVault()
         capture("Write report ^tomorrow", listedHere: false)
         dismissKeyboard()

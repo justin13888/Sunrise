@@ -49,6 +49,7 @@ extension TaskRows {
         let today = model.upcomingToday
         let zone = model.timeZone
         let summary = model.upcomingPlanner.target == .noDate ? nil : model.upcomingPlanner.summary
+        let takesKeys = model.upcomingPlanner.takesKeys
         return UpcomingStack {
             unplannedSection
             Group {
@@ -65,9 +66,25 @@ extension TaskRows {
             .padding(.bottom, 24)
             .id(Self.gridID)
         }
-        .overlay(alignment: .top) { UpcomingPlanSummary(summary: summary, sight: sight) }
+        // What a planning key said gets room of its own, so that the first chip
+        // can come out from under it. What a drag says is laid over the grid:
+        // room that came and went would move the days under the pointer.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            UpcomingPlanSummary(summary: takesKeys ? summary : nil, sight: sight)
+        }
+        .overlay(alignment: .top) {
+            UpcomingPlanSummary(summary: takesKeys ? nil : summary, sight: sight)
+        }
         // The next planning key has to act on a row that can still be read.
-        .onChange(of: summary) { sight.uncover(selection.cursor) }
+        // After a drop the grid stays where the person dropped, unless what
+        // came up covers the cursor's row.
+        .onChange(of: summary) {
+            guard model.upcomingPlanner.nudge != nil else { return sight.uncover(selection.cursor) }
+            Task {
+                try? await Task.sleep(for: .milliseconds(50)) // the room is laid out by then
+                _ = sight.admits(cursor: selection.cursor)
+            }
+        }
     }
 
     private var upcomingChipActions: UpcomingChipActions {
