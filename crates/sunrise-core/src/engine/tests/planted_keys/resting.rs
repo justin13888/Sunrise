@@ -218,6 +218,42 @@ fn a_stream_a_revoked_device_was_given_is_recovered_after_the_trim() {
     assert!(relay.recovered(now_ms).reads(task));
 }
 
+/// **So is one made for an account identity that was replaced, with nobody removed**
+/// (D14). The recovery code was retired. The device that made the Stream had not heard,
+/// so nobody who has writes under its key, and no device is cut off.
+#[test]
+fn a_stream_for_a_retired_identity_is_recovered_after_the_trim() {
+    let mut n = account(2);
+    let keep_recovery_code = false;
+    let Node { e, db } = &mut n[FOUNDER];
+    e.apply(db, Command::RotateIdentity { keep_recovery_code })
+        .unwrap();
+    let (stream, task) = n[A].stream_with_a_task();
+    settle(&mut n);
+    let streams = [META_STREAM, PRIVATE_DOMAIN_BYTES, stream];
+    let (mut relay, mut now_ms) = (Trimmed::default(), T0);
+    let count = |n: &[Node]| minted(&n[FOUNDER]) + minted(&n[A]);
+    let before = count(&n);
+    a_week_later(&mut n, &mut relay, &mut now_ms, &streams);
+    let after = count(&n);
+    assert!(after - before <= 3, "{} epochs", after - before);
+    for _ in 0..2 {
+        a_week_later(&mut n, &mut relay, &mut now_ms, &streams);
+    }
+    assert_eq!(count(&n), after, "a later week mints again");
+
+    let mut restored = super::identity::from_the_code(&mut n, FOUNDER, FOUNDER);
+    restored.at(now_ms);
+    for (stream, record) in &relay.records {
+        let (applied, _) = restored.e.apply_snapshot(&mut restored.db, record).unwrap();
+        assert!(
+            matches!(applied, SnapshotApplied::Applied { .. }),
+            "{stream:?}: {applied:?}"
+        );
+    }
+    assert!(restored.reads(task), "{stream:?} is lost");
+}
+
 /// `who` runs the pass and nothing else. Returns how many epochs it minted.
 fn rests(n: &mut Node) -> usize {
     n.e.mint_for_resting_streams(&mut n.db).unwrap()

@@ -44,6 +44,10 @@ impl Engine {
     /// nobody named the maker of has nobody to wait for: it comes from before
     /// migration 0068 or from `core-v0.2.0`, which mints only for a write.
     ///
+    /// The account identity can be replaced with nobody cut off. A Stream made by a
+    /// device that had not heard of that needs an epoch as well: its key is for the
+    /// identity that was shut out.
+    ///
     /// A Stream known only from a device that is cut off is left alone, since
     /// that device could have one minted by sending a key.
     ///
@@ -58,8 +62,10 @@ impl Engine {
         let since_ms = now_ms.saturating_sub(RESTS_FOR_MS);
         let me = self.keychain.device_id();
         let minted = db.with_tx(|tx| {
-            let any_cut = "SELECT EXISTS (SELECT 1 FROM device_read_bounds)";
-            if !tx.query_row(any_cut, [], |r| r.get(0))? || !self.may_publish_keys(tx)? {
+            // Nothing else leaves a Stream without a key to write under.
+            let any_shut_out = "SELECT EXISTS (SELECT 1 FROM device_read_bounds)
+                 OR EXISTS (SELECT 1 FROM shut_out_identities)";
+            if !tx.query_row(any_shut_out, [], |r| r.get(0))? || !self.may_publish_keys(tx)? {
                 return Ok(0);
             }
             let mut leave = BTreeSet::new();

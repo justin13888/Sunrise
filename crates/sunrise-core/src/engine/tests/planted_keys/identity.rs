@@ -10,6 +10,7 @@ use super::super::super::oplog::EnvelopeRecipients;
 use super::passed_on::own_meta_ops;
 use super::unheard::holds;
 use super::*;
+use crate::key_bundle_sync::{decide, Decision};
 
 /// The founding device, which holds `ID_D_priv`.
 const LAPTOP: usize = FOUNDER;
@@ -67,6 +68,39 @@ fn pass_but(n: &mut [Node], to: usize, kinds: &[&str]) {
         let _ = e.apply_remote_all(db, &op);
     }
     assert!(kept >= kinds.len(), "{kinds:?} were to be kept back");
+}
+
+/// The vault-meta key N sealed its last replacement of the identity under.
+fn of_the_replacement(n: &[Node]) -> (u32, [u8; 8]) {
+    let sql = "SELECT t.meta_epoch FROM ops o JOIN identity_transitions t
+                 ON o.device_id = t.emitter_device_id AND o.target_id = t.to_identity_id
+               WHERE o.device_id = ? ORDER BY o.seq DESC LIMIT 1";
+    let id = n[N].id();
+    let row = n[N].db.conn().query_row(sql, [&id[..]], |r| r.get(0));
+    let epoch: u32 = row.unwrap();
+    let keys = n[N].e.keychain.stream_keys_at(&META_STREAM, epoch);
+    (epoch, stream_key_id(&keys[0]))
+}
+
+/// `to` is sent what N wrote to the vault-meta stream before its last replacement of the
+/// identity, without any replacement, and without the revocation unless `revoked`.
+fn hears_up_to_the_replacement(n: &mut [Node], to: usize, revoked: bool) {
+    let ops: Vec<Vec<u8>> = {
+        let sql = "SELECT envelope FROM ops
+                   WHERE device_id = ?1 AND stream_id = ?2 AND inner_kind != 'identity.transition'
+                     AND (?3 OR inner_kind NOT LIKE 'device.revoke%')
+                     AND seq < (SELECT MAX(seq) FROM ops
+                                WHERE device_id = ?1 AND inner_kind = 'identity.transition')
+                   ORDER BY seq";
+        let mut stmt = n[N].db.conn().prepare(sql).unwrap();
+        let args = params![&n[N].id()[..], &META_STREAM[..], revoked];
+        let rows = stmt.query_map(args, |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let Node { e, db } = &mut n[to];
+    for op in ops {
+        let _ = e.apply_remote_all(db, &op);
+    }
 }
 
 /// N removes the laptop and replaces the identity, and C is sent the keys N made
@@ -147,32 +181,8 @@ fn a_key_made_for_the_next_identity_is_kept_from_this_one() {
     let keep_recovery_code = false;
     e.apply(db, Command::RotateIdentity { keep_recovery_code })
         .unwrap();
-    let transition: (i64, i64) = n[N]
-        .db
-        .conn()
-        .query_row(
-            "SELECT o.seq, t.meta_epoch FROM ops o, identity_transitions t
-             WHERE o.device_id = t.emitter_device_id AND o.target_id = t.to_identity_id
-             ORDER BY o.seq DESC LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    let before: Vec<Vec<u8>> = {
-        let conn = n[N].db.conn();
-        let sql = "SELECT envelope FROM ops WHERE device_id = ? AND seq < ?
-                     AND stream_id = ? AND inner_kind != 'identity.transition' ORDER BY seq";
-        let mut stmt = conn.prepare(sql).unwrap();
-        let id = n[N].id();
-        let args = params![&id[..], transition.0, &META_STREAM[..]];
-        let rows = stmt.query_map(args, |r| r.get(0)).unwrap();
-        rows.map(Result::unwrap).collect()
-    };
-    let Node { e, db } = &mut n[C];
-    for op in before {
-        let _ = e.apply_remote_all(db, &op);
-    }
-    let epoch = u32::try_from(transition.1).unwrap();
+    let (epoch, _) = of_the_replacement(&n);
+    hears_up_to_the_replacement(&mut n, C, true);
     let keys = n[C].e.keychain.stream_keys_at(&META_STREAM, epoch);
     assert_eq!(keys.len(), 1, "C was sent the key");
     let got = in_the_bundle_of(&mut n, C, LAPTOP);
@@ -462,6 +472,135 @@ fn a_maker_that_was_removed_settles_its_key() {
     assert!(!told(&mut n[A]));
 }
 
+/// `who` says that `maker` made the vault-meta key with this id, for the identity its
+/// maker moves to next.
+fn says_who_made(n: &mut Node, maker: [u8; 16], (epoch, key_id): (u32, [u8; 8])) {
+    let by = [maker, n.id()].map(|device_id| KeyHolder { device_id });
+    let op = InnerOp::KeyEnvelope(KeyEnvelopePayload {
+        stream_id: META_STREAM,
+        epoch,
+        recipient: Recipient::Device([0xdd; 16]),
+        key_id,
+        hpke_ciphertext: vec![0; 80],
+        held_by: by.to_vec(),
+        after: Vec::new(),
+        identity: Some([0; 16]),
+    });
+    let Node { e, db } = n;
+    db.with_tx(|tx| e.emit_control_op(tx, &op, T0, None))
+        .unwrap();
+}
+
+/// **A removed device cannot settle a key by saying that it made it** (D15). It then
+/// replaces the identity itself, and C, which was not told that it is removed, seals its
+/// bundle to that one.
+#[test]
+fn a_removed_device_settles_no_key_it_says_it_made() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    replaces_the_identity(&mut n);
+    // The later copy of the key, for the new identity, names that. C is not sent it.
+    hears_up_to_the_replacement(&mut n, C, false);
+    let (epoch, key_id) = of_the_replacement(&n);
+    let has = n[C].e.keychain.stream_keys_at(&META_STREAM, epoch);
+    assert!(has.iter().any(|key| stream_key_id(key) == key_id));
+    says_who_made(&mut n[LAPTOP], laptop, (epoch, key_id));
+    let stream = EntityRef::new(EntityKind::Stream, META_STREAM);
+    while writes_under(&mut n[LAPTOP], META_STREAM).0 <= epoch {
+        let Node { e, db } = &mut n[LAPTOP];
+        e.apply(db, Command::RotateStreamKey { stream }).unwrap();
+    }
+    let Node { e, db } = &mut n[LAPTOP];
+    let keep_recovery_code = false;
+    e.apply(db, Command::RotateIdentity { keep_recovery_code })
+        .unwrap();
+    let (from, c) = two(&mut n, LAPTOP, C);
+    deliver(&from.e, &from.db, &c.e, &mut c.db, false);
+    let theirs = n[LAPTOP].e.keychain.identity_id();
+    assert_eq!(n[C].e.keychain.identity_id(), theirs);
+    assert!(!n[C].e.is_read_bounded(n[C].db.conn(), &laptop).unwrap());
+    let got = in_the_bundle_of(&mut n, C, LAPTOP);
+    assert!(!got.is_empty());
+    assert!(!got.contains(&(META_STREAM, key_id)));
+}
+
+/// What `who` does about the bundle `pinned`.
+fn decides(n: &mut [Node], who: usize, pinned: &[u8]) -> Decision {
+    let judged = n[who].e.judge_pinned_key_bundle(&n[who].db, pinned);
+    decide(&plan_of(&mut n[who]).manifest, &judged.unwrap())
+}
+
+/// The bundle `who` would pin.
+fn pins(n: &mut [Node], who: usize) -> Vec<u8> {
+    let plan = plan_of(&mut n[who]);
+    n[who].e.seal_key_bundle(&plan).unwrap()
+}
+
+/// `who` mints the next vault-meta epoch and everybody hears of it. Returns the key.
+fn mints_meta(n: &mut [Node], who: usize) -> ([u8; 16], [u8; 8]) {
+    let stream = EntityRef::new(EntityKind::Stream, META_STREAM);
+    let Node { e, db } = &mut n[who];
+    e.apply(db, Command::RotateStreamKey { stream }).unwrap();
+    let (_, key) = writes_under(&mut n[who], META_STREAM);
+    settle_with(n, false);
+    (META_STREAM, stream_key_id(&key))
+}
+
+/// **A false word on who made a key keeps it out of a bundle until whoever is named, or
+/// whoever said so, is removed**, and keeps no later key out.
+#[test]
+fn a_false_maker_keeps_a_key_out_until_it_or_the_liar_is_removed() {
+    for removed in [C, R] {
+        let mut n = with_a_restored_vault();
+        let laptop = n[LAPTOP].id();
+        n[N].revoke(laptop);
+        replaces_the_identity(&mut n);
+        settle_with(&mut n, false);
+        let (epoch, key_id) = of_the_replacement(&n);
+        let named = (META_STREAM, key_id);
+        assert!(in_the_bundle_of(&mut n, A, N).contains(&named));
+        // R says that C made it, and C never replaces the identity.
+        let c = n[C].id();
+        says_who_made(&mut n[R], c, (epoch, key_id));
+        settle_with(&mut n, false);
+        assert!(!in_the_bundle_of(&mut n, A, N).contains(&named));
+        let pinned = pins(&mut n, N);
+        let later = mints_meta(&mut n, A);
+        let got = in_the_bundle_of(&mut n, A, N);
+        assert!(got.contains(&later) && !got.contains(&named));
+        // N has the key it made in its own, which the others do not replace.
+        assert_eq!(decides(&mut n, A, &pinned), Decision::Wait);
+        assert_eq!(decides(&mut n, N, &pinned), Decision::Replace);
+        let removed = n[removed].id();
+        n[A].revoke(removed);
+        assert!(in_the_bundle_of(&mut n, A, N).contains(&named));
+        assert_eq!(decides(&mut n, A, &pinned), Decision::Replace);
+    }
+}
+
+/// **A device lost in the middle of a replacement holds the pinned bundle up until it is
+/// removed**, where it had pinned one with the key of the first step. The others leave
+/// that one in place, and their later keys are in no bundle.
+#[test]
+fn the_pin_of_a_device_lost_in_a_replacement_is_replaced_once_it_is_removed() {
+    let mut n = with_a_restored_vault();
+    is_interrupted(&mut n);
+    settle_with(&mut n, false);
+    let pinned = pins(&mut n, N);
+    let later = mints_meta(&mut n, C);
+    for who in [A, C] {
+        assert_eq!(decides(&mut n, who, &pinned), Decision::Wait, "{who}");
+    }
+    let lost = n[N].id();
+    n[C].revoke(lost);
+    settle_with(&mut n, false);
+    for who in [A, C] {
+        assert_eq!(decides(&mut n, who, &pinned), Decision::Replace, "{who}");
+        assert!(in_the_bundle_of(&mut n, who, LAPTOP).contains(&later));
+    }
+}
+
 /// The ops of `n` but its key envelopes, as a relay has them after a trim.
 fn trimmed_ops(n: &Node) -> Vec<Vec<u8>> {
     let sql = "SELECT envelope FROM ops WHERE device_id = ? AND inner_kind != 'key.envelope'
@@ -469,6 +608,33 @@ fn trimmed_ops(n: &Node) -> Vec<Vec<u8>> {
     let mut stmt = n.db.conn().prepare(sql).unwrap();
     let rows = stmt.query_map([&n.id()[..]], |r| r.get(0)).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+/// A vault restored from the recovery code `holder` has, once the relay has nothing but
+/// what `from` published: the replacements of the identity and its key bundle.
+pub(super) fn from_the_code(n: &mut [Node], holder: usize, from: usize) -> Node {
+    let seed = [0x5a; 32];
+    let blob = n[holder].e.seal_recovery_blob(&n[holder].db, &seed);
+    let (genesis, _) = n[holder].e.keychain.genesis_pair(&n[holder].db).unwrap();
+    let code = sunrise_crypto::unseal_recovery_blob(&blob.unwrap(), &seed, &genesis).unwrap();
+    let chain = n[from].e.identity_chain_plan(&n[from].db).unwrap().unwrap();
+    let bundle = pins(n, from);
+
+    let root = [0x52; 32];
+    let mut db = db_root(root);
+    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
+    let keychain = Keychain::open(
+        &mut db,
+        VaultRootKey::from_bytes(root),
+        clock.as_ref(),
+        &SystemRng,
+        &IdentitySeed::Recovered(Box::new(code)),
+    )
+    .unwrap();
+    let e = Engine::from_clock(clock, seeded_rng(), Arc::new(keychain));
+    e.seed_identity_chain(&mut db, &chain).unwrap();
+    e.apply_key_bundle(&mut db, &bundle).unwrap();
+    Node { e, db }
 }
 
 /// **A vault restored from the code reads what was written under the key of a try that
@@ -490,28 +656,7 @@ fn a_restore_has_the_key_of_the_first_try() {
     replaces_the_identity(&mut n);
     settle_with(&mut n, false);
 
-    let seed = [0x5a; 32];
-    let blob = n[N].e.seal_recovery_blob(&n[N].db, &seed).unwrap();
-    let (genesis, _) = n[N].e.keychain.genesis_pair(&n[N].db).unwrap();
-    let code = sunrise_crypto::unseal_recovery_blob(&blob, &seed, &genesis).unwrap();
-    let chain = n[A].e.identity_chain_plan(&n[A].db).unwrap().unwrap();
-    let plan = plan_of(&mut n[A]);
-    let bundle = n[A].e.seal_key_bundle(&plan).unwrap();
-
-    let root = [0x52; 32];
-    let mut db = db_root(root);
-    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let keychain = Keychain::open(
-        &mut db,
-        VaultRootKey::from_bytes(root),
-        clock.as_ref(),
-        &SystemRng,
-        &IdentitySeed::Recovered(Box::new(code)),
-    )
-    .unwrap();
-    let e = Engine::from_clock(clock, seeded_rng(), Arc::new(keychain));
-    e.seed_identity_chain(&mut db, &chain).unwrap();
-    e.apply_key_bundle(&mut db, &bundle).unwrap();
+    let Node { e, mut db } = from_the_code(&mut n, N, A);
     // Twice: some of A's ops come before what certifies it.
     for op in [A, N, A, N].iter().flat_map(|who| trimmed_ops(&n[*who])) {
         let _ = e.apply_remote_all(&mut db, &op);

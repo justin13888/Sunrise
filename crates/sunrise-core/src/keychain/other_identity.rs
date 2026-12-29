@@ -92,8 +92,10 @@ impl Keychain {
             let knows = if identity == NEXT_IDENTITY {
                 let makers = Self::believed_makers_tx(tx, (&stream, epoch, &key_id), by)?;
                 let moved = |m| known.sealed_under.range((m, epoch)..=(m, u32::MAX)).next();
-                // Its maker was cut off, and has replaced nothing.
-                makers.is_empty() || makers.into_iter().any(|m| moved(m).is_some())
+                // Every one of them, since a removed device can say that it made the
+                // key and replace the identity itself. None where its maker was cut
+                // off, and has replaced nothing.
+                makers.into_iter().all(|m| moved(m).is_some())
             } else {
                 known.ids.contains(&identity)
             };

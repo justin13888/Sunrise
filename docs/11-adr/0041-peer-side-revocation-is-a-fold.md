@@ -588,8 +588,10 @@ has a replacement the key's maker sealed under that epoch or a later one. A late
 counts because a replacement can be interrupted after its first step and tried again,
 which mints the next epoch. Who made the key is what the envelopes say (`held_by`), so
 that a device which passes the key on before it has the replacement repeats the zero
-bytes as the maker's and not as its own. Where the maker is cut off and replaced
-nothing, they stop counting.
+bytes as the maker's and not as its own. Where members name more than one maker, each of
+them must have sent such a replacement: a removed device could otherwise say that it
+made the key and replace the identity itself. A maker that is cut off here does not
+count, so where that was the only one the zero bytes stop counting.
 
 > **The rule.** A device does not seal a key to the account identity while a member
 > says that the key goes with an identity the device does not know.
@@ -609,7 +611,18 @@ nothing, they stop counting.
 - *A replacement that was begun and never finished* keeps the key of its first step out
   of every bundle but its maker's, until the maker tries again or is removed. What was
   written to the vault-meta stream under that key is not in a restore from the recovery
-  code before that. The maker finishes it by replacing the identity again.
+  code before that. If the maker had pinned a bundle with that key, the others leave the
+  pin in place, since it has a key theirs lack, and none of their later keys reaches a
+  pinned bundle either. A restore then lacks everything written under those. The maker
+  ends it by replacing the identity again. If it is lost, removing it ends it
+  ([recovery.md](../03-crypto/recovery.md)).
+- *A false word on who made a key* does the same to a key that names sixteen zero bytes:
+  a member says that another one made it, and that one never replaces the identity. It
+  ends when either of the two is removed. A pinned bundle that has a key nobody wrote
+  under of the device removed is not replaced even then
+  ([#1639](https://github.com/justin13888/Sunrise/issues/1639)), which goes for any
+  removal. A later key is not held back by the false word, but reaches the pinned bundle
+  only from a device that has the first one in its own, as its maker does. A member could already do as much by naming an identity nobody has.
 
 The other direction is a device that has not heard and makes a key. It seals that to the
 old identity, which it takes for the one in force, and names it. If the account went on
@@ -628,6 +641,15 @@ has heard everything.
 - *It ends.* Each device that knows better mints at most one epoch above such a key, and
   names the identity in force. The one that has not heard writes under that epoch as
   well, and makes another key for the old identity only when it rotates once more.
+- *A lie costs an epoch.* A member can say of each live key that it sealed it to an
+  identity that was shut out, and so can a removed device where its removal is not known
+  yet. Each such statement costs the Stream one epoch, with the next write or after a
+  week without one, and gives nobody a key. It goes on until the liar is cut off, as
+  with a false word on who holds a key
+  ([#1574](https://github.com/justin13888/Sunrise/issues/1574)).
+- *A Stream nobody writes to again* gets its epoch as the section on those says, also
+  where no device was ever cut off. Until then no snapshot of it is written by a device
+  that knows better.
 - *The removal itself.* A restored vault that removes the founding device mints every
   Stream before it replaces the identity, so those epochs are sealed to the old one too.
   They are minted again with the next write.
@@ -739,7 +761,8 @@ devices that each lack a key the other bundles also wait for each other
 (ADR-0069), and then no later key reaches the bundle either. This is every vault
 that had cut a device off before migration 0068, which knows no maker for a key
 that arrived before it. It is also a Stream made by a device that had not heard of
-a revocation.
+a revocation, or of a replacement of the account identity. The second needs no device
+to have been cut off: retiring the recovery code is enough.
 
 So a session that has read everything mints for such a Stream before it publishes
 (`Engine::mint_for_resting_streams`):
