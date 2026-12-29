@@ -58,21 +58,25 @@ struct DesignTokensTests {
     }
 
     /// A form's secondary text holds AA on what a Mac draws the inspector's
-    /// form on: its rows and the space between them, as measured in #1547.
+    /// form on: its rows and the space between them, as measured in #1547. And
+    /// on what iPadOS 27 draws the task tray and the inspector on (#1625),
+    /// where the accessibility audit accepts a contrast finding on that text.
     @Test(arguments: [
-        (ColorScheme.light, 0xEC), (.light, 0xF1), (.dark, 0x1B), (.dark, 0x14)
+        (ColorScheme.light, 0xECECEC), (.light, 0xF1F1F1), (.dark, 0x1B1B1B), (.dark, 0x141414),
+        (.light, 0xE6E9ED), (.light, 0xE7E9ED), (.dark, 0x1B1D21), (.dark, 0x1C1E21)
     ])
-    func formSecondaryTextHoldsAAOnTheInspectorsForm(_ scheme: ColorScheme, _ grey: Int) {
+    func formSecondaryTextHoldsAAOnTheInspectorAndTheTray(_ scheme: ColorScheme, _ rgb: Int) {
         var environment = EnvironmentValues()
         environment.colorScheme = scheme
         let text = ThemedColor.formMuted.resolve(in: environment)
-        let fill = Color(.sRGB, white: Double(grey) / 255)
+        let channel = { (shift: Int) in Double((rgb >> shift) & 0xFF) / 255 }
+        let fill = Color(.sRGB, red: channel(16), green: channel(8), blue: channel(0))
         let levels = [text, fill].map { color in
             let light = color.resolve(in: environment)
             return 0.2126 * light.linearRed + 0.7152 * light.linearGreen + 0.0722 * light.linearBlue
         }
         let ratio = ((levels.max() ?? 0) + 0.05) / ((levels.min() ?? 0) + 0.05)
-        #expect(ratio >= 4.5, "\(scheme) on \(grey): \(ratio)")
+        #expect(ratio >= 4.5, "\(scheme) on \(String(rgb, radix: 16)): \(ratio)")
     }
 
     /// The whole point of returning `Animation?`: Reduce Motion is `nil`, not a

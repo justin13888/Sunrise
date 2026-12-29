@@ -26,7 +26,7 @@ struct EditGateModelTests {
         let tags = Set(EditedEntity.allCases.map(\.rawValue))
         #expect(tags == [
             "task", "stream", "context", "routine", "block", "attachment",
-            "focus_session", "review_snapshot"
+            "focus_session", "review_snapshot", "shift"
         ])
     }
 

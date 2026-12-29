@@ -261,17 +261,26 @@ struct RoutineModelTests {
         #expect(!all.contains("routine.all_day") && !ids.contains { all.contains($0) })
     }
 
-    /// A routine that starts far ahead has no task to edit alone, so the
-    /// editor opens on the routine and says so.
+    /// A routine whose next task is made asks which to edit; one that starts
+    /// far ahead has none, so the editor opens on the routine alone.
     @Test
-    func aRoutineFarAheadHasNoTaskToEditAlone() async throws {
+    func editingAsksOnlyWhenATaskCanBeEditedAlone() async throws {
         let vault = try await TestVault()
         let model = RoutineModel(bridge: vault.bridge)
         let rule = try #require(RecurrenceField(text: "every day").rule)
         var draft = self.draft("Swim", rule: rule)
         draft.startsAt = Timestamp((Date().timeIntervalSince1970 + 90 * 86_400) * 1000)
         await model.create(draft)
-        #expect(await model.nextTask(of: try #require(model.visible.first)) == nil)
+        #expect(await model.whatToEdit(of: try #require(model.visible.first)) == .routine)
+
+        await model.create(self.draft("Stretch", rule: rule))
+        let stretch = try #require(model.visible.first { $0.template.title == "Stretch" })
+        guard case let .ask(next) = await model.whatToEdit(of: stretch) else {
+            Issue.record("it asks which to edit")
+            await vault.bridge.shutdown()
+            return
+        }
+        #expect(next.title == "Stretch" && next.id == stretch.next?.task)
         await vault.bridge.shutdown()
     }
 

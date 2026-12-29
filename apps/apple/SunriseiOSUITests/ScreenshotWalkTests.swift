@@ -46,9 +46,8 @@ final class ScreenshotWalkTests: SunriseUITestCase {
         seedFixture()
         shot("02-today")
 
-        // Search last: it is a `Tab(role: .search)`, which the system draws
-        // apart from the others, and selecting it leaves a keyboard up that
-        // would sit over the next screenshot.
+        // Search last: it is a `Tab(role: .search)`, which the system places
+        // after the others.
         for (index, tab) in ["Today", "Calendar", "Browse", "Focus", "Search"].enumerated() {
             activate(app.tabBars.buttons[tab], named: "the \(tab) tab")
             _ = waitUntil(timeout: 5) { self.app.state == .runningForeground }

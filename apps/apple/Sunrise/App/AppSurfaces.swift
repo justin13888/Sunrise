@@ -124,6 +124,23 @@ final class AppSurfaces {
     /// ``PrintDocument/refusal(for:reviewTab:)``, which produces it.
     private(set) var printRefusal: String? = L10n.Print.refusalNothingSelected
 
+    /// Whether time away runs in the open vault, for the menu items that change
+    /// or end it: whether any of its windows shows one.
+    var isAway: Bool { !awayWindows.isEmpty }
+
+    /// The windows that show one, each by its own model of it. Pushed here by
+    /// the shell, as ``printRefusal`` is; a window that closes takes back only
+    /// what it said itself.
+    private var awayWindows: Set<ObjectIdentifier> = []
+
+    func showsTimeAway(_ shows: Bool, in window: ShiftModel) {
+        if shows {
+            awayWindows.insert(ObjectIdentifier(window))
+        } else {
+            awayWindows.remove(ObjectIdentifier(window))
+        }
+    }
+
     /// The window reporting what its current screen can do with ⌘P.
     func printRefusalChanged(to reason: String?) {
         printRefusal = reason

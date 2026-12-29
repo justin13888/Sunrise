@@ -637,6 +637,12 @@ pub struct DayToPlan {
     /// ([`sunrise_domain::to_plan`]). One bound to a block still ahead has
     /// its time already, and is left out.
     pub tasks: Vec<TaskToPlan>,
+    /// What would be in `tasks` but for the context shift in force, which sets
+    /// it aside ([`sunrise_domain::Shift::sets_aside`]): shown to take in, and
+    /// never placed unless taken.
+    pub paused: Vec<TaskToPlan>,
+    /// That shift's name; `None` where `paused` is empty.
+    pub paused_for: Option<String>,
     /// The open tasks with no plan and no deadline, newest first: shown to
     /// add from, and never placed unless added.
     pub undated: Vec<TaskToPlan>,

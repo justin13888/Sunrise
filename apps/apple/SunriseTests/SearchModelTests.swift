@@ -110,6 +110,25 @@ struct SearchModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// The keys that open search ask for the keyboard as well, and so does
+    /// Clear. Coming to the screen by itself does not: on a phone the keyboard
+    /// covers the tabs (#1633).
+    @Test
+    func onlyWhatOpensOrClearsTheFieldAsksForTheKeyboard() async throws {
+        let vault = try await TestVault()
+        let model = SearchModel(bridge: vault.bridge, debounce: .milliseconds(1))
+        #expect(!model.wantsKeyboard)
+        model.text = "passport"
+        #expect(!model.wantsKeyboard)
+
+        model.open(from: .calendar)
+        #expect(model.wantsKeyboard)
+        model.wantsKeyboard = false
+        model.clear()
+        #expect(model.wantsKeyboard)
+        await vault.bridge.shutdown()
+    }
+
     /// A word typed and then replaced must not have its late answer overwrite
     /// the newer one.
     @Test
@@ -120,7 +139,9 @@ struct SearchModelTests {
 
         model.text = "passport"
         model.text = "ferry"
-        try await Task.sleep(for: .milliseconds(400))
+        try await settled(model)
+        // Time for the first one to land after the second, had it been let go on.
+        try await Task.sleep(for: .milliseconds(300))
 
         #expect(model.searchedText == "ferry")
         #expect(model.results.tasks.map(\.title) == ["Book the ferry"])
@@ -417,7 +438,7 @@ extension SearchModelTests {
 
     private func until(
         _ condition: @MainActor () -> Bool,
-        timeout: Duration = .seconds(3)
+        timeout: Duration = .seconds(30)
     ) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {

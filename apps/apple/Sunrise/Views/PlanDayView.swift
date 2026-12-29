@@ -14,6 +14,7 @@ struct PlanDaySheet: View {
     @State private var showsUndated = false
     @State private var timing: PlannedRow?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -42,7 +43,7 @@ struct PlanDaySheet: View {
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("plan-day.note")
             }
-            if model.rows.isEmpty, model.day != nil {
+            if isEmpty, model.paused.isEmpty {
                 EmptyStateView(
                     title: L10n.PlanDay.emptyTitle,
                     systemImage: "calendar.badge.checkmark",
@@ -57,6 +58,39 @@ struct PlanDaySheet: View {
         .accessibilityIdentifier("plan-day")
     }
 
+    private var isEmpty: Bool { model.rows.isEmpty && model.day != nil }
+
+    /// What time away sets aside, and the way to plan it all the same. It
+    /// scrolls with the plan: a long name at the largest text size is taller
+    /// than a phone.
+    private var paused: some View {
+        let (count, heading) = (model.paused.count, model.pausedHeading)
+        // One over the other at the largest sizes, where side by side leaves
+        // each a few letters.
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            // Not a `Label`: a list wraps one's text back under its icon.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "suitcase").accessibilityHidden(true)
+                Text(
+                    model.takesPaused
+                        ? L10n.PlanDay.pausedIn(count: count, heading: heading)
+                        : L10n.PlanDay.pausedOut(count: count, heading: heading)
+                )
+            }
+            .foregroundStyle(.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(model.takesPaused ? L10n.PlanDay.leavePausedOut : L10n.PlanDay.includePaused) {
+                Task { await model.takePaused(!model.takesPaused) }
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("plan-day.paused")
+        }
+        .font(.callout)
+    }
+
     /// Why a plan with something to write cannot be applied: a time the user
     /// chose is one its task cannot have.
     private var refusal: String? {
@@ -65,6 +99,16 @@ struct PlanDaySheet: View {
 
     private var rows: some View {
         List {
+            if !model.paused.isEmpty { paused }
+            if isEmpty {
+                EmptyStateWords(
+                    title: L10n.PlanDay.emptyTitle,
+                    systemImage: "calendar.badge.checkmark",
+                    description: L10n.PlanDay.emptyMessage
+                )
+                .frame(maxWidth: .infinity)
+                .listRowSeparator(.hidden)
+            }
             Section {
                 ForEach(model.rows.filter { $0.startMs != nil }) { row($0) }
             } footer: {

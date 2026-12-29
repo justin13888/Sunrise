@@ -14,30 +14,46 @@ struct EmptyStateView: View {
     let title: String
     let systemImage: String
     let description: String
+    /// The colour of its quiet parts: another where it is not on the background.
+    var quiet: ThemedColor = .muted
 
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 8) {
-                    Image(systemName: systemImage)
-                        .font(.largeTitle)
-                        .imageScale(.large)
-                        .foregroundStyle(.muted)
-                        .padding(.bottom, 4)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(description)
-                        .font(.callout)
-                        .foregroundStyle(.muted)
-                }
-                .multilineTextAlignment(.center)
-                .padding(24)
+                EmptyStateWords(
+                    title: title, systemImage: systemImage, description: description, quiet: quiet
+                )
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+    }
+}
+
+/// What ``EmptyStateView`` says, for a list that scrolls it with its other rows.
+struct EmptyStateWords: View {
+    let title: String
+    let systemImage: String
+    let description: String
+    var quiet: ThemedColor = .muted
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.largeTitle)
+                .imageScale(.large)
+                .foregroundStyle(quiet)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(description)
+                .font(.callout)
+                .foregroundStyle(quiet)
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
     }
 }
 

@@ -689,7 +689,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this."
+            "value": "The fallback. A lead time set on a task wins over one set on its stream, and either wins over this. A task planned for a whole day has no time to count back from: its reminder comes at your morning time."
           }
         }
       }
@@ -6887,6 +6887,17 @@
         }
       }
     },
+    "apple.keyboard.command.edit_time_away": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Time Away…"
+          }
+        }
+      }
+    },
     "apple.keyboard.command.end_of_day": {
       "extractionState": "manual",
       "localizations": {
@@ -6894,6 +6905,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "End of Day"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.end_time_away": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Time Away"
           }
         }
       }
@@ -7257,6 +7279,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings…"
+          }
+        }
+      }
+    },
+    "apple.keyboard.command.start_time_away": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Time Away…"
           }
         }
       }
@@ -10788,6 +10821,17 @@
         }
       }
     },
+    "apple.plan_day.include_paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Them Too"
+          }
+        }
+      }
+    },
     "apple.plan_day.leave_out": {
       "extractionState": "manual",
       "localizations": {
@@ -10795,6 +10839,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Leave Out"
+          }
+        }
+      }
+    },
+    "apple.plan_day.leave_paused_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave Them Out"
           }
         }
       }
@@ -10821,6 +10876,17 @@
         }
       }
     },
+    "apple.plan_day.passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A time in this plan has passed. Apply again to use it anyway."
+          }
+        }
+      }
+    },
     "apple.plan_day.past_deadline": {
       "extractionState": "manual",
       "localizations": {
@@ -10828,6 +10894,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "No free time before its deadline"
+          }
+        }
+      }
+    },
+    "apple.plan_day.paused_in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@: %2$@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task included"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks included"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.plan_day.paused_out": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@: %2$@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task left out"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks left out"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -13122,7 +13254,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "During a context shift"
+            "value": "During time away"
           }
         }
       }
@@ -13320,13 +13452,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Not saved. The version of Sunrise on %2$@ is too old for this routine. Update Sunrise there, then save again."
+                      "value": "Not saved. The version of Sunrise on %2$@ is too old for this. Update Sunrise there, then save again."
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Not saved. The versions of Sunrise on %2$@ are too old for this routine. Update Sunrise on each of them, then save again."
+                      "value": "Not saved. The versions of Sunrise on %2$@ are too old for this. Update Sunrise on each of them, then save again."
                     }
                   }
                 }
@@ -17699,6 +17831,540 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notify me when the time zone changes"
+          }
+        }
+      }
+    },
+    "apple.time_away.capture_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is saved under “%2$@”."
+          }
+        }
+      }
+    },
+    "apple.time_away.captured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captured"
+          }
+        }
+      }
+    },
+    "apple.time_away.deadlines_passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deadlines passed"
+          }
+        }
+      }
+    },
+    "apple.time_away.edit_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time away"
+          }
+        }
+      }
+    },
+    "apple.time_away.end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End time away"
+          }
+        }
+      }
+    },
+    "apple.time_away.end_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything you set aside comes back as it was. You can undo this."
+          }
+        }
+      }
+    },
+    "apple.time_away.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” has ended."
+          }
+        }
+      }
+    },
+    "apple.time_away.ends": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ends"
+          }
+        }
+      }
+    },
+    "apple.time_away.ends_in_past": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It ends before it starts."
+          }
+        }
+      }
+    },
+    "apple.time_away.has_end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ends by itself"
+          }
+        }
+      }
+    },
+    "apple.time_away.keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep in view"
+          }
+        }
+      }
+    },
+    "apple.time_away.keep_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything else is grouped under “%1$@”, folded. You can still open and search it, and its deadlines still remind you."
+          }
+        }
+      }
+    },
+    "apple.time_away.keep_caption_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose what to keep in view, and everything else is grouped and folded in Today and in your streams. Choose nothing, and all of it stays in view."
+          }
+        }
+      }
+    },
+    "apple.time_away.keep_contexts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contexts"
+          }
+        }
+      }
+    },
+    "apple.time_away.keep_count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg chosen"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg chosen"
+                    }
+                  },
+                  "zero": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "None"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple.time_away.keep_streams": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streams"
+          }
+        }
+      }
+    },
+    "apple.time_away.mark": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time away: %1$@"
+          }
+        }
+      }
+    },
+    "apple.time_away.mark_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change it or end it"
+          }
+        }
+      }
+    },
+    "apple.time_away.missed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missed"
+          }
+        }
+      }
+    },
+    "apple.time_away.name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "apple.time_away.name_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trip to Tokyo"
+          }
+        }
+      }
+    },
+    "apple.time_away.none_running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No time away is running."
+          }
+        }
+      }
+    },
+    "apple.time_away.paused_for": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused for %1$@"
+          }
+        }
+      }
+    },
+    "apple.time_away.paused_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows or hides what is set aside."
+          }
+        }
+      }
+    },
+    "apple.time_away.place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place"
+          }
+        }
+      }
+    },
+    "apple.time_away.place_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only a note for you. It changes nothing."
+          }
+        }
+      }
+    },
+    "apple.time_away.place_deleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted place"
+          }
+        }
+      }
+    },
+    "apple.time_away.place_none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        }
+      }
+    },
+    "apple.time_away.routines_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routines pause during time away, unless you set one otherwise when you edit it."
+          }
+        }
+      }
+    },
+    "apple.time_away.see_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you were away"
+          }
+        }
+      }
+    },
+    "apple.time_away.start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start"
+          }
+        }
+      }
+    },
+    "apple.time_away.start_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start time away"
+          }
+        }
+      }
+    },
+    "apple.time_away.started": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started %1$@"
+          }
+        }
+      }
+    },
+    "apple.time_away.summary_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was missed, no deadline passed and nothing was captured."
+          }
+        }
+      }
+    },
+    "apple.time_away.summary_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The summary could not be read."
+          }
+        }
+      }
+    },
+    "apple.time_away.summary_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you were away"
+          }
+        }
+      }
+    },
+    "apple.time_away.summary_window": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@ to %3$@"
+          }
+        }
+      }
+    },
+    "apple.time_away.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time away"
+          }
+        }
+      }
+    },
+    "apple.time_away.undo_edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "edit “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.time_away.undo_end": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "end of “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.time_away.undo_start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "start of “%1$@”"
+          }
+        }
+      }
+    },
+    "apple.time_away.until": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until %1$@"
+          }
+        }
+      }
+    },
+    "apple.time_away.where": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where"
+          }
+        }
+      }
+    },
+    "apple.time_away.zone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time zone"
+          }
+        }
+      }
+    },
+    "apple.time_away.zone_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routines set to use local time follow this time zone."
+          }
+        }
+      }
+    },
+    "apple.time_away.zone_same": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No change"
           }
         }
       }

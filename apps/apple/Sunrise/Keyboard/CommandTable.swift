@@ -158,6 +158,9 @@ enum CommandTable {
             .review, Words.review, "chart.line.uptrend.xyaxis", .navigation, app(), menu: .go, to: .review
         ),
         CommandSpec(.places, Words.places, "mappin.and.ellipse", .navigation, app(), menu: .go),
+        CommandSpec(.startTimeAway, Words.startTimeAway, "suitcase", .navigation, app(), menu: .go),
+        CommandSpec(.editTimeAway, Words.editTimeAway, "suitcase", .navigation, app(), menu: .go),
+        CommandSpec(.endTimeAway, Words.endTimeAway, "flag.checkered", .navigation, app(), menu: .go),
         CommandSpec(
             .searchInView, Words.searchInView, "magnifyingglass", .navigation,
             app("f", [.command]), keys(.vim, KeyChord("/")), menu: .go
