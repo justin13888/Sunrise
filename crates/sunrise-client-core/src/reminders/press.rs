@@ -22,6 +22,7 @@ use super::plan::snoozed;
 use super::schedule::{read_inputs, read_policy, Inputs};
 use super::sources::{is_dated, Candidate};
 use super::{identifier, ClockStyle};
+use crate::schedule::snoozed_to;
 
 /// How long a snooze is kept after it fired, for a device that was offline to
 /// read; older ones are dropped by the next snooze.
@@ -48,7 +49,8 @@ pub struct Press {
 pub enum PressOutcome {
     /// What the button says, or as much of it as there was to do.
     Done,
-    /// Nothing: the notification no longer stands.
+    /// Nothing: the notification no longer stands, or the button asks for what
+    /// the vault already says.
     Stale,
     /// The caller completes this task itself, as its lists do, through the
     /// history that can undo it.
@@ -96,9 +98,7 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
             } else {
                 SnoozeSpan::Tomorrow
             };
-            return Ok(as_stored
-                .entity
-                .map_or(PressOutcome::Stale, |t| PressOutcome::SnoozeTask(t, span)));
+            return snooze_task(core, &inputs, as_stored.entity, span).await;
         }
         Action::SnoozeFiveMinutes => after(SignedDuration::from_mins(5)),
         Action::SnoozeFifteenMinutes => after(SignedDuration::from_mins(15)),
@@ -126,6 +126,29 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
     };
     snooze(core, &inputs, &as_stored, until).await?;
     Ok(PressOutcome::Done)
+}
+
+/// The task whose plan the caller moves by `span`, unless it is there already.
+///
+/// Tomorrow is a date, and a reminder rings before its task: a day before one
+/// with that lead time, or before midnight for one just after. The task is
+/// then on tomorrow's date as it is, so the move would leave this firing
+/// standing, and every further press of it would count another deferral.
+async fn snooze_task(
+    core: &Core,
+    inputs: &Inputs,
+    entity: Option<EntityRef>,
+    span: SnoozeSpan,
+) -> Result<PressOutcome, CoreError> {
+    let Some(id) = entity else {
+        return Ok(PressOutcome::Stale);
+    };
+    let plan = task(core, id).await?.and_then(|t| t.planned_at);
+    let to = snoozed_to(plan.as_ref(), span, inputs.now, &inputs.tz).ok();
+    if to.is_some() && to == plan {
+        return Ok(PressOutcome::Stale);
+    }
+    Ok(PressOutcome::SnoozeTask(id, span))
 }
 
 /// The day after `now`, at the time of day `due` had.

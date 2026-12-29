@@ -274,9 +274,12 @@ class SunriseUITestCase: XCTestCase {
         #if os(macOS)
         element.click()
         #else
-        let cancelled = cancelledTouches
+        let before = touches.count
         element.tap()
-        guard cancelledTouches > cancelled else { return }
+        // `tap` returns once the finger is up, whether or not the app has got to
+        // it yet. A touch in a window of the system's is never told.
+        guard waitUntil(timeout: 1, { touches.count > before }),
+              touches.dropFirst(before).contains(0) else { return }
         // The simulator took the finger away before it lifted, so the app was
         // never sent the tap (`UITestTouchWatch` says how).
         XCTContext.runActivity(named: "The simulator cancelled the tap on \(subject): tap again") { _ in
@@ -285,11 +288,10 @@ class SunriseUITestCase: XCTestCase {
         #endif
     }
 
-    /// How many touches the app under test was sent and then had cancelled:
-    /// one byte each in ``launchMark``, written by `UITestTouchWatch`.
-    private var cancelledTouches: Int {
-        guard let launchMark else { return 0 }
-        return (try? Data(contentsOf: launchMark).count) ?? 0
+    /// How each touch the app under test was sent went: one byte each in
+    /// ``launchMark``, written by `UITestTouchWatch`, 0 for one cancelled.
+    var touches: Data {
+        launchMark.flatMap { try? Data(contentsOf: $0) } ?? Data()
     }
 
     /// Type into an empty field, and fail unless the field then holds exactly
@@ -382,15 +384,15 @@ class SunriseUITestCase: XCTestCase {
         )
         activate(add, named: "the capture bar's Add button", file: file, line: line)
 
-        guard listedHere else {
-            XCTAssertTrue(
-                waitUntil(timeout: 10) { !add.isEnabled },
-                "Add took the line, so the field cleared and Add disabled again",
-                file: file,
-                line: line
-            )
-            return
-        }
+        // Asked first also where the row is waited for: the preview under the
+        // field has the same words.
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { !add.isEnabled },
+            "Add took the line, so the field cleared and Add disabled again",
+            file: file,
+            line: line
+        )
+        guard listedHere else { return }
         let expected = title ?? text
         XCTAssertTrue(
             app.staticTexts[expected].appears(within: 10),

@@ -141,20 +141,8 @@ struct SheetScaffoldTests {
 private struct Host {
     private let window: UIWindow
 
-    /// SwiftUI builds the elements VoiceOver reads only while something asks
-    /// for them. This is the switch XCUITest turns on; a hosted test has no
-    /// public one.
-    private static let elementsAreBuilt: Bool = {
-        guard let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-              let symbol = dlsym(library, "_AXSSetAutomationEnabled")
-        else { return false }
-        typealias Switch = @convention(c) (Int32) -> Void
-        unsafeBitCast(symbol, to: Switch.self)(1)
-        return true
-    }()
-
     init(_ view: some View, in size: CGSize, at category: UIContentSizeCategory) throws {
-        try #require(Self.elementsAreBuilt)
+        try #require(SpokenElements.areBuilt)
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         window = UIWindow(windowScene: try #require(scenes.first))
         window.frame = CGRect(origin: .zero, size: size)

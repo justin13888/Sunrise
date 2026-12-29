@@ -208,6 +208,66 @@ extension ShapeStyle where Self == ThemedColor {
     }
 }
 
+/// The colours of a list row's quiet text and marks, on the row's background
+/// and on its selection (#1620).
+///
+/// A Mac fills the selected row with the accent colour while its list has the
+/// keyboard. No colour of the palette reads on that, so everything there is
+/// white, as the system makes it, or black on the accents where white falls under
+/// 4.5:1: orange, yellow, green, and pink and graphite in light. Without the keyboard, and on
+/// an iPad always, the fill is a grey. The palette's colours fall under 4.5:1 on
+/// it, so there they go part of the way to the text colour.
+struct RowInk {
+    let isSelected: Bool
+
+    var muted: AnyShapeStyle { of(.muted, else: .muted) }
+
+    /// The row's title.
+    var text: AnyShapeStyle {
+        isSelected ? AnyShapeStyle(OnSelection(colour: nil)) : AnyShapeStyle(.primary)
+    }
+
+    /// `colour` for a selected row, and `plain` for one that is not.
+    func of(_ colour: ThemedColor, else plain: some ShapeStyle) -> AnyShapeStyle {
+        isSelected ? AnyShapeStyle(OnSelection(colour: colour)) : AnyShapeStyle(plain)
+    }
+
+    private struct OnSelection: ShapeStyle {
+        /// `nil` for the text colour.
+        let colour: ThemedColor?
+
+        func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+            guard environment.backgroundProminence != .increased else {
+                #if os(macOS)
+                return AnyShapeStyle(RowInk.text(on: environment.selectionFill.resolve(in: environment)))
+                #else
+                return AnyShapeStyle(.primary)
+                #endif
+            }
+            guard let colour else { return AnyShapeStyle(.primary) }
+            let text = SunrisePalette.resolved(for: environment.colorScheme).fg
+            return AnyShapeStyle(colour.resolve(in: environment).mix(with: text, by: 0.35))
+        }
+    }
+}
+
+#if os(macOS)
+extension RowInk {
+    /// White on `fill` where it reads there, and black where it does not. One
+    /// of the two is over 4.5:1 on any colour.
+    static func text(on fill: Color.Resolved) -> Color {
+        let light = 0.2126 * fill.linearRed + 0.7152 * fill.linearGreen + 0.0722 * fill.linearBlue
+        return 1.05 / (light + 0.05) >= 4.5 ? .white : .black
+    }
+}
+
+extension EnvironmentValues {
+    /// What a list's selected row is filled with while it has the keyboard. The
+    /// system's, from the accent colour the user chose; a test sets others.
+    @Entry var selectionFill = Color(nsColor: .selectedContentBackgroundColor)
+}
+#endif
+
 /// A filled button in the palette's accent, with the palette's own text
 /// colour on it.
 ///

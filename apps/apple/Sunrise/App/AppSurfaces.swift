@@ -82,6 +82,11 @@ final class AppSurfaces {
     /// The place region manager (ADR-0051 §3), rebuilt with every vault, like the schedule.
     private(set) var places: PlaceMonitor?
 
+    /// Files that could not be added, told after their task's editor closed.
+    /// The open vault's, whatever windows it has: a file can fail after the
+    /// window it was added in is gone. Dropped when the vault closes.
+    private(set) var attachReports = AttachReports()
+
     /// What reports the OS time zone to the open vault. Absent until a vault
     /// opens, and rebuilt with every vault, like the reminder schedule: the
     /// zone is the core's to hold, so a vault switch has to report it again.
@@ -404,6 +409,7 @@ final class AppSurfaces {
         // over the new vault would take a line and write it nowhere.
         isCapturing = false
         capture = nil
+        attachReports = AttachReports()
         // What the OS holds and shows carries this vault's titles.
         followingReminders?.cancel()
         followingReminders = nil

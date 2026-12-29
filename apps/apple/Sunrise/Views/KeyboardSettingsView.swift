@@ -59,10 +59,12 @@ struct KeyBindingsSheet: View {
                 ForEach(KeySection.allCases, id: \.self) { section in
                     let slots = KeySlot.all.filter { $0.isRebindable && $0.action.section == section }
                     if !slots.isEmpty {
-                        Section(section.title) {
+                        Section {
                             ForEach(slots, id: \.self) { slot in
                                 KeyBindingRow(slot: slot, preferences: preferences, editor: editor)
                             }
+                        } header: {
+                            Text(section.title).foregroundStyle(.muted)
                         }
                     }
                 }
