@@ -1,0 +1,77 @@
+{
+    "available": ["en", "ar", "pl", "pt-BR", "zh-Hant"],
+    "cases": [
+        {
+            "name": "an exact match",
+            "requested": ["pt-BR"],
+            "chosen": "pt-BR"
+        },
+        {
+            "name": "an exact match in another case",
+            "requested": ["PT-br"],
+            "chosen": "pt-BR"
+        },
+        {
+            "name": "a region the catalog has only the language of",
+            "requested": ["pl-PL"],
+            "chosen": "pl"
+        },
+        {
+            "name": "a language the catalog has only a region of",
+            "requested": ["pt"],
+            "chosen": "pt-BR"
+        },
+        {
+            "name": "another region of a language",
+            "requested": ["pt-PT"],
+            "chosen": "pt-BR"
+        },
+        {
+            "name": "a script and a region, with only the script translated",
+            "requested": ["zh-Hant-TW"],
+            "chosen": "zh-Hant"
+        },
+        {
+            "name": "a script nobody translated, though the language is there",
+            "requested": ["zh-Hans-CN"],
+            "chosen": "en"
+        },
+        {
+            "name": "an unknown language",
+            "requested": ["zz-ZZ"],
+            "chosen": "en"
+        },
+        {
+            "name": "an unknown language before one the catalog has",
+            "requested": ["de-DE", "pl-PL"],
+            "chosen": "pl"
+        },
+        {
+            "name": "English before a translated language",
+            "requested": ["en-GB", "pl"],
+            "chosen": "en"
+        },
+        { "name": "no setting", "requested": [], "chosen": "en" },
+        { "name": "an empty setting", "requested": [""], "chosen": "en" },
+        {
+            "name": "a setting that is not a language",
+            "requested": ["not a language", "@@", "*"],
+            "chosen": "en"
+        },
+        {
+            "name": "a broken setting before a good one",
+            "requested": ["@@", "pl"],
+            "chosen": "pl"
+        },
+        {
+            "name": "a POSIX spelling",
+            "requested": ["pl_PL"],
+            "chosen": "pl"
+        },
+        {
+            "name": "the accented pseudo-locale's tag",
+            "requested": ["en-XA"],
+            "chosen": "en"
+        }
+    ]
+}

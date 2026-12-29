@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Fail when a release build could show, or holds, the pseudo-locale.
+
+Why this gate exists
+--------------------
+
+The pseudo-locale (`packages/sunrise-i18n/src/pseudo.ts`) is English made
+unreadable enough to notice, for finding cut-off and hard-coded text. It is for
+development builds: a person whose release app switched to it would think the
+app broken. Two mechanisms keep it out, and neither says so when it stops
+working: `EXCLUDED_SOURCE_FILE_NAMES` in Release leaves its table out of the
+Apple bundles, and `import.meta.env.DEV` lets the web bundler drop its module.
+
+What it checks
+--------------
+
+With no arguments, the sources (CI, in a second):
+
+- `apps/apple/project.yml` excludes `Pseudo.xcstrings` from every Release
+  build, in the project's own settings, and no target overrides that;
+- in `Strings.swift` everything about it is inside `#if DEBUG`;
+- no committed binding a release ships holds its text.
+
+With `--built DIR...`, what a build made: every file under each DIR is read for
+the bracket that opens every pseudo-localized message, in the encodings a
+bundle holds text in. Nothing is run. `release.yml` does this to both archives
+and to the web app before any of them leaves the runner, and `ci.yml`'s
+`web-build` to the web app.
+
+Usage: pseudo-locale-gate.py [--root PATH] [--built DIR...]
+Exit 0 clean, 1 on a violation, 2 when there is nothing to read (a gate that
+measured nothing is red, not green).
+
+The routes above are asserted in `test_pseudo_locale_gate.py` beside this file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import sys
+
+TABLE = "Pseudo.xcstrings"
+GENERATED = "packages/sunrise-i18n/generated"
+# The bindings that ship; the other two generated files are the pseudo-locale.
+SHIPPED = ("messages.ts", "Localizable.xcstrings", "Strings.swift", "strings.rs")
+
+# `OPEN` in pseudo.ts. No message of the catalog and no client uses it.
+MARK = "\u27e6"
+MARKS = {
+    "UTF-8": MARK.encode("utf-8"),
+    "UTF-16LE": MARK.encode("utf-16-le"),
+    "UTF-16BE": MARK.encode("utf-16-be"),
+    "a JavaScript escape": b"\\u27e6",
+}
+# Two bytes turn up in compiled code by chance, and a compiled strings table is
+# where UTF-16 text is.
+UTF16_ONLY_IN = {".strings", ".stringsdict", ".plist", ".loctable"}
+
+
+def release_settings(project: str) -> str:
+    """The text of `settings.configs.Release` at the top level of project.yml."""
+    settings = re.search(r"^settings:\n((?:[ \t].*\n|\s*#.*\n|\n)*)", project, re.M)
+    configs = re.search(r"^  configs:\n((?:    .*\n|\s*#.*\n|\n)*)", settings.group(1), re.M) if settings else None
+    release = re.search(r"^    Release:\n((?:      .*\n|\s*#.*\n|\n)*)", configs.group(1), re.M) if configs else None
+    return release.group(1) if release else ""
+
+
+def outside_debug(swift: str) -> list[tuple[int, str]]:
+    """The lines of `swift` a Release build compiles, with their numbers."""
+    kept, stack = [], []
+    for number, line in enumerate(swift.split("\n"), 1):
+        directive = re.match(r"\s*#(if|elseif|else|endif)\b\s*(.*)", line)
+        if directive is None:
+            if not any(stack):
+                kept.append((number, line))
+        elif directive.group(1) == "if":
+            stack.append(directive.group(2).strip() == "DEBUG")
+        elif directive.group(1) == "endif":
+            stack.pop()
+        else:
+            stack[-1] = False
+    return kept
+
+
+def check_sources(root: pathlib.Path) -> list[str]:
+    problems = []
+    name = "apps/apple/project.yml"
+    project = (root / name).read_text(encoding="utf-8")
+    code = re.sub(r"(?m)(?:^|\s)#.*$", "", project)
+    lines = [line.strip() for line in code.split("\n") if "EXCLUDED_SOURCE_FILE_NAMES" in line]
+    if not re.search(rf"^      EXCLUDED_SOURCE_FILE_NAMES: {re.escape(TABLE)}$", release_settings(project), re.M):
+        problems.append(
+            f"{name}: `settings.configs.Release` must say `EXCLUDED_SOURCE_FILE_NAMES: {TABLE}`,"
+            " or a release app holds the pseudo-locale"
+        )
+    elif len(lines) != 1:
+        problems.append(
+            f"{name}: EXCLUDED_SOURCE_FILE_NAMES is set {len(lines)} times; a target's own value replaces the"
+            f" project's, and {TABLE} is back in that target's Release build"
+        )
+    swift = (root / GENERATED / "Strings.swift").read_text(encoding="utf-8")
+    for number, line in outside_debug(swift):
+        if "pseudo" in line.lower():
+            problems.append(f"{GENERATED}/Strings.swift:{number}: the pseudo-locale is outside `#if DEBUG`")
+    for file in SHIPPED:
+        text = (root / GENERATED / file).read_text(encoding="utf-8")
+        if MARK in text:
+            problems.append(f"{GENERATED}/{file}: holds pseudo-localized text, and every build ships this file")
+    return problems
+
+
+def check_built(directory: pathlib.Path) -> tuple[int, list[str]]:
+    """How many files `directory` holds, and what in them is pseudo-localized."""
+    count, problems = 0, []
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        count += 1
+        if path.name.split(".")[0] == TABLE.split(".")[0]:
+            problems.append(f"{path}: the pseudo-locale's table is in the build")
+            continue
+        data = path.read_bytes()
+        for encoding, mark in MARKS.items():
+            if encoding.startswith("UTF-16") and path.suffix not in UTF16_ONLY_IN:
+                continue
+            if mark in data:
+                problems.append(f"{path}: holds pseudo-localized text ({encoding})")
+                break
+    return count, problems
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
+    parser.add_argument("--built", type=pathlib.Path, nargs="+", metavar="DIR")
+    args = parser.parse_args()
+    if args.built:
+        problems, total = [], 0
+        for directory in args.built:
+            count, found = check_built(directory)
+            if count == 0:
+                print(f"::error::pseudo-locale: {directory} holds no file; the gate could not run.", file=sys.stderr)
+                return 2
+            total += count
+            problems += found
+        clean = f"no pseudo-localized text in {total} built files"
+    else:
+        try:
+            problems = check_sources(args.root)
+        except FileNotFoundError as error:
+            print(f"::error::pseudo-locale: {error.filename} is missing; the gate could not run.", file=sys.stderr)
+            return 2
+        clean = "the sources keep it to development builds"
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        print(
+            f"::error::pseudo-locale: {len(problems)} problem(s). It is for development builds only"
+            " (docs/10-cross-cutting/i18n.md, Pseudo-locale).",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"OK: pseudo-locale clean: {clean}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

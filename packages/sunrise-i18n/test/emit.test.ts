@@ -16,7 +16,12 @@ import { GENERATED_DIR, OUTPUTS } from "../build";
 import { createMessages, locales } from "../generated/messages";
 import { buildCatalog, loadCatalog } from "../src/catalog";
 import { emitRust } from "../src/emit-rust";
-import { emitSwift, emitXcstrings } from "../src/emit-swift";
+import {
+    emitInfoPlistXcstrings,
+    emitSwift,
+    emitXcstrings,
+    PURPOSE_STRINGS,
+} from "../src/emit-swift";
 import { emitTs } from "../src/emit-ts";
 import { camel, pascal, rustIdent, swiftIdent } from "../src/names";
 
@@ -120,6 +125,34 @@ describe("emitXcstrings", () => {
                 },
             },
         });
+    });
+});
+
+describe("emitInfoPlistXcstrings", () => {
+    const doc = JSON.parse(emitInfoPlistXcstrings(committed));
+
+    // An Info.plist key must exist in the plist for the table to translate it,
+    // so project.yml holds the English too.
+    it("says in English what project.yml says, for every prompt it sets", async () => {
+        const project = await readFile(
+            new URL("../../../apps/apple/project.yml", import.meta.url),
+            "utf8",
+        );
+        const set = [
+            ...project.matchAll(
+                /^ +INFOPLIST_KEY_(NS\w+UsageDescription): >-\n((?: {10}.*\n)+)/gm,
+            ),
+        ];
+        expect(new Set(set.map(([, key]) => key))).toEqual(
+            new Set(Object.keys(PURPOSE_STRINGS)),
+        );
+        for (const [, key = "", folded = ""] of set) {
+            expect(
+                doc.strings[key].localizations.en.stringUnit.value,
+                key,
+            ).toBe(folded.trim().split(/\s+/).join(" "));
+        }
+        expect(project.match(/UsageDescription:/g)).toHaveLength(set.length);
     });
 });
 

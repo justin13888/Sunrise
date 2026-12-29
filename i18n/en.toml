@@ -31,6 +31,9 @@ product_name = "Sunrise"
 title = "Sunrise — Web"
 # Today's list when it holds no task.
 empty = "Nothing on the list."
+# In place of the list when it could not be read. {reason} is a technical
+# message, in English whatever the language.
+list_failed = "Today's list could not be read. Reload the page to try again. ({reason})"
 # The installable app's description, in its web app manifest.
 description = "Local-first, end-to-end encrypted productivity"
 # The button beside the heading that opens the settings view.
@@ -2811,6 +2814,13 @@ opening = "Opening the snapshot…"
 # A Stream with no tasks in the snapshot.
 no_tasks = "No tasks"
 
+[apple.purpose]
+# The two reasons the system shows when Sunrise asks for a permission: the
+# camera, and the location. The system shows them, not the app, so they take no
+# argument. `apps/apple/project.yml` repeats the English, which must match.
+camera = "Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent."
+location = "Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored."
+
 [apple.about]
 # Settings: the heading of the last section, which says which build this is.
 title = "About"
@@ -3883,6 +3893,11 @@ move_usage = "usage: streams move <id|name> before <id|name>\nstreams move <id|n
 inbox_fixed = "the Inbox is not a stream and cannot be reordered"
 not_in_list = "that stream is not in the list"
 cannot_place = "cannot place that stream: {error}"
+# After a deleted stream's id. {stream} is the id of the stream that took what
+# it held.
+moved_into = "moved into {stream}"
+# How many tasks are open in a stream, in `sunrise streams`.
+open = "{count, number} open"
 
 [cli.contexts]
 usage = "usage: context <id|name>; `sunrise contexts` lists them"
@@ -3890,6 +3905,8 @@ unknown_verb = "unknown contexts verb `{verb}`; use create, edit, archive, unarc
 create_usage = "usage: contexts create <name>... [--description <text>]"
 edit_usage = "usage: contexts edit <id|name>... [--name <n>] [--description <text>|-]"
 no_match = "no context matches \"{text}\""
+# How many tasks carry a context, in `sunrise contexts`.
+tasks = "{count, plural, one {# task} other {# tasks}}"
 
 [cli.done]
 needs_id = "done needs at least one task id"
@@ -3934,6 +3951,11 @@ no_such_version = "no write {version} in that conflict; `sunrise conflicts` list
 ambiguous_version = "{version} matches more than one write; give the whole version"
 # {error} says why the value is not one Sunrise can store.
 bad_value = "that value will not do: {error}"
+# The two row labels of `sunrise conflicts` that are more than one word, and who
+# made an edit: {device} is the start of a device id.
+set_aside = "set aside"
+edited_while_deleted = "edited while deleted"
+by = "by {device}"
 
 [cli.edit]
 usage = "usage: edit <id>... <tokens>...; see `sunrise help`"
@@ -3945,11 +3967,15 @@ usage = "usage: retitle <id> <text>...; see `sunrise help`"
 one_task = "retitle takes one task: a title is what tells two tasks apart, so one title for several of them loses the difference rather than saving a command"
 # {error} says what is wrong with the title.
 bad_title = "that title will not do: {error}"
+# After a task's new title: {title} is the old one, in quotes.
+was = "was {title}"
 
 [cli.defer]
 usage = "usage: defer <id>... <when>|spread [--yes]; see `sunrise help`"
 needs_date = "defer needs a date, e.g. `tomorrow`, `next friday`, `+3d`"
 before_epoch = "that date is before the epoch"
+# After a task's id. {when} is a date or time.
+deferred_to = "deferred to {when}"
 
 [cli.plan]
 usage = "usage: plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]"
@@ -3990,10 +4016,17 @@ started_on = "focus started on {title}"
 # {arg} is what followed `focus end`, in quotes.
 end_usage = "usage: focus end [--done]; got {arg}"
 none_running = "no focus session is running; `sunrise focus <id>` opens one"
+# In `sunrise next`: how many tasks finishing this one frees.
+unblocks = "unblocks {count, number}"
+# After a focus session's id. {minutes} is how long it ran.
+session_started = "focus session started"
+focused = "focused {minutes}m"
 
 [cli.schedule]
 usage = "usage: schedule <id>... <when>|-; see `sunrise help`"
 needs_date = "schedule needs a date, e.g. `tomorrow`, `friday 9am`, or `-` to clear"
+# After a task's id. {when} is a date or time, or `-` for none.
+scheduled = "scheduled {when}"
 
 [cli.show]
 usage = "usage: show <task-id>"
@@ -4005,6 +4038,8 @@ blocker_open = "open"
 blocker_closed = "closed"
 # In place of the title of a blocker that was deleted or is not here.
 blocker_gone = "(not on this device, or deleted)"
+# After a lateness: {when} is when it began.
+since = "since {when}"
 
 [cli.today]
 # The headings of Today's groups (ADR-0047, planning-views.md §Today).
@@ -4055,6 +4090,9 @@ none_skipped = "this routine has no skipped occurrence ahead; name one with --at
 skipped = "skipped {occurrence}"
 skipped_by_shift = "skipped {occurrence} (context shift)"
 unskipped = "back on {occurrence}"
+# In `sunrise routines`: {next} is when the routine next comes up, or `-`, and
+# {streak} how many in a row were done.
+next_and_streak = "next {next} streak {streak, number}"
 
 [cli.blocks]
 usage = "usage: block create|move|bind|unbind|merge|delete …; see `sunrise help`"
@@ -4109,6 +4147,11 @@ daily_blocked = "Blocked"
 daily_blocked_empty = "Nothing in today's plan is blocked."
 # stdout, after the snapshot's id.
 saved = "review saved"
+# `sunrise review`: the week's counts, then one stream's, then the heading over
+# the tasks that slipped, which is followed by a colon.
+totals = "completed {completed, number}  deferred {deferred, number}  dropped {dropped, number}  created {created, number}  reopened {reopened, number}"
+stream = "{completed, number} done · {deferred, number} deferred · {untouched, number} untouched"
+slipped = "slipped"
 
 [cli.brief]
 # {arg} is what followed `sunrise brief`.
@@ -4147,6 +4190,11 @@ import_failed = "the saved view `{name}` was not imported ({error}); it will be 
 missing_context = "the view names a context that no longer exists ({id}); it matches nothing"
 unresolved_name = "the view names `{name}`, a context this vault does not have; it matches nothing"
 incomplete = "this view uses filters from a newer version of Sunrise, which this one cannot apply; it shows more than they would"
+# Before a view's old and new names.
+renamed = "renamed"
+# What `bad_spec` names. {view} and {sort} are what was typed, in quotes.
+unknown_view = "unknown view {view}"
+unknown_sort = "unknown sort {sort}"
 
 [cli.prefs]
 usage = "usage: prefs [list] | prefs get <key> | prefs set <key> <value> [--device] | prefs clear <key> [--device]"
@@ -4170,6 +4218,8 @@ expect_day_window = "a wake and a sleep time, e.g. 07:00-23:00 (a sleep at or be
 expect_day_override = "a wake and a sleep time, e.g. 07:00-23:00, or none"
 # A snoozed notification's entry: which firing was moved, then when it fires.
 expect_snooze = "an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z"
+# {key} is a preference's key.
+cleared = "{key} cleared"
 
 [cli.undo]
 usage = "usage: undo"
@@ -4234,6 +4284,9 @@ bind = "bind tasks to block {name}"
 move_block = "move block {name}"
 start_shift = "start shift “{name}”"
 end_shift = "end shift “{name}”"
+# Why the undo history was discarded, inside `discarded`.
+not_a_history = "not an undo history file"
+history_cut_short = "truncated undo history"
 
 [cli.day_schedule]
 usage = "usage: day-schedule [show [<YYYY-MM-DD>]] | day-schedule set <days>|day <1-31|last>|date <YYYY-MM-DD> <wake>-<sleep> | day-schedule set date <YYYY-MM-DD> none | day-schedule clear <days>|day <1-31|last>|date <YYYY-MM-DD>"
@@ -4249,6 +4302,8 @@ planner_day = "planner day {date}: {start} to {end}"
 window = "awake {wake} to {sleep}"
 no_window = "no wake or sleep time on this date"
 empty = "No day schedule is set, so every day runs midnight to midnight. Set one with `sunrise day-schedule set daily 07:00-23:00`."
+# The label of one day of the month: {day} is 1 to 31, or `last`.
+day_of_month = "day {day}"
 
 [cli.tz]
 usage = "usage: tz [show] | tz set <IANA> | tz clear"
@@ -4669,6 +4724,7 @@ sponsored = "paired: the other device now holds this account. It shows in `sunri
 registered = "registered this device with the relay as {device}"
 # {error} is the relay's refusal.
 unregistered = "paired, but the relay did not register this device ({error}); run `sunrise bootstrap` to register it"
+no_vault_handed_over = "the pairing finished without handing this device a vault"
 
 [cli.recover]
 # Printed above the 24 words, which follow in rows of four.

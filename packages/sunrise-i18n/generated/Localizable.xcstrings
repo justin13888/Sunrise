@@ -11532,6 +11532,28 @@
         }
       }
     },
+    "apple.purpose.camera": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent."
+          }
+        }
+      }
+    },
+    "apple.purpose.location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored."
+          }
+        }
+      }
+    },
     "apple.recovery.code_empty": {
       "extractionState": "manual",
       "localizations": {

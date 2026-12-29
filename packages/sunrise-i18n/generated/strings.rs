@@ -2061,6 +2061,8 @@ pub mod search {
 
 /// `streams` messages.
 pub mod streams {
+    use super::rt;
+
     /// ```text
     /// usage: stream <id|name>; `sunrise streams` lists them
     /// ```
@@ -2156,10 +2158,30 @@ pub mod streams {
         out.push_str(error);
         out
     }
+
+    /// moved into {stream}
+    #[must_use]
+    pub fn moved_into(stream: &str) -> String {
+        let mut out = String::new();
+        out.push_str("moved into ");
+        out.push_str(stream);
+        out
+    }
+
+    /// {count, number} open
+    #[must_use]
+    pub fn open(count: i64) -> String {
+        let mut out = String::new();
+        out.push_str(&rt::number("en", count));
+        out.push_str(" open");
+        out
+    }
 }
 
 /// `contexts` messages.
 pub mod contexts {
+    use super::rt;
+
     /// ```text
     /// usage: context <id|name>; `sunrise contexts` lists them
     /// ```
@@ -2207,6 +2229,23 @@ pub mod contexts {
         out.push_str("no context matches \"");
         out.push_str(text);
         out.push('\"');
+        out
+    }
+
+    /// {count, plural, one {# task} other {# tasks}}
+    #[must_use]
+    pub fn tasks(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" task");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" tasks");
+            }
+        }
         out
     }
 }
@@ -2435,6 +2474,31 @@ pub mod conflicts {
         out.push_str(error);
         out
     }
+
+    /// set aside
+    #[must_use]
+    pub fn set_aside() -> String {
+        let mut out = String::new();
+        out.push_str("set aside");
+        out
+    }
+
+    /// edited while deleted
+    #[must_use]
+    pub fn edited_while_deleted() -> String {
+        let mut out = String::new();
+        out.push_str("edited while deleted");
+        out
+    }
+
+    /// by {device}
+    #[must_use]
+    pub fn by(device: &str) -> String {
+        let mut out = String::new();
+        out.push_str("by ");
+        out.push_str(device);
+        out
+    }
 }
 
 /// `edit` messages.
@@ -2494,6 +2558,15 @@ pub mod retitle {
         out.push_str(error);
         out
     }
+
+    /// was {title}
+    #[must_use]
+    pub fn was(title: &str) -> String {
+        let mut out = String::new();
+        out.push_str("was ");
+        out.push_str(title);
+        out
+    }
 }
 
 /// `defer` messages.
@@ -2521,6 +2594,15 @@ pub mod defer {
     pub fn before_epoch() -> String {
         let mut out = String::new();
         out.push_str("that date is before the epoch");
+        out
+    }
+
+    /// deferred to {when}
+    #[must_use]
+    pub fn deferred_to(when: &str) -> String {
+        let mut out = String::new();
+        out.push_str("deferred to ");
+        out.push_str(when);
         out
     }
 }
@@ -2712,6 +2794,8 @@ pub mod plan {
 
 /// `focus` messages.
 pub mod focus {
+    use super::rt;
+
     /// nothing actionable — everything is blocked, done, or unscheduled
     #[must_use]
     pub fn nothing_actionable() -> String {
@@ -2749,6 +2833,33 @@ pub mod focus {
         out.push_str("no focus session is running; `sunrise focus <id>` opens one");
         out
     }
+
+    /// unblocks {count, number}
+    #[must_use]
+    pub fn unblocks(count: i64) -> String {
+        let mut out = String::new();
+        out.push_str("unblocks ");
+        out.push_str(&rt::number("en", count));
+        out
+    }
+
+    /// focus session started
+    #[must_use]
+    pub fn session_started() -> String {
+        let mut out = String::new();
+        out.push_str("focus session started");
+        out
+    }
+
+    /// focused {minutes}m
+    #[must_use]
+    pub fn focused(minutes: &str) -> String {
+        let mut out = String::new();
+        out.push_str("focused ");
+        out.push_str(minutes);
+        out.push('m');
+        out
+    }
 }
 
 /// `schedule` messages.
@@ -2768,6 +2879,15 @@ pub mod schedule {
     pub fn needs_date() -> String {
         let mut out = String::new();
         out.push_str("schedule needs a date, e.g. `tomorrow`, `friday 9am`, or `-` to clear");
+        out
+    }
+
+    /// scheduled {when}
+    #[must_use]
+    pub fn scheduled(when: &str) -> String {
+        let mut out = String::new();
+        out.push_str("scheduled ");
+        out.push_str(when);
         out
     }
 }
@@ -2813,6 +2933,15 @@ pub mod show {
     pub fn blocker_gone() -> String {
         let mut out = String::new();
         out.push_str("(not on this device, or deleted)");
+        out
+    }
+
+    /// since {when}
+    #[must_use]
+    pub fn since(when: &str) -> String {
+        let mut out = String::new();
+        out.push_str("since ");
+        out.push_str(when);
         out
     }
 }
@@ -2931,6 +3060,8 @@ pub mod note {
 
 /// `routines` messages.
 pub mod routines {
+    use super::rt;
+
     /// name a routine by its id or title; `sunrise routines` lists them
     #[must_use]
     pub fn needs_target() -> String {
@@ -3109,6 +3240,17 @@ pub mod routines {
         let mut out = String::new();
         out.push_str("back on ");
         out.push_str(occurrence);
+        out
+    }
+
+    /// next {next} streak {streak, number}
+    #[must_use]
+    pub fn next_and_streak(next: &str, streak: i64) -> String {
+        let mut out = String::new();
+        out.push_str("next ");
+        out.push_str(next);
+        out.push_str(" streak ");
+        out.push_str(&rt::number("en", streak));
         out
     }
 }
@@ -3332,6 +3474,8 @@ pub mod shift {
 
 /// `review` messages.
 pub mod review {
+    use super::rt;
+
     /// unknown review mode `{mode}`; use daily or save
     #[must_use]
     pub fn unknown_mode(mode: &str) -> String {
@@ -3395,6 +3539,44 @@ pub mod review {
     pub fn saved() -> String {
         let mut out = String::new();
         out.push_str("review saved");
+        out
+    }
+
+    /// completed {completed, number}  deferred {deferred, number}  dropped {dropped, number}  created {created, number}  reopened {reopened, number}
+    #[must_use]
+    pub fn totals(completed: i64, deferred: i64, dropped: i64, created: i64, reopened: i64) -> String {
+        let mut out = String::new();
+        out.push_str("completed ");
+        out.push_str(&rt::number("en", completed));
+        out.push_str("  deferred ");
+        out.push_str(&rt::number("en", deferred));
+        out.push_str("  dropped ");
+        out.push_str(&rt::number("en", dropped));
+        out.push_str("  created ");
+        out.push_str(&rt::number("en", created));
+        out.push_str("  reopened ");
+        out.push_str(&rt::number("en", reopened));
+        out
+    }
+
+    /// {completed, number} done · {deferred, number} deferred · {untouched, number} untouched
+    #[must_use]
+    pub fn stream(completed: i64, deferred: i64, untouched: i64) -> String {
+        let mut out = String::new();
+        out.push_str(&rt::number("en", completed));
+        out.push_str(" done · ");
+        out.push_str(&rt::number("en", deferred));
+        out.push_str(" deferred · ");
+        out.push_str(&rt::number("en", untouched));
+        out.push_str(" untouched");
+        out
+    }
+
+    /// slipped
+    #[must_use]
+    pub fn slipped() -> String {
+        let mut out = String::new();
+        out.push_str("slipped");
         out
     }
 }
@@ -3625,6 +3807,32 @@ pub mod views {
         out.push_str("this view uses filters from a newer version of Sunrise, which this one cannot apply; it shows more than they would");
         out
     }
+
+    /// renamed
+    #[must_use]
+    pub fn renamed() -> String {
+        let mut out = String::new();
+        out.push_str("renamed");
+        out
+    }
+
+    /// unknown view {view}
+    #[must_use]
+    pub fn unknown_view(view: &str) -> String {
+        let mut out = String::new();
+        out.push_str("unknown view ");
+        out.push_str(view);
+        out
+    }
+
+    /// unknown sort {sort}
+    #[must_use]
+    pub fn unknown_sort(sort: &str) -> String {
+        let mut out = String::new();
+        out.push_str("unknown sort ");
+        out.push_str(sort);
+        out
+    }
 }
 
 /// `prefs` messages.
@@ -3782,6 +3990,15 @@ pub mod prefs {
     pub fn expect_snooze() -> String {
         let mut out = String::new();
         out.push_str("an occurrence and an instant, e.g. 2026-06-01 2026-06-01T13:05:00Z");
+        out
+    }
+
+    /// {key} cleared
+    #[must_use]
+    pub fn cleared(key: &str) -> String {
+        let mut out = String::new();
+        out.push_str(key);
+        out.push_str(" cleared");
         out
     }
 }
@@ -4214,6 +4431,22 @@ pub mod undo {
         out.push('”');
         out
     }
+
+    /// not an undo history file
+    #[must_use]
+    pub fn not_a_history() -> String {
+        let mut out = String::new();
+        out.push_str("not an undo history file");
+        out
+    }
+
+    /// truncated undo history
+    #[must_use]
+    pub fn history_cut_short() -> String {
+        let mut out = String::new();
+        out.push_str("truncated undo history");
+        out
+    }
 }
 
 /// `day_schedule` messages.
@@ -4305,6 +4538,15 @@ pub mod day_schedule {
     pub fn empty() -> String {
         let mut out = String::new();
         out.push_str("No day schedule is set, so every day runs midnight to midnight. Set one with `sunrise day-schedule set daily 07:00-23:00`.");
+        out
+    }
+
+    /// day {day}
+    #[must_use]
+    pub fn day_of_month(day: &str) -> String {
+        let mut out = String::new();
+        out.push_str("day ");
+        out.push_str(day);
         out
     }
 }
@@ -6531,6 +6773,14 @@ pub mod pair {
         out.push_str("paired, but the relay did not register this device (");
         out.push_str(error);
         out.push_str("); run `sunrise bootstrap` to register it");
+        out
+    }
+
+    /// the pairing finished without handing this device a vault
+    #[must_use]
+    pub fn no_vault_handed_over() -> String {
+        let mut out = String::new();
+        out.push_str("the pairing finished without handing this device a vault");
         out
     }
 }

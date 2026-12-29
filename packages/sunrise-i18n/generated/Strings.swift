@@ -13,6 +13,11 @@ enum L10n {
     /// `String(format:locale:arguments:)` is what resolves a plural
     /// substitution: the looked-up format carries the variations with it.
     fileprivate static func tr(_ key: String, _ args: CVarArg...) -> String {
+        #if DEBUG
+            if let pseudo = PseudoLocale.current {
+                return String(format: pseudo.format(for: key), locale: Locale(identifier: "en"), arguments: args)
+            }
+        #endif
         let format = Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
         return String(format: format, locale: Locale.current, arguments: args)
     }
@@ -3853,6 +3858,13 @@ enum L10n {
         static var noTasks: String { L10n.tr("apple.snapshots.no_tasks") }
     }
 
+    enum Purpose {
+        /// Sunrise uses the camera only to scan the pairing code another of your devices shows. Nothing it sees is stored or sent.
+        static var camera: String { L10n.tr("apple.purpose.camera") }
+        /// Sunrise lets the system watch the places you add, to show the tasks for where you are. Where you are never leaves this device and is never stored.
+        static var location: String { L10n.tr("apple.purpose.location") }
+    }
+
     enum About {
         /// About
         static var title: String { L10n.tr("apple.about.title") }
@@ -4463,3 +4475,25 @@ enum L10n {
         static var productName: String { L10n.tr("common.product_name") }
     }
 }
+
+#if DEBUG
+    /// The pseudo-locale: every message accented, lengthened and bracketed, or
+    /// that text running from the right. Debug builds only, and never negotiated:
+    /// the `SunrisePseudoLocale` default switches it on
+    /// (`-SunrisePseudoLocale accented` at launch).
+    enum PseudoLocale: String, CaseIterable, Sendable {
+        case accented
+        case rtl
+
+        static let defaultsKey = "SunrisePseudoLocale"
+        static let table = "Pseudo"
+
+        /// What this process was launched with.
+        static let current = UserDefaults.standard.string(forKey: defaultsKey).flatMap(PseudoLocale.init)
+
+        /// The format string for a catalog key.
+        func format(for key: String) -> String {
+            Bundle.main.localizedString(forKey: "\(rawValue).\(key)", value: nil, table: Self.table)
+        }
+    }
+#endif
