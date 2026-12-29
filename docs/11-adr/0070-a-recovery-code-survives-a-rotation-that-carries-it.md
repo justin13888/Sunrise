@@ -202,7 +202,9 @@ opened and not current, which the client reports as such.
 successor to every holder of the outgoing `ID_D_priv`. A revocation of a device
 restored from the code, run from the creator, still carries, because the
 creator's replica records itself as the holder; such a device can open the carry
-and follow the account. That gap predates this ADR and is not closed by it.
+and follow the account. That gap predates this ADR and is not closed by it. It is the
+same the other way round, where a restored vault removes the creator
+([#1646](https://github.com/justin13888/Sunrise/issues/1646)).
 
 ## Consequences
 
