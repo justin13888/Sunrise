@@ -174,8 +174,8 @@ alone, so the web would need its own, and the two would show different faults.
 ### 10. What the core says stays in the core
 
 `sunrise-client-core` and `sunrise-domain` write some English sentences. They
-are not in the catalog: a message needs a locale, the core has none, and those
-sentences are joined to times the core also writes in English.
+are not in the catalog: a message needs a locale, the core has none, and most
+of them are joined to times the core also writes in English.
 [`i18n.md`](../10-cross-cutting/i18n.md#what-the-core-says) has the reasons.
 
 **Reverses when:** formatting per locale is built, which moves both at once.
