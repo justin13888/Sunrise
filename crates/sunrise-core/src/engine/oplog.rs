@@ -24,6 +24,7 @@ use sunrise_storage::{Db, OpLog, Outbox};
 // `open_op_row` is the only user and is `#[cfg(test)]`.
 use super::chain::{fold_chain, hash_of_stored, set_op_hash, writer_links};
 use super::compaction::floor_seq;
+use super::key_request::note_request;
 use super::lww::LwwStamp;
 use super::planted::{written_under, Author};
 use super::share_grant::note_share_named_stream;
@@ -50,11 +51,15 @@ type Minted = BTreeSet<([u8; 16], u32)>;
 
 /// Which keys [`Engine::backfill_key_envelopes`] sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BackfillScope {
+pub(super) enum BackfillScope<'a> {
     /// Those no device is believed to have sent it already
     /// ([`Keychain::was_sent_tx`]): what a certificate, which a device may publish
     /// again, asks for.
     Missing,
+    /// Those at these epochs, whoever is said to have sent them: what a device that
+    /// lacks them asks for ([`Engine::answer_key_request`]). It gets no key that its
+    /// certificate would not get it.
+    Asked(&'a BTreeSet<([u8; 16], u32)>),
     /// Every key held, whoever is said to have sent it. A withdrawal's: a key
     /// that was sent may never have been opened.
     All,
@@ -709,7 +714,7 @@ impl Engine {
         device_id: &[u8; 16],
         device_pub: &[u8; 32],
         now_ms: u64,
-        scope: BackfillScope,
+        scope: BackfillScope<'_>,
     ) -> rusqlite::Result<u32> {
         if *device_id == self.keychain.device_id() {
             return Ok(0);
@@ -756,6 +761,7 @@ impl Engine {
         // Read once: nothing below mints, and it walks the vault-meta epochs.
         let mut control = None;
         let mut sent = 0;
+        let mut answered = BTreeSet::new();
         for KeyToSend {
             stream_id,
             epoch,
@@ -763,6 +769,9 @@ impl Engine {
         } in &keys
         {
             let (stream_id, epoch, key_id) = (*stream_id, *epoch, stream_key_id(key));
+            if matches!(scope, BackfillScope::Asked(keys) if !keys.contains(&(stream_id, epoch))) {
+                continue;
+            }
             // The mint sealed its epoch to this device under an epoch it may
             // not hold, so that one does not count as sent.
             if scope == BackfillScope::Missing
@@ -814,7 +823,13 @@ impl Engine {
             let me = self.keychain.device_id();
             self.keychain
                 .record_key_recipient(tx, &stream_id, epoch, key_id, device_id, &me)?;
+            answered.insert((stream_id, epoch));
             sent += 1;
+        }
+        if matches!(scope, BackfillScope::Asked(_)) {
+            for at in answered {
+                note_request(tx, device_id, at, now_ms)?;
+            }
         }
         Ok(sent)
     }
@@ -829,11 +844,11 @@ impl Engine {
         tx: &Transaction<'_>,
         (stream_id, epoch, key_id): ([u8; 16], u32, [u8; 8]),
         device_id: &[u8; 16],
-        scope: BackfillScope,
+        scope: BackfillScope<'_>,
     ) -> rusqlite::Result<bool> {
         let early = Keychain::is_early_tx(tx, &stream_id, epoch, key_id)?;
         Ok(match scope {
-            BackfillScope::Missing => {
+            BackfillScope::Missing | BackfillScope::Asked(_) => {
                 early
                     || Keychain::left_to_its_publisher_tx(tx, (stream_id, epoch, key_id))?.is_some()
                     || self

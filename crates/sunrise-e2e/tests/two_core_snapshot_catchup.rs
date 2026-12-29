@@ -18,6 +18,9 @@
 //! * [`a_new_device_joining_an_old_account_catches_up_from_the_snapshot`] —
 //!   a vault with no cursors at all, whose first subscribe is below everything
 //!   the relay still holds.
+//! * [`a_device_that_missed_the_vault_meta_key_asks_for_it`] — the relay has dropped
+//!   the envelope with the key the records are sealed under, so the device asks the
+//!   others for it (#1622, ADR-0088).
 
 #![allow(clippy::missing_panics_doc, clippy::doc_markdown)]
 
@@ -25,7 +28,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sunrise_core::{Clock, Command, CompactionPolicy, Core, Query, QueryResult, SystemClock};
-use sunrise_domain::{TaskDraft, TaskPatch, INBOX_STREAM_BYTES};
+use sunrise_domain::{
+    TaskDraft, TaskPatch, INBOX_STREAM_BYTES, META_DOMAIN_BYTES, PRIVATE_DOMAIN_BYTES,
+};
 use sunrise_e2e::{
     canonical_tasks, open_core_offline, open_paired_core, open_synced_core, spawn_relay_with,
     wait_live, wait_pending_zero, wait_tasks_converge,
@@ -118,31 +123,38 @@ async fn sync_state(core: &Core) -> SyncState {
 /// Compact on `core` now and wait until the relay pins the inbox's record:
 /// the driver publishes it on its next resync tick.
 async fn publish_inbox_snapshot(core: &Core, addr: std::net::SocketAddr) {
+    publish_snapshots(core, addr, &[INBOX_STREAM_BYTES]).await;
+}
+
+/// [`publish_inbox_snapshot`], for each of `streams`.
+async fn publish_snapshots(core: &Core, addr: std::net::SocketAddr, streams: &[[u8; 16]]) {
     let report = core.compact_op_log().expect("compact");
     assert!(
         report.snapshots_written > 0,
         "the compactor wrote a snapshot record"
     );
-    let want = core
-        .stream_snapshot(INBOX_STREAM_BYTES)
-        .expect("read the record")
-        .expect("a record of the inbox");
-    let want_id = &sunrise_crypto::ciphertext_hash(std::iter::once(want.as_slice()))[..16];
     let mut relay = SseTransport::connect(&format!("http://{addr}"));
     let deadline = tokio::time::Instant::now() + TIMEOUT;
-    loop {
-        let pin = relay
-            .snapshot_latest(&INBOX_STREAM_BYTES)
-            .await
-            .expect("ask the relay for its pin");
-        if pin.is_some_and(|p| p.blob_id[..] == *want_id) {
-            return;
+    for stream in streams {
+        let want = core
+            .stream_snapshot(*stream)
+            .expect("read the record")
+            .expect("a record of the stream");
+        let want_id = &sunrise_crypto::ciphertext_hash(std::iter::once(want.as_slice()))[..16];
+        loop {
+            let pin = relay
+                .snapshot_latest(stream)
+                .await
+                .expect("ask the relay for its pin");
+            if pin.is_some_and(|p| p.blob_id[..] == *want_id) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the compactor never pinned its record"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the compactor never pinned its record"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -251,4 +263,52 @@ async fn a_new_device_joining_an_old_account_catches_up_from_the_snapshot() {
 
     a.shutdown().await;
     d.shutdown().await;
+}
+
+async fn rotate(core: &Core, stream: [u8; 16]) {
+    let stream = EntityRef::new(sunrise_id::EntityKind::Stream, stream);
+    core.submit(Command::RotateStreamKey { stream })
+        .await
+        .expect("rotate");
+}
+
+/// B is away while A rotates the vault-meta key, and the relay drops the envelope that
+/// carried it to B. Every record is sealed under that key or one named only there. B asks
+/// for it and catches up, with no other rotation and without being paired again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_missed_the_vault_meta_key_asks_for_it() {
+    let (addr, _relay, metrics) = trimmed_relay().await;
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let a = open_synced_core(dir_a.path(), ROOT, addr, clock.clone()).await;
+    let b = open_paired_core(dir_b.path(), &a, addr, clock.clone()).await;
+    for core in [&a, &b] {
+        wait_live(core, TIMEOUT).await;
+    }
+    create_task(&a, "before-b-leaves").await;
+    wait_tasks_converge(&a, &b, 1, TIMEOUT).await;
+    b.shutdown().await;
+    drop(b);
+
+    rotate(&a, META_DOMAIN_BYTES).await;
+    // The Inbox's rotations are what pushes that one out of the vault-meta channel.
+    for i in 0..40 {
+        rotate(&a, PRIVATE_DOMAIN_BYTES).await;
+        create_task(&a, &format!("while-b-was-away-{i}")).await;
+    }
+    wait_pending_zero(&a, TIMEOUT).await;
+    compact_everything(&a);
+    publish_snapshots(&a, addr, &[META_DOMAIN_BYTES, INBOX_STREAM_BYTES]).await;
+
+    let gaps_before = metrics.get("sunrise_relay_cursor_gap_total");
+    let b = open_synced_core(dir_b.path(), ROOT, addr, clock.clone()).await;
+    wait_tasks_converge(&a, &b, 41, TIMEOUT).await;
+    wait_live(&b, TIMEOUT).await;
+    assert!(metrics.get("sunrise_relay_cursor_gap_total") > gaps_before);
+    assert_eq!(canonical_tasks(&a).await, canonical_tasks(&b).await);
+
+    create_task(&b, "once-b-is-back").await;
+    wait_tasks_converge(&b, &a, 42, TIMEOUT).await;
+    a.shutdown().await;
+    b.shutdown().await;
 }

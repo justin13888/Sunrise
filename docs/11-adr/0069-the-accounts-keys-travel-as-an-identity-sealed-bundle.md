@@ -25,8 +25,9 @@ frames that carried a rotated key, a recovery holds the identity and no key
 past the genesis. ADR-0068's snapshot records do not help: the vault-meta
 record is sealed under the current vault-meta key, which is the key the
 recovering device lacks, and every other record is sealed under a key it can
-only learn from that one. Paired devices are unaffected, because pairing hands
-the keys over, which is why nothing had surfaced it.
+only learn from that one. A paired device has every key that was made before it was
+paired. One that is away while a key is made can lack it in the same way, and asks the
+others for it ([ADR-0088](./0088-a-device-asks-again-for-a-key-it-lacks.md)).
 
 ## Decision
 

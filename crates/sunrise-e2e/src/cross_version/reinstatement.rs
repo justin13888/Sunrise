@@ -132,6 +132,8 @@ pub async fn reinstatement_crossing(mode: &Mode, planted: Planted) -> Option<Str
         withdrawn.withdrawal.map(|w| w.outcome),
         Some(WithdrawalOutcome::Reinstated)
     );
+    // A build that does not know the request parks it. B, which does, answers.
+    core_c.ask_for_stream_keys(&[(INBOX_STREAM_BYTES, 1), (META_DOMAIN_BYTES, 1)]);
     let since = c.create_task("since A is back", None, inbox).await;
     let since = since.expect("write after the withdrawal");
     wait("A to read what it missed and what came since", async || {

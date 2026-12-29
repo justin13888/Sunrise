@@ -236,7 +236,7 @@ Retention is bounded per channel on two axes, enforced on every append:
 
 | Bound | Default | Why |
 |---|---|---|
-| Age | 30 days | The same window every other retention number here uses. A device gone longer is a re-pair, not a resync. |
+| Age | 30 days | The same window every other retention number here uses. A device gone longer reads each Stream's snapshot record, and asks the others for a key it missed ([ADR-0088](../11-adr/0088-a-device-asks-again-for-a-key-it-lacks.md)). |
 | Size | 256 MiB per channel | Bounds the disk by `channels × cap` instead of by uptime. Far above the 16 MiB memory ring, so it binds in practice only for genuinely long-abandoned devices. |
 
 Eviction under either bound raises `evicted_through`, so a cursor below it still

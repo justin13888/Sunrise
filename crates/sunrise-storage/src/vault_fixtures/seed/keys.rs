@@ -355,6 +355,17 @@ pub(super) const ROWS: &[SeedRow] = &[
         values: &[("id", I(1))],
     },
     SeedRow {
+        // 0070: the laptop asked for a key once.
+        table: "key_requests",
+        values: &[
+            ("device_id", B(&DEVICE_LAPTOP)),
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(2)),
+            ("n", I(1)),
+            ("last_ms", I(RETIRED_AT_MS)),
+        ],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),

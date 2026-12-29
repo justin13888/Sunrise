@@ -936,6 +936,10 @@ impl Engine {
                 self.apply_device_read_bound(tx, p, sender, hlc, now_ms)?;
                 Ok(Some(Vec::new()))
             }
+            InnerOp::DeviceKeyRequest(p) => {
+                self.answer_key_request(tx, p, sender, now_ms)?;
+                Ok(Some(Vec::new()))
+            }
             // The feature folds (ADR-0045 §7). Neither refuses: a malformed id
             // is skipped and logged, and the rest of the op still counts.
             //

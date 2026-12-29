@@ -16,6 +16,7 @@ use crate::unlock::IdentitySeed;
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
+mod asked;
 mod counter;
 mod early;
 mod holders;
