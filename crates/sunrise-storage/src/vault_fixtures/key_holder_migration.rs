@@ -1,5 +1,6 @@
 //! Migrations 0068 and 0069, which say who holds each Stream key and what it
-//! comes after (ADR-0041 §Decision 4), and the restore that reads a file from
+//! comes after (ADR-0041 §Decision 4), 0070, which counts how often one was asked for
+//! (ADR-0088), and the restore that reads a file from
 //! before them as they would.
 
 use super::{fixture_dir, fixture_key, fixture_name, open_migrated, row_count};
@@ -192,4 +193,15 @@ fn a_replaced_file_gives_what_its_keys_come_after() {
         by_identity: true,
     };
     assert_eq!(read(), (vec![row], vec![(vec![1], vec![6])]));
+}
+
+/// Migration 0070 (#1622) over a real v69 vault: nothing was asked for, and what is
+/// known of its keys is as it was.
+#[test]
+fn a_v69_vault_has_asked_for_no_key() {
+    let (_dir, db) = open_migrated(&fixture_name(69));
+    assert_eq!(row_count(&db, "key_requests"), 0);
+    assert_eq!(row_count(&db, "stream_key_holders"), 1);
+    assert_eq!(row_count(&db, "stream_key_revocations"), 1);
+    assert_eq!(row_count(&db, "stream_key_identities"), 1);
 }

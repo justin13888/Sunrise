@@ -15,8 +15,8 @@
 //!   38 knows no holders, and a sender cannot tell which build will read what
 //!   it seals. So no device is sent a key only a read-bounded device vouches for
 //!   at the epoch it would write under ([`Keychain::keys_to_pass_on_tx`],
-//!   [`Keychain::pairing_stream_keys_tx`]), and the key bundle leaves out every
-//!   one of them ([`Keychain::account_stream_keys_tx`]).
+//!   [`Keychain::pairing_stream_keys_tx`]), and the key bundle has such a key only
+//!   below one of the account's own ([`Keychain::account_stream_keys_tx`]).
 //! * **With its holders.** A `key_envelope` names the devices known to hold
 //!   the key ([`Keychain::key_holders_tx`]). That covers what the first cannot:
 //!   a sender that has not heard of the revocation.
@@ -416,7 +416,7 @@ impl Keychain {
     /// Who made the key, where this device did or whoever did told it so. What
     /// anybody else says of it is not passed on: a device cut off later could
     /// have said it, and it would then be believed as this device's word.
-    fn key_maker_tx(
+    pub(super) fn key_maker_tx(
         &self,
         tx: &Transaction<'_>,
         stream_id: &[u8; 16],
@@ -533,7 +533,8 @@ impl Keychain {
     }
 
     /// Record what an envelope of `sender` says of who holds its key and who made
-    /// it, whomever it is addressed to. `seq` is the op's own.
+    /// it, whomever it is addressed to. `seq` is the op's own, and `brought` whether the
+    /// envelope is what this device has the key from.
     ///
     /// Every build seals a key it mints to the account identity, after sealing it
     /// to every device, and `core-v0.2.0` seals no other key there. So a copy for
@@ -549,16 +550,39 @@ impl Keychain {
         p: &KeyEnvelopePayload,
         sender: &[u8; 16],
         seq: u64,
+        brought: bool,
     ) -> rusqlite::Result<()> {
         if p.epoch < GENESIS_EPOCH || *sender == self.device_id {
             return Ok(());
         }
-        self.record_what_it_names(tx, p, sender)?;
+        let late = !brought && Self::is_late_word_tx(tx, p, sender)?;
+        if !late {
+            self.record_what_it_names(tx, p, sender)?;
+        }
         if p.held_by.is_empty() && matches!(p.recipient, Recipient::Identity(_)) {
             let key = (&p.stream_id, p.epoch, &p.key_id[..]);
             return insert_origin_row(tx, key, sender, sender, seq);
         }
         self.record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by, sender)
+    }
+
+    /// Whether `sender` is cut off here and `p` is about a key this device has already.
+    ///
+    /// What a device said of a key counts after it is cut off (`keeps_its_word`). So it
+    /// is not to begin then, or removing a device that lies would not stop it. One that
+    /// brings the key along is heard: whoever cut the sender off may be who it warns of.
+    fn is_late_word_tx(
+        tx: &Transaction<'_>,
+        p: &KeyEnvelopePayload,
+        sender: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM device_read_bounds WHERE device_id = ?1)
+                AND EXISTS (SELECT 1 FROM stream_keys
+                            WHERE stream_id = ?2 AND epoch = ?3 AND key_id = ?4)",
+            params![&sender[..], &p.stream_id[..], p.epoch, &p.key_id[..]],
+            |r| r.get(0),
+        )
     }
 
     /// Record what an envelope says its key goes with, for one of another device:

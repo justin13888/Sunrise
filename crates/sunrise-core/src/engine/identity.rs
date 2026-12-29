@@ -683,7 +683,13 @@ impl Engine {
     ) -> rusqlite::Result<KnownIdentities> {
         let chain = self.chain_identities(conn)?;
         let mut known = KnownIdentities {
-            ids: chain.iter().map(|(id, _)| *id).collect(),
+            // And the one this device seals under, which a device paired after a
+            // replacement has before it has the chain.
+            ids: chain
+                .iter()
+                .map(|(id, _)| *id)
+                .chain([self.keychain.identity_id()])
+                .collect(),
             sealed_under: BTreeSet::new(),
         };
         let mut stmt = conn.prepare(

@@ -16,13 +16,15 @@
 //! the old identity. Whoever knows better reads with that key and does not write under
 //! it (`WRITABLE_KEY`), so the next write mints above.
 //!
-//! It is a claim, believed while whoever made it is not cut off here.
+//! It is a claim. It counts while whoever made it is not cut off here, and after that
+//! where that device gave this one the key (`super::predicates::keeps_its_word`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
-use sunrise_crypto::STREAM_KEY_ID_LEN;
+use sunrise_crypto::{stream_key_id, BundledKey, STREAM_KEY_ID_LEN};
 
+use super::predicates::{keeps_its_word, removed_here};
 use super::rows::insert_identity_name;
 use super::Keychain;
 use crate::bytes::to16;
@@ -31,6 +33,9 @@ use crate::control_op::KeyEnvelopePayload;
 /// What a key names whose maker had not moved to the identity it is for. Whoever
 /// passes such a key on repeats it as the maker's, which the list of holders names.
 pub(crate) const NEXT_IDENTITY: [u8; 16] = [0; 16];
+
+/// Over a `stream_key_identities` row aliased `i`: it counts.
+const IDENTITY_COUNTS: &str = keeps_its_word!("i");
 
 /// `(stream_id, epoch, key_id)`.
 type KeyName = ([u8; 16], u32, [u8; STREAM_KEY_ID_LEN]);
@@ -68,7 +73,7 @@ impl Keychain {
              FROM stream_key_identities i
              JOIN stream_keys k ON k.stream_id = i.stream_id AND k.epoch = i.epoch
                                AND k.key_id = i.key_id AND k.source != 'local'
-             WHERE {one} AND i.named_by NOT IN (SELECT device_id FROM device_read_bounds)
+             WHERE {one} AND {IDENTITY_COUNTS}
              ORDER BY i.identity_id"
         ))?;
         let (stream, epoch, key_id) = match &only {
@@ -107,20 +112,20 @@ impl Keychain {
         Ok(out)
     }
 
-    /// Who made the key, as far as members say, without those cut off here. `else_by`
-    /// where nobody said.
+    /// Who made the key, as far as anybody whose word counts says, without those this
+    /// device removed. `else_by` where nobody said.
     fn believed_makers_tx(
         tx: &Transaction<'_>,
         (stream, epoch, key_id): (&[u8; 16], u32, &[u8; STREAM_KEY_ID_LEN]),
         else_by: [u8; 16],
     ) -> rusqlite::Result<Vec<[u8; 16]>> {
-        let mut stmt = tx.prepare(
-            "SELECT DISTINCT o.made_by,
-                    EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = o.made_by)
-             FROM stream_key_origins o
-             WHERE o.stream_id = ?1 AND o.epoch = ?2 AND o.key_id = ?3
-               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = o.named_by)",
-        )?;
+        let mut stmt = tx.prepare(concat!(
+            "SELECT DISTINCT o.made_by, ",
+            removed_here!("o.made_by"),
+            " FROM stream_key_origins o
+             WHERE o.stream_id = ?1 AND o.epoch = ?2 AND o.key_id = ?3 AND ",
+            keeps_its_word!("o"),
+        ))?;
         let said = stmt
             .query_map(rusqlite::params![&stream[..], epoch, &key_id[..]], |r| {
                 Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, bool>(1)?))
@@ -192,7 +197,23 @@ impl Keychain {
         insert_identity_name(tx, key, &self.device_id, &self.identity_id())
     }
 
-    /// Whether a device believed here says a key goes with `identity`.
+    /// Record that `publisher` sealed the key to this device's account identity, in a
+    /// key bundle this device opened.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn record_bundled_identity(
+        &self,
+        tx: &Transaction<'_>,
+        k: &BundledKey,
+        publisher: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        let key_id = stream_key_id(&k.key);
+        let key = (&k.stream_id, k.epoch, &key_id[..]);
+        insert_identity_name(tx, key, publisher, &self.identity_id())
+    }
+
+    /// Whether a device whose word counts says a key goes with `identity`.
     ///
     /// # Errors
     /// SQLite failure.
@@ -201,9 +222,11 @@ impl Keychain {
         identity: &[u8; 16],
     ) -> rusqlite::Result<bool> {
         conn.query_row(
-            "SELECT EXISTS (
-                 SELECT 1 FROM stream_key_identities i WHERE i.identity_id = ?1
-                   AND i.named_by NOT IN (SELECT device_id FROM device_read_bounds))",
+            &format!(
+                "SELECT EXISTS (
+                     SELECT 1 FROM stream_key_identities i
+                     WHERE i.identity_id = ?1 AND {IDENTITY_COUNTS})"
+            ),
             [&identity[..]],
             |r| r.get(0),
         )

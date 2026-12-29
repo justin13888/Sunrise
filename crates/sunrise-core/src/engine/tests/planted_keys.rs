@@ -16,14 +16,18 @@ use crate::unlock::IdentitySeed;
 use sunrise_domain::PRIVATE_DOMAIN_BYTES;
 
 mod adversary;
+mod asked;
+mod counter;
 mod early;
 mod holders;
 mod identity;
 mod limits;
 mod older_build;
 mod passed_on;
+mod pinned;
 mod resting;
 mod unheard;
+mod unknown_identity;
 
 const FOUNDER: usize = 0;
 const A: usize = 1;
@@ -290,13 +294,13 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     }
     absorb(a, &lone, 0, &StreamKey::from_bytes([5; 32]));
 
-    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     assert_eq!(keys[&lone].last_key_value().map(|(e, _)| *e), Some(below));
     let stream = EntityRef::new(EntityKind::Stream, lone);
     a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
         .unwrap();
 
-    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let keys = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     for (stream, epoch, key) in &planted {
         let carried = keys[stream].values().any(|k| k == key.as_bytes());
         assert_eq!(carried, *stream == lone, "epoch {epoch}");
@@ -309,7 +313,7 @@ fn a_pairing_grant_carries_only_keys_the_sponsor_would_write_under() {
     assert_eq!(live(&META_STREAM), Some((meta, *meta_key.as_bytes())));
     assert_eq!(live(&lone).unwrap().0, below + 4);
     assert!(!keys[&lone].contains_key(&0));
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), keys);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, keys);
 }
 
 /// Damage the wrap of every key `n` holds at `(stream, epoch)`, as a corrupt
@@ -336,13 +340,13 @@ fn a_pairing_grant_leaves_out_a_stream_whose_live_key_is_damaged() {
     let mut n = account(2);
     let lone = [0x77; 16];
     let a = &mut n[A];
-    let whole = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let whole = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     writes_under(a, lone);
     let stream = EntityRef::new(EntityKind::Stream, lone);
     a.e.apply(&mut a.db, Command::RotateStreamKey { stream })
         .unwrap();
     damage(a, lone, 2);
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), whole);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, whole);
 }
 
 /// A damaged vault-meta key is left out alone. Without the genesis key the
@@ -351,18 +355,18 @@ fn a_pairing_grant_leaves_out_a_stream_whose_live_key_is_damaged() {
 fn a_pairing_grant_carries_the_vault_meta_keys_that_open() {
     let mut n = b_and_r_revoked();
     let a = &mut n[A];
-    let mut want = a.e.pairing_stream_keys(&mut a.db).unwrap();
+    let mut want = a.e.pairing_stream_keys(&mut a.db).unwrap().0;
     let live = writes_under(a, META_STREAM).0;
     damage(a, META_STREAM, live);
     want.get_mut(&META_STREAM).unwrap().remove(&live).unwrap();
     assert!(want[&META_STREAM].contains_key(&1));
-    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap(), want);
+    assert_eq!(a.e.pairing_stream_keys(&mut a.db).unwrap().0, want);
 }
 
-/// The key bundle leaves out a key R delivered, whichever honest device the
-/// publisher had it from, and one below the genesis.
+/// The key bundle has a key R delivered only to read with, whichever device the
+/// publisher had it from, and none below the genesis.
 #[test]
-fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
+fn a_key_bundle_has_a_planted_key_only_below_what_the_account_writes_under() {
     let mut n = b_and_r_revoked();
     let (epoch, honest) = writes_under(&mut n[A], PRIVATE_DOMAIN_BYTES);
     let planted = ground_below(&honest, 0x5a);
@@ -393,11 +397,14 @@ fn a_key_bundle_leaves_out_a_planted_key_an_honest_device_passed_on() {
         .clone()
         .all(|k| k.key != planted || k.epoch < highest.0));
 
+    // A knows who sent it, and passes it on below what the account writes under.
     let plan = plan_of(&mut n[A]);
-    assert!(
-        plan.keys.iter().all(|k| k.key != planted),
-        "A knows who sent it"
-    );
+    let mut private = plan
+        .keys
+        .iter()
+        .filter(|k| k.stream_id == PRIVATE_DOMAIN_BYTES);
+    assert!(private.clone().any(|k| k.key == planted));
+    assert!(private.all(|k| k.key != planted || k.epoch < highest.0));
 }
 
 /// **A bundle an older build published with a key below the genesis still

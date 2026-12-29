@@ -25,8 +25,9 @@ frames that carried a rotated key, a recovery holds the identity and no key
 past the genesis. ADR-0068's snapshot records do not help: the vault-meta
 record is sealed under the current vault-meta key, which is the key the
 recovering device lacks, and every other record is sealed under a key it can
-only learn from that one. Paired devices are unaffected, because pairing hands
-the keys over, which is why nothing had surfaced it.
+only learn from that one. A paired device has every key that was made before it was
+paired. One that is away while a key is made can lack it in the same way, and asks the
+others for it ([ADR-0088](./0088-a-device-asks-again-for-a-key-it-lacks.md)).
 
 ## Decision
 
@@ -40,10 +41,14 @@ publishing device's cert, and a cleartext manifest of `(stream_id, epoch,
 n_keys)`. The header is the HPKE AAD and the whole is signed by the
 publisher's `D_S`.
 
-It carries the keys `Keychain::account_stream_keys_tx` returns: every epoch of
-every stream, except a key known only from read-bounded devices, at the
-highest epoch one such a device holds, and one that goes with an account identity
-the publisher does not know (ADR-0041 §4).
+It carries the keys `Keychain::account_stream_keys_tx` returns, every epoch of
+every stream but for these (ADR-0041 §4):
+
+- a key at the highest epoch that a read-bounded device holds;
+- a key known only from read-bounded devices, unless the bundle has one of the account's
+  at a higher epoch. The reader writes under the highest it is handed, and reads with the
+  rest. What a removed device wrote before its removal is read with these;
+- a key that goes with an account identity the publisher does not know.
 
 Rejected: sealing the bundle to the recovery blob's identity rather than the
 identity in force. After a rotation that did not carry the recovery code, the
@@ -83,6 +88,8 @@ whether this device should publish (`crates/sunrise-core/src/key_bundle_sync.rs`
   naming the pin it read.
 - If each holds a key the other lacks (two devices rotated concurrently), it
   waits until it has absorbed the other's keys.
+- If this device pinned the bundle itself, it replaces it whenever it would now pin
+  other keys, also fewer ([#1639](https://github.com/justin13888/Sunrise/issues/1639)).
 - If the pinned bundle is not one to keep (malformed, another identity's, a
   signature that does not verify, or published by a device this replica has
   bounded), it replaces it whatever it carries. One of an identity that a member
@@ -92,6 +99,30 @@ A rotation, a new stream and a revocation each add keys, so each is published
 by the first device to hold the new set, which is normally the one that
 performed it, in the session that sent it. Any device can: sealing needs
 `ID_D_pub` only.
+
+The last rule is for a key that was in a bundle and can be in no later one: a removed
+device planted it, above the live epoch or beside a key of the account's on the
+vault-meta stream, and the publisher had not heard. No other bundle covers one with that
+key. Every other device then waited for a key it was never to get, and no key made later
+reached the pinned bundle.
+
+- *Why only the publisher.* The manifest says how many keys an epoch has and not which. A
+  device that lacks one cannot tell a planted key from one that is nowhere else, so it
+  leaves the bundle in place. The publisher holds every key it ever bundled, and knows
+  what each is.
+- *What it does not drop.* A key it now leaves out because a member says that it goes
+  with an unknown account identity stays: it is sealed to this identity already, and a
+  member could otherwise have it taken out with a lie. Where the counts leave open which
+  key the bundle has, or a key is left out only until the next epoch, the bundle stays.
+- *Two bundles with equal counts and different keys.* `manifest_digest` beside the pin is
+  a digest of the key ids, so the publisher sees the difference. `core-v0.2.0` put a
+  digest of the counts there. Each build finds the other's unknown and reads the bundle.
+- *Where the publisher does not come back.* Removing it makes its bundle one not to keep.
+  Until then a restore lacks what was written since. A member that lies can pin a bundle
+  that claims any key, with the same effect and the same end.
+
+The ids could not go into the manifest. `core-v0.2.0` refuses a bundle with a field or a
+version it does not know, and replaces it.
 
 Rejected: publishing from `rotate_stream_key`, `revoke_device` and stream
 creation directly. Three call sites inside the engine's transactions, each
@@ -136,8 +167,8 @@ the creator, which rotates the identity away from them (ADR-0037), and then new
 bundles are sealed to a successor they cannot open. Revoking them from a paired
 device cannot rotate the identity, and they go on opening identity envelopes
 and bundles alike: the bound ADR-0024 and ADR-0037 already record, and not one
-this changes. The bundle never carries a key a read-bounded device delivered,
-so it cannot launder one into a key its reader writes under.
+this changes. A key only a read-bounded device delivered is in a bundle just below
+one of the account's, so the bundle does not make it a key its reader writes under.
 
 **Substitution is refused.** The identity is in the HPKE `info` and in the
 header, which a reader compares to its own before anything else. The
@@ -172,7 +203,8 @@ What that costs:
   replica stops writing under once it learns of the revocation.
 
 Among honest devices there is no rollback: a device publishes only a superset
-of what it read, and only over the pin it read. The one exception is a pin a
+of what it read, and only over the pin it read. A device that replaces its own bundle
+leaves out planted keys alone (§3). The other exception is a pin a
 replica refuses because it holds the publisher as read-bounded, which it
 replaces whatever it carries; read bounds are per replica (#411), so two
 honest replicas can disagree about that publisher, and the cost is the

@@ -127,10 +127,20 @@ impl Engine {
             return Ok(());
         }
         let members = self.members(tx)?;
+        let known = self.known_identities(tx)?;
         for (stream_id, keys) in touched {
             let mut lacked = Vec::new();
             for (epoch, key) in keys {
                 let key_id = stream_key_id(&key);
+                let named = (stream_id, epoch, key_id);
+                // A device shut out by an identity this one does not know of can still
+                // certify itself here, under any name. And a bundle does not say whom
+                // its publisher keeps a key from.
+                if Self::told_identity(tx, &known, named)?.is_some()
+                    || Keychain::left_to_its_publisher_tx(tx, named)?.is_some()
+                {
+                    continue;
+                }
                 let mut lacks = false;
                 for (id, _) in &members {
                     lacks = lacks || !Keychain::was_sent_tx(tx, &stream_id, epoch, key_id, id)?;
@@ -157,7 +167,12 @@ impl Engine {
             for (epoch, key) in &used {
                 let (seal_under, to) = (Some(&seal_under), EnvelopeRecipients::Lacking);
                 self.emit_key_envelopes_to(tx, &stream_id, *epoch, key, now_ms, seal_under, to)?;
-                self.reseal_shares(tx, &stream_id, *epoch, key, now_ms, seal_under)?;
+                // A share of the Stream can be one a removed device granted, to an identity
+                // of its own. The epoch above goes to every share this device knows of.
+                let key_id = stream_key_id(key);
+                if Keychain::unheard_revoked_tx(tx, &stream_id, *epoch, key_id)?.is_empty() {
+                    self.reseal_shares(tx, &stream_id, *epoch, key, now_ms, seal_under)?;
+                }
             }
         }
         Ok(())

@@ -379,6 +379,36 @@ pub struct DeviceReadBoundPayload {
     pub basis: [u8; 16],
 }
 
+/// The sender lacks these Stream keys and asks the others to seal them to it again
+/// (ADR-0088, `DOC_SCHEMA_V = 42`).
+///
+/// It asks for the sender alone, which the authenticated envelope names. It is sealed
+/// under the vault-meta genesis, the one key every device has, and says nothing the
+/// relay does not read off the header of every op. A build that parks it answers
+/// nothing and loses nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceKeyRequestPayload {
+    /// What it lacks. A reader takes the first [`MAX_WANTED_KEYS`].
+    pub keys: Vec<WantedKey>,
+    /// Fields this build does not know, kept byte for byte.
+    #[serde(flatten)]
+    pub unknown: sunrise_domain::Unknowns,
+}
+
+/// The most keys one [`DeviceKeyRequestPayload`] names.
+pub const MAX_WANTED_KEYS: usize = 64;
+
+/// One key a [`DeviceKeyRequestPayload`] asks for. The sender does not hold it, so it
+/// cannot name its id: it gets every key the account has at that epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedKey {
+    /// The Stream.
+    #[serde(with = "serde_bytes")]
+    pub stream_id: [u8; 16],
+    /// The epoch.
+    pub epoch: u32,
+}
+
 /// One surviving device's re-issued [`DeviceCert`], signed by the **new**
 /// `ID_S_priv`.
 ///
@@ -775,6 +805,14 @@ sunrise_id::describe_value_types! {
             device_id: [u8; 16];
             basis: [u8; 16];
         }
+        DeviceKeyRequestPayload {
+            keys: Vec<WantedKey>;
+            ..unknown
+        }
+        WantedKey {
+            stream_id: [u8; 16];
+            epoch: u32;
+        }
         RosterEntry {
             cert: Vec<u8>;
         }
@@ -921,6 +959,7 @@ op_payloads! {
     StreamWriterCert(StreamWriterCertPayload),
     StreamShareGrant(StreamShareGrantPayload),
     DeviceReadBound(DeviceReadBoundPayload),
+    DeviceKeyRequest(DeviceKeyRequestPayload),
 }
 
 #[cfg(test)]
@@ -1112,6 +1151,24 @@ mod tests {
         );
     }
 
+    /// The key request's records (ADR-0088), beside the tests above.
+    #[test]
+    fn the_key_request_payload_records_write_their_described_names() {
+        let key = WantedKey {
+            stream_id: [9u8; 16],
+            epoch: 2,
+        };
+        assert_wire_names("WantedKey", &key, &[]);
+        assert_wire_names(
+            "DeviceKeyRequestPayload",
+            &DeviceKeyRequestPayload {
+                keys: vec![key],
+                unknown: Unknowns::new(),
+            },
+            &[],
+        );
+    }
+
     /// The share families' records, beside the test above.
     #[test]
     fn share_payload_records_write_their_described_names() {
@@ -1189,6 +1246,8 @@ mod tests {
             "DeviceRevokeWithdrawPayload",
             "DeviceRevokeWithdrawByIdentityPayload",
             "DeviceReadBoundPayload",
+            "DeviceKeyRequestPayload",
+            "WantedKey",
             "IdentityTransitionPayload",
             "RosterEntry",
             "KeyShare",

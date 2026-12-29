@@ -164,6 +164,7 @@ mod tests {
             vault_root: [0x25; 32],
             stream_keys,
             read_bounds: BTreeSet::from([[0xc1; 16]]),
+            statements: None,
         }
     }
 

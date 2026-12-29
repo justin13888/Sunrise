@@ -73,11 +73,13 @@ fn assert_same_grant(a: &PairingGrant, b: &PairingGrant) {
         vault_root,
         stream_keys,
         read_bounds,
+        statements,
     } = a;
     assert_eq!(device_cert, &b.device_cert, "grant device_cert");
     assert_eq!(vault_root, &b.vault_root, "grant vault_root");
     assert_eq!(stream_keys, &b.stream_keys, "grant stream_keys");
     assert_eq!(read_bounds, &b.read_bounds, "grant read_bounds");
+    assert_eq!(statements, &b.statements, "grant statements");
 }
 
 /// As [`assert_same_grant`], for [`PairingPayload`].
@@ -94,6 +96,7 @@ fn assert_same_payload(a: &PairingPayload, b: &PairingPayload) {
         vault_root,
         stream_keys,
         read_bounds,
+        statements,
     } = a;
     assert_eq!(id_s_pub, &b.id_s_pub, "payload id_s_pub");
     assert_eq!(id_d_pub, &b.id_d_pub, "payload id_d_pub");
@@ -112,4 +115,5 @@ fn assert_same_payload(a: &PairingPayload, b: &PairingPayload) {
     assert_eq!(vault_root, &b.vault_root, "payload vault_root");
     assert_eq!(stream_keys, &b.stream_keys, "payload stream_keys");
     assert_eq!(read_bounds, &b.read_bounds, "payload read_bounds");
+    assert_eq!(statements, &b.statements, "payload statements");
 }

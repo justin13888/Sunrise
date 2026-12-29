@@ -622,6 +622,7 @@ fn op_payload(inner: InnerOp) -> OpPayload {
         | InnerOp::StreamWriterCert(_)
         | InnerOp::StreamShareGrant(_)
         | InnerOp::DeviceReadBound(_)
+        | InnerOp::DeviceKeyRequest(_)
         // A digest says what a replica holds, not what anyone did.
         | InnerOp::StreamDigest(_)
         // A field-level write of a task is replayed onto the task before
