@@ -314,7 +314,8 @@ impl Keychain {
     /// here since `since_ms`: `None` where not, or where no epoch counts.
     ///
     /// The answer is the other devices known to have made one of them, as they
-    /// themselves say. `core-v0.2.0` is not among them, since it names no maker.
+    /// themselves say. `core-v0.2.0` is not among them, since it names no maker,
+    /// also where another device says that it made the key.
     ///
     /// # Errors
     /// SQLite failure.
@@ -339,9 +340,10 @@ impl Keychain {
             "SELECT DISTINCT o.made_by FROM stream_keys k
              JOIN stream_key_origins o ON o.stream_id = k.stream_id
               AND o.epoch = k.epoch AND o.key_id = k.key_id
-             WHERE {at} AND o.known_from_seq = 0 AND o.made_by != ?3
+             WHERE {at} AND o.known_from_seq = 0 AND o.made_by = o.named_by
+               AND o.made_by != ?3
                AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
-                               WHERE n.device_id IN (o.named_by, o.made_by))"
+                               WHERE n.device_id = o.made_by)"
         ))?;
         let me = self.device_id;
         let makers = stmt.query_map(params![&stream_id[..], epoch, &me[..]], |r| {
@@ -551,11 +553,27 @@ impl Keychain {
         if p.epoch < GENESIS_EPOCH || *sender == self.device_id {
             return Ok(());
         }
+        self.record_what_it_names(tx, p, sender)?;
         if p.held_by.is_empty() && matches!(p.recipient, Recipient::Identity(_)) {
             let key = (&p.stream_id, p.epoch, &p.key_id[..]);
             return insert_origin_row(tx, key, sender, sender, seq);
         }
         self.record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by, sender)
+    }
+
+    /// Record what an envelope says its key goes with, for one of another device:
+    /// the revocations it comes after and the account identity it is under.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn record_what_it_names(
+        &self,
+        tx: &Transaction<'_>,
+        p: &KeyEnvelopePayload,
+        sender: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        self.record_known_revocations(tx, p, sender)?;
+        self.record_named_identity(tx, p, sender)
     }
 
     /// The wrapped key this device prefers at `(stream_id, epoch)`.

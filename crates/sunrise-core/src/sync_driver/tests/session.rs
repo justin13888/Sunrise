@@ -555,12 +555,13 @@ fn rests(core: &Core) -> i64 {
     assert_eq!(conn.execute(&sql, [domain]).unwrap(), 1);
     let sql = format!(
         "INSERT INTO stream_key_holders (stream_id, epoch, key_id, holder_device_id, named_by)
-         SELECT stream_id, epoch, key_id, zeroblob(15) || x'01', zeroblob(15) || x'01'
+         SELECT stream_id, epoch, key_id, CAST(zeroblob(15) || x'01' AS BLOB),
+                CAST(zeroblob(15) || x'01' AS BLOB)
          FROM stream_keys WHERE stream_id = ?1 AND {live}"
     );
     conn.execute(&sql, [domain]).unwrap();
     let sql = "INSERT OR IGNORE INTO device_read_bounds (device_id, first_bound_at_ms)
-               VALUES (zeroblob(15) || x'02', 1)";
+               VALUES (CAST(zeroblob(15) || x'02' AS BLOB), 1)";
     conn.execute(sql, []).unwrap();
     highest(conn)
 }

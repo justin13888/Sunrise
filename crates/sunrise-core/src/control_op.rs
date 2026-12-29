@@ -134,6 +134,24 @@ pub struct KeyEnvelopePayload {
     /// 38 writes none and ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_by: Vec<KeyHolder>,
+    /// The revocations the sender knew of, and those whoever made the key said it
+    /// knew of. A recipient that lacks one does not pass the key on for a
+    /// certificate, which can be the revoked device's own (#1600, ADR-0041
+    /// §Decision 4). It reads with the key and writes under it all the same.
+    ///
+    /// Absent when empty. A build before `DOC_SCHEMA_V` 41 writes none and
+    /// ignores it, so an envelope without it says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<KnownRevocation>,
+    /// The account identity the sender was under, or a later one it was told the
+    /// key goes with and does not know. All zero where the sender had made the key
+    /// for the next identity and had not moved to it.
+    ///
+    /// A recipient that does not know that identity does not seal the key to the
+    /// one it does know, which a removed device can hold (#1600, ADR-0041
+    /// §Decision 4). Absent and ignored before `DOC_SCHEMA_V` 41, as `after` is.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
+    pub identity: Option<[u8; 16]>,
 }
 
 /// A device known to hold a Stream key, named by a [`KeyEnvelopePayload`].
@@ -142,6 +160,31 @@ pub struct KeyHolder {
     /// The device.
     #[serde(with = "serde_bytes")]
     pub device_id: [u8; 16],
+}
+
+/// A revocation the sender of a [`KeyEnvelopePayload`] knew of.
+///
+/// Named by what the ledger of revocations keeps, and not by its place in the
+/// log, which a compacted log no longer has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownRevocation {
+    /// The device that was cut off.
+    #[serde(with = "serde_bytes")]
+    pub device_id: [u8; 16],
+    /// The device that revoked it. All zero where the sender has the cut from
+    /// its sponsor and not yet the revocation, and where the device that revoked
+    /// it is cut off too. Anybody's later withdrawal then answers it.
+    #[serde(with = "serde_bytes")]
+    pub revoked_by: [u8; 16],
+    /// The revocation's own time, which a withdrawal of it comes after. With no
+    /// revocation to name, when the sender learned of the cut.
+    pub hlc_ms: u64,
+    /// The rest of that time.
+    pub hlc_logical: u32,
+    /// Whether the account identity signed it (ADR-0058). Only a withdrawal the
+    /// identity signed too takes such a one back. Absent when false.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub by_identity: bool,
 }
 
 /// Why a device was revoked.
@@ -697,9 +740,18 @@ sunrise_id::describe_value_types! {
             key_id: [u8; 8];
             hpke_ciphertext: Vec<u8>;
             held_by: Vec<KeyHolder>;
+            after: Vec<KnownRevocation>;
+            identity: Option<[u8; 16]>;
         }
         KeyHolder {
             device_id: [u8; 16];
+        }
+        KnownRevocation {
+            device_id: [u8; 16];
+            revoked_by: [u8; 16];
+            hlc_ms: u64;
+            hlc_logical: u32;
+            by_identity: bool;
         }
         DeviceRevokePayload {
             revoked_device_id: [u8; 16];
@@ -916,8 +968,19 @@ mod tests {
         }
     }
 
+    fn a_known_revocation() -> KnownRevocation {
+        KnownRevocation {
+            device_id: [7u8; 16],
+            revoked_by: [8u8; 16],
+            hlc_ms: 1_700_000_000_000,
+            hlc_logical: 3,
+            by_identity: true,
+        }
+    }
+
     #[test]
     fn key_envelope_records_write_their_described_names() {
+        assert_wire_names("KnownRevocation", &a_known_revocation(), &[]);
         assert_wire_names(
             "KeyEnvelopePayload",
             &KeyEnvelopePayload {
@@ -929,6 +992,8 @@ mod tests {
                 held_by: vec![KeyHolder {
                     device_id: [6u8; 16],
                 }],
+                after: vec![a_known_revocation()],
+                identity: Some([9u8; 16]),
             },
             &[],
         );
@@ -1118,6 +1183,7 @@ mod tests {
         let checked = [
             "KeyEnvelopePayload",
             "KeyHolder",
+            "KnownRevocation",
             "DeviceRevokePayload",
             "DeviceRevokeByIdentityPayload",
             "DeviceRevokeWithdrawPayload",
@@ -1298,6 +1364,8 @@ mod tests {
             key_id: [4u8; 8],
             hpke_ciphertext: vec![5u8; 80],
             held_by: Vec::new(),
+            after: Vec::new(),
+            identity: None,
         };
         let mut buf = Vec::new();
         ciborium::ser::into_writer(&p, &mut buf).unwrap();
@@ -1447,10 +1515,15 @@ mod tests {
                 key_id in any::<[u8; 8]>(),
                 hpke_ciphertext in blob(),
                 holders in proptest::collection::vec(any::<[u8; 16]>(), 0..4),
+                known in proptest::collection::vec(any::<([u8; 16], [u8; 16], u64, u32, bool)>(), 0..4),
+                identity in any::<Option<[u8; 16]>>(),
             ) {
                 let held_by = holders.into_iter().map(|device_id| KeyHolder { device_id }).collect();
+                let after = known.into_iter().map(|(device_id, revoked_by, hlc_ms, hlc_logical, by_identity)| {
+                    KnownRevocation { device_id, revoked_by, hlc_ms, hlc_logical, by_identity }
+                }).collect();
                 let p = KeyEnvelopePayload {
-                    stream_id, epoch, recipient, key_id, hpke_ciphertext, held_by,
+                    stream_id, epoch, recipient, key_id, hpke_ciphertext, held_by, after, identity,
                 };
                 prop_assert_eq!(round_trip(&p), p);
             }

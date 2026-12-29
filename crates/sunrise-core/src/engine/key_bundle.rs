@@ -8,7 +8,7 @@
 //!   only while it signs under the identity in force and this replica has not
 //!   bounded it, and only the keys it may write under.
 //! - **Whether a pinned bundle is one to keep.** It must verify under the
-//!   identity in force, and its publisher must not be a device this replica
+//!   identity in force, or be of one this device was told of and does not know, and its publisher must not be a device this replica
 //!   has bounded: a revoked device that pinned a bundle of the epochs it was
 //!   cut at is replaced by the next honest publisher.
 //! - **Absorbing one**, which is how a device restored from the recovery code
@@ -50,6 +50,10 @@ pub(crate) enum PinnedKeyBundle {
     /// Not one to keep: malformed, of another identity, forged, or published
     /// by a device this replica has bounded. Named for the log.
     Refused(&'static str),
+    /// Sealed to an account identity this device does not know, and a member says
+    /// that keys here go with that one (`KeyEnvelopePayload::identity`). It cannot be
+    /// checked, and is probably the account's, so it is left where it is.
+    OfANextIdentity,
 }
 
 /// What absorbing a key bundle did.
@@ -98,7 +102,7 @@ impl Engine {
                 return Ok(None);
             }
             self.keychain
-                .account_stream_keys_tx(tx)
+                .account_stream_keys_tx(tx, &self.known_identities(tx)?)
                 .map(Some)
                 .map_err(crate::keychain::sqlite_from)
         })?;
@@ -139,6 +143,11 @@ impl Engine {
         };
         let verified = match self.keychain.verify_key_bundle(&bundle) {
             Ok(v) => v,
+            Err(KeychainError::KeyBundle(KeyBundleError::OtherIdentity))
+                if self.is_a_next_identity(db.conn(), &bundle.header().identity_id)? =>
+            {
+                return Ok(PinnedKeyBundle::OfANextIdentity);
+            }
             Err(KeychainError::KeyBundle(e)) => return Ok(PinnedKeyBundle::Refused(refusal(&e))),
             Err(e) => return Err(EngineError::Keychain(e.to_string())),
         };

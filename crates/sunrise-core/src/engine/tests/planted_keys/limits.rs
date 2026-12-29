@@ -80,35 +80,9 @@ fn an_older_build_that_lost_touch_costs_one_epoch() {
     assert_eq!(count(&n), before + 1);
 }
 
-/// **A relay that sends an epoch before the revocation it was minted for has it
-/// sealed to the revoked device** (#1600). A revokes R, and the founder mints for
-/// it. C is sent the epoch and R's certificate, and not A's revocation. Nothing
-/// is missing from the founder's own log, so C cannot tell.
-#[test]
-fn a_relay_that_reorders_has_an_epoch_sealed_to_a_revoked_device() {
-    let c = 4;
-    let mut n = account(5);
-    let r_id = n[R].id();
-    n[A].revoke(r_id);
-    pass(&mut n, A, FOUNDER);
-    rotate(&mut n[FOUNDER], META_STREAM);
-    let epoch = writes_under(&mut n[FOUNDER], META_STREAM);
-    assert!(!holds(&n[R], META_STREAM, &epoch));
-
-    pass(&mut n, FOUNDER, c);
-    assert!(holds(&n[c], META_STREAM, &epoch));
-    n[R].publish_cert();
-    pass(&mut n, R, c);
-    pass(&mut n, c, R);
-    assert!(holds(&n[R], META_STREAM, &epoch), "#1600 is fixed");
-
-    // It ends once a device that knows of R writes, having heard from C.
-    settle_with(&mut n, false);
-    assert_settled(&mut n, &[A, FOUNDER, B, c], &[R]);
-}
-
-/// **`core-v0.2.0` does so even where the minting device's own log has a hole**
-/// (#1600), which a newer device notices
+/// **`core-v0.2.0` answers a certificate with an epoch whose revocation it was
+/// not sent**, and so seals it to the revoked device. It reads neither the
+/// revocations the epoch names (`early`) nor the hole in its maker's log
 /// (`passed_on::an_epoch_whose_minter_was_not_heard_out_is_not_passed_on`). It
 /// cannot be changed. Updating every device before one is removed avoids it.
 ///

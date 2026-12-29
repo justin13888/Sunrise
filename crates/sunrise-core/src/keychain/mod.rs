@@ -139,6 +139,7 @@
 
 mod crypto;
 mod device;
+mod early;
 mod envelopes;
 /// One real vault, sealed by this build and committed, that the keychain must
 /// open. Test-only, and a module inside the crate rather than a file under
@@ -149,6 +150,7 @@ mod held_shares;
 mod legacy;
 #[cfg(test)]
 mod older_build;
+mod other_identity;
 mod pairing;
 mod predicates;
 mod provenance;
@@ -164,6 +166,7 @@ use crate::unlock::IdentitySeed;
 use parking_lot::Mutex;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicUsize;
 use sunrise_crypto::identity_transition::IdentityTransitionError;
 use sunrise_crypto::{
     identity_id_from_pub, DeviceDhKeyPair, DeviceSigningKeyPair, HpkeError, IdentityDhKeyPair,
@@ -184,6 +187,7 @@ use device::{
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
+pub(crate) use other_identity::{KnownIdentities, NEXT_IDENTITY};
 pub(crate) use provenance::{
     is_damaged_row, KeyToSend, KeysByStream, PairingStreamKeys, MAX_KEY_HOLDERS,
 };
@@ -749,6 +753,8 @@ pub struct Keychain {
     /// *live epoch* is never read from here — that comes from the table inside
     /// the caller's transaction, where it is consistent by construction.
     cache: StreamKeyCache,
+    /// How many keys the last key bundle was without, for their account identity.
+    left_out: AtomicUsize,
     /// Engine unit tests only: mint and look up Stream keys by the
     /// pre-ADR-0024 derivation instead of drawing them at random.
     ///
@@ -1326,6 +1332,7 @@ impl Keychain {
             }),
             vault_root,
             cache: Mutex::new(HashMap::new()),
+            left_out: AtomicUsize::new(0),
             #[cfg(test)]
             test_derived_keys: false,
             #[cfg(test)]
@@ -1721,6 +1728,7 @@ impl Keychain {
             }),
             vault_root,
             cache: Mutex::new(HashMap::new()),
+            left_out: AtomicUsize::new(0),
             test_derived_keys,
             older_build: older_build::OlderBuild::default(),
         }

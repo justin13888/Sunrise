@@ -354,6 +354,17 @@ impl Core {
                 "the search indexes could not be written at open; the next open tries again"
             );
         }
+        // What the keys an earlier build was sent come after, and which account
+        // identity they go with: that build ignored both (issue #1600). Before
+        // anything below can seal a key to a device or to the identity.
+        if let Err(e) = engine.read_key_statements(&mut db) {
+            tracing::warn!(
+                ev = "core.key.statements_unread",
+                cause = %e,
+                "what the envelopes in the log say of their keys could not be read at \
+                 open; the next open tries again"
+            );
+        }
         // Replay what an earlier build parked because it did not know the
         // op's kind (issue #320, ADR-0045 §4). This is the upgrade the parking
         // was waiting for, and nothing else would bring those ops back: they

@@ -370,7 +370,10 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// the op, reads the anchor as midnight and generates there. So the feature
 /// `routine.all_day` refuses the write while a current device lacks it; no
 /// floor.
-pub const DOC_SCHEMA_V: u16 = 40;
+///
+/// `41` adds `after` and `identity` to `KeyEnvelope` (#1600): the revocations and
+/// the account identity a key goes with. A v40 build ignores both: no feature or floor.
+pub const DOC_SCHEMA_V: u16 = 41;
 
 mod fingerprint;
 #[cfg(test)]
@@ -791,7 +794,9 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// holds a Stream key, with who made it. It is filled from
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
 /// longer read. No projection moves.
-pub const STORAGE_V: u16 = 68;
+///
+/// `69` is migration `0069_stream_key_revocations.sql` (#1600). No projection moves.
+pub const STORAGE_V: u16 = 69;
 
 #[cfg(test)]
 mod tests;

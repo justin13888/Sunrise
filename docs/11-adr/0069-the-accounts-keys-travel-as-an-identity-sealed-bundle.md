@@ -41,8 +41,9 @@ n_keys)`. The header is the HPKE AAD and the whole is signed by the
 publisher's `D_S`.
 
 It carries the keys `Keychain::account_stream_keys_tx` returns: every epoch of
-every stream, except a key known only from read-bounded devices, and at the
-highest epoch one such a device holds (ADR-0041 §4).
+every stream, except a key known only from read-bounded devices, at the
+highest epoch one such a device holds, and one that goes with an account identity
+the publisher does not know (ADR-0041 §4).
 
 Rejected: sealing the bundle to the recovery blob's identity rather than the
 identity in force. After a rotation that did not carry the recovery code, the
@@ -84,7 +85,8 @@ whether this device should publish (`crates/sunrise-core/src/key_bundle_sync.rs`
   waits until it has absorbed the other's keys.
 - If the pinned bundle is not one to keep (malformed, another identity's, a
   signature that does not verify, or published by a device this replica has
-  bounded), it replaces it whatever it carries.
+  bounded), it replaces it whatever it carries. One of an identity that a member
+  has named and this device does not know is left in place (ADR-0041 §4).
 
 A rotation, a new stream and a revocation each add keys, so each is published
 by the first device to hold the new set, which is normally the one that

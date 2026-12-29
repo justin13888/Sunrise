@@ -257,6 +257,75 @@ impl Core {
         Ok(self.seal_snapshot(stream)?.ok())
     }
 
+    /// Send this device's certificate again, which asks for the keys it lacks.
+    pub(crate) fn republish_cert(&self) {
+        let mut db = self.db.lock();
+        self.engine.publish_device_cert_again(&mut db);
+    }
+
+    /// Forget what `holder` was sent, so that it is sent it again.
+    pub(crate) fn forget_sent_to(&self, holder: &[u8; 16]) {
+        let sql = "DELETE FROM stream_key_holders WHERE holder_device_id = ?1";
+        let db = self.db.lock();
+        db.conn().execute(sql, [&holder[..]]).unwrap();
+    }
+
+    /// How many of this vault's rows say it sealed `key` to `holder` itself.
+    pub(crate) fn sealed_to(&self, key: &[u8; 32], holder: &[u8; 16]) -> i64 {
+        let id = sunrise_crypto::stream_key_id(&sunrise_crypto::StreamKey::from_bytes(*key));
+        let sql = "SELECT count(*) FROM stream_key_holders
+                   WHERE holder_device_id = ?1 AND named_by = ?2 AND key_id = ?3";
+        let by = self.device_id();
+        let db = self.db.lock();
+        let row = db
+            .conn()
+            .query_row(sql, [&holder[..], &by[..], &id[..]], |r| r.get(0));
+        row.unwrap()
+    }
+
+    /// Whether a member said that `key` comes after a revocation this device lacks.
+    pub(crate) fn is_early(&self, key: &[u8; 32]) -> bool {
+        let id = sunrise_crypto::stream_key_id(&sunrise_crypto::StreamKey::from_bytes(*key));
+        let sql = "SELECT stream_id, epoch FROM stream_keys WHERE key_id = ?1";
+        let mut db = self.db.lock();
+        db.with_tx(|tx| {
+            let (stream, epoch): (Vec<u8>, u32) =
+                tx.query_row(sql, [&id[..]], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let stream = crate::bytes::to16(&stream).unwrap();
+            crate::keychain::Keychain::is_early_tx(tx, &stream, epoch, id)
+        })
+        .unwrap()
+    }
+
+    /// The key this device writes to `stream` under, where it has one.
+    pub(crate) fn live_key(&self, stream: [u8; 16]) -> Option<(u32, [u8; 32])> {
+        let mut db = self.db.lock();
+        let live = db.with_tx(|tx| self.engine.keychain().current_stream_key_tx(tx, &stream));
+        live.unwrap().map(|(epoch, key)| (epoch, *key.as_bytes()))
+    }
+
+    /// Put this vault back to what a build before migration 0069 left, with the last
+    /// certificate of `sender` parked as an op of a kind it did not know.
+    pub(crate) fn as_before_key_statements(&self, sender: &[u8; 16]) {
+        let db = self.db.lock();
+        db.conn()
+            .execute_batch(
+                "DELETE FROM stream_key_revocations;
+                 DELETE FROM stream_key_identities;
+                 DELETE FROM stream_key_statements_read;",
+            )
+            .unwrap();
+        let parked = db.conn().execute(
+            "INSERT INTO parked_ops
+                 (op_id, reason, kind, hlc_logical, parked_under_doc_schema_v, parked_at_ms)
+             SELECT op_id, 'unknown_kind', inner_kind, 0, 40, 0 FROM ops
+             WHERE device_id = ?1 AND inner_kind = 'device.cert'
+             ORDER BY seq DESC LIMIT 1",
+            [&sender[..]],
+        );
+        assert_eq!(parked.unwrap(), 1);
+    }
+
     /// Write a digest of `stream`, due or not.
     pub(crate) fn publish_digest(&self, stream: [u8; 16]) {
         let mut db = self.db.lock();

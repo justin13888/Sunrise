@@ -2366,6 +2366,10 @@
         {
             "fields": [
                 {
+                    "name": "after",
+                    "type": "Vec<KnownRevocation>"
+                },
+                {
                     "name": "epoch",
                     "type": "u32"
                 },
@@ -2376,6 +2380,10 @@
                 {
                     "name": "hpke_ciphertext",
                     "type": "Vec<u8>"
+                },
+                {
+                    "name": "identity",
+                    "type": "Option<[u8;16]>"
                 },
                 {
                     "name": "key_id",
@@ -2418,6 +2426,33 @@
             ],
             "keeps_unknowns": false,
             "name": "KeyShare",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "by_identity",
+                    "type": "bool"
+                },
+                {
+                    "name": "device_id",
+                    "type": "[u8;16]"
+                },
+                {
+                    "name": "hlc_logical",
+                    "type": "u32"
+                },
+                {
+                    "name": "hlc_ms",
+                    "type": "u64"
+                },
+                {
+                    "name": "revoked_by",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "KnownRevocation",
             "shape": "record"
         },
         {

@@ -73,6 +73,10 @@ fn a_v13_vault_migrates_all_the_way_forward() {
         // which would fail on every write without it.
         "stream_key_holders",
         "stream_key_origins",
+        "stream_key_revocations",
+        "stream_key_identities",
+        "stream_key_statements_read",
+        "shut_out_identities",
         "stream_key_senders",
         "key_envelope_recipients",
         "relay_revocation_intents",

@@ -250,6 +250,10 @@ fn age(path: &std::path::Path) {
         .execute_batch(
             "DROP TABLE stream_key_holders;
              DROP TABLE stream_key_origins;
+             DROP TABLE stream_key_revocations;
+             DROP TABLE stream_key_identities;
+             DROP TABLE shut_out_identities;
+             DROP TABLE stream_key_statements_read;
              DROP TABLE search_terms;
              ALTER TABLE tasks DROP COLUMN never_stale;
              DROP TABLE pin_repairs;
