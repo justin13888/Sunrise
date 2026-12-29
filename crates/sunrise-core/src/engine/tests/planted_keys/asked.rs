@@ -302,6 +302,27 @@ fn a_request_is_read_only_so_far() {
     assert_eq!(asks(&mut n[B], &lacks), 0);
 }
 
+/// **A request that cannot be answered is stored like any other op.** No key can be sealed
+/// to a device that certified itself with a zero `D_D`. If that failed the op, every member
+/// would stop there and read nothing the device wrote after.
+#[test]
+fn a_request_of_a_device_nothing_can_be_sealed_to_stops_nobody() {
+    let mut n = account(4);
+    b_is_away(&mut n);
+    let b_id = n[B].id();
+    let sql = "UPDATE devices SET d_d_pub = zeroblob(32) WHERE device_id = ?";
+    assert_eq!(n[A].db.conn().execute(sql, [&b_id[..]]).unwrap(), 1);
+    let before = own_meta_ops(&n[A]).len();
+    assert_eq!(asks(&mut n[B], &[(META_STREAM, 3)]), 1);
+    hears_the_last(&mut n, B, A);
+    assert_eq!(own_meta_ops(&n[A]).len(), before);
+    let sql = "SELECT count(*) FROM ops WHERE device_id = ? AND inner_kind = 'device.key_request'";
+    let kept: i64 = (n[A].db.conn())
+        .query_row(sql, [&b_id[..]], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 1);
+}
+
 /// **A device that is cut off asks for nothing** once it knows, and an account with
 /// requests in it settles like any other.
 #[test]

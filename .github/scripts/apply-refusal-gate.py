@@ -127,6 +127,7 @@ PROPAGATES: dict[str, str] = {
     "record_key_recipient": "stream_key_holders provenance write",
     "record_key_holders": "stream_key_holders provenance write",
     "record_envelope": "stream_key_origins provenance write",
+    "answer_key_request": "key backfill; a device that is owed nothing, or cannot be sealed to, is Ok",
     "cap_device_revoke_targets": "device_revoke_ops count; a capped target is Ok(true)",
     "refold_device_revocations": "register fold",
     "compact_device_revoke_ops": "device_revoke_ops delete",

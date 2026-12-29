@@ -371,11 +371,9 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// `routine.all_day` refuses the write while a current device lacks it; no
 /// floor.
 ///
-/// `41` adds `after` and `identity` to `KeyEnvelope` (#1600): the revocations and
-/// the account identity a key goes with. A v40 build ignores both: no feature or floor.
-///
-/// `42` adds the control family `DeviceKeyRequest` (#1622, ADR-0088). A v41 build parks
-/// it, so it answers no request and loses nothing: no feature or floor.
+/// `41` adds `after` and `identity` to `KeyEnvelope` (#1600), which a v40 build
+/// ignores. `42` adds the control family `DeviceKeyRequest` (#1622, ADR-0088), which a
+/// v41 build parks: it answers no request. Neither needs a feature or a floor.
 pub const DOC_SCHEMA_V: u16 = 42;
 
 mod fingerprint;
@@ -796,11 +794,8 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// §Decision 4): `stream_key_holders`, one row per statement that a device
 /// holds a Stream key, with who made it. It is filled from
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
-/// longer read. No projection moves.
-///
-/// `69` is migration `0069_stream_key_revocations.sql` (#1600). No projection moves.
-///
-/// `70` is migration `0070_key_requests.sql` (#1622). No projection moves.
+/// longer read. No projection moves, nor with `69` and `70`, which add the tables of
+/// `0069_stream_key_revocations.sql` (#1600) and `0070_key_requests.sql` (#1622).
 pub const STORAGE_V: u16 = 70;
 
 #[cfg(test)]
