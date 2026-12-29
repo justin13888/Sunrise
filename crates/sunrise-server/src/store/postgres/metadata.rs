@@ -329,6 +329,7 @@ impl MetadataStore for PgStore {
 
     async fn relay_append(
         &self,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -339,13 +340,14 @@ impl MetadataStore for PgStore {
         caps: DurableCaps,
     ) -> Result<Appended, MetadataError> {
         Self::relay_append_from(
-            self, 0, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
+            self, 0, account_id, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
         )
         .await
     }
     async fn relay_append_from(
         &self,
         from: ConnId,
+        account_id: &str,
         key: StreamKey,
         bytes: &[u8],
         heads: &[FrameHead],
@@ -356,7 +358,7 @@ impl MetadataStore for PgStore {
         caps: DurableCaps,
     ) -> Result<Appended, MetadataError> {
         Self::relay_append_from(
-            self, from, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
+            self, from, account_id, key, bytes, heads, n_ops, ops_h, batch_id, now_ms, caps,
         )
         .await
     }
