@@ -47,6 +47,11 @@ final class UITestTouchWatch: UIGestureRecognizer {
         }
     }
 
+    /// A button's own recognizer acts as the finger goes down, and one that acts
+    /// stops the others: this one was then told no more of that touch, and a tap
+    /// on Add that was cancelled went unseen (CI run 52419453051).
+    override func canBePrevented(by _: UIGestureRecognizer) -> Bool { false }
+
     override func touchesEnded(_: Set<UITouch>, with _: UIEvent) {
         write(Self.lifted)
     }
