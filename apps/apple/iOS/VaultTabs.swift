@@ -197,12 +197,19 @@ struct VaultTabs: View {
     /// A menu rather than a sixth tab, and that is measured rather than
     /// stylistic: a fifth content tab beside the search tab makes the system
     /// generate its own "More" list and re-home this app's tabs inside it. A
-    /// toolbar menu is what iOS offers for secondary destinations, and it
-    /// keeps every one of them exactly one tap away.
+    /// toolbar menu is what iOS offers for secondary destinations. It scrolls on
+    /// every iPhone, so Undo and Settings come first, above the fold.
     @ToolbarContentBuilder
     private var overflowMenu: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu(L10n.Ios.more, systemImage: "ellipsis.circle") {
+                Section {
+                    keys.keymap.menuRow(models.undo.undoTitle, "arrow.uturn.backward", .undo) {
+                        Task { await models.undo.undo() }
+                    }
+                    .disabled(!models.undo.canUndo)
+                    keys.keymap.menuRow(L10n.Ios.settings, "gearshape", .settings) { showingSettings = true }
+                }
                 Section(L10n.Ios.sectionToday) {
                     menuLink(to: .morning)
                     menuLink(to: .evening)
@@ -214,8 +221,8 @@ struct VaultTabs: View {
                 Section {
                     menuLink(to: .routines)
                     menuLink(to: .review)
+                    TimeAwayMenuRow(model: models.shifts, keymap: keys.keymap)
                 }
-                TimeAwayMenuRows(model: models.shifts, keymap: keys.keymap)
                 // The Mac's File ▸ Import / Export Calendar, which is a scene
                 // command there and has no counterpart here — so it lands in
                 // the same overflow the tab-less screens do. `importIcal` runs
@@ -237,13 +244,6 @@ struct VaultTabs: View {
                     }
                     .disabled(surfaces.ical == nil)
                     .accessibilityIdentifier("ical.export")
-                }
-                Section {
-                    keys.keymap.menuRow(models.undo.undoTitle, "arrow.uturn.backward", .undo) {
-                        Task { await models.undo.undo() }
-                    }
-                    .disabled(!models.undo.canUndo)
-                    keys.keymap.menuRow(L10n.Ios.settings, "gearshape", .settings) { showingSettings = true }
                 }
             }
             .accessibilityIdentifier("more")

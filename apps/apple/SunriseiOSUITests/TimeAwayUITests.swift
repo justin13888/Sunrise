@@ -119,6 +119,59 @@ final class TimeAwayUITests: SunriseUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists }, "the bar is gone")
     }
 
+    /// Browse's More menu is taller than a small phone, so what is below the
+    /// fold has to be chosen: never Undo or Settings, and nothing out of reach,
+    /// with time away running and without.
+    func testTheMoreMenuKeepsUndoAndSettingsAboveTheFold() {
+        createVault()
+        checkTheMoreMenu(timeAway: "Start Time Away…")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        reach(app.buttons["Start Time Away…"])
+        activate(app.buttons["Start Time Away…"], named: "Start Time Away")
+        enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        activate(app.buttons["time-away.save"], named: "Start")
+        XCTAssertTrue(app.buttons["time-away.mark"].appears(within: 10), "the bar shows it")
+        checkTheMoreMenu(timeAway: "Time away")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        reach(app.buttons["Time away"])
+        activate(app.buttons["Time away"], named: "Time away")
+        for row in ["Change Time Away…", "End Time Away", "Start Time Away…"] {
+            XCTAssertTrue(app.buttons[row].appears(within: 10), "\(row) is one level down")
+        }
+    }
+
+    func testTheMoreMenuKeepsUndoAndSettingsAboveTheFoldAtTheLargestTextSize() {
+        relaunch(adding: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["onboarding.create"].appears(within: 20), "the app opened on first run")
+        reach(app.buttons["onboarding.create"])
+        createVault()
+        checkTheMoreMenu(timeAway: "Start Time Away…")
+    }
+
+    /// Open the menu, look at what shows before anything is scrolled, reach
+    /// every row from the top down, and close it.
+    private func checkTheMoreMenu(timeAway: String) {
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        let undo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Undo'")).firstMatch
+        XCTAssertTrue(undo.appears(within: 10), "the menu opened")
+        picture("the menu")
+        for (row, name) in [(undo, "Undo"), (app.buttons["Settings"], "Settings")] {
+            XCTAssertTrue(waitUntil(timeout: 5) { row.isHittable }, "\(name) shows without scrolling")
+        }
+        for name in [
+            "Morning", "Evening", "Triage", "Here Now", "Routines", "Review", timeAway,
+            "Import calendar…", "Export calendar"
+        ] {
+            let row = app.buttons[name].firstMatch
+            reach(row)
+            XCTAssertTrue(row.exists && row.isHittable, "\(name) can be reached")
+        }
+        picture("the menu's end")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.6)).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !app.buttons["Export calendar"].exists }, "the menu closed")
+    }
+
     /// The bar is beside what the screen shows, and not over any of it.
     private func assertCoversNothing(_ mark: XCUIElement) {
         picture("beside the bar")
