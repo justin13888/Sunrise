@@ -555,7 +555,12 @@ device's fold does not believe it (ADR-0078), the one that named it did.
   latest cut before older ones. In an account that has cut off more than that, the
   oldest are not named, and a key says nothing of them.
 - *What a device names stops counting once it is cut off itself.* A revocation only
-  such devices named is then no longer known of here.
+  such devices named is then no longer known of here. A removed device can bring that
+  about on purpose. Where its removal has not arrived, it revokes the devices that named
+  it. To the device that has not heard, their keys are then ones a cut-off device had a
+  hand in, and it seals those it wrote under to every member that lacks them (*What was
+  written under a planted key*), the removed device included
+  ([#1640](https://github.com/justin13888/Sunrise/issues/1640)).
 - *An envelope without the field says nothing*, and the key is passed on as before.
   Refusing it would lock new devices out of every account that has an older build. A
   build before migration 0069 takes such an envelope and ignores what it names. The
