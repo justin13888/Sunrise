@@ -25,7 +25,7 @@
 //! (`device_id`, `seq`) via [`sunrise_cbor::decode_envelope_header`], which
 //! reads the envelope's cleartext routing fields and never touches the
 //! ciphertext field, and the envelope's signature, which retention checks
-//! before it deletes an op ([`crate::op_sig`]). Storing opaque bytes it already relays is not a new
+//! before it deletes an op (`op_sig.rs`). Storing opaque bytes it already relays is not a new
 //! privilege: `docs/06-server/overview.md` lists reading op *contents* as the
 //! non-responsibility, and durable encrypted op storage as an explicit
 //! responsibility.
