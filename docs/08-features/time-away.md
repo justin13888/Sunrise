@@ -26,11 +26,12 @@ the CLI (`sunrise shift`) and the bindings keep `Shift`.
   streams and contexts to keep in view, a time zone and a place. The time zone
   moves the routines set to use local time. **The place is a note**: nothing
   follows it.
-- **The mark** is on screen while one runs: its name beside a suitcase in the
-  Mac's toolbar, and a bar above the tabs on iPhone and iPad. Both are in the
-  layout, over nothing, and neither takes the keyboard. VoiceOver reads "Time
-  away:" and the name, and until when. Pressing it opens the sheet, whose first
-  button is **End time away**.
+- **The mark** is on screen while one runs: "Time away:" and its name beside a
+  suitcase, in the Mac's toolbar and in a bar across the top on iPhone and iPad.
+  At the largest text sizes the bar shows the name alone. Both are in the layout,
+  over nothing, and neither takes the keyboard. VoiceOver reads "Time away:" and
+  the name, and until when. Pressing it opens the sheet, whose first button is
+  **End time away**.
 - **End Time Away** and **Change Time Away…** are commands too. They are greyed
   out while none runs. A key of the user's own for one says so then.
 - Starting, changing and ending are each one undo step.

@@ -101,25 +101,7 @@ extension VaultTabs {
                 // from the change feed, shown above every tab, and handed to
                 // the edit actions it disables.
                 .task { await models.editGate.follow(bridge) }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        SyncWarningBanner(presentation: models.sync.presentation)
-                        ReadOnlyBanner(model: models.editGate)
-                        ShiftMark(model: models.shifts)
-                        ShiftNotes(model: models.shifts)
-                        if let shortfall = models.undo.shortfall {
-                            NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
-                                .background(.bar)
-                        }
-                        if let report = models.attachReports.unseen {
-                            NoteBanner(text: report) { models.attachReports.dismissUnseen() }
-                                .background(.bar)
-                        }
-                        if let error = models.time.schedule.errorMessage {
-                            NoteBanner(text: error) { models.time.schedule.dismissError() }
-                        }
-                    }
-                }
+                .modifier(BannersOver(models: models))
                 .modifier(ShiftSurfaces(models: models, surfaces: surfaces) { surfaces.open(.entity($0)) })
                 .environment(\.editGate, models.editGate)
                 .environment(\.attachReports, models.attachReports)
@@ -272,6 +254,36 @@ extension View {
             ToolbarItem(placement: .topBarLeading) {
                 DateOverrideMenu(schedule: models.time.schedule, calendar: models.calendar)
             }
+        }
+    }
+}
+
+/// What the vault has to say, over every tab.
+///
+/// In a stack with the tabs and not an inset of them: a tab view hands an
+/// inset to what its screens scroll and not to their navigation bars, which
+/// the banners then cover with every button in them (#1603).
+private struct BannersOver: ViewModifier {
+    let models: VaultModels
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            SyncWarningBanner(presentation: models.sync.presentation)
+            ReadOnlyBanner(model: models.editGate)
+            ShiftMark(model: models.shifts)
+            ShiftNotes(model: models.shifts)
+            if let shortfall = models.undo.shortfall {
+                NoteBanner(text: shortfall) { models.undo.dismissLastAction() }
+                    .background(.bar)
+            }
+            if let report = models.attachReports.unseen {
+                NoteBanner(text: report) { models.attachReports.dismissUnseen() }
+                    .background(.bar)
+            }
+            if let error = models.time.schedule.errorMessage {
+                NoteBanner(text: error) { models.time.schedule.dismissError() }
+            }
+            content
         }
     }
 }

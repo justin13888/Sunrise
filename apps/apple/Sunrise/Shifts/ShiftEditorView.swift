@@ -81,7 +81,7 @@ struct ShiftEditorView: View {
     private func running(_ shift: ShiftItem) -> some View {
         Section {
             Text(L10n.TimeAway.started(when: start.formatted(date: .abbreviated, time: .shortened)))
-            Button(L10n.TimeAway.end, systemImage: "flag.checkered") {
+            Button(L10n.TimeAway.end) {
                 // The summary takes this sheet's place, so nothing closes it.
                 Task { await saving.run({ await model.end(shift) }, close: nil) }
             }

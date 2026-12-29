@@ -27,14 +27,15 @@ final class TimeAwayUITests: SunriseUITestCase {
             .withOffset(CGVector(dx: 24, dy: 0))
             .click()
         // A switch in a form is named by the text beside it, so by its place:
-        // the one after "Ends by itself" is the first stream's.
-        let trip = app.sheets.switches.element(boundBy: 1)
+        // after "Ends by itself" come the streams', the Inbox first.
+        let trip = app.sheets.switches.element(boundBy: 2)
         activate(trip, named: "Trip's switch")
         XCTAssertTrue(waitUntil(timeout: 5) { "\(trip.value ?? "")" == "1" }, "Trip is kept in view")
         activate(app.buttons["time-away.save"].firstMatch, named: "Start")
 
         let mark = any("time-away.mark")
         XCTAssertTrue(mark.appears(within: 10), "the toolbar shows it")
+        XCTAssertEqual(mark.label, "Time away: Tokyo", "and it is read out whole")
         let paused = any("paused-section")
         XCTAssertTrue(paused.appears(within: 10), "Today groups what it does not keep")
         XCTAssertFalse(app.staticTexts["Slides"].exists, "folded")

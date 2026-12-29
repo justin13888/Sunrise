@@ -75,6 +75,9 @@ struct ShiftMark: View {
     let model: ShiftModel
 
     @Environment(\.keymap) private var keymap
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var textSize
+    #endif
 
     var body: some View {
         if let active = model.active {
@@ -96,18 +99,24 @@ struct ShiftMark: View {
 
     #if os(macOS)
     private func label(_ active: ShiftItem) -> some View {
-        Label(active.name, systemImage: "suitcase")
+        // The whole of it, since a Mac's toolbar reads out what a button shows
+        // and not the label it is given.
+        Label(L10n.TimeAway.mark(name: active.name), systemImage: "suitcase")
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: 180)
+            .frame(maxWidth: 240)
     }
     #else
     private func label(_ active: ShiftItem) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "suitcase")
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.TimeAway.mark(name: active.name)).font(.subheadline.weight(.medium)).lineLimit(2)
+                // At the largest sizes the name alone, which is what tells one
+                // from another, and room for it.
+                Text(textSize.isAccessibilitySize ? active.name : L10n.TimeAway.mark(name: active.name))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
                 if let until = until(active) {
                     Text(until).font(.caption).foregroundStyle(.muted)
                 }

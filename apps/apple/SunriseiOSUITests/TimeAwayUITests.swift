@@ -1,7 +1,7 @@
 import XCTest
 
 /// Time away from start to end on the phone (#1603): More starts it, the bar
-/// above the tabs shows it, Today folds what it does not keep, and the bar's
+/// across the top shows it, Today folds what it does not keep, and the bar's
 /// sheet ends it into the summary.
 final class TimeAwayUITests: SunriseUITestCase {
     func testItIsStartedSeenAndEnded() {
@@ -32,11 +32,14 @@ final class TimeAwayUITests: SunriseUITestCase {
         let mark = app.buttons["time-away.mark"]
         XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
         XCTAssertEqual(mark.label, "Time away: Tokyo")
+        assertCoversNothing(mark)
+        XCTAssertTrue(app.buttons["more"].isHittable, "Browse's own buttons are still there to press")
 
         activate(app.tabBars.buttons["Today"], named: "the Today tab")
         let paused = app.buttons["paused-section"].firstMatch
         XCTAssertTrue(paused.appears(within: 10), "Today groups what it does not keep")
         XCTAssertFalse(app.staticTexts["Slides"].exists, "folded")
+        assertCoversNothing(mark)
         // Far from its words, which is where a thumb lands.
         paused.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["Slides"].appears(within: 10), "and one tap away")
@@ -63,7 +66,11 @@ final class TimeAwayUITests: SunriseUITestCase {
 
         activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
         activate(app.buttons["more"], named: "Browse's More menu")
-        activate(app.buttons["Start Time Away…"], named: "Start Time Away")
+        let start = app.buttons["Start Time Away…"]
+        // The menu scrolls at this size, and builds a row as it comes near.
+        XCTAssertTrue(app.buttons["Morning"].appears(within: 10), "the menu opened")
+        for _ in 0..<6 where !(start.exists && start.isHittable) { app.swipeUp() }
+        activate(start, named: "Start Time Away")
         XCTAssertTrue(app.textFields["time-away.name"].appears(within: 10), "the sheet opened")
         try audit("the sheet")
         enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
@@ -72,7 +79,7 @@ final class TimeAwayUITests: SunriseUITestCase {
         let mark = app.buttons["time-away.mark"]
         XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
         activate(app.tabBars.buttons["Today"], named: "the Today tab")
-        picture("the bar")
+        try audit("the bar")
         activate(mark, named: "the bar")
         let end = app.buttons["time-away.end"]
         XCTAssertTrue(end.appears(within: 10), "the sheet offers the end first")
@@ -82,6 +89,15 @@ final class TimeAwayUITests: SunriseUITestCase {
         try audit("the summary")
         activate(app.buttons["time-away.summary.done"], named: "Done")
         XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists }, "the bar is gone")
+    }
+
+    /// The bar is beside what the screen shows, and not over any of it.
+    private func assertCoversNothing(_ mark: XCUIElement) {
+        picture("beside the bar")
+        for (name, bar) in [("navigation", app.navigationBars), ("tab", app.tabBars)] {
+            let frame = bar.firstMatch.frame
+            XCTAssertFalse(mark.frame.intersects(frame), "over the \(name) bar: \(mark.frame), \(frame)")
+        }
     }
 
     private func picture(_ screen: String) {
