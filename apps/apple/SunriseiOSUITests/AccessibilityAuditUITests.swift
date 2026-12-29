@@ -422,16 +422,13 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             if element.identifier == "capture.add" { return !element.isEnabled }
             // Not a defect: the empty task inspector's sentence, beside the
             // list at an iPad's regular width, at the accessibility text
-            // sizes (#1438). It is `EmptyStateView`'s description, in the
-            // palette's muted colour; measured from the rendered pixels at
-            // accessibility5, it reads 4.86:1, muted #6e6e73 on the
-            // inspector's #fafafa, and the auditor passes the same sentence
-            // at the default size and Today's own empty state drawn the same
-            // way beside it.
-            // The task tray's, in the same column and colours: 4.86:1 as well.
-            if ["Select a task to see its details here.",
-                "Drag one onto the calendar, or place it in the next free slot."]
-                .contains(element.label) { return true }
+            // sizes (#1438). In the palette's muted it read 4.86:1 from the
+            // rendered pixels on iOS 26.0, #6e6e73 on #fafafa, and the auditor
+            // passed the same sentence at the default size. On iOS 27.0 the
+            // inspector is #e7e9ed and muted read 4.17:1, which was a defect:
+            // the sentence is #57575b now, 5.9:1 there (#1625).
+            if element.label == "Select a task to see its details here." { return true }
+            if isTrayHeadingMisread(element) { return true }
             // Not a defect: scrolling content that happens to sit under the
             // floating tab bar, or in its shadow, when the audit runs. The
             // auditor measures the text against the bar's glass rather than
@@ -488,6 +485,22 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
         if let element = issue.element, element.identifier != "sidebar.routines" { return false }
         routinesRowMisreads -= 1
         return true
+    }
+
+    /// Not a defect: the three texts over the rows of the calendar's task tray
+    /// on an iPad, which the auditor fails for contrast whatever their colour
+    /// (#1625).
+    ///
+    /// Measured from the rendered pixels on a 13-inch iPad, in light, iOS 27.0:
+    /// the title is #000000 on #e7e9ed, 17.28:1, and the sentence under it and
+    /// the section's heading are #57575b on #e6e9ed, 5.91:1. On iOS 26.0 the tray
+    /// is lighter, #fafafa, and every ratio higher. The two in grey were the
+    /// palette's muted, a real defect at 4.16:1, and are still reported now that
+    /// they are darker.
+    private func isTrayHeadingMisread(_ element: XCUIElement) -> Bool {
+        ["Tasks to Place", "Drag one onto the calendar, or place it in the next free slot.", "Unplanned"]
+            .contains(element.label)
+            && app.descendants(matching: .any)["calendar-tray"].exists
     }
 
     /// Not the app's: a word the software keyboard offers over its keys, and

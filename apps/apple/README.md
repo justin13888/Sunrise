@@ -49,10 +49,12 @@ on. The iPad's result bundle is `out/test-results/ipad.xcresult`, beside the iPh
 
 The list is `ipad_tests` in the `ios-app` task:
 
-- the accessibility audits of Calendar, Browse, Upcoming's three grids, and the palette and the `?` sheet
-  at the largest text size. An iPad lays the first two out differently, and only an iPad has the others;
+- the accessibility audits of Calendar, Browse, the calendar's task tray, Upcoming's three grids, and the
+  palette and the `?` sheet at the largest text size. An iPad lays the first two out differently, and only an
+  iPad has the others;
 - six of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
-  a task placed from the tray, the palette's Return, `?` on the calendar, and ⌘. out of the capture field;
+  a task placed from the tray, the palette's Return, `?` on the
+  calendar, and ⌘. out of the capture field;
 - four of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, ⌘K on Search,
   and `?` and a row's keys after a switch to a list.
 
@@ -65,7 +67,7 @@ the job room these are left out:
 - The audits of Onboarding, Today and Focus, which pass on an iPad and which the iPhone's pass runs.
 - The span chips of Upcoming's grids. The grids' audit presses the same chips.
 - The audits of the palette and the `?` sheet at the default text size, of the shortcuts, and of the task
-  tray at the largest, for their time. The tray's at the default size fails (#1625).
+  tray at the largest, for their time.
 - The other seven of `PadCommandUITests`, for their time. Vim's keys, a drag from the tray and a symbol as a
   planning key are among them.
 - The other five of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time.
