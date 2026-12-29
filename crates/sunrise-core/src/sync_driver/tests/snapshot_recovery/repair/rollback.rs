@@ -287,9 +287,57 @@ async fn a_repair_one_session_began_is_settled_by_the_next() {
     assert_eq!(sent.iter().filter(|op| **op == lost[0]).count(), 1);
 }
 
+/// A device lost ops it had folded away, and a session of it ends before it can
+/// pin a record. What it wrote since raises the relay's head past them, so the
+/// next session finds no lag. It still says that the relay is behind, until a
+/// record that carries them is pinned.
+#[tokio::test(start_paused = true)]
+async fn folded_ops_an_earlier_session_missed_are_looked_for_in_a_pin() {
+    let account = Account::of(1).await;
+    let core = &account.devices[0];
+    write(core, "Folded one").await;
+    write(core, "Folded two").await;
+    core.set_compaction_policy(crate::engine::CompactionPolicy {
+        retention_ms: 0,
+        known_device_window_ms: 1,
+        snapshot_every_ms: 0,
+        ..Default::default()
+    });
+    account.pass(HOUR);
+    assert!(core.compact_op_log().unwrap().ops_removed > 0);
+    let since = write(core, "Since").await;
+    let all = heads_of(core)[&INBOX][&core.device_id()];
+    let relay = relay_without(core, core, all);
+    relay.lock().drops = Some(Drops::EveryBatch);
+    connect(core, &relay);
+    wait_behind(core, &inbox_is(RelayRepair::Sending)).await;
+
+    // The op written since is there now, and the relay takes no record yet.
+    {
+        let mut relay = relay.lock();
+        relay.heads = Some(Ok(heads_of(core)));
+        relay.fails_after = Some(0);
+        relay.drops = None;
+    }
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert!(relay.lock().sent.contains(&since[0]));
+    assert_eq!(status(core).await.outbox_pending, 0);
+    assert_eq!(
+        status(core).await.relay_behind,
+        inbox_is(RelayRepair::Sending)
+    );
+
+    relay.lock().fails_after = None;
+    account.pass(HOUR);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    wait_behind(core, &inbox_is(RelayRepair::Restored)).await;
+    let pinned = relay.lock().pinned.clone().expect("a record is pinned");
+    assert!(crate::engine::covers(&pinned, &record_of(core, INBOX)));
+}
+
 /// This device can put nothing back, and another one does. It is said here by the
 /// next session, which finds the relay's log whole, and within hours by the same
-/// one, which finds a pin with what was lost.
+/// one. Either way it is a pin with what was lost that says so.
 #[tokio::test(start_paused = true)]
 async fn a_repair_another_device_made_is_settled_here() {
     for same_session in [false, true] {
@@ -305,8 +353,8 @@ async fn a_repair_another_device_made_is_settled_here() {
         connect(holder, &relay);
         wait_behind(holder, &inbox_is(RelayRepair::Stuck)).await;
 
+        relay.lock().pinned = Some(record_of(other, INBOX));
         if same_session {
-            relay.lock().pinned = Some(record_of(other, INBOX));
             account.pass(2 * HOUR);
         } else {
             let mut relay = relay.lock();
@@ -318,4 +366,47 @@ async fn a_repair_another_device_made_is_settled_here() {
         let connects = if same_session { 1 } else { 2 };
         assert_eq!(relay.lock().connects, connects);
     }
+}
+
+/// The relay's op budget is spent, and the batches wait for it. The session that
+/// was told so goes on: it is the only one, and another device's edit is read in
+/// it before the relay takes a batch.
+#[tokio::test(start_paused = true)]
+async fn a_session_whose_batches_are_held_still_reads_what_others_wrote() {
+    let account = Account::of(2).await;
+    let (core, other) = (&account.devices[0], &account.devices[1]);
+    let theirs = write(other, "Theirs").await;
+    let draft = TaskDraft {
+        title: "Held".into(),
+        ..Default::default()
+    };
+    core.submit(Command::CreateTask(draft)).await.unwrap();
+    let mine = unsent(core, INBOX);
+    let relay = relay_pinning(None);
+    relay.lock().op_limit = Some(Duration::from_secs(30));
+    connect(core, &relay);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(relay.lock().op_refusals, 1);
+
+    let batch = OpBatchPayload {
+        ops: theirs,
+        batch_id: 0,
+        stream_id: INBOX,
+    };
+    let batch = encode_frame(
+        MsgKind::OpBatch,
+        FrameFlags::EMPTY,
+        &batch.encode().unwrap(),
+    );
+    relay.lock().inbound.push_back(batch.unwrap());
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(inbox_len(core).await, 2, "read while the batch is held");
+    assert_eq!(relay.lock().op_refusals, 1, "nor is it sent again yet");
+    assert!(relay.lock().sent.is_empty());
+
+    relay.lock().op_limit = None;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(relay.lock().sent.contains(&mine[0]));
+    assert_eq!(status(core).await.outbox_pending, 0);
+    assert_eq!(relay.lock().connects, 1);
 }

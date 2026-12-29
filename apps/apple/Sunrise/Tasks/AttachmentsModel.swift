@@ -381,6 +381,7 @@ final class AttachmentsModel {
             switch error {
             case .AttachmentDownloadCancelled: failure = nil
             case .AttachmentErased: failure = L10n.Attachments.erased
+            case .AttachmentAbsent: failure = L10n.Attachments.absent
             default: failure = error.localizedDescription
             }
         } catch {

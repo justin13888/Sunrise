@@ -406,6 +406,8 @@ impl PgStore {
         let _op = op("store.reinstate_devices_by_vault_id");
         let mut c = self.client().await?;
         let tx = c.transaction().await.map_err(unavailable)?;
+        // Against `revoke_devices_again`, which may be adding the row.
+        lock_account(&tx, account_id).await?;
         // Locked first, so a revoke committing between the date check and the
         // update cannot slip a later revocation under a reinstatement signed
         // before it. SQLite gets the same from its single connection.

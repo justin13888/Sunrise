@@ -50,6 +50,7 @@ pub mod drain;
 pub mod healthcheck;
 pub mod logging;
 pub mod metrics;
+pub(crate) mod op_sig;
 pub mod push;
 pub mod relay;
 pub mod relay_log;

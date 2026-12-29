@@ -58,6 +58,9 @@ impl From<sunrise_core::AttachError> for BindingError {
                 Self::AttachmentDownloadCancelled { id: id.to_str() }
             }
             sunrise_core::AttachError::Erased { id } => Self::AttachmentErased { id: id.to_str() },
+            sunrise_core::AttachError::AbsentOnRelay { id } => {
+                Self::AttachmentAbsent { id: id.to_str() }
+            }
             other => Self::Attachment(other.to_string()),
         }
     }
@@ -428,6 +431,12 @@ mod tests {
         assert!(
             matches!(&erased, BindingError::AttachmentErased { id: i } if *i == id.to_str()),
             "{erased:?}"
+        );
+
+        let absent = BindingError::from(AttachError::AbsentOnRelay { id });
+        assert!(
+            matches!(&absent, BindingError::AttachmentAbsent { id: i } if *i == id.to_str()),
+            "{absent:?}"
         );
 
         for other in [

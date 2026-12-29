@@ -63,6 +63,7 @@ pub mod postgres;
 mod pragmas;
 pub(crate) mod recovery;
 mod snapshots;
+mod standing;
 mod tombstones;
 mod tx;
 mod viewer_grants;
@@ -95,6 +96,7 @@ pub use recovery::{
     RETIRED_CHECK_LEN,
 };
 pub use snapshots::{PinnedSnapshot, Replaces, SnapshotPinned};
+pub use standing::{Retold, RetoldRevocation, Standing};
 pub use tombstones::{BlobRemoval, NewTombstone, RemovalTerms};
 pub use tx::{metered, StoreTime};
 pub use viewer_grants::{GrantCreated, ViewerGrant, MAX_GRANTS_PER_OWNER};
