@@ -258,7 +258,8 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// it back as it closes: the next Place is the row's again (#1631).
     ///
     /// ⌘5 comes straight from the capture field, which still has the keyboard.
-    /// On iPadOS 27.0 that could leave no row able to take it (#1636).
+    /// XCTest can then keep its hardware keyboard attached for a minute, and
+    /// while one is attached a row takes the keyboard only by itself (#1636).
     func testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet() throws {
         try openTrayStraightFromACapture(of: "Renew passport")
         app.typeKey(.rightArrow, modifierFlags: .command)
@@ -287,8 +288,8 @@ final class PadCommandUITests: PadKeyboardTestCase {
             let taken = waitUntil(timeout: 5) { !((field.value as? String) ?? "").contains("Task") }
             XCTAssertTrue(taken, "\(title) was captured")
         }
-        // Not ⌘5 from the field: the animation that can start on iPadOS 27.0
-        // (#1638) would make each of the keys below wait for two minutes.
+        // Not ⌘5 from the field: XCTest on iPadOS 27.0 can then wait for two
+        // minutes at each of the keys below (`openTrayStraightFromACapture`).
         dismissKeyboard()
         openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
@@ -413,10 +414,12 @@ extension PadCommandUITests {
     /// Capture a task in a new vault, then ⌘5 from the field itself, and the
     /// tray.
     ///
-    /// On iPadOS 27.0 that can start an animation that never ends (#1638), and
-    /// XCTest then waits a minute for it at every step: 11 minutes in all. So a
-    /// start that waited is made once more, from an empty vault. The second is
-    /// kept as it is, and what the test asserts is asked of either.
+    /// On iPadOS 27.0 XCTest can then wait a minute at every step, 11 minutes in
+    /// all. UIKit says twice that one animation of the software keyboard began
+    /// and once that it ended, and XCTest counts one that never ends (#1638).
+    /// The app is not affected. So a start that waited is made once more, from
+    /// an empty vault. The second is kept as it is, and what the test asserts is
+    /// asked of either.
     private func openTrayStraightFromACapture(of title: String) throws {
         for isFirst in [true, false] {
             openVault()

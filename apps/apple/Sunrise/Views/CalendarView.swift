@@ -13,11 +13,14 @@ struct CalendarView: View {
     @State private var hourSought: Int?
     /// The block, or the tray's task, with the keyboard.
     @FocusState private var focused: String?
+    @State private var holders = KeyboardHolders()
     @Environment(\.keymap) private var keymap
     /// How tall an hour label draws at the current text size, which sets how
     /// tall an hour is (``CalendarMetrics``).
     @ScaledMetric(relativeTo: .caption) private var hourLabelHeight: CGFloat = 16
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var held: HeldFocus { HeldFocus(focus: $focused, holders: holders) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,8 +45,8 @@ struct CalendarView: View {
             grid
                 .overlay(alignment: .top) { PlanSummaryLine(summary: model.planner.summary) }
         }
-        .modifier(CalendarTray(tray: model.tray, model: model, focus: $focused))
-        .modifier(CalendarKeys(model: model, focus: $focused) { hourSought = $0 })
+        .modifier(CalendarTray(tray: model.tray, model: model, held: held))
+        .modifier(CalendarKeys(model: model, held: held.byFocusOnIOS26) { hourSought = $0 })
         .task { await model.refresh() }
         .task { await model.follow() }
         .sheet(item: $draft) { pending in
@@ -181,7 +184,7 @@ struct CalendarView: View {
                         edit: { editing = $0 },
                         adjust: { adjusting = $0 },
                         ask: { pendingReach = $0 },
-                        focusedBlock: $focused
+                        held: held.byFocusOnIOS26
                     )
                 }
             }
@@ -260,7 +263,7 @@ private struct DayColumn: View {
     let ask: (PendingBlockReach) -> Void
     /// What has the keyboard: one of these blocks, which the planning keys
     /// then act on, another day's, or a row of the tray.
-    var focusedBlock: FocusState<String?>.Binding
+    let held: HeldFocus
 
     @State private var dragFrom: CGFloat?
     @State private var dragTo: CGFloat?
@@ -323,7 +326,7 @@ private struct DayColumn: View {
                             dragBlock(placed, mode: mode, byPoints: points, ended: ended)
                         }
                     )
-                    .modifier(PlanningKeys(focus: focusedBlock, id: placed.id) { key in
+                    .modifier(PlanningKeys(held: held, id: placed.id) { key in
                         planKey(key, on: placed)
                     })
                 }
@@ -429,7 +432,7 @@ private struct DayColumn: View {
         let planner = model.planner
         guard ended else {
             guard !dragCancelled, toMs != dragSnapped else { return }
-            if dragSnapped == nil { focusedBlock.wrappedValue = placed.id }
+            if dragSnapped == nil { self.held.give(to: placed.id) }
             dragSnapped = toMs
             Task { await planner.previewDrag(row, mode: mode, toMs: toMs, timeZone: zone) }
             return

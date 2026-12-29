@@ -102,11 +102,14 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   There is one such hand-off for each window, and it ends when a field takes the
   keyboard or another command runs.
   A view behind the list on screen (`RowHolder`) takes the keyboard for them
-  through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
-  set.
-  Each row of the calendar's tray has one of its own (`TrayRowHolders`), for
-  the same reason. Opening the tray asks for its first row under the same rule:
-  not under a sheet, and not once a field is typed in.
+  through UIKit. While a hardware keyboard is attached, iOS puts off a focus that
+  SwiftUI is asked to set until the person has moved the focus themselves. Only a
+  text field gets it.
+  Each block of the calendar, each row of its tray and the triage queue has such
+  a view of its own (`HeldFocus`), for the same reason. They are given the
+  keyboard under the same rule: not under a sheet, and not once a field is typed
+  in. On iPadOS 26 the blocks are still asked for by the focus alone, because
+  SwiftUI there does not see that a view inside a scroll view has taken it.
 
 ## Per-platform default keymaps
 

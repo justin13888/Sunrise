@@ -131,8 +131,8 @@ struct RowKeyboardTests {
     }
 
     /// The list on screen holds the keyboard itself, and not one of another tab,
-    /// there and back again: iOS 27 often ignores a focus that is only set
-    /// (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
+    /// there and back again: iOS ignores a focus that is only set while a
+    /// hardware keyboard is attached (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
     /// That a key then reaches the rows is `PadKeyboardUITests` to show, in the
     /// app: `testRowKeysWorkAfterSwitchingToAnotherList`, on the iPad's list.
     @Test
@@ -150,39 +150,128 @@ struct RowKeyboardTests {
         window.isHidden = true
     }
 
-    /// Rows of the tray, as the calendar has them.
-    private struct TrayRows: View {
-        let holders: TrayRowHolders
+    /// Two places of a screen, as the calendar has its blocks and tray rows,
+    /// and a field beside them.
+    private struct Places: View {
+        let holders: KeyboardHolders
+        var use: (HeldFocus) -> Void = { _ in }
         @FocusState private var focus: String?
 
         var body: some View {
             VStack {
-                ForEach(["tray.a", "tray.b"], id: \.self) { row in
-                    Text(verbatim: row)
-                        .heldInTray(as: row, by: holders)
-                        .modifier(PlanningKeys(focus: $focus, id: row) { _ in false })
+                TextField(String(), text: .constant(String()))
+                ForEach(["a", "b"], id: \.self) { place in
+                    Text(verbatim: place)
+                        .canHold(HeldFocus(focus: $focus, holders: holders), as: place)
                 }
             }
+            .onAppear { use(HeldFocus(focus: $focus, holders: holders, usesHolders: true)) }
         }
     }
 
-    /// A row of the tray takes the keyboard from UIKit, whatever SwiftUI makes
-    /// of the focus it is asked to set, which iOS 27 can put off for good
-    /// (#1636). That a key then reaches the row is `PadCommandUITests` to show.
-    @Test
-    func aTrayRowTakesTheKeyboardByItself() async throws {
-        let (window, holders) = (try window(), TrayRowHolders())
-        window.rootViewController = UIHostingController(rootView: TrayRows(holders: holders))
+    private func places() async throws -> (UIWindow, KeyboardHolders) {
+        let (window, holders) = (try window(), KeyboardHolders())
+        window.rootViewController = UIHostingController(rootView: Places(holders: holders))
         try await Task.sleep(for: .milliseconds(500))
+        return (window, holders)
+    }
+
+    /// A place takes the keyboard from UIKit, whatever SwiftUI makes of the
+    /// focus it is asked to set: nothing, while a hardware keyboard is attached
+    /// (#1638). That a key then reaches it is `PadCommandUITests` to show.
+    @Test
+    func aPlaceTakesTheKeyboardByItself() async throws {
+        let (window, holders) = try await places()
         var held: [UIView] = []
-        for row in ["tray.a", "tray.b", "tray.a"] {
-            #expect(holders.hold(row))
-            held.append(try #require(Self.firstResponder(in: window), "\(row)"))
+        for place in ["a", "b", "a"] {
+            #expect(holders.hold(place))
+            held.append(try #require(Self.firstResponder(in: window), "\(place)"))
         }
-        #expect(held[0] !== held[1] && held[0] === held[2], "each row has its own")
-        #expect(!holders.hold("tray.gone"))
-        #expect(Self.firstResponder(in: window) === held[2], "a row that is not there takes nothing")
+        #expect(held[0] !== held[1] && held[0] === held[2], "each place has its own")
+        #expect(!held[0].isAccessibilityElement, "VoiceOver has nothing there to follow")
+        #expect(!holders.hold("gone"))
+        #expect(Self.firstResponder(in: window) === held[2], "a place that is not there takes nothing")
         window.isHidden = true
+    }
+
+    /// SwiftUI finds the place focused, and so hands it the keys, with a
+    /// hardware keyboard attached. It is then that a focus which is only set is
+    /// put off (#1638). XCTest cannot show that by typing, for it takes its
+    /// keyboard away after each key, and what was put off is done then.
+    @Test
+    func aPlaceIsFocusedWhileAHardwareKeyboardIsAttached() async throws {
+        guard #available(iOS 27, *) else { return } // iOS 26 keeps no focus in this window.
+        try Self.attachKeyboard(true)
+        defer { try? Self.attachKeyboard(false) }
+        let window = try window()
+        var held: HeldFocus?
+        window.rootViewController = UIHostingController(
+            rootView: Places(holders: KeyboardHolders()) { held = $0 }
+        )
+        // UIKit has a focus system only while such a keyboard is attached.
+        #expect(await until { held != nil && UIFocusSystem.focusSystem(for: window) != nil })
+        let focus = try #require(held)
+        try await Task.sleep(for: .milliseconds(500))
+        for place in ["a", "b"] {
+            await focus.keepGiving(to: place, by: RowKeyboard(window: window))
+            #expect(focus.place == place)
+        }
+        window.isHidden = true
+    }
+
+    /// Tell the system a hardware keyboard was attached, or taken away. Only a
+    /// simulator lets an app say so, and there is no public way.
+    private static func attachKeyboard(_ isAttached: Bool) throws {
+        let path = "/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices"
+        let symbol = try #require(dlsym(dlopen(path, RTLD_LAZY), "GSEventSetHardwareKeyboardAttached"))
+        typealias Attach = @convention(c) (Bool, UInt8) -> Void
+        unsafeBitCast(symbol, to: Attach.self)(isAttached, 0)
+    }
+
+    /// Not from a field someone types in, and not from under a sheet.
+    @Test
+    func aPlaceLeavesTheKeyboardToAFieldAndToASheet() async throws {
+        let (window, holders) = try await places()
+        let root = try #require(window.rootViewController)
+        let field = try #require(Self.field(in: window))
+        #expect(field.becomeFirstResponder())
+        #expect(!holders.hold("a"))
+        #expect(field.isFirstResponder)
+        field.resignFirstResponder()
+        #expect(holders.hold("a"))
+
+        root.present(UIViewController(), animated: false)
+        #expect(await until { root.presentedViewController?.viewIfLoaded?.window != nil })
+        #expect(!holders.hold("b"))
+        root.dismiss(animated: false)
+        #expect(await until { root.presentedViewController == nil })
+        #expect(holders.hold("b"))
+        window.isHidden = true
+    }
+
+    /// A place in a sheet, as the triage queue is, is not under it. A field
+    /// that had the keyboard under the sheet does not keep it from the place.
+    @Test
+    func aPlaceInASheetTakesTheKeyboard() async throws {
+        let (window, holders) = (try window(), KeyboardHolders())
+        let field = UITextField()
+        window.rootViewController?.view.addSubview(field)
+        #expect(field.becomeFirstResponder())
+        let sheet = UIHostingController(rootView: Places(holders: holders))
+        window.rootViewController?.present(sheet, animated: false)
+        #expect(await until { holders.hold("a") })
+        sheet.present(UIViewController(), animated: false)
+        #expect(await until { sheet.presentedViewController?.viewIfLoaded?.window != nil })
+        #expect(!holders.hold("b"), "but it is under what is over the sheet")
+        window.isHidden = true
+    }
+
+    private static func field(in view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for child in view.subviews {
+            if let found = field(in: child) { return found }
+        }
+        return nil
     }
 
     /// A field `PaneFocus` does not name, as the inspector's title is, ends the

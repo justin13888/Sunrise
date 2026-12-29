@@ -413,7 +413,7 @@ struct PlanDecisionBanner: View {
 /// previews through `plan_preview` exactly as the key does, and nothing is
 /// written until Apply plan (`docs/08-features/planner.md` §Client contract).
 struct PlanningKeys: ViewModifier {
-    var focus: FocusState<String?>.Binding
+    let held: HeldFocus
     let id: String
     /// Which of the keys mean something here.
     var keys = PlanKey.allCases
@@ -440,15 +440,14 @@ struct PlanningKeys: ViewModifier {
         #if os(macOS)
         content
             .focusable()
-            .focused(focus, equals: id)
+            .canHold(held, as: id)
             .onKeyPress(phases: .down, action: press)
         #else
         if KeyboardClass.isDesktopClass {
             content
-                .focusable(interactions: .edit)
-                .focused(focus, equals: id)
+                .canHold(held, as: id)
                 .onKeyPress(phases: .down, action: press)
-                .modifier(SymbolKeyCommands(scopes: [.block], isLive: focus.wrappedValue == id) { action in
+                .modifier(SymbolKeyCommands(scopes: [.block], isLive: held.place == id) { action in
                     if let key = PlanKey(action), keys.contains(key) { _ = handle(key) }
                 })
         } else {

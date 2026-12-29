@@ -9,11 +9,10 @@ import SwiftUI
 /// it and Return applies it.
 struct CalendarTaskTray: View {
     let model: CalendarModel
-    var focus: FocusState<String?>.Binding
+    let held: HeldFocus
     @Environment(\.keymap) private var keymap
     @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
-    @State private var holders = TrayRowHolders()
-    /// A row that is to have the keyboard and is not drawn yet.
+    /// A row that is to have the keyboard and does not have it yet.
     @State private var awaited: String?
 
     private var tray: TaskTrayModel { model.tray }
@@ -49,29 +48,26 @@ struct CalendarTaskTray: View {
         guard tray.wantsKeyboard, let keyboard else { return }
         await keyboard.keepAsking {
             guard let first = tray.tasks.first.map({ Self.focusID($0.id) }) else { return false }
-            if focus.wrappedValue == first { return true }
-            // Not `give(to:)`: here the row is only late.
-            if !holders.hold(first), !TrayRowHolders.areUsed { focus.wrappedValue = first }
+            if held.place == first { return true }
+            held.give(to: first)
             return false
         }
         if !Task.isCancelled { tray.wantsKeyboard = false }
     }
 
-    /// Give the keyboard to a row: by setting the focus on a Mac. On iOS a row
-    /// that is not drawn yet is scrolled to first (``reach(_:by:)``).
+    /// Give the keyboard to a row. One that is not drawn yet is scrolled to
+    /// first (``reach(_:by:)``).
     private func give(to row: String) {
-        if !TrayRowHolders.areUsed {
-            focus.wrappedValue = row
-        } else {
-            awaited = holders.hold(row) ? nil : row
-        }
+        held.give(to: row)
+        awaited = held.usesHolders ? row : nil
     }
 
-    /// Scroll to a row that was not drawn, and hold it once it is.
+    /// Scroll to a row that may not be drawn, and give it the keyboard once
+    /// it is.
     private func reach(_ row: String?, by proxy: ScrollViewProxy) async {
         guard let row, let keyboard else { return }
         proxy.scrollTo(row)
-        await keyboard.keepAsking { holders.hold(row) }
+        await held.keepGiving(to: row, by: keyboard)
         if !Task.isCancelled { awaited = nil }
     }
 
@@ -105,7 +101,7 @@ struct CalendarTaskTray: View {
                 .padding(8)
             }
             // The row with the keyboard is one that can be read.
-            .onChange(of: focus.wrappedValue) { _, row in
+            .onChange(of: held.place) { _, row in
                 if let row, tray.tasks.contains(where: { Self.focusID($0.id) == row }) { proxy.scrollTo(row) }
             }
             .task(id: awaited) { await reach(awaited, by: proxy) }
@@ -123,14 +119,13 @@ struct CalendarTaskTray: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(tasks, id: \.id) { task in
                 CalendarTrayRow(task: task, model: model)
-                    .heldInTray(as: Self.focusID(task.id), by: holders)
                     .id(Self.focusID(task.id))
                     .modifier(PlanningKeys(
-                        focus: focus, id: Self.focusID(task.id), keys: CalendarModel.placingKeys
+                        held: held, id: Self.focusID(task.id), keys: CalendarModel.placingKeys
                     ) { press($0, on: task) })
                     .onKeyChord(scopes: [.tray], in: keymap) { run($0, on: task) }
                     .modifier(SymbolKeyCommands(
-                        scopes: [.tray], isLive: focus.wrappedValue == Self.focusID(task.id)
+                        scopes: [.tray], isLive: held.place == Self.focusID(task.id)
                     ) { _ = run($0, on: task) })
             }
         }
@@ -145,7 +140,7 @@ struct CalendarTaskTray: View {
         guard model.press(key, placing: task) else { return false }
         // The row goes once its plan is written, and the keyboard with it.
         if key == .commit {
-            if let next { give(to: Self.focusID(next.id)) } else { focus.wrappedValue = nil }
+            if let next { give(to: Self.focusID(next.id)) } else { held.focus.wrappedValue = nil }
         }
         return true
     }
@@ -264,7 +259,7 @@ private struct CalendarTrayRow: View {
 struct CalendarTray: ViewModifier {
     @Bindable var tray: TaskTrayModel
     let model: CalendarModel
-    var focus: FocusState<String?>.Binding
+    let held: HeldFocus
 
     /// On an iPad the system may close the tray and not open it. As the
     /// calendar is first laid out, iPadOS 26 says the panel is shown when it
@@ -282,7 +277,7 @@ struct CalendarTray: ViewModifier {
         if KeyboardClass.isDesktopClass {
             content
                 .inspector(isPresented: isPresented) {
-                    CalendarTaskTray(model: model, focus: focus)
+                    CalendarTaskTray(model: model, held: held)
                         .inspectorColumnWidth(min: 220, ideal: 280, max: 420)
                 }
                 .toolbar {
@@ -309,9 +304,12 @@ struct CalendarTray: ViewModifier {
 /// from block to block.
 struct CalendarKeys: ViewModifier {
     let model: CalendarModel
-    var focus: FocusState<String?>.Binding
+    let held: HeldFocus
     /// Bring an hour of the grid into sight.
     let showHour: (Int) -> Void
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
+    /// A block that is to have the keyboard and does not have it yet.
+    @State private var awaited: String?
 
     private static let actions: [AppAction] = [
         .calendarDay, .calendarWeek, .calendarNextBlock, .calendarPreviousBlock
@@ -330,6 +328,11 @@ struct CalendarKeys: ViewModifier {
             .onChange(of: model.tray.aim) { _, aim in
                 if let aim { showHour(hour(of: aim.startMs)) }
             }
+            .task(id: awaited) {
+                guard let block = awaited, let keyboard else { return }
+                await held.keepGiving(to: block, by: keyboard)
+                if !Task.isCancelled { awaited = nil }
+            }
     }
 
     private func perform(_ action: AppAction) {
@@ -343,8 +346,9 @@ struct CalendarKeys: ViewModifier {
     /// Give the keyboard to the block after, or before, the one that has it;
     /// to the first, or the last, when none does.
     private func walk(_ step: Int) {
-        guard let next = model.block(from: focus.wrappedValue, by: step) else { return }
-        focus.wrappedValue = next.id
+        guard let next = model.block(from: held.place, by: step) else { return }
+        held.give(to: next.id)
+        awaited = held.usesHolders ? next.id : nil
         showHour(hour(of: next.startMs))
     }
 

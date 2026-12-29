@@ -66,8 +66,14 @@ final class RowKeyboard: NSObject {
         window?.rootViewController.flatMap(Self.presented)
     }
 
-    private static func presented(by controller: UIViewController) -> UIViewController? {
-        controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
+    static func presented(by controller: UIViewController) -> UIViewController? {
+        if let cover = controller.presentedViewController { return cover }
+        // Not `lazy.compactMap.first`, which works each answer out twice, and
+        // so twice as often again at every level.
+        for child in controller.children {
+            if let cover = presented(by: child) { return cover }
+        }
+        return nil
     }
 
     /// Whether something is over the rows. A sheet on its way out is not.
@@ -189,14 +195,9 @@ final class RowKeyboard: NSObject {
 /// What holds the keyboard for the rows of one list, as ``PaneFocus/rows``.
 ///
 /// UIKit makes it the first responder, and SwiftUI then finds the rows focused.
-/// Asked the other way round, by setting the `FocusState`, iOS 27 often does
-/// nothing, and no key reaches the rows (#1599).
-///
-/// Traced on the simulator of iOS 27.0 (24A434), after a switch of list: the
-/// hand-off set the `FocusState` to `.rows` every 50 ms or so, and each time it
-/// read `nil` again, with no first responder in the key window and nothing over
-/// the rows. The hand-off did not end early. On iOS 26.0 (23A343) the same set
-/// took. Why SwiftUI drops it is not known; it is inside the framework.
+/// Asked the other way round, by setting the `FocusState`, iOS does nothing
+/// while a hardware keyboard is attached, and no key reaches the rows (#1599).
+/// ``HeldFocus`` says why.
 final class RowHolder: UIView {
     fileprivate weak var keyboard: RowKeyboard?
     /// Which to come on screen this was.
@@ -232,8 +233,8 @@ extension FocusState<PaneFocus?>.Binding {
         #if os(iOS)
         if let keyboard {
             keyboard.handOff(read: { wrappedValue }, write: { pane in
-                // Both: the first is enough on iOS 26, and iOS 27 often
-                // ignores it.
+                // Both: the first alone does nothing while a hardware keyboard
+                // is attached (``HeldFocus``).
                 wrappedValue = pane
                 if pane == .rows { keyboard.holdRows() }
             })
