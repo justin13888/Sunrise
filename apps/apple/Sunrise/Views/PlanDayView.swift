@@ -14,6 +14,7 @@ struct PlanDaySheet: View {
     @State private var showsUndated = false
     @State private var timing: PlannedRow?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         NavigationStack {
@@ -61,7 +62,12 @@ struct PlanDaySheet: View {
     /// What time away sets aside, and the way to plan it all the same.
     private var paused: some View {
         let (count, heading) = (model.paused.count, model.pausedHeading)
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+        // One over the other at the largest sizes, where side by side leaves
+        // each a few letters.
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
             Label(
                 model.takesPaused
                     ? L10n.PlanDay.pausedIn(count: count, heading: heading)
@@ -69,7 +75,7 @@ struct PlanDaySheet: View {
                 systemImage: "suitcase"
             )
             .foregroundStyle(.muted)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(model.takesPaused ? L10n.PlanDay.leavePausedOut : L10n.PlanDay.includePaused) {
                 Task { await model.takePaused(!model.takesPaused) }
             }

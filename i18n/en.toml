@@ -1575,8 +1575,9 @@ title = "Time away"
 # Titles of the sheet that starts one and of the sheet that changes one.
 start_title = "Start time away"
 edit_title = "Time away"
-# The mark on screen while one runs: its name alone is drawn beside a suitcase
-# on the Mac; the whole line is drawn on iPhone and iPad and spoken on both.
+# The mark on screen while one runs, drawn beside a suitcase and spoken. At the
+# largest text sizes iPhone and iPad draw the name alone, and still speak the
+# whole line.
 mark = "Time away: {name}"
 # Spoken after the mark, and the Mac's tooltip: what pressing it does.
 mark_hint = "Change it or end it"

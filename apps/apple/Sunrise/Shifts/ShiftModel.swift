@@ -90,8 +90,19 @@ final class ShiftModel {
     }
 
     /// End `shift` now, and open the summary of it.
+    ///
+    /// One that is over already, by itself or on another device while its
+    /// sheet was up, keeps the end it has: a later one would stretch it over
+    /// what came due since. Its summary opens all the same.
     func end(_ shift: ShiftItem) async -> String? {
         let end = Timestamp(clamping: await bridge.nowMs())
+        if case let .shifts(shifts)? = try? await bridge.query(.shifts),
+           let now = shifts.first(where: { $0.id == shift.id }), let over = now.endsAt, over <= end {
+            settled.insert(Self.end(over, of: now))
+            await refresh()
+            sheet = .summary(now)
+            return nil
+        }
         settled.insert(Self.end(end, of: shift))
         let refusal = await write(
             .endShift(id: shift.id, at: end), label: L10n.TimeAway.undoEnd(name: shift.name)

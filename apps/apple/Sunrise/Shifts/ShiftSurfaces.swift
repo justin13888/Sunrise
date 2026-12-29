@@ -31,10 +31,10 @@ struct ShiftSurfaces: ViewModifier {
             // One that starts or ends by the clock changes no row, so the list
             // is told.
             .onChange(of: shifts.active, initial: true) { was, active in
-                surfaces.isAway = active != nil
+                surfaces.showsTimeAway(active != nil, in: shifts)
                 if was != active { Task { await models.list.refresh() } }
             }
-            .onDisappear { surfaces.isAway = false }
+            .onDisappear { surfaces.showsTimeAway(false, in: shifts) }
     }
 
     private func revealChosen() {
@@ -68,8 +68,8 @@ struct ShiftNotes: View {
     }
 }
 
-/// The mark of the one that runs: in the Mac's toolbar, and a bar above the
-/// tabs on iPhone and iPad. Pressing it opens the sheet that changes or ends
+/// The mark of the one that runs: in the Mac's toolbar, and a bar across
+/// the top on iPhone and iPad. Pressing it opens the sheet that changes or ends
 /// it.
 struct ShiftMark: View {
     let model: ShiftModel

@@ -109,6 +109,31 @@ struct ShiftSheetTests {
         await vault.bridge.shutdown()
     }
 
+    /// The Mac's menu serves every window of the vault, so closing one of two
+    /// leaves Change and End there for the other.
+    @Test
+    func closingOneWindowOfTwoLeavesTheMenuToTheOther() async throws {
+        let vault = try await TestVault()
+        let surfaces = AppSurfaces.isolated()
+        let windows = (0..<2).map { _ in
+            let account = AccountModel(store: StubCredentialStore())
+            let models = VaultModels(bridge: vault.bridge, account: account)
+            return Stage(width: 400, height: 300) { Host(models: models, surfaces: surfaces, place: Place()) }
+        }
+        let shift = ShiftDraftIn(
+            name: "Tokyo", endsAt: nil, zone: nil, place: nil, primaryStreams: [], primaryContexts: []
+        )
+        _ = try await vault.bridge.submit(.createShift(draft: shift))
+        #expect(await Stage.eventually { surfaces.isAway })
+        await Stage.settle()
+        windows[0].close()
+        await Stage.settle()
+        #expect(surfaces.isAway, "the other window still shows it")
+        windows[1].close()
+        #expect(await Stage.eventually { !surfaces.isAway }, "and none is left")
+        await vault.bridge.shutdown()
+    }
+
     /// Neither the mark nor a line about time away takes the keyboard.
     @Test
     func neitherTheMarkNorALineTakesTheKeyboard() async throws {

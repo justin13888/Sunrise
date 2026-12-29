@@ -172,6 +172,32 @@ struct ShiftModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// End pressed in a sheet that was open while it ended elsewhere writes
+    /// nothing: a later end would stretch it over what came due since. The
+    /// summary opens, of the end it really had.
+    @Test
+    func endingOneThatIsOverWritesNothingAndOpensItsSummary() async throws {
+        let vault = try await TestVault()
+        let model = shifts(vault)
+        #expect(await model.start(form("Tokyo")) == nil)
+        let opened = try #require(model.active)
+        model.sheet = .edit(opened)
+        let real = opened.startsAt + 1
+        _ = try await vault.bridge.submit(.endShift(id: opened.id, at: real))
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(await model.end(opened) == nil)
+        guard case let .shifts(all) = try await vault.bridge.query(.shifts) else { return }
+        #expect(all.map(\.endsAt) == [real], "the end it had is the end it has")
+        guard case let .summary(over)? = model.sheet else {
+            Issue.record("no summary: \(String(describing: model.sheet))")
+            return
+        }
+        #expect(over.endsAt == real)
+        #expect(model.ended == nil, "and it is not offered again")
+        await vault.bridge.shutdown()
+    }
+
     /// One that ended while the app was closed is still offered.
     @Test
     func oneThatEndedWhileClosedIsOffered() async throws {

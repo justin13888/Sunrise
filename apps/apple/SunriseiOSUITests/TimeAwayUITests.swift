@@ -63,23 +63,51 @@ final class TimeAwayUITests: SunriseUITestCase {
         XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
         for _ in 0..<6 where !create.isHittable { app.swipeUp() }
         createVault()
+        capture("Slides")
+        dismissKeyboard()
 
         activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["sidebar.add"], named: "Browse's Add menu")
+        activate(app.buttons["New stream"], named: "New stream")
+        enter("Trip", into: app.textFields["stream.name"], named: "the stream's name field")
+        reach(app.buttons["Create"])
+        activate(app.buttons["Create"], named: "the sheet's Create button")
         activate(app.buttons["more"], named: "Browse's More menu")
         let start = app.buttons["Start Time Away…"]
         // The menu scrolls at this size, and builds a row as it comes near.
         XCTAssertTrue(app.buttons["Morning"].appears(within: 10), "the menu opened")
-        for _ in 0..<6 where !(start.exists && start.isHittable) { app.swipeUp() }
+        reach(start)
         activate(start, named: "Start Time Away")
         XCTAssertTrue(app.textFields["time-away.name"].appears(within: 10), "the sheet opened")
         try audit("the sheet")
         enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        app.typeText("\n")
+        // Something kept in view, so that Slides, in no stream, is set aside.
+        let streams = app.descendants(matching: .any)["time-away.streams"].firstMatch
+        activate(streams, named: "the streams to keep")
+        let trip = app.switches["Trip"].firstMatch
+        reach(trip)
+        trip.switches.firstMatch.tap()
         activate(app.buttons["time-away.save"], named: "Start")
 
         let mark = app.buttons["time-away.mark"]
         XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
         activate(app.tabBars.buttons["Today"], named: "the Today tab")
         try audit("the bar")
+
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        activate(app.buttons["Morning"], named: "Morning")
+        let plan = app.buttons["Plan My Day"].firstMatch
+        XCTAssertTrue(app.navigationBars["Morning"].appears(within: 10), "the morning's screen opened")
+        reach(plan)
+        activate(plan, named: "Plan My Day")
+        let takeIn = app.buttons["plan-day.paused"]
+        XCTAssertTrue(takeIn.appears(within: 20), "the plan says what it leaves out")
+        try audit("the plan")
+        activate(takeIn, named: "Plan Them Too")
+        XCTAssertTrue(waitUntil(timeout: 10) { takeIn.label == "Leave Them Out" }, "and plans it when asked")
+        activate(app.buttons["Cancel"], named: "Cancel")
         activate(mark, named: "the bar")
         let end = app.buttons["time-away.end"]
         XCTAssertTrue(end.appears(within: 10), "the sheet offers the end first")
@@ -97,6 +125,18 @@ final class TimeAwayUITests: SunriseUITestCase {
         for (name, bar) in [("navigation", app.navigationBars), ("tab", app.tabBars)] {
             let frame = bar.firstMatch.frame
             XCTAssertFalse(mark.frame.intersects(frame), "over the \(name) bar: \(mark.frame), \(frame)")
+        }
+    }
+
+    /// Scroll until `element` can be pressed: at this size most of a sheet or a
+    /// menu is below the fold, and some of it is not built before it is near.
+    /// The drag stays in the upper half: `swipeUp` starts on the keyboard when
+    /// there is one, and moves nothing.
+    private func reach(_ element: XCUIElement) {
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        for _ in 0..<12 where !(element.exists && element.isHittable) {
+            low.press(forDuration: 0.05, thenDragTo: high)
         }
     }
 
