@@ -12,17 +12,16 @@
 use jiff::{SignedDuration, Timestamp};
 use sunrise_core::{Command, Core, CoreError, FocusStartDraft, Query, QueryResult};
 use sunrise_domain::{
-    FocusKind, NotificationAction as Action, NotificationKind, OccurrenceKey, PrefTarget,
-    PrefValue, SessionLength, SnoozeKey, SnoozeSpan, TaskState,
+    FocusKind, InterruptionLevel, NotificationAction as Action, NotificationKind, OccurrenceKey,
+    PrefTarget, PrefValue, SessionLength, SnoozeKey, SnoozeSpan, TaskState,
 };
 use sunrise_id::EntityRef;
 
 use super::ledger::NotificationLedger;
-use super::plan::snoozed;
+use super::plan::{past_a_day, snoozed};
 use super::schedule::{read_inputs, read_policy, Inputs};
 use super::sources::{is_dated, Candidate};
-use super::{identifier, ClockStyle};
-use crate::schedule::snoozed_to;
+use super::{identifier, ClockStyle, PlannedNotification, AFTER_TOMORROW_NOTE, ON_TOMORROW_NOTE};
 
 /// How long a snooze is kept after it fired, for a device that was offline to
 /// read; older ones are dropped by the next snooze.
@@ -49,9 +48,13 @@ pub struct Press {
 pub enum PressOutcome {
     /// What the button says, or as much of it as there was to do.
     Done,
-    /// Nothing: the notification no longer stands, or the button asks for what
-    /// the vault already says.
+    /// Nothing: the notification no longer stands, or has still to ring.
     Stale,
+    /// Nothing in the vault, which already says what the button asks for. The
+    /// caller posts this at once in the pressed one's place, so that the press
+    /// is answered where it was made: it has the same identifier and firing,
+    /// and is taken down when that one would be.
+    Answer(Box<PlannedNotification>),
     /// The caller completes this task itself, as its lists do, through the
     /// history that can undo it.
     CompleteTask(EntityRef),
@@ -98,7 +101,7 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
             } else {
                 SnoozeSpan::Tomorrow
             };
-            return snooze_task(core, &inputs, as_stored.entity, span).await;
+            return Ok(snooze_task(&inputs, as_stored, span));
         }
         Action::SnoozeFiveMinutes => after(SignedDuration::from_mins(5)),
         Action::SnoozeFifteenMinutes => after(SignedDuration::from_mins(15)),
@@ -128,27 +131,49 @@ pub async fn press(core: &Core, now_ms: u64, press: &Press) -> Result<PressOutco
     Ok(PressOutcome::Done)
 }
 
-/// The task whose plan the caller moves by `span`, unless it is there already.
+/// The task whose plan the caller moves by `span`, or the answer where a
+/// snooze until tomorrow has nowhere to move it ([`past_a_day`]).
 ///
-/// Tomorrow is a date, and a reminder rings before its task: a day before one
-/// with that lead time, or before midnight for one just after. The task is
-/// then on tomorrow's date as it is, so the move would leave this firing
-/// standing, and every further press of it would count another deferral.
-async fn snooze_task(
-    core: &Core,
-    inputs: &Inputs,
-    entity: Option<EntityRef>,
-    span: SnoozeSpan,
-) -> Result<PressOutcome, CoreError> {
-    let Some(id) = entity else {
-        return Ok(PressOutcome::Stale);
+/// The button is not offered there, but one rings with it: a build from before
+/// that rule scheduled it, or it was read a day or more before its task and
+/// pressed on the eve. The OS takes a notification down as its button is
+/// pressed, so to do nothing would look like a snooze that worked.
+fn snooze_task(inputs: &Inputs, c: Candidate, span: SnoozeSpan) -> PressOutcome {
+    let Some(id) = c.entity else {
+        return PressOutcome::Stale;
     };
-    let plan = task(core, id).await?.and_then(|t| t.planned_at);
-    let to = snoozed_to(plan.as_ref(), span, inputs.now, &inputs.tz).ok();
-    if to.is_some() && to == plan {
-        return Ok(PressOutcome::Stale);
+    let now = inputs.now;
+    let stays = span == SnoozeSpan::Tomorrow
+        && c.plan
+            .as_ref()
+            .is_some_and(|plan| past_a_day(plan, now, &inputs.tz));
+    if !stays {
+        return PressOutcome::SnoozeTask(id, span);
     }
-    Ok(PressOutcome::SnoozeTask(id, span))
+    // It has still to ring, for a reader who went west since it did.
+    if c.due > now {
+        return PressOutcome::Stale;
+    }
+    PressOutcome::Answer(Box::new(answer(inputs, c)))
+}
+
+/// The reminder `c` again, now and without a sound, saying which day its task
+/// is on, with the buttons that still do something.
+fn answer(inputs: &Inputs, mut c: Candidate) -> PlannedNotification {
+    let day = |at: Timestamp| at.to_zoned(inputs.tz.clone()).date();
+    let plan = c.plan.as_ref().and_then(|plan| plan.resolve_in(&inputs.tz));
+    let is_tomorrow = plan.map(day) == day(inputs.now).tomorrow().ok();
+    c.actions = c.kind.other_actions().to_vec();
+    let note = if is_tomorrow {
+        ON_TOMORROW_NOTE
+    } else {
+        AFTER_TOMORROW_NOTE
+    };
+    PlannedNotification {
+        level: InterruptionLevel::Passive,
+        deferred_from_ms: None,
+        ..PlannedNotification::of(c, note, inputs.now)
+    }
 }
 
 /// The day after `now`, at the time of day `due` had.

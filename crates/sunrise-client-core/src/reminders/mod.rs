@@ -88,6 +88,12 @@ pub const QUIET_HOURS_NOTE: &str = "Held for quiet hours";
 /// What the body says when a focus session held a reminder.
 pub const FOCUS_NOTE: &str = "Held for focus";
 
+/// What the body says when "Snooze until tomorrow" was pressed for a task that
+/// is on tomorrow's date as it is.
+pub const ON_TOMORROW_NOTE: &str = "Already planned for tomorrow";
+/// The same, for a task on a later date.
+pub const AFTER_TOMORROW_NOTE: &str = "Already planned for after tomorrow";
+
 /// How a wall-clock time is written on a notification.
 ///
 /// The caller decides, from the `time_format` preference and, for `"locale"`,

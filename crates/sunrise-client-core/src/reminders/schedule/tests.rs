@@ -34,6 +34,11 @@ async fn vault(dir: &std::path::Path) -> Core {
 }
 
 async fn task_in(core: &Core, name: &str, minutes: i64) -> (EntityRef, EntityRef) {
+    task_led(core, name, minutes, 0).await
+}
+
+/// A task `minutes` from [`NOW`], reminded of `lead` minutes before.
+async fn task_led(core: &Core, name: &str, minutes: i64, lead: i64) -> (EntityRef, EntityRef) {
     let stream = core
         .submit(Command::CreateStream(StreamDraft {
             name: name.into(),
@@ -49,6 +54,7 @@ async fn task_in(core: &Core, name: &str, minutes: i64) -> (EntityRef, EntityRef
             title: format!("{name} task"),
             stream_id: Some(stream),
             planned_at: Some(SunriseTime::instant(at)),
+            reminder_lead_s: (lead > 0).then(|| u32::try_from(lead * 60).unwrap()),
             ..TaskDraft::default()
         }))
         .await
@@ -454,32 +460,101 @@ async fn a_task_reminders_snooze_is_handed_back() {
     core.shutdown().await;
 }
 
-/// A reminder that rings before midnight for a task after it: the task is
-/// tomorrow's already, so snoozing it until tomorrow moves nothing, and no
-/// press of it counts as a deferral. An hour on still moves it.
+/// "Snooze until tomorrow" on a task that is on tomorrow's date or later moves
+/// nothing, so a reminder that rings the day before does not offer it.
 #[tokio::test]
-async fn a_snooze_until_the_day_the_task_is_on_already_does_nothing() {
+async fn tomorrows_task_is_not_offered_a_snooze_until_tomorrow() {
+    const DAY: i64 = 24 * 60;
     let dir = tempfile::tempdir().unwrap();
     let core = vault(dir.path()).await;
-    // 23:55 in Toronto, ten minutes before the task.
+    let without = [Action::MarkDone, Action::SnoozeOneHour];
+    let with = [
+        Action::MarkDone,
+        Action::SnoozeOneHour,
+        Action::SnoozeTomorrow,
+    ];
+    // It is 08:00 in Toronto; each task, in minutes from then, with its lead.
+    for (name, minutes, lead, offered) in [
+        ("a day before", DAY + 60, DAY, &without[..]),
+        ("two days before", 2 * DAY + 60, 2 * DAY, &without[..]),
+        ("before midnight", 16 * 60 + 5, 10, &without[..]),
+        ("after midnight", 16 * 60 + 15, 10, &with[..]),
+        ("the same day", 120, 60, &with[..]),
+    ] {
+        let (_, task) = task_led(&core, name, minutes, lead).await;
+        let plan = plan(&core).await;
+        let rings = about_tasks(&plan)
+            .into_iter()
+            .find(|n| n.entity == Some(task))
+            .unwrap();
+        assert_eq!(rings.actions, offered, "{name}");
+    }
+    core.shutdown().await;
+}
+
+/// The press still comes from a notification that rang with the button. The
+/// vault says what it asks for, so nothing is written, and the reminder goes
+/// up again saying so. An hour on still moves the task.
+#[tokio::test]
+async fn a_snooze_until_the_day_the_task_is_on_already_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    // 23:55 in Toronto, when it rings ten minutes before the task.
     let late = NOW + (15 * 60 + 55) * 60_000;
-    let (_, task) = task_in(&core, "Work", 16 * 60 + 5).await;
+    let (_, task) = task_led(&core, "Work", 16 * 60 + 5, 10).await;
     let rang = about_tasks(&plan(&core).await)[0].clone();
+    let tomorrow = Action::SnoozeTomorrow;
     for _ in 0..2 {
-        assert_eq!(
-            pressed(&core, late, &rang, Action::SnoozeTomorrow).await,
-            PressOutcome::Stale
-        );
+        let PressOutcome::Answer(said) = pressed(&core, late, &rang, tomorrow).await else {
+            panic!("the press was dropped");
+        };
+        assert_eq!(said.body, "Already planned for tomorrow");
+        assert_eq!(said.title, rang.title);
+        assert_eq!(said.fire_at_ms, at(late));
+        assert_eq!(said.level, sunrise_domain::InterruptionLevel::Passive);
+        assert_eq!(said.actions, [Action::MarkDone, Action::SnoozeOneHour]);
+        // In the pressed one's place, and there for as long as it would be.
+        assert_eq!(said.identifier, rang.identifier);
+        let shown = ScheduleRequest {
+            now_ms: late,
+            delivered: vec![DeliveredNotification {
+                identifier: said.identifier.clone(),
+                occurrence: Some(said.occurrence.clone()),
+            }],
+            ..request(Vec::new())
+        };
+        let after = schedule(&core, shown).await.unwrap();
+        assert!(after.changes.clear.is_empty());
     }
     assert_eq!(
         pressed(&core, late, &rang, Action::SnoozeOneHour).await,
         PressOutcome::SnoozeTask(task, SnoozeSpan::OneHour)
     );
+    // Before it rings, there is a reminder to come and nothing to say.
+    assert_eq!(
+        pressed(&core, late - 60_000, &rang, tomorrow).await,
+        PressOutcome::Stale
+    );
     // The same press ten minutes later, on the task's own day, moves it.
     assert_eq!(
-        pressed(&core, late + 10 * 60_000, &rang, Action::SnoozeTomorrow).await,
+        pressed(&core, late + 10 * 60_000, &rang, tomorrow).await,
         PressOutcome::SnoozeTask(task, SnoozeSpan::Tomorrow)
     );
+    core.shutdown().await;
+}
+
+/// A task further off than tomorrow would be brought forward by the press.
+#[tokio::test]
+async fn a_snooze_until_tomorrow_never_brings_a_task_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    task_led(&core, "Work", 2 * 24 * 60, 2 * 24 * 60).await;
+    let rang = about_tasks(&plan(&core).await)[0].clone();
+    let PressOutcome::Answer(said) = pressed(&core, NOW, &rang, Action::SnoozeTomorrow).await
+    else {
+        panic!("the press moved the task or was dropped");
+    };
+    assert_eq!(said.body, "Already planned for after tomorrow");
     core.shutdown().await;
 }
 
