@@ -153,6 +153,9 @@ pub struct ReplacedKey {
     /// The revocations it is said to come after, as `stream_key_revocations` has
     /// them. None in an older file.
     pub revocations: Vec<ReplacedRevocation>,
+    /// The account identity it is said to go with, after the device that said so,
+    /// as `stream_key_identities` has them. None in an older file.
+    pub identities: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One row of `stream_key_revocations`, but for the key it is about.
@@ -164,6 +167,8 @@ pub struct ReplacedRevocation {
     pub device_id: Vec<u8>,
     /// The device that revoked it.
     pub revoked_by: Vec<u8>,
+    /// Whether the account identity signed the revocation.
+    pub by_identity: bool,
     /// The revocation's own HLC.
     pub op_hlc: (i64, i64),
 }
@@ -359,8 +364,17 @@ impl ReplacedVault {
         };
         let mut revocations_of = if self.has_table("stream_key_revocations")? {
             Some(self.conn.prepare(
-                "SELECT named_by, device_id, revoked_by, op_hlc_ms, op_hlc_logical
+                "SELECT named_by, device_id, revoked_by, op_hlc_ms, op_hlc_logical,
+                        by_identity
                  FROM stream_key_revocations
+                 WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
+            )?)
+        } else {
+            None
+        };
+        let mut identities_of = if self.has_table("stream_key_identities")? {
+            Some(self.conn.prepare(
+                "SELECT named_by, identity_id FROM stream_key_identities
                  WHERE stream_id = ?1 AND epoch = ?2 AND key_id = ?3",
             )?)
         } else {
@@ -379,35 +393,21 @@ impl ReplacedVault {
                 continue;
             };
             let key_id: Vec<u8> = row.get(2)?;
-            let holders = match &mut holders_of {
-                Some(stmt) => stmt
-                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
-                        Ok((r.get(0)?, r.get(1)?))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?,
-                None => Vec::new(),
-            };
-            let origins = match &mut origins_of {
-                Some(stmt) => stmt
-                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?,
-                None => Vec::new(),
-            };
-            let revocations = match &mut revocations_of {
-                Some(stmt) => stmt
-                    .query_map(rusqlite::params![&stream_id[..], epoch, key_id], |r| {
-                        Ok(ReplacedRevocation {
-                            named_by: r.get(0)?,
-                            device_id: r.get(1)?,
-                            revoked_by: r.get(2)?,
-                            op_hlc: (r.get(3)?, r.get(4)?),
-                        })
-                    })?
-                    .collect::<rusqlite::Result<_>>()?,
-                None => Vec::new(),
-            };
+            let key = (&stream_id, epoch, &key_id[..]);
+            let holders = said_of(&mut holders_of, key, |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let origins = said_of(&mut origins_of, key, |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+            let revocations = said_of(&mut revocations_of, key, |r| {
+                Ok(ReplacedRevocation {
+                    named_by: r.get(0)?,
+                    device_id: r.get(1)?,
+                    revoked_by: r.get(2)?,
+                    op_hlc: (r.get(3)?, r.get(4)?),
+                    by_identity: r.get(5)?,
+                })
+            })?;
+            let identities = said_of(&mut identities_of, key, |r| Ok((r.get(0)?, r.get(1)?)))?;
             each(ReplacedKey {
                 stream_id,
                 epoch,
@@ -418,6 +418,7 @@ impl ReplacedVault {
                 holders,
                 origins,
                 revocations,
+                identities,
             });
         }
         Ok(())
@@ -482,4 +483,18 @@ pub fn ever_synced(conn: &Connection, me: &[u8; 16]) -> Result<bool, DbError> {
         [&me[..]],
         |r| r.get(0),
     )?)
+}
+
+/// The rows `stmt` has for the key `(stream_id, epoch, key_id)`. None where the file
+/// lacks the table.
+fn said_of<T>(
+    stmt: &mut Option<rusqlite::Statement<'_>>,
+    (stream_id, epoch, key_id): (&[u8; 16], u32, &[u8]),
+    read: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    let Some(stmt) = stmt else {
+        return Ok(Vec::new());
+    };
+    let rows = stmt.query_map(rusqlite::params![&stream_id[..], epoch, key_id], read)?;
+    rows.collect()
 }

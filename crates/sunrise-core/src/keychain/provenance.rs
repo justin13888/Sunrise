@@ -553,12 +553,27 @@ impl Keychain {
         if p.epoch < GENESIS_EPOCH || *sender == self.device_id {
             return Ok(());
         }
-        self.record_known_revocations(tx, p, sender)?;
+        self.record_what_it_names(tx, p, sender)?;
         if p.held_by.is_empty() && matches!(p.recipient, Recipient::Identity(_)) {
             let key = (&p.stream_id, p.epoch, &p.key_id[..]);
             return insert_origin_row(tx, key, sender, sender, seq);
         }
         self.record_key_holders(tx, &p.stream_id, p.epoch, p.key_id, &p.held_by, sender)
+    }
+
+    /// Record what an envelope says its key goes with, for one of another device:
+    /// the revocations it comes after and the account identity it is under.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn record_what_it_names(
+        &self,
+        tx: &Transaction<'_>,
+        p: &KeyEnvelopePayload,
+        sender: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        self.record_known_revocations(tx, p, sender)?;
+        self.record_named_identity(tx, p, sender)
     }
 
     /// The wrapped key this device prefers at `(stream_id, epoch)`.

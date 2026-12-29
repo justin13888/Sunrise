@@ -204,6 +204,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("stream_key_holders", Source),
         ("stream_key_origins", Source),
         ("stream_key_revocations", Source),
+        ("stream_key_identities", Source),
+        ("stream_key_statements_read", Source),
         // Both read by nothing since migration 0068, and kept.
         ("stream_key_senders", Source),
         ("key_envelope_recipients", Source),

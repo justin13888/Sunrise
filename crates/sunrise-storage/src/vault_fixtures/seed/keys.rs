@@ -328,9 +328,26 @@ pub(super) const ROWS: &[SeedRow] = &[
             ("named_by", B(&DEVICE_LAPTOP)),
             ("device_id", B(&DEVICE_RETIRED)),
             ("revoked_by", B(&DEVICE_LAPTOP)),
+            ("by_identity", I(1)),
             ("op_hlc_ms", I(RETIRED_AT_MS)),
             ("op_hlc_logical", I(3)),
         ],
+    },
+    SeedRow {
+        // 0069: and which account identity it was under.
+        table: "stream_key_identities",
+        values: &[
+            ("stream_id", B(&STREAM_ALPHA)),
+            ("epoch", I(1)),
+            ("key_id", B(ALPHA_KEY_ID)),
+            ("named_by", B(&DEVICE_LAPTOP)),
+            ("identity_id", B(&[0x1d; 16])),
+        ],
+    },
+    SeedRow {
+        // 0069: the log was read for both.
+        table: "stream_key_statements_read",
+        values: &[("id", I(1))],
     },
     SeedRow {
         table: "parked_ops",

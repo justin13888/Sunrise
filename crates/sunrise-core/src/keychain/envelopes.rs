@@ -8,10 +8,11 @@ use sunrise_crypto::op_envelope::open_envelope;
 use sunrise_crypto::{
     decode_envelope, encode_chained_envelope, hpke_open, hpke_open_identity, hpke_seal,
     key_envelope_info, verify_envelope, AeadAlgId, ChainLinks, OpEnvelopeError, StreamKey,
+    STREAM_KEY_ID_LEN,
 };
 
 use super::predicates::{COUNTED_KEY, WRITABLE_KEY};
-use super::{EnvelopeRecipient, Keychain, KeychainError, RngAdapter};
+use super::{EnvelopeRecipient, Keychain, KeychainError, KnownIdentities, RngAdapter};
 use crate::bytes::to16;
 
 impl Keychain {
@@ -93,13 +94,19 @@ impl Keychain {
     /// writes under the highest it is handed. The next bundle has it, once an
     /// epoch is minted above.
     ///
+    /// A key said to go with an account identity not in `known` is left out
+    /// ([`Self::of_another_identity_tx`]): the bundle is sealed to the one this
+    /// device knows.
+    ///
     /// # Errors
     /// SQLite failure, or [`KeychainError::UnreadableRow`] for an epoch that
     /// does not fit.
-    pub fn account_stream_keys_tx(
+    pub(crate) fn account_stream_keys_tx(
         &self,
         tx: &rusqlite::Transaction<'_>,
+        known: &KnownIdentities,
     ) -> Result<Vec<sunrise_crypto::BundledKey>, KeychainError> {
+        let of_another = Self::of_another_identity_tx(tx, known, None)?;
         let rows: Vec<(Vec<u8>, i64, Vec<u8>, bool)> = {
             let sql = format!(
                 "SELECT k.stream_id, k.epoch, k.key_id, {WRITABLE_KEY}
@@ -136,7 +143,9 @@ impl Keychain {
                 keys.iter()
                     .find(|k| sunrise_crypto::stream_key_id(k).as_slice() == key_id.as_slice())
             });
-            if let Some(key) = held {
+            let elsewhere = <[u8; STREAM_KEY_ID_LEN]>::try_from(key_id)
+                .is_ok_and(|id| of_another.contains_key(&(stream_id, epoch, id)));
+            if let Some(key) = held.filter(|_| !elsewhere) {
                 out.push(sunrise_crypto::BundledKey {
                     stream_id,
                     epoch,

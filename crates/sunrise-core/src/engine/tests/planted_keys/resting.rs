@@ -34,6 +34,7 @@ impl Node {
             hpke_ciphertext: vec![0; 80],
             held_by: Vec::new(),
             after: Vec::new(),
+            identity: None,
         });
         let (e, now_ms) = (&self.e, self.e.clock.now_ms());
         self.db

@@ -41,7 +41,8 @@ pub(crate) enum Decision {
     Replace,
     /// Each holds a key the other lacks (two devices rotated concurrently).
     /// Wait until this device has absorbed the other's keys; it then holds a
-    /// superset and replaces the pin.
+    /// superset and replaces the pin. Or the pinned bundle is of an account
+    /// identity this device has yet to learn of.
     Wait,
 }
 
@@ -53,7 +54,7 @@ pub(crate) fn decide(mine: &[sunrise_crypto::ManifestEntry], pinned: &PinnedKeyB
         PinnedKeyBundle::Refused(_) => Decision::Replace,
         PinnedKeyBundle::Valid(theirs) if manifest_covers(theirs, mine) => Decision::Covered,
         PinnedKeyBundle::Valid(theirs) if manifest_covers(mine, theirs) => Decision::Replace,
-        PinnedKeyBundle::Valid(_) => Decision::Wait,
+        PinnedKeyBundle::Valid(_) | PinnedKeyBundle::OfANextIdentity => Decision::Wait,
     }
 }
 

@@ -371,8 +371,8 @@ pub const ENVELOPE_FORMAT_FLOOR: u16 = 3;
 /// `routine.all_day` refuses the write while a current device lacks it; no
 /// floor.
 ///
-/// `41` adds `KeyEnvelope.after` (#1600), the revocations a key's sender knew of,
-/// absent when empty. A v40 build ignores it: no feature or floor.
+/// `41` adds `after` and `identity` to `KeyEnvelope` (#1600): the revocations and
+/// the account identity a key goes with. A v40 build ignores both: no feature or floor.
 pub const DOC_SCHEMA_V: u16 = 41;
 
 mod fingerprint;

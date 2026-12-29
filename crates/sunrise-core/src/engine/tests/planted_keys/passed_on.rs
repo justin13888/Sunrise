@@ -34,6 +34,7 @@ pub(super) fn pass_on_silently(
             .unwrap(),
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     let genesis = from.e.keychain.stream_keys_at(&META_STREAM, 1)[0].clone();
     let e = &from.e;

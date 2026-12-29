@@ -570,6 +570,7 @@ fn claim(
         hpke_ciphertext: vec![0; 80],
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     let e = &r.e;
     r.db.with_tx(|tx| e.emit_control_op(tx, &op, T0, Some(&(1, genesis))))
@@ -848,7 +849,8 @@ fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
         let keys = db
             .with_tx(|tx| {
                 let mut keys = Vec::new();
-                for k in e.keychain.account_stream_keys_tx(tx).unwrap() {
+                let known = e.known_identities(tx)?;
+                for k in e.keychain.account_stream_keys_tx(tx, &known).unwrap() {
                     let at = [(k.epoch, k.key.clone())];
                     if !theirs.contains(&stream_key_id(&k.key))
                         || !written_under(tx, &k.stream_id, &at, Author::NotCutOff)?.is_empty()

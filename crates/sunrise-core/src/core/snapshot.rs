@@ -263,6 +263,13 @@ impl Core {
         self.engine.publish_device_cert_again(&mut db);
     }
 
+    /// Forget what `holder` was sent, so that it is sent it again.
+    pub(crate) fn forget_sent_to(&self, holder: &[u8; 16]) {
+        let sql = "DELETE FROM stream_key_holders WHERE holder_device_id = ?1";
+        let db = self.db.lock();
+        db.conn().execute(sql, [&holder[..]]).unwrap();
+    }
+
     /// How many of this vault's rows say it sealed `key` to `holder` itself.
     pub(crate) fn sealed_to(&self, key: &[u8; 32], holder: &[u8; 16]) -> i64 {
         let id = sunrise_crypto::stream_key_id(&sunrise_crypto::StreamKey::from_bytes(*key));

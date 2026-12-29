@@ -236,8 +236,8 @@ pub(super) fn insert_replaced_key(
         tx.execute(
             "INSERT OR IGNORE INTO stream_key_revocations
                  (stream_id, epoch, key_id, named_by, device_id, revoked_by,
-                  op_hlc_ms, op_hlc_logical)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  by_identity, op_hlc_ms, op_hlc_logical)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 &key.stream_id[..],
                 key.epoch,
@@ -245,11 +245,36 @@ pub(super) fn insert_replaced_key(
                 r.named_by,
                 r.device_id,
                 r.revoked_by,
+                r.by_identity,
                 r.op_hlc.0,
                 r.op_hlc.1
             ],
         )?;
     }
+    for (named_by, identity) in &key.identities {
+        insert_identity_name(
+            tx,
+            (&key.stream_id, key.epoch, &key.key_id),
+            named_by,
+            identity,
+        )?;
+    }
+    Ok(())
+}
+
+/// Store that `named_by` says the key goes with the account identity `identity`.
+pub(super) fn insert_identity_name(
+    tx: &rusqlite::Transaction<'_>,
+    (stream_id, epoch, key_id): (&[u8; 16], u32, &[u8]),
+    named_by: &[u8],
+    identity: &[u8],
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO stream_key_identities
+             (stream_id, epoch, key_id, named_by, identity_id)
+         VALUES (?, ?, ?, ?, ?)",
+        params![&stream_id[..], epoch, key_id, named_by, identity],
+    )?;
     Ok(())
 }
 

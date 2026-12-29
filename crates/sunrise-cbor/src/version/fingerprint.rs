@@ -174,7 +174,7 @@ pub const DOC_SCHEMA_FINGERPRINTS: &[(u16, [u8; 32])] = &[
     ),
     (
         41,
-        hex32("d3787456f4d73daacc7719ffb166c3136a9b9979d6973d05291c49c10abe25d2"),
+        hex32("d898c69273b26fe1d3b27a45c7fcc439cea685420734e3a4d435294bcd1d3fe4"),
     ),
 ];
 

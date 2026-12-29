@@ -64,6 +64,8 @@ impl Storm {
     /// it lacks. `deaf` answers with those from before the revocation alone.
     pub(super) async fn asks_the_deaf(&self, deaf: &Deaf) {
         let (revoked, asked) = (self.core(self.revoked), self.core(deaf.device));
+        // What it sent before the revocation is not taken for an answer.
+        asked.forget_sent_to(&revoked.device_id());
         revoked.republish_cert();
         read_all_meta(revoked, asked, &[]).await;
         let (mut old, mut new) = (0, 0);

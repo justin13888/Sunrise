@@ -2382,6 +2382,10 @@
                     "type": "Vec<u8>"
                 },
                 {
+                    "name": "identity",
+                    "type": "Option<[u8;16]>"
+                },
+                {
                     "name": "key_id",
                     "type": "[u8;8]"
                 },
@@ -2426,6 +2430,10 @@
         },
         {
             "fields": [
+                {
+                    "name": "by_identity",
+                    "type": "bool"
+                },
                 {
                     "name": "device_id",
                     "type": "[u8;16]"

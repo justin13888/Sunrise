@@ -238,6 +238,7 @@ async fn plant(c: &Core, to: &Secrets, from: [u8; 16], keys: &Secrets, planted: 
             hpke_ciphertext: hpke_seal(&to_pub, &info, &bytes, b"", &mut rng).expect("seal"),
             held_by: Vec::new(),
             after: Vec::new(),
+            identity: None,
         };
         // The externally tagged form every build's inner-op codec reads.
         let payload = encode(&Value::Map(vec![(

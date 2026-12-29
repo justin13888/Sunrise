@@ -150,6 +150,7 @@ mod held_shares;
 mod legacy;
 #[cfg(test)]
 mod older_build;
+mod other_identity;
 mod pairing;
 mod predicates;
 mod provenance;
@@ -185,6 +186,7 @@ use device::{
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
+pub(crate) use other_identity::{KnownIdentities, NEXT_IDENTITY};
 pub(crate) use provenance::{
     is_damaged_row, KeyToSend, KeysByStream, PairingStreamKeys, MAX_KEY_HOLDERS,
 };

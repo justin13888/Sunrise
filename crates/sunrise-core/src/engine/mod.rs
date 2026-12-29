@@ -75,6 +75,7 @@ mod identity_chain;
 mod ids;
 mod joined_fork;
 mod key_bundle;
+mod key_statements;
 mod lateness;
 mod leap;
 mod lww;

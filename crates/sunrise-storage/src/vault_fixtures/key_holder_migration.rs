@@ -137,7 +137,10 @@ fn a_replaced_file_from_before_0068_names_the_holders_the_migration_does() {
 #[test]
 fn a_v68_vaults_keys_come_after_nothing_known() {
     let (_dir, db) = open_migrated(&fixture_name(68));
-    assert_eq!(row_count(&db, "stream_key_revocations"), 0);
+    for table in ["stream_key_revocations", "stream_key_identities"] {
+        assert_eq!(row_count(&db, table), 0);
+    }
+    assert_eq!(row_count(&db, "stream_key_statements_read"), 0);
     assert_eq!(row_count(&db, "stream_key_holders"), 1);
     assert_eq!(row_count(&db, "stream_key_origins"), 1);
 }
@@ -158,20 +161,26 @@ fn a_replaced_file_gives_what_its_keys_come_after() {
     older.execute_batch(add_a_key).unwrap();
     drop(older);
     let read = || {
-        let mut read = Vec::new();
+        let (mut read, mut identities) = (Vec::new(), Vec::new());
         let replaced = ReplacedVault::open(&path, &fixture_key()).unwrap();
         replaced
-            .for_each_stream_key(|key| read.extend(key.revocations))
+            .for_each_stream_key(|key| {
+                read.extend(key.revocations);
+                identities.extend(key.identities);
+            })
             .unwrap();
-        read
+        (read, identities)
     };
-    assert_eq!(read(), []);
+    assert_eq!(read(), (vec![], vec![]));
 
     let db = Db::open(&path, &fixture_key()).unwrap();
     db.conn()
         .execute_batch(
             "INSERT INTO stream_key_revocations
-             SELECT stream_id, epoch, key_id, x'01', x'02', x'03', 4, 5 FROM stream_key_origins;",
+             SELECT stream_id, epoch, key_id, x'01', x'02', x'03', 1, 4, 5
+             FROM stream_key_origins;
+             INSERT INTO stream_key_identities
+             SELECT stream_id, epoch, key_id, x'01', x'06' FROM stream_key_origins;",
         )
         .unwrap();
     drop(db);
@@ -180,6 +189,7 @@ fn a_replaced_file_gives_what_its_keys_come_after() {
         device_id: vec![2],
         revoked_by: vec![3],
         op_hlc: (4, 5),
+        by_identity: true,
     };
-    assert_eq!(read(), [row]);
+    assert_eq!(read(), (vec![row], vec![(vec![1], vec![6])]));
 }

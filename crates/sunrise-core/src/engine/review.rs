@@ -183,7 +183,7 @@ impl Engine {
     /// Unlike [`Keychain::open_op`](crate::keychain::Keychain::open_op) this accepts envelopes signed by *any*
     /// known device, which is what makes a merged vault's timeline show the
     /// other device's edits instead of only this one's.
-    fn open_logged_op(
+    pub(super) fn open_logged_op(
         &self,
         keys: &BTreeMap<[u8; 16], [u8; 32]>,
         envelope: &[u8],

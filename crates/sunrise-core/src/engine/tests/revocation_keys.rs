@@ -32,6 +32,7 @@ fn absorb_from(
         hpke_ciphertext: sealed,
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     dbb.with_tx(|tx| eb.apply_control_op(tx, &inner, sender, Hlc::at(T0), T0, 1))
         .unwrap()
@@ -112,6 +113,7 @@ fn a_revoked_devices_third_party_envelope_claim_is_not_believed() {
             hpke_ciphertext: vec![0u8; 48],
             held_by: Vec::new(),
             after: Vec::new(),
+            identity: None,
         });
         db.with_tx(|tx| er.apply_control_op(tx, &inner, &a_id, Hlc::at(T0), T0, 1))
             .unwrap();
@@ -142,6 +144,7 @@ fn a_revoked_devices_third_party_envelope_claim_is_not_believed() {
         hpke_ciphertext: vec![0u8; 48],
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     db.with_tx(|tx| er.apply_control_op(tx, &inner, &a_id, Hlc::at(T0 + 1), T0 + 1, 1))
         .unwrap();
@@ -188,6 +191,7 @@ fn an_unwound_devices_third_party_envelope_claim_is_not_believed() {
             hpke_ciphertext: vec![0u8; 48],
             held_by: Vec::new(),
             after: Vec::new(),
+            identity: None,
         });
         db.with_tx(|tx| er.apply_control_op(tx, &inner, &c_id, Hlc::at(T0 + 2), T0 + 2, 1))
             .unwrap();
@@ -258,6 +262,7 @@ fn a_third_party_envelope_claim_says_nothing_of_a_key_not_minted_yet() {
             hpke_ciphertext: vec![0u8; 48],
             held_by: Vec::new(),
             after: Vec::new(),
+            identity: None,
         });
         dbb.with_tx(|tx| eb.apply_control_op(tx, &inner, &a_id, Hlc::at(T0), T0, 1))
             .unwrap();
@@ -729,6 +734,7 @@ fn a_key_a_revoked_device_seals_to_a_peer_is_absorbed_and_never_written_under() 
         hpke_ciphertext: sealed,
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     let learned = dba
         .with_tx(|tx| ea.apply_control_op(tx, &inner, &x_id, Hlc::at(T0), T0, 1))
@@ -822,6 +828,7 @@ fn a_key_a_revoked_device_seals_to_a_peer_is_absorbed_and_never_written_under() 
         hpke_ciphertext: sealed,
         held_by: Vec::new(),
         after: Vec::new(),
+        identity: None,
     });
     dba.with_tx(|tx| ea.apply_control_op(tx, &inner, &x_id, Hlc::at(T0), T0, 1))
         .unwrap();
