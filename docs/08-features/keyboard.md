@@ -105,7 +105,8 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
   set.
   Each row of the calendar's tray has one of its own (`TrayRowHolders`), for
-  the same reason.
+  the same reason. Opening the tray asks for its first row under the same rule:
+  not under a sheet, and not once a field is typed in.
 
 ## Per-platform default keymaps
 

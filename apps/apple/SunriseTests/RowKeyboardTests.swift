@@ -235,5 +235,36 @@ struct RowKeyboardTests {
         child.dismiss(animated: false)
         #expect(await until { focus.value == .rows })
     }
+
+    /// What the tray asks with keeps the same rule: it waits under a sheet, and
+    /// a field that takes the keyboard ends it, so a row that comes late does
+    /// not take the keyboard from someone who types.
+    @Test
+    func askingForARowWaitsUnderASheetAndEndsAtAField() async throws {
+        let window = try window()
+        let keyboard = RowKeyboard(window: window)
+        let root = try #require(window.rootViewController)
+        var (asked, isOver) = (0, false)
+
+        root.present(UIViewController(), animated: false)
+        #expect(await until { keyboard.isCovered })
+        let waiting = Task { await keyboard.keepAsking { asked += 1; return asked == 3 }; isOver = true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(asked == 0 && !isOver)
+        root.dismiss(animated: false)
+        await waiting.value
+        #expect(asked == 3, "and no more once it worked")
+        #expect(await until { root.presentedViewController == nil })
+
+        let refused = Task { await keyboard.keepAsking { asked += 1; return false } }
+        #expect(await until { asked > 4 })
+        let field = UITextField()
+        root.view.addSubview(field)
+        NotificationCenter.default.post(name: RowKeyboard.fieldBegan[0], object: field)
+        let then = asked
+        await refused.value
+        #expect(asked == then)
+        window.isHidden = true
+    }
     #endif
 }

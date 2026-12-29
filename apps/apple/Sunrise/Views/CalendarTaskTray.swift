@@ -11,7 +11,10 @@ struct CalendarTaskTray: View {
     let model: CalendarModel
     var focus: FocusState<String?>.Binding
     @Environment(\.keymap) private var keymap
+    @Environment(RowKeyboard.self) private var keyboard: RowKeyboard?
     @State private var holders = TrayRowHolders()
+    /// A row that is to have the keyboard and is not drawn yet.
+    @State private var awaited: String?
 
     private var tray: TaskTrayModel { model.tray }
 
@@ -43,21 +46,33 @@ struct CalendarTaskTray: View {
     /// and its rows are read, and nothing says when, so it is asked for again
     /// for two seconds.
     private func takeKeyboard() async {
-        guard tray.wantsKeyboard else { return }
-        for _ in 0..<40 {
-            let first = tray.tasks.first.map { Self.focusID($0.id) }
-            if let first, focus.wrappedValue == first { break }
-            // On iOS never both, so not `give(to:)`: here the row is only late.
-            if let first, !holders.hold(first), !TrayRowHolders.areUsed { focus.wrappedValue = first }
-            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+        guard tray.wantsKeyboard, let keyboard else { return }
+        await keyboard.keepAsking {
+            guard let first = tray.tasks.first.map({ Self.focusID($0.id) }) else { return false }
+            if focus.wrappedValue == first { return true }
+            // Not `give(to:)`: here the row is only late.
+            if !holders.hold(first), !TrayRowHolders.areUsed { focus.wrappedValue = first }
+            return false
         }
-        tray.wantsKeyboard = false
+        if !Task.isCancelled { tray.wantsKeyboard = false }
     }
 
-    /// Give the keyboard to a row: by setting the focus on a Mac, and on iOS
-    /// too for a row that is not drawn yet.
+    /// Give the keyboard to a row: by setting the focus on a Mac. On iOS a row
+    /// that is not drawn yet is scrolled to first (``reach(_:by:)``).
     private func give(to row: String) {
-        if !holders.hold(row) { focus.wrappedValue = row }
+        if !TrayRowHolders.areUsed {
+            focus.wrappedValue = row
+        } else {
+            awaited = holders.hold(row) ? nil : row
+        }
+    }
+
+    /// Scroll to a row that was not drawn, and hold it once it is.
+    private func reach(_ row: String?, by proxy: ScrollViewProxy) async {
+        guard let row, let keyboard else { return }
+        proxy.scrollTo(row)
+        await keyboard.keepAsking { holders.hold(row) }
+        if !Task.isCancelled { awaited = nil }
     }
 
     private var header: some View {
@@ -93,6 +108,7 @@ struct CalendarTaskTray: View {
             .onChange(of: focus.wrappedValue) { _, row in
                 if let row, tray.tasks.contains(where: { Self.focusID($0.id) == row }) { proxy.scrollTo(row) }
             }
+            .task(id: awaited) { await reach(awaited, by: proxy) }
         }
     }
 

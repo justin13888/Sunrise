@@ -260,10 +260,7 @@ final class PadCommandUITests: PadKeyboardTestCase {
     /// ⌘5 comes straight from the capture field, which still has the keyboard.
     /// On iPadOS 27.0 that could leave no row able to take it (#1636).
     func testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet() throws {
-        openVault()
-        showInbox()
-        capture("Renew passport")
-        openTray()
+        try openTrayStraightFromACapture(of: "Renew passport")
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(trayRow("Renew passport").appears(within: 10), "the task is in the tray")
         XCTAssertTrue(
@@ -290,19 +287,23 @@ final class PadCommandUITests: PadKeyboardTestCase {
             let taken = waitUntil(timeout: 5) { !((field.value as? String) ?? "").contains("Task") }
             XCTAssertTrue(taken, "\(title) was captured")
         }
+        // Not ⌘5 from the field: the animation that can start on iPadOS 27.0
+        // (#1638) would make each of the keys below wait for two minutes.
+        dismissKeyboard()
         openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(tray.appears(within: 10))
         let rows = app.descendants(matching: .any).matching(identifier: "calendar-tray.task")
         XCTAssertTrue(rows.firstMatch.appears(within: 10))
-        let last = titles.map(trayRow).filter { !($0.exists && $0.isHittable) }
-        XCTAssertFalse(last.isEmpty, "some rows are past the foot")
+        // The newest is first, so the first captured is at the end.
+        let last = trayRow(titles[0])
+        XCTAssertTrue(trayRow(titles[25]).isHittable)
+        XCTAssertFalse(last.exists && last.isHittable, "the last row is past the foot")
         for _ in titles { app.typeKey(.downArrow, modifierFlags: []) }
-        let scrolled = waitUntil(timeout: 5) { last.contains { $0.exists && $0.isHittable } }
-        XCTAssertTrue(scrolled, "the tray scrolled")
+        XCTAssertTrue(waitUntil(timeout: 5) { last.exists && last.isHittable }, "the tray is at its end")
 
         pressReturn()
-        let apply = app.buttons["calendar-tray.apply"]
+        let apply = last.descendants(matching: .button).matching(identifier: "calendar-tray.apply").firstMatch
         XCTAssertTrue(apply.appears(within: 10), "Return planned the last row")
         XCTAssertTrue(apply.isHittable)
     }
@@ -405,5 +406,28 @@ final class PadCommandUITests: PadKeyboardTestCase {
         })
         XCTAssertTrue(opened, "⇧⌘P opened the palette", file: file, line: line)
         return field
+    }
+}
+
+extension PadCommandUITests {
+    /// Capture a task in a new vault, then ⌘5 from the field itself, and the
+    /// tray.
+    ///
+    /// On iPadOS 27.0 that can start an animation that never ends (#1638), and
+    /// XCTest then waits a minute for it at every step: 11 minutes in all. So a
+    /// start that waited is made once more, from an empty vault. The second is
+    /// kept as it is, and what the test asserts is asked of either.
+    private func openTrayStraightFromACapture(of title: String) throws {
+        for isFirst in [true, false] {
+            openVault()
+            showInbox()
+            capture(title)
+            let began = Date.now
+            openTray()
+            guard isFirst, Date.now.timeIntervalSince(began) > 50 else { return }
+            app.terminate()
+            try FileManager.default.removeItem(at: try XCTUnwrap(scratch))
+            relaunch(adding: [])
+        }
     }
 }
