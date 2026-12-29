@@ -42,6 +42,18 @@ pub(super) struct EvictingRelay {
     /// Refuse the next chunks sent, one for each of these, for a rate limit that
     /// is over that much later.
     pub(super) limited: Vec<Duration>,
+    /// Refuse every op batch for a rate limit that is over this much later, and
+    /// how often it did.
+    pub(super) op_limit: Option<Duration>,
+    pub(super) op_refusals: u32,
+}
+
+fn rate_limited(wait: Duration) -> TransportError {
+    TransportError::Server {
+        code: ErrorCode::RateLimited.as_str(),
+        message: "the device's budget is spent".into(),
+        retry_after: Some(wait),
+    }
 }
 
 /// When [`EvictingRelay`] ends the connection.
@@ -122,6 +134,10 @@ impl Transport for EvictingTransport {
             }
             MsgKind::OpBatch if relay.drops == Some(Drops::EveryBatch) => {
                 return Err(TransportError::Unavailable("dropped".into()));
+            }
+            MsgKind::OpBatch if relay.op_limit.is_some() => {
+                relay.op_refusals += 1;
+                return Err(rate_limited(relay.op_limit.unwrap()));
             }
             MsgKind::OpBatch => {
                 let batch = OpBatchPayload::decode(&payload).unwrap();
@@ -219,11 +235,7 @@ impl Transport for EvictingTransport {
         let upload: usize = upload.parse().unwrap();
         let mut relay = self.0.lock();
         if let Some(wait) = relay.limited.pop() {
-            return Err(TransportError::Server {
-                code: ErrorCode::RateLimited.as_str(),
-                message: "the device's upload budget is spent".into(),
-                retry_after: Some(wait),
-            });
+            return Err(rate_limited(wait));
         }
         relay.uploads[upload].extend_from_slice(bytes);
         Ok(())

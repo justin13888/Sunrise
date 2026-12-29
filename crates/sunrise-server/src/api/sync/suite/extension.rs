@@ -197,7 +197,7 @@ async fn a_newer_clients_signed_requests_with_unknown_fields_are_verified() {
         Some(&serde_json::json!({
             "stream_id": stream_hex(),
             "batch_id": 7,
-            "ops": [envelope([7u8; 16], 1)],
+            "ops": [envelope(id_in_log(&key), 1)],
             "compression": "zstd-dict-3",
         })),
         &on_session,

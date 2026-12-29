@@ -320,6 +320,16 @@ is far below the file's size. The row says which it was
 (`Core::attachment_upload_hold`): the relay is limiting uploads, or it refused
 the file.
 
+**A file the relay lost is uploaded again** by a device that has it whole, as after
+the relay was put back from a backup (`crates/sunrise-core/src/blob_reupload.rs`,
+[ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §7). The device
+asks the relay which files it lacks once after it starts, once a day, and when the
+relay's log turns out to be behind. The device that attached the file goes first and
+the others a while later, so that they do not all send it. A device without the file
+learns of it only when somebody opens it there: the download ends with
+`AttachError::AbsentOnRelay`, which the clients put as the server not having the file
+and a device that has it bringing it back.
+
 **Progress** is `Core::attachment_transfers`: every running transfer with the
 bytes that have arrived, those of an earlier attempt included. The change feed
 names the attachment when a transfer starts and when it ends. The Apple pane

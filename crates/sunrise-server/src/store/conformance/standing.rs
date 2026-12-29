@@ -1,0 +1,225 @@
+//! A revocation told again by a device that did not make it (ADR-0086 §6), and
+//! the question that comes before it.
+
+use super::{new_device, subject, unbounded, DEV, NOW};
+use crate::account_ns::account_key;
+use crate::op_sig::device_id_of;
+use crate::op_sig::tests::{frame, op};
+use crate::relay::FrameHead;
+use crate::relay_log::DurableCaps;
+use crate::store::{
+    MetadataError, MetadataStore, NewDevice, Reinstatement, Retold, RetoldRevocation, SignedBy,
+    Standing,
+};
+use ed25519_dalek::SigningKey;
+
+const PHONE: &str = "01J8ZQ7X9K3M5N7P9R1T3V5W7Y";
+const META: [u8; 16] = [0; 16];
+const MADE: u64 = 1_800_000_000_000;
+
+fn phone() -> NewDevice {
+    NewDevice {
+        vault_device_id: Some(PHONE.to_owned()),
+        ..new_device("phone")
+    }
+}
+
+fn laptop() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
+
+/// "The laptop revoked the phone", by a device that has read `seen_seq` of the
+/// laptop's ops.
+fn told(account: &str, seen_seq: u64) -> RetoldRevocation<'static> {
+    RetoldRevocation {
+        vault_device_id: PHONE,
+        device_pub_s: Some("key-phone"),
+        revoked_by: SignedBy {
+            key: "key-laptop",
+            at_ms: MADE,
+        },
+        log: (account_key(account), META),
+        maker_key: laptop().verifying_key().to_bytes(),
+        by_maker: false,
+        seen_seq,
+    }
+}
+
+/// Append an op in `maker`'s name that `by` signed.
+async fn in_log(
+    store: &dyn MetadataStore,
+    account: &str,
+    maker: [u8; 16],
+    max_seq: u64,
+    by: &SigningKey,
+) {
+    let head = [FrameHead {
+        device_id: maker,
+        max_seq,
+    }];
+    let frame = frame(META, vec![op(META, maker, max_seq, by)]);
+    let log = (account_key(account), META);
+    store
+        .relay_append(log, &frame, &head, 1, None, 0, NOW, unbounded())
+        .await
+        .unwrap();
+}
+
+async fn standing(store: &dyn MetadataStore, account: &str) -> Standing {
+    let ids = [PHONE.to_owned()];
+    store.device_standings(account, &ids).await.unwrap()[PHONE]
+}
+
+async fn account(store: &dyn MetadataStore, name: &str) -> String {
+    let account = store.resolve_account(&subject(name), true, NOW).await;
+    account.unwrap().account_id
+}
+
+/// Every row of the device goes, however it is named and however often it is
+/// told, and only the device that made the revocation has it undone.
+pub(super) async fn a_retold_revocation_is_its_makers(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-alice").await;
+    assert_eq!(standing(store, account).await, Standing::Unknown);
+    store.register_device(account, &phone(), NOW).await.unwrap();
+    let unnamed = new_device("phone");
+    store.register_device(account, &unnamed, NOW).await.unwrap();
+    let laptop = store
+        .register_device(account, &new_device("laptop"), NOW)
+        .await
+        .unwrap();
+    assert_eq!(standing(store, account).await, Standing::Active);
+
+    let told = told(account, 0);
+    let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+    assert_eq!(again.unwrap(), Retold::Revoked(2));
+    assert_eq!(standing(store, account).await, Standing::Revoked);
+    let other = RetoldRevocation {
+        revoked_by: SignedBy {
+            key: "key-desktop",
+            at_ms: MADE,
+        },
+        ..told
+    };
+    let again = store.revoke_devices_again(account, &other, NOW + 2).await;
+    assert_eq!(again.unwrap(), Retold::Revoked(0));
+    assert_eq!(store.active_device_count(account).await.unwrap(), 1);
+    assert!(store
+        .active_device(account, &laptop.device_id)
+        .await
+        .unwrap()
+        .is_some());
+
+    for (key, at_ms, want) in [
+        ("key-desktop", MADE + 1_000, Reinstatement::NotRevoker),
+        ("key-laptop", MADE, Reinstatement::PredatesRevocation),
+        ("key-laptop", MADE + 1_000, Reinstatement::Reinstated(1)),
+    ] {
+        let by = SignedBy { key, at_ms };
+        let answer = store.reinstate_devices_by_vault_id(account, PHONE, by);
+        assert_eq!(answer.await.unwrap(), want, "{key} at {at_ms}");
+    }
+    assert_eq!(standing(store, account).await, Standing::Active);
+}
+
+/// The withdrawal is in the log. A device that has not read it does not undo it,
+/// and one that has read as far as the log goes is believed.
+pub(super) async fn an_older_revocation_does_not_undo_a_withdrawal(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-withdrawn").await;
+    store.register_device(account, &phone(), NOW).await.unwrap();
+    let maker = device_id_of(&laptop().verifying_key().to_bytes());
+    let phone = SigningKey::from_bytes(&[8; 32]);
+    // The phone has put one in the laptop's name between the laptop's own.
+    for (seq, by) in [(5, laptop()), (1 << 40, phone)] {
+        in_log(store, account, maker, seq, &by).await;
+    }
+    for (seen_seq, want, after) in [
+        (4, Retold::Behind, Standing::Active),
+        (5, Retold::Revoked(1), Standing::Revoked),
+        // Refused as well where there is nothing left to do.
+        (4, Retold::Behind, Standing::Revoked),
+    ] {
+        let told = told(account, seen_seq);
+        let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+        assert_eq!(again.unwrap(), want);
+        assert_eq!(standing(store, account).await, after);
+    }
+    // What another device wrote says nothing about it, nor does the log to the
+    // laptop itself.
+    let other = RetoldRevocation {
+        maker_key: [9; 32],
+        ..told(account, 0)
+    };
+    let own = RetoldRevocation {
+        by_maker: true,
+        ..told(account, 0)
+    };
+    for told in [other, own] {
+        let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+        assert_eq!(again.unwrap(), Retold::Revoked(0));
+    }
+}
+
+/// Retention deleted the withdrawal, and what is left of it is a number.
+pub(super) async fn a_withdrawal_that_was_deleted_still_counts(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-deleted").await;
+    store.register_device(account, &phone(), NOW).await.unwrap();
+    let maker = device_id_of(&laptop().verifying_key().to_bytes());
+    in_log(store, account, maker, 5, &laptop()).await;
+    let log = (account_key(account), META);
+    let head = [FrameHead {
+        device_id: DEV,
+        max_seq: 1,
+    }];
+    let caps = DurableCaps {
+        max_bytes: 1,
+        max_age_ms: u64::MAX,
+    };
+    store
+        .relay_append(log, b"op", &head, 1, None, 0, NOW, caps)
+        .await
+        .unwrap();
+    assert_eq!(store.relay_len(log).await.unwrap(), 1);
+    for (seen_seq, want) in [(4, Retold::Behind), (5, Retold::Revoked(1))] {
+        let told = told(account, seen_seq);
+        let again = store.revoke_devices_again(account, &told, NOW + 1).await;
+        assert_eq!(again.unwrap(), want);
+    }
+}
+
+/// The backup is older than the device's registration: it is kept out by its id
+/// and by its key, and is let in again like any other.
+pub(super) async fn a_device_the_relay_forgot_cannot_register_again(store: &dyn MetadataStore) {
+    let account = &account(store, "retold-forgotten").await;
+    let keyless = RetoldRevocation {
+        device_pub_s: None,
+        ..told(account, 0)
+    };
+    assert!(matches!(
+        store.revoke_devices_again(account, &keyless, NOW).await,
+        Err(MetadataError::NotFound)
+    ));
+    let told = told(account, 0);
+    for _ in 0..2 {
+        let again = store.revoke_devices_again(account, &told, NOW).await;
+        assert_eq!(again.unwrap(), Retold::Revoked(0));
+    }
+    assert_eq!(store.list_devices(account).await.unwrap().len(), 1);
+    assert_eq!(standing(store, account).await, Standing::Revoked);
+    let other_key = NewDevice {
+        device_pub_s: "key-another".to_owned(),
+        ..phone()
+    };
+    for device in [&phone(), &new_device("phone"), &other_key] {
+        assert!(matches!(
+            store.register_device(account, device, NOW).await,
+            Err(MetadataError::DeviceRevoked)
+        ));
+    }
+    let by = SignedBy {
+        key: "key-laptop",
+        at_ms: MADE + 1_000,
+    };
+    let back = store.reinstate_devices_by_vault_id(account, PHONE, by);
+    assert_eq!(back.await.unwrap(), Reinstatement::Reinstated(1));
+    store.register_device(account, &phone(), NOW).await.unwrap();
+}

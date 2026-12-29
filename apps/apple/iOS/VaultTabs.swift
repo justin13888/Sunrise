@@ -68,7 +68,7 @@ struct VaultTabs: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab(AppTab.today.title, systemImage: AppTab.today.symbol, value: AppTab.today) {
-                NavigationStack(path: $todayPath) { todayRoot }.tint(ThemedColor.accent)
+                NavigationStack(path: $todayPath) { todayRoot }.modifier(TabContent())
             }
             // Capture belongs on these two for the same reason it is on Today
             // and Browse, and `openCapture` has always assumed it was there:
@@ -81,10 +81,10 @@ struct VaultTabs: View {
                         .toolbar { captureButton }
                         .dateHoursMenu(models)
                 }
-                .tint(ThemedColor.accent)
+                .modifier(TabContent())
             }
             Tab(AppTab.browse.title, systemImage: AppTab.browse.symbol, value: AppTab.browse) {
-                NavigationStack(path: $browsePath) { browseRoot }.tint(ThemedColor.accent)
+                NavigationStack(path: $browsePath) { browseRoot }.modifier(TabContent())
             }
             Tab(AppTab.focus.title, systemImage: AppTab.focus.symbol, value: AppTab.focus) {
                 NavigationStack {
@@ -92,19 +92,18 @@ struct VaultTabs: View {
                         .navigationTitle(L10n.Tabs.focus)
                         .toolbar { captureButton }
                 }
-                .tint(ThemedColor.accent)
+                .modifier(TabContent())
             }
             // The search tab counts toward the bar's capacity even though the
             // system positions it, so there are four tabs above and not five.
             // See ``AppTab``.
             Tab(value: AppTab.search, role: .search) {
-                NavigationStack { searchRoot }.tint(ThemedColor.accent)
+                NavigationStack { searchRoot }.modifier(TabContent())
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        // The bar's tint, which an iPad draws its selected tab title in on the
-        // system's selection pill, where the accent fails 4.5:1 (#1442). Each
-        // tab's content above puts the accent back, so only the bar darkens.
+        // An iPad draws its selected tab title in this, on the system's selection pill, where
+        // the accent fails 4.5:1 (#1442). ``TabContent`` puts the accent back for the content.
         .tint(ThemedColor.accentStrong)
     }
 

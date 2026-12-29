@@ -106,6 +106,8 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "POST",
             "/api/v1/devices/push-tokens"
             | "/api/v1/devices/by-vault-id/{vault_device_id}/reinstate"
+            | "/api/v1/devices/by-vault-id/{vault_device_id}/revocation"
+            | "/api/v1/devices/standing"
             | "/api/v1/accounts/me/delete/initiate"
             | "/api/v1/sync/grants"
             | "/api/v1/sync/grants/claim",
@@ -119,6 +121,7 @@ pub fn route_group(method: &str, path: &str) -> Option<RouteGroup> {
             "/api/v1/blobs/init"
             | "/api/v1/blobs/finalize"
             | "/api/v1/blobs/told"
+            | "/api/v1/blobs/missing"
             | "/api/v1/blobs/{blob_id}/restore",
         )
         | ("PUT", "/api/v1/blobs/{upload_id}/{chunk_idx}")

@@ -59,12 +59,12 @@ struct RowWalkTests {
 
     /// Tasks of today, of the days after it, at an hour of tomorrow, and
     /// undated ones for the Unplanned section.
-    private func fill(_ vault: borrowing TestVault) async throws -> TaskListModel {
+    private func fill(_ vault: borrowing TestVault, undated: Int = 6) async throws -> TaskListModel {
         let defaults = try #require(UserDefaults(suiteName: "sunrise-tests-\(UUID().uuidString)"))
         let model = TaskListModel(bridge: vault.bridge, kind: .upcomingDefault, defaults: defaults)
         await model.refresh()
         let today = model.upcomingToday
-        var drafts = (1...6).map { draft("Undated report \($0)", at: nil) }
+        var drafts = (0..<undated).map { draft("Undated report \($0)", at: nil) }
         drafts += (1...9).map { draft("Report \($0) for today", at: .allDay(date: today)) }
         for day in [1, 3, 6] {
             let date = UpcomingLayout.adding(day, to: today)
@@ -166,46 +166,114 @@ struct RowWalkTests {
     }
 
     /// ⌥→ puts what the move would do over the top of the grid. The chip it is
-    /// about comes out from under it, so the next ⌥→ is not refused.
-    @Test
-    func thePlansSummaryDoesNotStayOverTheCursorsChip() async throws {
+    /// about comes out from under it, so the next ⌥→ is not refused, whether
+    /// the grid was scrolled to the chip or is at its very top, where a chip of
+    /// the 7-day grid has only its day's heading above it (#1568).
+    @Test(arguments: [7, 14], [DynamicTypeSize.large, .xLarge, .accessibility3])
+    func thePlansSummaryDoesNotStayOverTheCursorsChip(_ span: Int, _ size: DynamicTypeSize) async throws {
         let vault = try await TestVault()
-        let model = try await fill(vault)
+        // With nothing undated, no Unplanned section is above the week.
+        let model = try await fill(vault, undated: span == 7 ? 0 : 6)
         for day in 7...13 { // so one is in the middle column, whatever today is
             let date = UpcomingLayout.adding(day, to: model.upcomingToday)
             _ = try await vault.bridge.submit(.createTask(draft: draft("Report", at: .allDay(date: date))))
         }
-        await model.show(.upcoming(span: 14))
+        await model.show(.upcoming(span: UInt32(span)))
         let (selection, sight) = (ListSelection(), RowSight())
         let stage = Stage(width: 700, height: 420) {
             Rows(model: model, selection: selection, sight: sight)
+                .environment(\.dynamicTypeSize, size)
                 .environment(\.horizontalSizeClass, .regular)
         }
         // The middle of the grid, whose summary is at the middle of its top.
         #expect(await Stage.eventually { selection.ids.count > 9 })
         let markers = { stage.all(RowMarker.self) }
-        selection.moveToEdge(.last)
-        #expect(await Stage.eventually { sight.canSee(selection.cursor ?? "") })
-        let middle = try #require(markers().first { marker in
+        if span > 7 {
+            selection.moveToEdge(.last)
+            #expect(await Stage.eventually { sight.canSee(selection.cursor ?? "") })
+        }
+        let middle = try #require(markers().filter { marker in
             marker.place.map { abs($0.row.midX - 350) < 60 && $0.row.width < 200 } ?? false
-        })
+        }.min { ($0.place?.row.minY ?? 0) < ($1.place?.row.minY ?? 0) })
         let chip = middle.row
         selection.focus(chip)
         #expect(await Stage.eventually { sight.canSee(chip) })
         try await Task.sleep(for: .milliseconds(200))
         let place = try #require(markers().first { $0.row == chip }?.place)
-        stage.scroll(by: place.row.minY - place.clear.minY)
-        await Stage.settle()
         let state = { "\(markers().filter { $0.row == chip }.map(\.place)), \(place)" }
-        #expect(sight.canSee(chip), "at the very top: \(state())")
 
-        await model.moveUpcoming([chip], days: 1)
-        #expect(model.upcomingPlanner.summary != nil)
+        for start in span == 7 ? ["the chip", "the top"] : ["the chip"] {
+            if start == "the chip", let now = markers().first(where: { $0.row == chip })?.place {
+                stage.scroll(by: now.row.minY - now.clear.minY)
+            } else {
+                stage.scroll(to: 0)
+            }
+            await Stage.settle()
+            #expect(sight.canSee(chip), "scrolled to \(start): \(state())")
+
+            await model.moveUpcoming([chip], days: 1)
+            #expect(model.upcomingPlanner.summary != nil)
+            #expect(await Stage.eventually {
+                stage.all(CoverMarker.self).contains { cover in
+                    cover.place.map { $0.minY < 60 && $0.width < 400 } ?? false
+                }
+            }, "the summary is up")
+            await Stage.settle()
+            #expect(sight.canSee(chip), "planned from \(start): \(state())")
+            #expect(sight.admits(cursor: chip), "the next key acts, from \(start)")
+            model.upcomingPlanner.cancel()
+            await Stage.settle()
+        }
+
+        stage.close()
+        await vault.bridge.shutdown()
+    }
+
+    /// A drop whose plan changed waits for Move or Cancel. The keyboard's
+    /// cursor may be far from where the person dropped, even in the middle of
+    /// a keyboard move, and the grid does not go to it.
+    @Test(arguments: [false, true])
+    func aDropThatWaitsLeavesTheGridWhereItIs(_ afterAKeyboardMove: Bool) async throws {
+        let vault = try await TestVault()
+        let model = try await fill(vault)
+        await model.show(.upcoming(span: 30))
+        let (selection, sight) = (ListSelection(), RowSight())
+        let stage = Stage(width: 700, height: 420) {
+            Rows(model: model, selection: selection, sight: sight)
+                .environment(\.horizontalSizeClass, .regular)
+        }
+        #expect(await Stage.eventually { selection.ids.count > 9 })
+        let (dropped, other) = (selection.ids[0], selection.ids[1])
+        selection.moveToEdge(.last)
+        let cursor = try #require(selection.cursor)
+        #expect(await Stage.eventually { sight.canSee(cursor) })
+        if afterAKeyboardMove {
+            await model.moveUpcoming([cursor], days: 1)
+        }
+        // The scroll to the cursor goes on for a while, and is not the drop's.
+        try await Task.sleep(for: .milliseconds(1500))
         #expect(await Stage.eventually {
-            stage.all(CoverMarker.self).contains { $0.place.map { $0.minY < 60 && $0.width < 400 } ?? false }
-        }, "the summary is up")
+            stage.scroll(to: 0) // again while a lazy grid still settles its height
+            return sight.canSee(dropped) && !sight.canSee(cursor)
+        })
+
+        // One of the two gets to the day before they are dropped on it, so
+        // the plan, and what the summary says of it, is no longer the same.
+        let day = UpcomingLayout.adding(3, to: model.upcomingToday)
+        model.upcomingPlanner.beginDrag([dropped, other])
+        await model.upcomingPlanner.hover(.day(day))
         await Stage.settle()
-        #expect(sight.canSee(chip), "\(state())")
+        let said = model.upcomingPlanner.summary
+        var edit = TaskEdit()
+        edit.setScheduledAt = .allDay(date: day)
+        _ = try await vault.bridge.submit(.updateTask(id: other, edit: edit))
+        await model.reschedule([dropped, other], to: .day(day))
+        #expect(model.upcomingPlanner.awaitingDecision)
+        #expect(model.upcomingPlanner.summary != said)
+        await Stage.settle()
+        await Stage.settle()
+        #expect(!sight.canSee(cursor), "the grid did not go to the cursor")
+        #expect(selection.cursor == cursor)
 
         stage.close()
         await vault.bridge.shutdown()
