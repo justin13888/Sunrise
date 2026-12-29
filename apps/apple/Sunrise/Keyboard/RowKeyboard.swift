@@ -170,8 +170,13 @@ final class RowKeyboard: NSObject {
 ///
 /// UIKit makes it the first responder, and SwiftUI then finds the rows focused.
 /// Asked the other way round, by setting the `FocusState`, iOS 27 often does
-/// nothing: whatever it is set to, it is `nil` again at once, and no key reaches
-/// the rows (#1599).
+/// nothing, and no key reaches the rows (#1599).
+///
+/// Traced on the simulator of iOS 27.0 (24A434), after a switch of list: the
+/// hand-off set the `FocusState` to `.rows` every 50 ms or so, and each time it
+/// read `nil` again, with no first responder in the key window and nothing over
+/// the rows. The hand-off did not end early. On iOS 26.0 (23A343) the same set
+/// took. Why SwiftUI drops it is not known; it is inside the framework.
 final class RowHolder: UIView {
     fileprivate weak var keyboard: RowKeyboard?
     /// Which to come on screen this was.

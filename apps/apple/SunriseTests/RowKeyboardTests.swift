@@ -133,6 +133,8 @@ struct RowKeyboardTests {
     /// The list on screen holds the keyboard itself, and not one of another tab,
     /// there and back again: iOS 27 often ignores a focus that is only set
     /// (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
+    /// That a key then reaches the rows is `PadKeyboardUITests` to show, in the
+    /// app: `testRowKeysWorkAfterSwitchingToAnotherList`, on the iPad's list.
     @Test
     func theRowsOnScreenTakeTheKeyboardFromThoseOfAnotherTab() async throws {
         let window = try window()
