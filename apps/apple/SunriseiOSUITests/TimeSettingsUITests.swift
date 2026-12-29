@@ -65,7 +65,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
         openSettingsOnAnyDevice()
         let monday = app.switches["day-schedule.2"].firstMatch
         reveal(monday, named: "Monday's switch")
-        monday.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        activate(monday.switches.firstMatch, named: "Monday's switch")
         XCTAssertTrue(waitUntil(timeout: 10) { monday.value as? String == "1" }, "switched on")
         XCTAssertTrue(
             app.buttons["day-schedule.wake"].firstMatch.appears(within: 10),
@@ -121,7 +121,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
         XCTAssertTrue(now.label.contains("Usual schedule"), "today has nothing of its own: \(now.label)")
         let hours = app.switches["day-schedule.date-has-hours"].firstMatch
         XCTAssertEqual(hours.value as? String, "1", "a new entry starts with hours")
-        hours.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        activate(hours.switches.firstMatch, named: "the switch for hours")
         XCTAssertTrue(waitUntil(timeout: 10) { hours.value as? String == "0" }, "switched off")
         activate(app.buttons["Save"].firstMatch, named: "the sheet's Save button")
         let added = app.descendants(matching: .any).matching(
