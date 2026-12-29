@@ -110,6 +110,25 @@ struct SearchModelTests {
         await vault.bridge.shutdown()
     }
 
+    /// The keys that open search ask for the keyboard as well, and so does
+    /// Clear. Coming to the screen by itself does not: on a phone the keyboard
+    /// covers the tabs (#1633).
+    @Test
+    func onlyWhatOpensOrClearsTheFieldAsksForTheKeyboard() async throws {
+        let vault = try await TestVault()
+        let model = SearchModel(bridge: vault.bridge, debounce: .milliseconds(1))
+        #expect(!model.wantsKeyboard)
+        model.text = "passport"
+        #expect(!model.wantsKeyboard)
+
+        model.open(from: .calendar)
+        #expect(model.wantsKeyboard)
+        model.wantsKeyboard = false
+        model.clear()
+        #expect(model.wantsKeyboard)
+        await vault.bridge.shutdown()
+    }
+
     /// A word typed and then replaced must not have its late answer overwrite
     /// the newer one.
     @Test

@@ -41,6 +41,10 @@ final class SearchModel {
     /// user has just typed into has neither yet.
     private(set) var isSearching = false
 
+    /// Whether the field is still to be given the keyboard: set by the two
+    /// keys that open search and by Clear, and taken by the field.
+    var wantsKeyboard = false
+
     let results: TaskListModel
 
     /// The core's grouped answer for ``searchedText``: every kind with a
@@ -136,6 +140,7 @@ final class SearchModel {
     /// prefills the field with its scope as an editable token; anywhere else
     /// the current query is kept (`docs/08-features/search.md` §Scope).
     func open(from destination: Destination?) {
+        wantsKeyboard = true
         guard let token = Self.scopeToken(for: destination), !text.hasPrefix(token) else { return }
         text = token
         scopeToken = token
@@ -156,6 +161,7 @@ final class SearchModel {
     }
 
     func clear() {
+        wantsKeyboard = true
         pending?.cancel()
         scopeToken = nil
         expandedKind = nil

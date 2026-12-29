@@ -353,6 +353,8 @@ Every client of a device class offers the same search surface.
   Every action shows its shortcut hint ([`keyboard.md`](./keyboard.md)).
 - **Phone and tablet:** the same groups, with "Show all" per group; the
   keyboard's search key submits; a hardware keyboard gets the desktop bindings.
+  On a phone the Search tab opens without the keyboard, which would cover the
+  tab bar: a tap on the field, or ⌘F or ⌘K, brings it.
 - **CLI:** `sunrise search <query>` prints groups in the same order, one line
   per hit, with `--kind` and `--json`.
 
