@@ -76,6 +76,8 @@ struct PlanDaySheet: View {
             )
             .foregroundStyle(.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Whole on a short phone too, where the rest gives way to it.
+            .fixedSize(horizontal: false, vertical: true)
             Button(model.takesPaused ? L10n.PlanDay.leavePausedOut : L10n.PlanDay.includePaused) {
                 Task { await model.takePaused(!model.takesPaused) }
             }
