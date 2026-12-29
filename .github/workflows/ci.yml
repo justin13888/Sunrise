@@ -295,7 +295,7 @@ jobs:
 
   apple-xcframework:
     name: Apple xcframework (3 slices + Swift bindings)
-    # `macos-26` for the same reason the two app jobs pin it: the slices are
+    # `macos-26` for the same reason the three app jobs pin it: the slices are
     # compiled with `MACOSX_DEPLOYMENT_TARGET` / `IPHONEOS_DEPLOYMENT_TARGET`
     # of 26.0 — mise.toml's `macos_target` / `ios_target`, which must equal
     # project.yml's `deploymentTarget` — and `xcodebuild -create-xcframework`

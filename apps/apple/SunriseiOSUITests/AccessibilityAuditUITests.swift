@@ -330,9 +330,11 @@ final class AccessibilityAuditUITests: SunriseUITestCase {
             try runAuditor(for: types, into: &issues)
         }
         if issues.contains(where: { $0.type == .dynamicType }) {
-            floatingTabTitles = titles
             issues.removeAll { $0.type == .dynamicType }
-            try onceMoreIfTheAuditTimedOut { try runAuditor(for: .dynamicType, into: &issues) }
+            try onceMoreIfTheAuditTimedOut {
+                floatingTabTitles = titles
+                try runAuditor(for: .dynamicType, into: &issues)
+            }
         }
         var seen: Set<String> = []
         return issues.map(\.text).filter { seen.insert($0).inserted }
