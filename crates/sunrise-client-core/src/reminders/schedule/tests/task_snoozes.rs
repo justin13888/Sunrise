@@ -475,6 +475,72 @@ async fn a_snooze_of_a_task_a_week_overdue_still_rings() {
     core.shutdown().await;
 }
 
+/// What is looked up beside the seven days a plan reads is one task for each
+/// snooze that may still matter and that the plan does not have. A snooze left
+/// from long ago costs nothing, and neither does one of a task the plan has.
+#[tokio::test]
+async fn only_a_snoozed_task_the_plan_does_not_have_is_looked_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault(dir.path()).await;
+    let old = planned(&core, instant(-30 * DAY), 0).await;
+    let recent = planned(&core, instant(-DAY), 0).await;
+    let week = 7 * DAY;
+    let since = min_u(-week);
+    let settings = sunrise_domain::ReminderSettings::default();
+    let read = core
+        .reminder_plan(since, min_u(week), &settings)
+        .unwrap()
+        .intents;
+    assert_eq!(read.iter().map(|i| i.entity).collect::<Vec<_>>(), [recent]);
+
+    let snoozed = |id, plan: i64, until: i64| {
+        let key = SnoozeKey {
+            kind: NotificationKind::TaskReminder,
+            entity: Some(id),
+        };
+        let of = occurrence_token(&instant(plan));
+        let until_ms = min(until);
+        (key, sunrise_domain::Snooze { of, until_ms })
+    };
+    for (what, all, looked_up) in [
+        ("none stored", vec![], vec![]),
+        (
+            "rang long ago",
+            vec![snoozed(old, -30 * DAY, -week - 1)],
+            vec![],
+        ),
+        ("the plan has it", vec![snoozed(recent, -DAY, 60)], vec![]),
+        (
+            "still to come",
+            vec![snoozed(old, -30 * DAY, 60)],
+            vec![old],
+        ),
+        (
+            "rang this week",
+            vec![snoozed(old, -30 * DAY, -DAY)],
+            vec![old],
+        ),
+        (
+            "both",
+            vec![snoozed(old, -30 * DAY, 60), snoozed(recent, -DAY, 60)],
+            vec![old],
+        ),
+    ] {
+        let all = all.into_iter().collect();
+        let found = snoozed_beyond(&all, &read, since);
+        let ids: Vec<_> = found.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, looked_up, "{what}");
+        assert_eq!(snoozed_tasks(&core, &found).await.len(), looked_up.len());
+    }
+    // One since moved is looked up, and is not that firing.
+    let (key, z) = snoozed(old, -31 * DAY, 60);
+    let all = [(key, z)].into_iter().collect();
+    let found = snoozed_beyond(&all, &read, since);
+    assert_eq!(found.len(), 1);
+    assert!(snoozed_tasks(&core, &found).await.is_empty());
+    core.shutdown().await;
+}
+
 /// The move taken back, as Undo writes it: the task is where it was, and the
 /// snooze, which names the firing it was moved to, does nothing.
 #[tokio::test]
