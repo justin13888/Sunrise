@@ -106,6 +106,8 @@ DEV_ONLY = re.compile(r"\bif \(import\.meta\.env\.DEV\) \{")
 # The module by its package name, or its generated file by any path to it.
 PSEUDO_MODULE = r"(?:@sunrise/i18n|[^\"'`\n]*\bgenerated)/pseudo(?:\.[jt]s)?"
 PSEUDO_IMPORT = re.compile(rf"""import\s+(type\s+)?\{{([^}}]*)\}}\s+from\s+["']{PSEUDO_MODULE}["'];?""")
+# A `//` after a colon is an address.
+COMMENT = re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)
 # Read together, so that a `//` in a string and a quote in a comment are each
 # taken for what they are.
 COMMENT_OR_STRING = re.compile(
@@ -114,27 +116,30 @@ COMMENT_OR_STRING = re.compile(
 
 
 def outside_dev(source: str) -> list[int]:
-    """The lines of a web source that reach the pseudo-locale in a release."""
+    """The lines of a web source that reach the pseudo-locale in a release.
+
+    Two copies of the source, each character where it was. A use is looked for
+    in `code`, which lacks only the comments: a quote in a regular expression
+    or in JSX text is easily taken for a string's, and must hide nothing. Where
+    a guarded block ends is read from `shape`, which lacks the strings too, so
+    that a brace in one opens and closes nothing. What this still misses is in
+    the built app, which `--built` reads.
+    """
 
     def blank(match: re.Match[str]) -> str:
         return re.sub(r"[^\n]", " ", match.group(0))
 
     def quiet(match: re.Match[str]) -> str:
-        """No comment, and no string but the module's path; a brace in one opens nothing."""
-        text = match.group(0)
-        if match.group("comment"):
-            return blank(match)
-        if re.fullmatch(PSEUDO_MODULE, text[1:-1]):
-            return text
-        if text[0] != "`":
+        if match.group("comment") or match.group(0)[0] != "`":
             return blank(match)
         # The code in a template's `${...}` is still code.
-        kept = re.split(r"\$\{([^{}]*)\}", text)
+        kept = re.split(r"\$\{([^{}]*)\}", match.group(0))
         return "".join(
             f"  {part} " if index % 2 else re.sub(r"[^\n]", " ", part) for index, part in enumerate(kept)
         )
 
-    code = COMMENT_OR_STRING.sub(quiet, source)
+    code = COMMENT.sub(blank, source)
+    shape = COMMENT_OR_STRING.sub(quiet, source)
     names = {
         name.split(" as ")[-1].strip()
         for found in PSEUDO_IMPORT.finditer(code)
@@ -143,10 +148,10 @@ def outside_dev(source: str) -> list[int]:
         if name.strip() and not name.strip().startswith("type ")
     }
     code = PSEUDO_IMPORT.sub(blank, code)
-    while (guard := DEV_ONLY.search(code)) is not None:
+    for guard in DEV_ONLY.finditer(shape):
         end, depth = guard.end(), 1
-        while depth and end < len(code):
-            depth += {"{": 1, "}": -1}.get(code[end], 0)
+        while depth and end < len(shape):
+            depth += {"{": 1, "}": -1}.get(shape[end], 0)
             end += 1
         code = code[: guard.start()] + re.sub(r"[^\n]", " ", code[guard.start() : end]) + code[end:]
     # What is left of the module's own path is an import of another shape.

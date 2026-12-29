@@ -162,7 +162,18 @@ class Sources(GateCase):
                 )
                 for text in ('"{"', "'{'", "`{`", '"a \\" {"', '"http://a/{"')
             ),
-            (WEB.replace("return createMessages([]);", 'return `{${createPseudoMessages("rtl")}`;'), 12),
+            # Nor does a quote that is no string's hide a use.
+            *(
+                (WEB.replace("return createMessages([]);", use), 12)
+                for use in (
+                    'return `{${createPseudoMessages("rtl")}`;',
+                    'return `${createPseudoMessages("rtl").web.a({ n: 1 })}`;',
+                    'return a.replace(/"/g, createPseudoMessages("rtl").x).replace(/"/g, "");',
+                    "return <p>Don't {createPseudoMessages(v).x} isn't</p>;",
+                    "return a.replace(/`/g, createPseudoMessages(v).x) + `b`;",
+                    "return <p>http://a {createPseudoMessages(v).x}</p>;",
+                )
+            ),
         ):
             with self.subTest(web=web):
                 self.file("apps/web/src/i18n.ts", web)
