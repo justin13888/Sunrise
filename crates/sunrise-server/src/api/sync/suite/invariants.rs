@@ -466,6 +466,7 @@ async fn a_drop_after_a_live_frame_overtakes_another_stream_resumes_both() {
     // Both frames commit, the second stream's first, so its id is the lower.
     let append = |stream: [u8; 16], batch_id: u64| {
         state.store.relay_append(
+            &session.account_id,
             (session.account, stream),
             b"frame",
             &[],

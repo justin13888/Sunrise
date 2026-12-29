@@ -97,7 +97,8 @@ impl Store {
     /// Only an op the maker signed counts. A log may hold ops in its name that
     /// another device made up, from before the relay refused those, and the
     /// device being revoked has a reason to have put them there. Of what
-    /// retention deleted only a number is left, and that one is believed.
+    /// retention deleted only a number is left, and that one is believed:
+    /// retention checked it if it could.
     ///
     /// A device no row is of gets a revoked one, where its key is known: the
     /// backup may be older than its registration, and what keeps it from

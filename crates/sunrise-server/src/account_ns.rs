@@ -110,6 +110,7 @@ mod tests {
         for who in [alice, bob] {
             store
                 .relay_append(
+                    who,
                     (account_key(who), STREAM),
                     b"frame",
                     &[],
