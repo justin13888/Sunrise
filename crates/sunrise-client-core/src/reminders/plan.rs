@@ -20,12 +20,13 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use sunrise_domain::{
     apply_quiet_hours, focus_hold, FocusWindow, NotificationKind, QuietHours, QuietHoursPolicy,
-    Snooze, SnoozeKey, FOCUS_RELEASE_S, QUIET_HOURS_QUEUE_CAP_S,
+    Snooze, SnoozeKey, SnoozeSpan, SunriseTime, FOCUS_RELEASE_S, QUIET_HOURS_QUEUE_CAP_S,
 };
 
 use super::ledger::{HeldForFocus, NotificationLedger};
 use super::sources::{is_dated, Candidate, RunningSession};
 use super::{ClockStyle, DeliveredNotification, PlannedNotification, FOCUS_NOTE, QUIET_HOURS_NOTE};
+use crate::schedule::snoozed_to;
 
 /// What moves a candidate.
 #[derive(Debug, Clone, Copy)]
@@ -81,6 +82,21 @@ pub(super) fn snoozed(
     c.due = until;
     c.occurrence = moved(&c.occurrence, z.until_ms);
     (c, true)
+}
+
+/// Whether a task planned at `plan` is on the date after `now`'s or a later
+/// one already, so that "Snooze until tomorrow" has nowhere to put it.
+///
+/// A reminder rings before its task by the lead time: a day before one with a
+/// lead of a day, or before midnight for one just after. Moving such a plan to
+/// tomorrow leaves it where it is, or brings it forward, and either way
+/// nothing rings again.
+pub(super) fn past_a_day(plan: &SunriseTime, now: Timestamp, tz: &TimeZone) -> bool {
+    snoozed_to(Some(plan), SnoozeSpan::Tomorrow, now, tz)
+        .ok()
+        .and_then(|to| to.resolve_in(tz))
+        .zip(plan.resolve_in(tz))
+        .is_some_and(|(to, planned)| to <= planned)
 }
 
 /// Why a notification fires later than it is due.
@@ -209,7 +225,15 @@ pub(super) fn place_all(
     out
 }
 
-fn finish(c: Candidate, at: Timestamp, held: Held, p: &Placement<'_>) -> PlannedNotification {
+fn finish(mut c: Candidate, at: Timestamp, held: Held, p: &Placement<'_>) -> PlannedNotification {
+    // Not offered where it would do nothing, as of when it rings: that is
+    // when somebody reads the buttons.
+    if c.plan
+        .as_ref()
+        .is_some_and(|plan| past_a_day(plan, at, p.tz))
+    {
+        c.actions = c.kind.other_actions().to_vec();
+    }
     let note = match held {
         Held::No => None,
         Held::ForFocus => Some(FOCUS_NOTE),

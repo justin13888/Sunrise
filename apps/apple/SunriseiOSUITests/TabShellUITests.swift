@@ -33,6 +33,29 @@ final class TabShellUITests: SunriseUITestCase {
         }
     }
 
+    /// Opening Search raises no keyboard, which would cover the tab bar: the
+    /// next tab is one tap away, as from every other tab (#1633).
+    func testSearchLeavesTheOtherTabsOneTapAway() throws {
+        createVault()
+
+        let search = app.tabBars.buttons["Search"]
+        activate(search, named: "the Search tab")
+        let field = app.textFields["search.field"]
+        XCTAssertTrue(field.appears(within: 10), "Search opened")
+        // It took the keyboard as the screen came, or a moment after.
+        XCTAssertFalse(
+            waitUntil(timeout: 3) { field.value(forKey: "hasKeyboardFocus") as? Bool == true },
+            "the field waits for a tap"
+        )
+        let browse = app.tabBars.buttons["Browse"]
+        XCTAssertTrue(browse.isHittable, "nothing covers the tabs")
+        browse.tap()
+        XCTAssertTrue(app.navigationBars["Browse"].appears(within: 10), "one tap left Search")
+
+        activate(search, named: "the Search tab")
+        enter("passport", into: field, named: "the search field")
+    }
+
     /// The four screens that have no tab are still reachable from the toolbar
     /// menu, which is the whole claim `TabRoute` makes about them.
     ///

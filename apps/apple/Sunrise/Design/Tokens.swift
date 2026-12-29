@@ -149,10 +149,11 @@ extension ShapeStyle where Self == ThemedColor {
         )
     }
 
-    /// Secondary text on a form's rows in the task and routine editors. A Mac
-    /// draws the inspector's on a grey fill, #ececec in light, where ``muted``
-    /// reads 4.29:1; this is muted a quarter of the way to the text colour,
-    /// and holds AA there (#1547).
+    /// Secondary text on a form's rows in the task and routine editors, and in
+    /// the calendar's task tray. A Mac draws the inspector's on a grey fill,
+    /// #ececec in light, where ``muted`` reads 4.29:1, and an iPad the tray on
+    /// #e6e9ed, where it reads 4.16:1 (#1625). This is muted a quarter of the
+    /// way to the text colour, and holds AA there (#1547).
     static var formMuted: ThemedColor {
         let light = SunrisePalette.resolved(for: .light)
         return ThemedColor(

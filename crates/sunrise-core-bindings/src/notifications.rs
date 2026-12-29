@@ -369,8 +369,14 @@ pub enum NotificationPressOutcome {
     /// The notification stands, and what the button does in the vault is
     /// done. What it opens is the client's to open.
     Done,
-    /// The notification no longer stands: do nothing.
+    /// The notification no longer stands, or has still to ring: do nothing.
     Stale,
+    /// The vault already says what the button asks for. Post `notification`
+    /// at once, in the place of the one pressed.
+    Answer {
+        /// What to post.
+        notification: PlannedNotificationItem,
+    },
     /// Complete this task as the lists do, so that it can be undone.
     CompleteTask {
         /// The task.
@@ -466,6 +472,9 @@ impl SunriseCore {
         Ok(match plan::press(&self.inner, now_ms, &press).await? {
             plan::PressOutcome::Done => NotificationPressOutcome::Done,
             plan::PressOutcome::Stale => NotificationPressOutcome::Stale,
+            plan::PressOutcome::Answer(n) => NotificationPressOutcome::Answer {
+                notification: (*n).into(),
+            },
             plan::PressOutcome::CompleteTask(task) => {
                 NotificationPressOutcome::CompleteTask { task }
             }
