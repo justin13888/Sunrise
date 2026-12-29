@@ -1307,9 +1307,9 @@ pub(super) fn ops_run_end(
 ///
 /// A local emit that fails never reaches this. Three statements before it can
 /// fail — the seal at
-/// `crates/sunrise-core/src/engine/oplog.rs:134#ops_insert_at`, the
+/// `crates/sunrise-core/src/engine/oplog.rs:140#ops_insert_at`, the
 /// `OpLog::insert` error arm at
-/// `crates/sunrise-core/src/engine/oplog.rs:135#ops_insert_at`, and the
+/// `crates/sunrise-core/src/engine/oplog.rs:140#ops_insert_at`, and the
 /// `Outbox::enqueue` at
 /// `crates/sunrise-core/src/engine/oplog.rs:152#ops_insert_at` — and
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:815#a_failed_local_emit_leaves_the_cursor_where_it_was`
@@ -1418,9 +1418,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:1148#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:1182#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:1148#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:1182#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no
