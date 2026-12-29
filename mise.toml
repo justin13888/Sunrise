@@ -1283,10 +1283,7 @@ fi
 # The iPad pass: the tests of what only an iPad draws or takes, each shown to
 # pass there. Not the whole suite, which drives a phone's tab bar, and not all
 # that could run: CI's job has 90 minutes, and the iPhone's pass takes most of it.
-# `apps/apple/README.md` says what is left out. Two of those tests are off only
-# because of #1599, and belong back on this list once it is fixed:
-# PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet and
-# PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList.
+# `apps/apple/README.md` says what is left out.
 #
 # It runs after a red iPhone pass too, so one run reports both. On a CI runner,
 # whose memory is small, the iPhone is shut down first; on a laptop it may be
@@ -1305,6 +1302,8 @@ ipad_tests=(
   PadCommandUITests/testTheCalendarAnswersAQuestionMarkAndThePaletteTypesIt
   PadKeyboardUITests/testAViewKeyWorksRightAfterACapture
   PadKeyboardUITests/testCommandKOnSearchClearsTheQueryAndFocusesTheField
+  PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet
+  PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList
 )
 ipad_bundle="../../out/test-results/ipad.xcresult"
 rm -rf "$ipad_bundle"
