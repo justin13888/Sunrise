@@ -3152,7 +3152,7 @@ explain_allowed = "Reminders for scheduled tasks and time blocks are delivered b
 explain_provisional = "Reminders arrive quietly, in Notification Centre only, until you allow them properly."
 # {reason} is the system's error, untranslated.
 explain_unavailable = "The system refused the request ({reason}). Reminders are off; the rest of Sunrise is unaffected."
-# Buttons on a reminder notification, and on the evening view's snooze menu.
+# Buttons on a reminder notification, and in the briefs' snooze menu.
 mark_done = "Mark Done"
 snooze_hour = "Defer 1 Hour"
 snooze_tomorrow = "Snooze Until Tomorrow"
@@ -3162,6 +3162,8 @@ snooze_next_week = "Snooze Until Next Week"
 # draws notification buttons; an ellipsis means a window follows.
 action_defer = "Defer…"
 action_skip = "Skip"
+# Not `snooze_hour`: it can leave the task where it is.
+action_snooze_hour = "Snooze 1 Hour"
 action_snooze_five_minutes = "Snooze 5 Minutes"
 action_snooze_fifteen_minutes = "Snooze 15 Minutes"
 action_start_focus = "Start Focus"

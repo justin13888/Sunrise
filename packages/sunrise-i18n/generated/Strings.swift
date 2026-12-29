@@ -4155,6 +4155,8 @@ enum L10n {
         static var actionDefer: String { L10n.tr("apple.notifications.action_defer") }
         /// Skip
         static var actionSkip: String { L10n.tr("apple.notifications.action_skip") }
+        /// Snooze 1 Hour
+        static var actionSnoozeHour: String { L10n.tr("apple.notifications.action_snooze_hour") }
         /// Snooze 5 Minutes
         static var actionSnoozeFiveMinutes: String { L10n.tr("apple.notifications.action_snooze_five_minutes") }
         /// Snooze 15 Minutes

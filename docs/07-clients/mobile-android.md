@@ -117,7 +117,7 @@ program on a JVM. The program opens a fresh vault through the async
 ### Notifications
 
 - Channels per Stream and per type (reminders, sharing).
-- Action buttons: Done, Defer 1h, Snooze.
+- Action buttons: Done, Snooze 1h, Snooze until tomorrow.
 - Bundled by Stream when many reminders fire close in time.
 
 ### Wear OS (MAY)
