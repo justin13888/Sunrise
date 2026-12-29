@@ -103,7 +103,14 @@ def outside_debug(swift: str) -> list[tuple[int, str]]:
 
 WEB = "apps/web/src"
 DEV_ONLY = re.compile(r"\bif \(import\.meta\.env\.DEV\) \{")
-PSEUDO_IMPORT = re.compile(r"""import\s+(type\s+)?\{([^}]*)\}\s+from\s+["']@sunrise/i18n/pseudo["'];?""")
+# The module by its package name, or its generated file by any path to it.
+PSEUDO_MODULE = r"(?:@sunrise/i18n|[^\"'`\n]*\bgenerated)/pseudo(?:\.[jt]s)?"
+PSEUDO_IMPORT = re.compile(rf"""import\s+(type\s+)?\{{([^}}]*)\}}\s+from\s+["']{PSEUDO_MODULE}["'];?""")
+# Read together, so that a `//` in a string and a quote in a comment are each
+# taken for what they are.
+COMMENT_OR_STRING = re.compile(
+    r"""(?P<comment>/\*.*?\*/|//[^\n]*)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`""", re.S
+)
 
 
 def outside_dev(source: str) -> list[int]:
@@ -112,7 +119,22 @@ def outside_dev(source: str) -> list[int]:
     def blank(match: re.Match[str]) -> str:
         return re.sub(r"[^\n]", " ", match.group(0))
 
-    code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", blank, source, flags=re.S)
+    def quiet(match: re.Match[str]) -> str:
+        """No comment, and no string but the module's path; a brace in one opens nothing."""
+        text = match.group(0)
+        if match.group("comment"):
+            return blank(match)
+        if re.fullmatch(PSEUDO_MODULE, text[1:-1]):
+            return text
+        if text[0] != "`":
+            return blank(match)
+        # The code in a template's `${...}` is still code.
+        kept = re.split(r"\$\{([^{}]*)\}", text)
+        return "".join(
+            f"  {part} " if index % 2 else re.sub(r"[^\n]", " ", part) for index, part in enumerate(kept)
+        )
+
+    code = COMMENT_OR_STRING.sub(quiet, source)
     names = {
         name.split(" as ")[-1].strip()
         for found in PSEUDO_IMPORT.finditer(code)
@@ -128,7 +150,7 @@ def outside_dev(source: str) -> list[int]:
             end += 1
         code = code[: guard.start()] + re.sub(r"[^\n]", " ", code[guard.start() : end]) + code[end:]
     # What is left of the module's own path is an import of another shape.
-    reach = "|".join([r"@sunrise/i18n/pseudo", *(rf"\b{re.escape(name)}\b" for name in sorted(names))])
+    reach = "|".join([PSEUDO_MODULE, *(rf"\b{re.escape(name)}\b" for name in sorted(names))])
     return [code.count("\n", 0, found.start()) + 1 for found in re.finditer(reach, code)]
 
 

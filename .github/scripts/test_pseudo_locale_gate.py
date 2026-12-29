@@ -145,10 +145,34 @@ class Sources(GateCase):
             (WEB.replace("return createMessages([]);", 'return createPseudoMessages("accented");'), 12),
             ('const { x } = await import("@sunrise/i18n/pseudo");\n', 1),
             ('import * as pseudo from "@sunrise/i18n/pseudo";\n', 1),
+            ('import * as pseudo from "../../../packages/sunrise-i18n/generated/pseudo";\n', 1),
+            (
+                WEB.replace("@sunrise/i18n/pseudo", "../../../packages/sunrise-i18n/generated/pseudo.ts").replace(
+                    "return createMessages([]);", 'return createPseudoMessages("rtl");'
+                ),
+                12,
+            ),
+            # A brace in a string or a template does not hold the guard open.
+            *(
+                (
+                    WEB.replace("const variant", f"log({text}); const variant").replace(
+                        "return createMessages([]);", 'return createPseudoMessages("rtl");'
+                    ),
+                    12,
+                )
+                for text in ('"{"', "'{'", "`{`", '"a \\" {"', '"http://a/{"')
+            ),
+            (WEB.replace("return createMessages([]);", 'return `{${createPseudoMessages("rtl")}`;'), 12),
         ):
             with self.subTest(web=web):
                 self.file("apps/web/src/i18n.ts", web)
                 self.assert_gate(VIOLATION, f"apps/web/src/i18n.ts:{line}: the pseudo-locale is outside")
+
+    def test_a_guarded_use_passes_whatever_its_strings_hold(self):
+        for text in ('"}"', "`}`", '"it\'s // {"'):
+            with self.subTest(text=text):
+                self.file("apps/web/src/i18n.ts", WEB.replace("const variant", f"log({text}); const variant"))
+                self.assert_gate(OK)
 
     def test_a_missing_web_client_is_red_not_green(self):
         (self.root / "apps/web/src/i18n.ts").unlink()
