@@ -45,6 +45,11 @@ use sunrise_client_core::history::UndoHistory;
 use sunrise_core::{Command, CommandResult, Core, CoreError, Query, QueryResult};
 use sunrise_id::{EntityKind, EntityRef};
 
+/// A count, as a catalog message takes one.
+fn count(n: impl TryInto<i64>) -> i64 {
+    n.try_into().unwrap_or(i64::MAX)
+}
+
 /// A boxed error, as every subcommand returns one; `main` prints its
 /// `Display`.
 pub(crate) type CmdResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

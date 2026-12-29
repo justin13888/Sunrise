@@ -153,7 +153,11 @@ function TodayList({ core }: { core: CoreApi }) {
     }, [core]);
 
     if (error) {
-        return <p style={{ color: "tomato" }}>{error}</p>;
+        return (
+            <p style={{ color: "tomato" }}>
+                {t.web.app.listFailed({ reason: error })}
+            </p>
+        );
     }
     return (
         <ul style={{ listStyle: "none", padding: 0 }}>

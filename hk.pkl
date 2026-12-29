@@ -37,6 +37,12 @@ hooks {
                 glob = List("**/*.rs")
                 check = "mise run rust-clippy-workspace"
             }
+            // Reads the whole tree in a few seconds, so a moved literal is
+            // caught too.
+            ["hardcoded-text"] {
+                glob = List("apps/**/*.{swift,ts,tsx}", "crates/sunrise-cli/**/*.rs", ".github/scripts/hardcoded-text-gate.py")
+                check = "mise run hardcoded-text"
+            }
             // No glob: a crate's manifest, `Cargo.lock` or the toolchain file
             // reach fuzz/ too, and the task's script decides from the staged
             // files.

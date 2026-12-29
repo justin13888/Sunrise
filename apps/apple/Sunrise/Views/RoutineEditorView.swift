@@ -58,7 +58,7 @@ struct RoutineEditorView: View {
         // the field keeps the held rule, so a rule this build cannot read
         // back from its summary still saves as itself.
         _recurrence = State(initialValue: routine.map { RecurrenceField(held: $0.rrule) }
-            ?? RecurrenceField(text: "every day"))
+            ?? RecurrenceField(text: "every day")) // i18n-exempt: grammar the core parses
         _streamID = State(initialValue: template?.streamId ?? inboxStreamId())
         _dates = State(initialValue: routine.map {
             RoutineDates(form: routineEditorForm(routine: $0), now: Date())
@@ -89,7 +89,7 @@ struct RoutineEditorView: View {
                 TextField(
                     L10n.RoutineEditor.repeats,
                     text: $recurrence.text,
-                    // Grammar the core parses, not prose: it stays English
+                    // i18n-exempt: grammar the core parses, not prose; it stays English
                     // because only English phrases parse.
                     prompt: Text(verbatim: "every 2 weeks on tue")
                 )

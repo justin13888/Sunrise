@@ -16,7 +16,7 @@ use sunrise_domain::{
 use sunrise_id::{EntityKind, EntityRef};
 
 use super::{
-    flag_value, has, positionals, resolve_context, resolve_home, resolve_stream, Archived,
+    count, flag_value, has, positionals, resolve_context, resolve_home, resolve_stream, Archived,
     CmdResult, Ctx, LiveNames,
 };
 
@@ -70,7 +70,11 @@ async fn delete_stream(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     )
     .await?;
     match disposition.target() {
-        Some(to) => println!("deleted  {}  (moved into {})", id.to_str(), to.to_str()),
+        Some(to) => println!(
+            "deleted  {}  ({})",
+            id.to_str(),
+            strings::streams::moved_into(&to.to_str())
+        ),
         None => println!("deleted  {}", id.to_str()),
     }
     Ok(())
@@ -84,6 +88,15 @@ fn refuse_inbox(id: EntityRef) -> CmdResult {
     Ok(())
 }
 
+/// A state after a row, ` [archived]`, or nothing when the row is not in it.
+fn mark(on: bool, state: fn() -> String) -> String {
+    if on {
+        format!(" [{}]", state())
+    } else {
+        String::new()
+    }
+}
+
 async fn list_streams(ctx: &Ctx<'_>) -> CmdResult {
     if let QueryResult::Streams(rows) = ctx.core.query(Query::StreamList).await? {
         if ctx.json {
@@ -91,12 +104,12 @@ async fn list_streams(ctx: &Ctx<'_>) -> CmdResult {
             return Ok(());
         }
         for s in rows {
-            let mark = if s.archived { " [archived]" } else { "" };
+            let mark = mark(s.archived, strings::streams::archived);
             println!(
-                "{}  {:<24} {} open{mark}",
+                "{}  {:<24} {}{mark}",
                 s.id.to_str(),
                 s.name,
-                s.open_task_count
+                strings::streams::open(count(s.open_task_count))
             );
         }
     }
@@ -289,12 +302,12 @@ pub(super) async fn contexts(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     return Ok(());
                 }
                 for c in rows {
-                    let mark = if c.archived { " [archived]" } else { "" };
+                    let mark = mark(c.archived, strings::contexts::archived);
                     println!(
-                        "{}  @{:<20} {} tasks{mark}",
+                        "{}  @{:<20} {}{mark}",
                         c.id.to_str(),
                         c.name,
-                        c.task_count
+                        strings::contexts::tasks(count(c.task_count))
                     );
                 }
             }
@@ -460,13 +473,13 @@ pub(super) async fn routines(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     Some(at) => at.to_string(),
                     None => "-".to_string(),
                 };
-                let paused = if row.paused { " [paused]" } else { "" };
+                let paused = mark(row.paused, strings::routines::paused);
                 println!(
-                    "{}  {:<28} {:<24} next {next} streak {}{paused}",
+                    "{}  {:<28} {:<24} {}{paused}",
                     row.id.to_str(),
                     row.title,
                     row.rrule,
-                    row.streak
+                    strings::routines::next_and_streak(&next, count(row.streak))
                 );
                 for o in &r.skipped {
                     if o.by_shift {

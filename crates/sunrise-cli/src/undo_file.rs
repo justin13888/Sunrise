@@ -26,6 +26,8 @@ use sunrise_core::Rng;
 use sunrise_crypto::aead::{aead_open_xchacha, aead_seal_xchacha, AEAD_NONCE_LEN};
 use sunrise_crypto::blake3_kdf::derive_key_32;
 
+use crate::i18n::strings;
+
 /// The history's file name inside the vault directory.
 pub const UNDO_FILE: &str = "cli-undo";
 
@@ -106,12 +108,14 @@ fn seal(plain: &[u8], root: &[u8; 32], rng: &dyn Rng) -> Result<Vec<u8>, String>
 fn open(bytes: &[u8], root: &[u8; 32]) -> Result<String, String> {
     let rest = bytes
         .strip_prefix(MAGIC.as_slice())
-        .ok_or_else(|| "not an undo history file".to_owned())?;
+        .ok_or_else(strings::undo::not_a_history)?;
     if rest.len() < AEAD_NONCE_LEN {
-        return Err("truncated undo history".to_owned());
+        return Err(strings::undo::history_cut_short());
     }
     let (nonce, ct) = rest.split_at(AEAD_NONCE_LEN);
-    let nonce: [u8; AEAD_NONCE_LEN] = nonce.try_into().map_err(|_| "bad nonce".to_owned())?;
+    let nonce: [u8; AEAD_NONCE_LEN] = nonce
+        .try_into()
+        .map_err(|_| strings::undo::history_cut_short())?;
     let plain = aead_open_xchacha(&derive_key_32(KEY_CONTEXT, root), &nonce, ct, MAGIC)
         .map_err(|e| e.to_string())?;
     String::from_utf8(plain).map_err(|e| e.to_string())

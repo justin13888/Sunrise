@@ -8,12 +8,21 @@ import Foundation
 /// stream, and answering it with the whole Today list would answer a different
 /// one.
 struct StreamSummaryIntent: AppIntent {
-    static let title: LocalizedStringResource = "Get Stream Summary"
+    static let title: LocalizedStringResource = LocalizedStringResource(
+        "intents.stream_summary.title",
+        table: "Localizable"
+    )
 
     static let description = IntentDescription(
-        "Says how many tasks are open in a Sunrise stream, and names the first few.",
-        categoryName: "Tasks",
-        searchKeywords: ["stream", "summary", "project", "area", "open"]
+        LocalizedStringResource("intents.stream_summary.description", table: "Localizable"),
+        categoryName: LocalizedStringResource("intents.category_tasks", table: "Localizable"),
+        searchKeywords: [
+            LocalizedStringResource("intents.keywords.stream", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.summary", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.project", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.area", table: "Localizable"),
+            LocalizedStringResource("intents.keywords.open", table: "Localizable")
+        ]
     )
 
     /// Runs without pulling Sunrise forward; see ``CaptureTaskIntent``.
@@ -23,7 +32,12 @@ struct StreamSummaryIntent: AppIntent {
         Summary("Summarise \(\.$stream) in Sunrise")
     }
 
-    @Parameter(title: "Stream", requestValueDialog: "Which stream?")
+    @Parameter(
+        title: LocalizedStringResource("intents.stream_type", table: "Localizable"),
+        requestValueDialog: IntentDialog(
+            LocalizedStringResource("intents.stream_summary.stream_prompt", table: "Localizable")
+        )
+    )
     var stream: StreamEntity
 
     init() {}
@@ -71,16 +85,13 @@ struct StreamSummaryIntent: AppIntent {
     }
 
     static func message(stream: String, open: [TaskEntity]) -> String {
-        let first = open.prefix(named).map(\.title)
-        switch open.count {
-        case 0:
-            return "Nothing is open in \(stream)."
-        case 1:
-            return "1 task open in \(stream): \(first[0])."
-        default:
-            let rest = open.count - first.count
-            let more = rest > 0 ? ", and \(rest) more" : ""
-            return "\(open.count) tasks open in \(stream): \(first.joined(separator: ", "))\(more)."
-        }
+        guard !open.isEmpty else { return L10n.Intents.StreamSummary.none(stream: stream) }
+        let titles = open.prefix(named).map(\.title).joined(separator: ", ")
+        let rest = open.count - named
+        return rest > 0
+            ? L10n.Intents.StreamSummary.openAndMore(
+                count: open.count, stream: stream, titles: titles, rest: rest
+            )
+            : L10n.Intents.StreamSummary.open(count: open.count, stream: stream, titles: titles)
     }
 }

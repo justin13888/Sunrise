@@ -276,6 +276,14 @@ name = "swift-logic"
 command = [".github/scripts/swift-logic-gate.py"]
 
 [[repo.command]]
+name = "hardcoded-text"
+command = [".github/scripts/hardcoded-text-gate.py"]
+
+[[repo.command]]
+name = "pseudo-locale"
+command = [".github/scripts/pseudo-locale-gate.py"]
+
+[[repo.command]]
 name = "publish-gate"
 command = [".github/scripts/publish-gate.py"]
 
@@ -353,6 +361,14 @@ group = "cargo"
 [[repo.command]]
 name = "contract-swift-logic-gate"
 command = ["python3", ".github/scripts/test_swift_logic_gate.py"]
+
+[[repo.command]]
+name = "contract-hardcoded-text-gate"
+command = ["python3", ".github/scripts/test_hardcoded_text_gate.py"]
+
+[[repo.command]]
+name = "contract-pseudo-locale-gate"
+command = ["python3", ".github/scripts/test_pseudo_locale_gate.py"]
 
 [[repo.command]]
 name = "contract-publish-gate"
