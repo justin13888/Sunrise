@@ -57,11 +57,56 @@ final class TimeAwayUITests: SunriseUITestCase {
     /// At the largest text size every control is still there to press, and
     /// neither the sheet, the bar nor the summary cuts its words off.
     func testItHoldsAtTheLargestTextSize() throws {
+        try startAtTheLargestTextSize("Tokyo") { try self.audit("the sheet") }
+        let mark = app.buttons["time-away.mark"]
+        activate(app.tabBars.buttons["Today"], named: "the Today tab")
+        try audit("the bar")
+        activate(mark, named: "the bar")
+        let end = app.buttons["time-away.end"]
+        XCTAssertTrue(end.appears(within: 10), "the sheet offers the end first")
+        try audit("the sheet of one that runs")
+        activate(end, named: "End time away")
+        XCTAssertTrue(app.buttons["time-away.summary.done"].appears(within: 10), "the summary opened")
+        try audit("the summary")
+        activate(app.buttons["time-away.summary.done"], named: "Done")
+        XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists }, "the bar is gone")
+    }
+
+    /// Plan My Day says what it leaves out in full, however long the name: at
+    /// this size it is taller than the phone, and the button under it and the
+    /// plan are a scroll away.
+    func testThePlanHoldsALongNameAtTheLargestTextSize() throws {
+        try startAtTheLargestTextSize(
+            "Walking the old post road from Kyoto to Tokyo "
+                + "with my sister and her two children in the last weeks of autumn"
+        )
+        activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        reach(app.buttons["Morning"])
+        activate(app.buttons["Morning"], named: "Morning")
+        XCTAssertTrue(app.navigationBars["Morning"].appears(within: 10), "the morning's screen opened")
+        activate(app.buttons["brief.plan-my-day"].firstMatch, named: "Plan My Day")
+        XCTAssertTrue(app.navigationBars["Plan My Day"].appears(within: 20), "the plan opened")
+        try audit("the plan")
+
+        let takeIn = app.buttons["plan-day.paused"]
+        reach(takeIn)
+        picture("the plan's button")
+        activate(takeIn, named: "Plan Them Too")
+        XCTAssertTrue(waitUntil(timeout: 10) { takeIn.label == "Leave Them Out" }, "and plans it when asked")
+        let slides = app.staticTexts["Slides"].firstMatch
+        reach(slides)
+        XCTAssertTrue(slides.exists && slides.isHittable, "the plan itself can be reached")
+        activate(app.buttons["Cancel"], named: "Cancel")
+    }
+
+    /// At the largest text size, start time away that keeps Trip in view and so
+    /// sets Slides, in no stream, aside. `opened` runs on the empty sheet.
+    private func startAtTheLargestTextSize(_ name: String, opened: () throws -> Void = {}) rethrows {
         relaunch(adding: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         // Onboarding scrolls at this size, and Create is below the fold.
-        let create = app.buttons["onboarding.create"]
-        XCTAssertTrue(create.appears(within: 20), "the app opened on first run")
-        for _ in 0..<6 where !create.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.buttons["onboarding.create"].appears(within: 20), "the app opened on first run")
+        reach(app.buttons["onboarding.create"])
         createVault()
         capture("Slides")
         dismissKeyboard()
@@ -79,44 +124,69 @@ final class TimeAwayUITests: SunriseUITestCase {
         reach(start)
         activate(start, named: "Start Time Away")
         XCTAssertTrue(app.textFields["time-away.name"].appears(within: 10), "the sheet opened")
-        try audit("the sheet")
-        enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        try opened()
+        enter(name, into: app.textFields["time-away.name"], named: "the name field")
         app.typeText("\n")
-        // Something kept in view, so that Slides, in no stream, is set aside.
         let streams = app.descendants(matching: .any)["time-away.streams"].firstMatch
         activate(streams, named: "the streams to keep")
         let trip = app.switches["Trip"].firstMatch
         reach(trip)
         trip.switches.firstMatch.tap()
         activate(app.buttons["time-away.save"], named: "Start")
+        XCTAssertTrue(app.buttons["time-away.mark"].appears(within: 10), "the bar shows it")
+    }
 
-        let mark = app.buttons["time-away.mark"]
-        XCTAssertTrue(mark.appears(within: 10), "the bar shows it")
-        activate(app.tabBars.buttons["Today"], named: "the Today tab")
-        try audit("the bar")
+    /// Browse's More menu is taller than a small phone, so what is below the
+    /// fold has to be chosen: never Undo or Settings, and nothing out of reach,
+    /// with time away running and without.
+    func testTheMoreMenuKeepsUndoAndSettingsAboveTheFold() {
+        createVault()
+        checkTheMoreMenu(timeAway: "Start Time Away…")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        reach(app.buttons["Start Time Away…"])
+        activate(app.buttons["Start Time Away…"], named: "Start Time Away")
+        enter("Tokyo", into: app.textFields["time-away.name"], named: "the name field")
+        activate(app.buttons["time-away.save"], named: "Start")
+        XCTAssertTrue(app.buttons["time-away.mark"].appears(within: 10), "the bar shows it")
+        checkTheMoreMenu(timeAway: "Time away")
+        activate(app.buttons["more"], named: "Browse's More menu")
+        reach(app.buttons["Time away"])
+        activate(app.buttons["Time away"], named: "Time away")
+        for row in ["Change Time Away…", "End Time Away", "Start Time Away…"] {
+            XCTAssertTrue(app.buttons[row].appears(within: 10), "\(row) is one level down")
+        }
+    }
 
+    func testTheMoreMenuKeepsUndoAndSettingsAboveTheFoldAtTheLargestTextSize() {
+        relaunch(adding: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["onboarding.create"].appears(within: 20), "the app opened on first run")
+        reach(app.buttons["onboarding.create"])
+        createVault()
+        checkTheMoreMenu(timeAway: "Start Time Away…")
+    }
+
+    /// Open the menu, look at what shows before anything is scrolled, reach
+    /// every row from the top down, and close it.
+    private func checkTheMoreMenu(timeAway: String) {
         activate(app.tabBars.buttons["Browse"], named: "the Browse tab")
         activate(app.buttons["more"], named: "Browse's More menu")
-        activate(app.buttons["Morning"], named: "Morning")
-        let plan = app.buttons["Plan My Day"].firstMatch
-        XCTAssertTrue(app.navigationBars["Morning"].appears(within: 10), "the morning's screen opened")
-        reach(plan)
-        activate(plan, named: "Plan My Day")
-        let takeIn = app.buttons["plan-day.paused"]
-        XCTAssertTrue(takeIn.appears(within: 20), "the plan says what it leaves out")
-        try audit("the plan")
-        activate(takeIn, named: "Plan Them Too")
-        XCTAssertTrue(waitUntil(timeout: 10) { takeIn.label == "Leave Them Out" }, "and plans it when asked")
-        activate(app.buttons["Cancel"], named: "Cancel")
-        activate(mark, named: "the bar")
-        let end = app.buttons["time-away.end"]
-        XCTAssertTrue(end.appears(within: 10), "the sheet offers the end first")
-        try audit("the sheet of one that runs")
-        activate(end, named: "End time away")
-        XCTAssertTrue(app.buttons["time-away.summary.done"].appears(within: 10), "the summary opened")
-        try audit("the summary")
-        activate(app.buttons["time-away.summary.done"], named: "Done")
-        XCTAssertTrue(waitUntil(timeout: 10) { !mark.exists }, "the bar is gone")
+        let undo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Undo'")).firstMatch
+        XCTAssertTrue(undo.appears(within: 10), "the menu opened")
+        picture("the menu")
+        for (row, name) in [(undo, "Undo"), (app.buttons["Settings"], "Settings")] {
+            XCTAssertTrue(waitUntil(timeout: 5) { row.isHittable }, "\(name) shows without scrolling")
+        }
+        for name in [
+            "Morning", "Evening", "Triage", "Here Now", "Routines", "Review", timeAway,
+            "Import calendar…", "Export calendar"
+        ] {
+            let row = app.buttons[name].firstMatch
+            reach(row)
+            XCTAssertTrue(row.exists && row.isHittable, "\(name) can be reached")
+        }
+        picture("the menu's end")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.6)).tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !app.buttons["Export calendar"].exists }, "the menu closed")
     }
 
     /// The bar is beside what the screen shows, and not over any of it.

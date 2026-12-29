@@ -21,7 +21,8 @@ the CLI (`sunrise shift`) and the bindings keep `Shift`.
 
 - **Start Time Away…** is in the command palette and the View menu on the Mac,
   in the palette and the Go menu on an iPad with a keyboard, and in Browse's
-  More menu on iPhone and iPad.
+  More menu on iPhone and iPad. While one runs, that menu's row is **Time away**
+  and holds the change, the end and the start of another.
 - The sheet asks for a name and nothing else. It can also hold an end, the
   streams and contexts to keep in view, a time zone and a place. The time zone
   moves the routines set to use local time. **The place is a note**: nothing

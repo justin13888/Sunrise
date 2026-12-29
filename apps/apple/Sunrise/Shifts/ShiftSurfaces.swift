@@ -139,20 +139,27 @@ struct ShiftMark: View {
 }
 
 #if os(iOS)
-/// Time away in Browse's overflow menu: start it, or change or end the one
-/// that runs.
-struct TimeAwayMenuRows: View {
+/// Time away in Browse's overflow menu: start it, or one level down change or
+/// end the one that runs. One row either way, since that menu is taller than
+/// the screen gives it.
+struct TimeAwayMenuRow: View {
     let model: ShiftModel
     let keymap: Keymap
 
     var body: some View {
-        Section(L10n.TimeAway.title) {
-            if model.active != nil {
+        if model.active == nil {
+            start
+        } else {
+            Menu(L10n.TimeAway.title, systemImage: "suitcase") {
                 item(.editTimeAway)
                 item(.endTimeAway).disabledUnlessEditable(.shift)
+                start
             }
-            item(.startTimeAway).disabledUnlessEditable(.shift)
         }
+    }
+
+    private var start: some View {
+        item(.startTimeAway).disabledUnlessEditable(.shift)
     }
 
     private func item(_ action: AppAction) -> some View {
