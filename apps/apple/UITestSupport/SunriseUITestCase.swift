@@ -276,9 +276,8 @@ class SunriseUITestCase: XCTestCase {
         #else
         let before = touches.count
         element.tap()
-        // `tap` can return before the app is told how the touch went: a cancel
-        // that came in the same hundredth of a second was missed (CI run
-        // 52419453051). A touch in a window of the system's is never told.
+        // `tap` returns once the finger is up, whether or not the app has got to
+        // it yet. A touch in a window of the system's is never told.
         guard waitUntil(timeout: 1, { touches.count > before }),
               touches.dropFirst(before).contains(0) else { return }
         // The simulator took the finger away before it lifted, so the app was
@@ -291,7 +290,7 @@ class SunriseUITestCase: XCTestCase {
 
     /// How each touch the app under test was sent went: one byte each in
     /// ``launchMark``, written by `UITestTouchWatch`, 0 for one cancelled.
-    private var touches: Data {
+    var touches: Data {
         launchMark.flatMap { try? Data(contentsOf: $0) } ?? Data()
     }
 

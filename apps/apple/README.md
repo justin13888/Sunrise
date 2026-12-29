@@ -56,7 +56,7 @@ The list is `ipad_tests` in the `ios-app` task:
 - four of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, ⌘K on Search,
   and `?` and a row's keys after a switch to a list.
 
-CI's job has 90 minutes. All but the iPad's pass takes 36 to 52 of them. The iPad's pass adds about fourteen: near
+CI's job has 90 minutes. All but the iPad's pass takes 36 to 52 of them. The iPad's pass adds about seventeen: near
 five for the boot and the start of the first test, the rest for the tests. The task prints what it took. To leave
 the job room these are left out:
 

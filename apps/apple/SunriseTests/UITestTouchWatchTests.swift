@@ -22,5 +22,12 @@ struct UITestTouchWatchTests {
         // `SunriseUITestCase.activate` reads the 0 as a cancelled one.
         #expect(try Data(contentsOf: log) == Data([1, 0, 1]))
     }
+
+    /// Or it would not hear how a touch on a button went.
+    @Test
+    func noOtherRecognizerStopsIt() {
+        let watch = UITestTouchWatch(log: FileManager.default.temporaryDirectory)
+        #expect(!watch.canBePrevented(by: UILongPressGestureRecognizer()))
+    }
 }
 #endif
