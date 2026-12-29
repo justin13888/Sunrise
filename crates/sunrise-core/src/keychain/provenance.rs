@@ -296,7 +296,7 @@ impl Keychain {
                            WHERE s.stream_id = p.stream_id AND s.device_id = p.device_id), 0))))
              FROM stream_key_origins o
              WHERE o.stream_id = ?1 AND o.epoch = ?2 AND o.key_id = ?3
-               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
+               AND NOT EXISTS (SELECT 1 FROM cut_off_devices n
                                WHERE n.device_id IN (o.named_by, o.made_by))",
             params![
                 &stream_id[..],
@@ -342,7 +342,7 @@ impl Keychain {
               AND o.epoch = k.epoch AND o.key_id = k.key_id
              WHERE {at} AND o.known_from_seq = 0 AND o.made_by = o.named_by
                AND o.made_by != ?3
-               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n
+               AND NOT EXISTS (SELECT 1 FROM cut_off_devices n
                                WHERE n.device_id = o.made_by)"
         ))?;
         let me = self.device_id;
@@ -387,7 +387,7 @@ impl Keychain {
         let mut stmt = tx.prepare(&format!(
             "SELECT DISTINCT h.holder_device_id FROM stream_key_holders h
              WHERE h.stream_id = ? AND h.epoch = ? AND h.key_id = ? AND {BELIEVED}
-             ORDER BY NOT EXISTS (SELECT 1 FROM device_read_bounds b
+             ORDER BY NOT EXISTS (SELECT 1 FROM cut_off_devices b
                                   WHERE b.device_id = h.holder_device_id),
                       NOT EXISTS (SELECT 1 FROM devices d
                                   WHERE d.device_id = h.holder_device_id),
@@ -433,7 +433,7 @@ impl Keychain {
         let mut stmt = tx.prepare(
             "SELECT o.made_by FROM stream_key_origins o
              WHERE o.stream_id = ? AND o.epoch = ? AND o.key_id = ? AND o.made_by = o.named_by
-               AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = o.made_by)
+               AND NOT EXISTS (SELECT 1 FROM cut_off_devices n WHERE n.device_id = o.made_by)
              ORDER BY o.made_by LIMIT 1",
         )?;
         let mut rows = stmt.query(params![&stream_id[..], epoch, &key_id[..]])?;
@@ -577,7 +577,7 @@ impl Keychain {
         sender: &[u8; 16],
     ) -> rusqlite::Result<bool> {
         tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM device_read_bounds WHERE device_id = ?1)
+            "SELECT EXISTS (SELECT 1 FROM cut_off_devices WHERE device_id = ?1)
                 AND EXISTS (SELECT 1 FROM stream_keys
                             WHERE stream_id = ?2 AND epoch = ?3 AND key_id = ?4)",
             params![&sender[..], &p.stream_id[..], p.epoch, &p.key_id[..]],

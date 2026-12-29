@@ -43,7 +43,7 @@ const UNHEARD: &str = concat!(
         WHERE w.kind = 'withdraw' AND w.revoked_device_id = r.device_id
           AND (w.op_hlc_ms, w.op_hlc_logical) > (r.op_hlc_ms, r.op_hlc_logical)
           AND CASE WHEN r.revoked_by = zeroblob(16)
-              THEN w.sender NOT IN (SELECT device_id FROM device_read_bounds)
+              THEN w.sender NOT IN (SELECT device_id FROM cut_off_devices)
               ELSE w.sender = r.revoked_by
                    AND (w.authority_identity_id IS NOT NULL) = r.by_identity END))"
 );
@@ -101,7 +101,7 @@ impl Keychain {
                             ORDER BY o.op_hlc_ms DESC, o.op_hlc_logical DESC) AS pos
                  FROM device_revoke_ops o
                  WHERE o.kind = 'revoke'
-                   AND o.sender NOT IN (SELECT device_id FROM device_read_bounds)
+                   AND o.sender NOT IN (SELECT device_id FROM cut_off_devices)
                    AND NOT EXISTS (
                        SELECT 1 FROM device_revoke_ops w
                        WHERE w.kind = 'withdraw' AND w.sender = o.sender

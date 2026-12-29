@@ -327,7 +327,8 @@ impl Engine {
             // would receive a key minted by its own revocation. Ordering the
             // write first is the whole fix; nothing downstream needs the
             // register to be absent.
-            let bounded = self.bounded_devices(tx)?;
+            let bounded = self.devices_cut_off(tx)?;
+            self.repeat_share_ends_of(tx, &revoked, now_ms)?;
             self.apply_control_op(
                 tx,
                 &revoke,
@@ -1161,6 +1162,10 @@ impl Engine {
         let live_named: BTreeSet<Vec<u8>> = rows.iter().map(|r| r.revoked.clone()).collect();
         // The live ordinary pairs, which the read-bound claims read (ADR-0078).
         let ordinary = OrdinaryPairs::of(&rows);
+        // A device certified by an identity that was replaced
+        // revokes nobody and is nobody's revoker. Whoever holds that identity's
+        // secret can make up any number of them, and no row names those (#1643).
+        let replaced = replaced_devices(tx)?;
 
         // Who has revoked whom, over the **whole ledger** — every revoker and
         // not only the one currently winning the register, and every row and
@@ -1203,7 +1208,7 @@ impl Engine {
         let mut revokers_all: std::collections::BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> =
             std::collections::BTreeMap::new();
         for (row, authority) in rows.iter().zip(&by_authority) {
-            if row.sender == row.revoked {
+            if row.sender == row.revoked || (!authority && replaced.contains(&row.sender)) {
                 continue;
             }
             // An authority row's revoker is the identity, not the device
@@ -1354,9 +1359,10 @@ impl Engine {
             // An authority row is never gated (ADR-0058 §4): the authority is
             // the key, and its carrier's standing says nothing about the key.
             let gated = !authority
-                && revokers
-                    .get(&row.sender)
-                    .is_some_and(|who| who.iter().any(|r| *r != row.revoked));
+                && (replaced.contains(&row.sender)
+                    || revokers
+                        .get(&row.sender)
+                        .is_some_and(|who| who.iter().any(|r| *r != row.revoked)));
             if gated {
                 skipped.push(SkippedRevoke {
                     sender: row.sender,
@@ -1495,7 +1501,7 @@ impl Engine {
                 bound.execute(params![device_id, row.recorded_at_ms])?;
             }
         }
-        bound_from_claims(tx, &ordinary, &revokers)?;
+        bound_from_claims(tx, &ordinary, &revokers, &replaced)?;
         tx.execute("DELETE FROM device_revocations", [])?;
         {
             let mut insert = tx.prepare(
@@ -1724,6 +1730,17 @@ pub(crate) fn read_bounds_for_pairing(
         .into_iter()
         .filter_map(|id| <[u8; 16]>::try_from(id.as_slice()).ok())
         .collect())
+}
+
+/// The devices whose certificate is of an identity that was replaced. One that the
+/// replacement kept has a certificate of the next identity.
+fn replaced_devices(conn: &rusqlite::Connection) -> rusqlite::Result<BTreeSet<Vec<u8>>> {
+    let mut stmt = conn.prepare(
+        "SELECT d.device_id FROM devices d
+         JOIN replaced_identities r ON r.identity_id = d.identity_id",
+    )?;
+    let ids = stmt.query_map([], |r| r.get(0))?.collect();
+    ids
 }
 
 /// Adopt a sponsor's read bound into a vault being created by pairing.

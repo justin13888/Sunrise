@@ -737,7 +737,7 @@ place has to be added here, with its answers.
 
 | Place | A revocation it lacks | An identity it lacks | A speaker cut off since |
 | --- | --- | --- | --- |
-| **A new epoch**: a rotation, a revocation, a first write, a replaced identity (`emit_key_envelopes`) | Nothing is said yet of a key the sender has just made. It goes to every member the sender knows, a removed one too. Those who know better do not write under it. | The same: sealed to the old identity, and not written under by those who know better. | Does not arise. |
+| **A new epoch**: a rotation, a revocation, a first write, a replaced identity (`emit_key_envelopes`) | Nothing is said yet of a key the sender has just made. It goes to every member the sender knows, a removed one too, and to every share in force there. Those who know better do not write under it. | The same: sealed to the old identity, and not written under by those who know better. | Does not arise. |
 | **Sharing what was written under a key** (`share_what_members_lack`) | Not to a device it names, and to no share of the Stream. | To nobody. | Same. |
 | **The answer to a certificate** (`BackfillScope::Missing`) | To nobody. | To nobody. | Same. |
 | **The answer to a request** (`BackfillScope::Asked`) | To nobody. | To nobody. | Same. |
@@ -745,7 +745,7 @@ place has to be added here, with its answers.
 | **The key bundle** (`account_stream_keys_tx`) | Sealed. The bundle is for the account identity, which a revocation alone does not change. | Left out. A device keeps it in a bundle it pinned itself with that key, which has given it to that identity already. | Same. |
 | **A pairing grant** (`granted_statements_tx`) | Given, with what is said of it. The user is admitting the device. | Given, with what is said of it. | Same, and the joiner has it as its sponsor's word. |
 | **Sharing a Stream with somebody** (`share_stream`) | Given: the user names the person. | The same. | The same. |
-| **The answer to a re-seal request** (`backfill_share_grants`) | To nobody until the sender has heard. Whoever asks can be the removed device, for a share it granted itself: it reads the key's id wherever a member that has not heard either names the key. | To nobody. Once the sender hears, it signs for the account no more, and whoever replaced the identity answers. | Same. |
+| **The answer to a re-seal request** (`backfill_share_grants`) | To nobody until the sender has heard. Whoever asks can be the removed device, for a share it granted itself: it reads the key's id wherever a member that has not heard either names the key. | To nobody. Once the sender hears, it answers if it still signs for the account, which it does where the replacement keeps the recovery code. If not, whoever replaced the identity answers. | Same. |
 
 A key known from a key bundle alone comes with nothing said, so it is left to the bundle's
 publisher by the share, a certificate and a request. A withdrawal sends it all the same.
@@ -759,6 +759,63 @@ the key's id. That is part of case 5 too.
 
 A restore seals nothing by itself. It takes the keys of a bundle or a file and what is
 said of them.
+
+#### What a device of a replaced identity can still say
+
+Whoever holds the secret of an identity that was replaced can certify as many devices as it
+likes: a removed founding device, or whoever has an old recovery code. No revocation names
+those. Each such certificate is recorded, and used to make its device no recipient and
+nothing else. The device was still believed in the rest
+([#1643](https://github.com/justin13888/Sunrise/issues/1643)): it could plant a key the
+members wrote under, and share a Stream with itself.
+
+> **The rule.** What counts is the word of a device that the identity in force certified and
+> whose reads are not bounded. A device certified by an identity that was replaced is cut
+> off as a removed one is, until the identity in force certifies it.
+
+The view `cut_off_devices` (migration 0070) says which devices those are, and
+`replaced_identities` which identities. Whether the replacement kept the recovery code does
+not matter. This is what stops each op such a device can write:
+
+| Op | What stops it |
+| --- | --- |
+| A certificate | It is recorded and makes no member. One that is older than what the device's row has changes the labels only, so it takes no member's place away. |
+| A key (`KeyEnvelope`) | Read with, and not written under. What it says of a key counts as a cut-off device's word does. |
+| A request for keys | Only a member is answered. |
+| A revocation, or a claim that reads are bounded | Stored, and it removes nobody. It does not take a member's own revocations out of force either. |
+| A withdrawal of a revocation | It takes back only what its own author said, and that counted for nothing. |
+| A share, the end of one, a request to seal one again | Stored, and counts for nothing. A share that members had sealed again before is out of force too, since that carries a share on and grants none. |
+| A list of what it can do (`DeviceFeatures`) | Stored. No feature waits for such a device. |
+| A feature the vault is to require | It counts. Whoever writes to the vault-meta stream can require one, and an older build then stops. It reveals nothing. |
+| **Another replacement of the identity** | **Nothing does yet**, where it holds the replaced identity's secret: [#1642](https://github.com/justin13888/Sunrise/issues/1642). |
+| Tasks, settings, attachments and the like | Members do not refuse them, as from a removed device. The relay is what refuses its writes. |
+
+A build before this one, `core-v0.2.0` among them, believes such a device as before. It can
+list a removal that the others do not, until it is updated.
+
+*An honest device can have such a certificate too*, and must not be lost:
+
+- *It was away when the identity was replaced.* The replacement has a new certificate and a
+  copy of the next identity for each member that whoever made it knew. So the others count
+  it as a member from that op on, and it takes both once it hears. What it wrote before is
+  read, and the keys it made meanwhile are read with and written under as any member's,
+  unless the replacement shut a device out: then they are read with only. Its own old
+  certificate, arriving late, takes nothing back.
+- *It was restored from a recovery code that the replacement kept.* It opens the copy for the
+  old identity, certifies itself and publishes that.
+- *It was paired meanwhile, by a device that had not heard.* Whoever replaced the identity did
+  not know it, so nothing certifies it, and nobody can tell it from a device made up with the
+  old secret. Only the user can. What it wrote is read, also later. It gets no new keys until it
+  is paired again with a member, which certifies it and sends it every key. It keeps what it
+  has.
+- *Two replacements arrive in the wrong order.* The members are those of the last one, whichever
+  came first.
+
+*Shares outlive a replacement*, because the devices that granted them are certified again. A
+share granted by a device that was not kept is out of force until somebody shares again, as was
+already so for a removed one. The user sees that it is gone from the Stream's shares. Where the
+removed device had *ended* a share that another granted, the remover first says so again, or
+the share would come back with the removal and get its next key.
 
 #### What a backfill sends
 

@@ -254,6 +254,8 @@ fn age(path: &std::path::Path) {
              DROP TABLE stream_key_identities;
              DROP TABLE shut_out_identities;
              DROP TABLE stream_key_statements_read;
+             DROP VIEW cut_off_devices;
+             DROP TABLE replaced_identities;
              DROP TABLE key_requests;
              DROP TABLE search_terms;
              ALTER TABLE tasks DROP COLUMN never_stale;

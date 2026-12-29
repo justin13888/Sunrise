@@ -210,8 +210,8 @@ devices compare to decide they belong together. It lives in
    unchanged; only the granting identity has new keys, so the share
    signature changes. A rotation that keeps the code re-mints no Stream and
    so re-seals nothing, and a share whose grant the retired identity signed
-   still counts. Either way a grant counts only from a sender whose reads are
-   not bounded ([`sharing-with-others.md`](./sharing-with-others.md)).
+   still counts. Either way a grant counts only from a sender that the identity
+   in force certified and whose reads are not bounded ([`sharing-with-others.md`](./sharing-with-others.md)).
 
 **A `DeviceCert` is admitted if it verifies under any identity on the chain,
 and confers membership only while the device's row names the chain's head**
@@ -222,7 +222,9 @@ set agree. Two guards enforce it: `Engine::backfill_key_envelopes` refuses the
 initial hand-back, and `emit_key_envelopes`' `identity_id` clause bounds every
 later epoch. So a cert a revoked device signs with an `ID_S_priv` the account
 has since retired is admitted, current under nothing, and a recipient of
-nothing. Since the sponsor issues every paired device's cert
+nothing. What its device says of keys, shares and revocations counts for
+nothing either ([ADR-0041](../11-adr/0041-peer-side-revocation-is-a-fold.md)
+§Decision 4). Since the sponsor issues every paired device's cert
 ([`pairing-and-onboarding.md`](./pairing-and-onboarding.md)), no device admitted by pairing holds `ID_S_priv` at all, before its
 revocation or after it; the residual belongs to the device that created the
 account (or restored it from the recovery code), and §Revocation states it.

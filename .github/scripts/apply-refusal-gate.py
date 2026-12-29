@@ -122,6 +122,7 @@ PROPAGATES: dict[str, str] = {
     "purge_unverifiable_siblings": "identity chain write",
     "recompute_identity_head": "identity chain write; a bad link is logged",
     "apply_roster": "roster write",
+    "apply_stored_roster": "roster write",
     # Revocation register and its tables (revocation.rs).
     "is_read_bounded": "device_read_bounds read",
     "record_key_recipient": "stream_key_holders provenance write",

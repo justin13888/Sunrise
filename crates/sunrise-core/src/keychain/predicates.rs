@@ -5,8 +5,8 @@
 //! statement arrived, so two devices with the same statements and the same read
 //! bounds decide alike.
 //!
-//! `device_read_bounds` is the engine's table and not this module's. The
-//! keychain reads it here, in one place, because the live epoch is the
+//! `cut_off_devices` (migration 0070) reads the engine's tables and not this
+//! module's. The keychain reads it here, in one place, because the live epoch is the
 //! keychain's answer and the bound is part of the question.
 
 /// Over a `stream_key_holders` row aliased `h`: this device believes the row.
@@ -14,7 +14,7 @@
 macro_rules! believed {
     () => {
         "(h.named_by = h.holder_device_id OR NOT EXISTS (
-    SELECT 1 FROM device_read_bounds n WHERE n.device_id = h.named_by))"
+    SELECT 1 FROM cut_off_devices n WHERE n.device_id = h.named_by))"
     };
 }
 
@@ -23,7 +23,7 @@ macro_rules! held_by_a_cut_off_device {
         concat!(
             "EXISTS (
     SELECT 1 FROM stream_key_holders h
-    JOIN device_read_bounds b ON b.device_id = h.holder_device_id
+    JOIN cut_off_devices b ON b.device_id = h.holder_device_id
     WHERE h.stream_id = k.stream_id AND h.epoch = k.epoch AND h.key_id = k.key_id
       AND ",
             believed!(),
@@ -38,7 +38,7 @@ macro_rules! accounted_for {
     SELECT 1 FROM stream_key_origins o
     WHERE o.stream_id = k.stream_id AND o.epoch = k.epoch AND o.key_id = k.key_id
       AND NOT EXISTS (
-          SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (o.named_by, o.made_by))
+          SELECT 1 FROM cut_off_devices n WHERE n.device_id IN (o.named_by, o.made_by))
       AND (o.known_from_seq = 0 OR EXISTS (
           SELECT 1 FROM sync_cursors s
           WHERE s.stream_id = zeroblob(16) AND s.device_id = o.named_by
@@ -49,7 +49,7 @@ macro_rules! accounted_for {
 macro_rules! known_origin {
     () => {
         concat!(
-            "(NOT EXISTS (SELECT 1 FROM device_read_bounds) OR ",
+            "(NOT EXISTS (SELECT 1 FROM cut_off_devices) OR ",
             accounted_for!(),
             ")"
         )
@@ -82,7 +82,7 @@ macro_rules! removed_here {
 macro_rules! keeps_its_word {
     ($r:literal) => {
         concat!(
-            "(NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = ",
+            "(NOT EXISTS (SELECT 1 FROM cut_off_devices n WHERE n.device_id = ",
             $r,
             ".named_by) OR (NOT ",
             $crate::keychain::predicates::removed_here!($r, ".named_by"),
@@ -159,7 +159,7 @@ pub(super) const WRITABLE_KEY: &str = concat!(
     SELECT 1 FROM stream_key_identities i
     JOIN shut_out_identities s ON s.identity_id = i.identity_id
     WHERE i.stream_id = k.stream_id AND i.epoch = k.epoch AND i.key_id = k.key_id
-      AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = i.named_by))"
+      AND NOT EXISTS (SELECT 1 FROM cut_off_devices n WHERE n.device_id = i.named_by))"
 );
 
 /// The key is the account's: this device minted it or was given it with its
@@ -170,7 +170,7 @@ pub(super) const COUNTED_KEY: &str =
     "k.epoch >= 1 AND (k.source NOT IN ('envelope', 'bundle') OR EXISTS (
     SELECT 1 FROM stream_key_holders c
     WHERE c.stream_id = k.stream_id AND c.epoch = k.epoch AND c.key_id = k.key_id
-      AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = c.named_by)))";
+      AND NOT EXISTS (SELECT 1 FROM cut_off_devices n WHERE n.device_id = c.named_by)))";
 
 /// A device that is not cut off made the key. It sealed the key to every device
 /// it meant to have it, so one it left out may be one that it had cut off and
@@ -179,7 +179,7 @@ pub(super) const MADE_BY_A_MEMBER: &str = "(k.source IN ('local', 'legacy', 'rec
     SELECT 1 FROM stream_key_origins m
     WHERE m.stream_id = k.stream_id AND m.epoch = k.epoch AND m.key_id = k.key_id
       AND NOT EXISTS (
-          SELECT 1 FROM device_read_bounds n WHERE n.device_id IN (m.named_by, m.made_by))))";
+          SELECT 1 FROM cut_off_devices n WHERE n.device_id IN (m.named_by, m.made_by))))";
 
 /// Over a `stream_key_holders` row aliased `p`, that of a device which sent this one
 /// the key `k`: it is another device, was not removed by this one, and has said nothing
