@@ -25,6 +25,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// gets about thirty seconds, and a test that fails should say so before CI's
 /// own timeout does.
 const BUDGET_MS: u64 = 30_000;
+/// Too small only because the relay it is spent on never answers: a loopback
+/// relay that does would be done well inside it.
+const STARVED_BUDGET_MS: u64 = 500;
 
 async fn create_task(core: &Core, title: &str) {
     core.submit(Command::CreateTask(TaskDraft {
@@ -68,6 +71,48 @@ async fn asleep_replica(peer: &Core, dir: &std::path::Path) -> Arc<SunriseCore> 
     .expect("the paired device opens")
 }
 
+/// A budget too small to finish is still a bounded call: it returns incomplete,
+/// promptly, rather than overrunning what the OS granted.
+///
+/// Its relay takes the connection and never answers, so no budget is enough.
+/// Against a relay that answers the driver can finish on another thread while
+/// this one waits for its turn, and a wait that is done by the time it is asked
+/// counts as complete, however small the budget.
+async fn a_starved_run_returns_at_once(peer: &Core) {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the silent relay");
+    let silent_url = format!("http://{}", silent.local_addr().expect("its address"));
+    let dir_starved = tempfile::tempdir().expect("vault dir");
+    let starved_device = asleep_replica(peer, dir_starved.path()).await;
+    let starved = tokio::time::timeout(
+        Duration::from_secs(5),
+        starved_device.sync_once(
+            silent_url.clone(),
+            None,
+            None,
+            STARVED_BUDGET_MS,
+            SyncCancel::new(),
+        ),
+    )
+    .await
+    .expect("a spent budget returns long before five seconds")
+    .expect("a starved run still returns an outcome");
+    assert!(!starved.completed, "{starved:?}");
+
+    // A handle the OS expired before the run reached Rust starts nothing: the
+    // call answers at once, incomplete, and dials no session.
+    let precancelled = SyncCancel::new();
+    precancelled.cancel();
+    let skipped = tokio::time::timeout(
+        Duration::from_secs(5),
+        starved_device.sync_once(silent_url, None, None, BUDGET_MS, precancelled),
+    )
+    .await
+    .expect("a run cancelled before it began returns at once")
+    .expect("a cancelled run still returns an outcome");
+    assert!(!skipped.completed, "{skipped:?}");
+    starved_device.shutdown().await;
+}
+
 /// Each property runs on a replica of its own that has never synced. One
 /// replica cannot carry them all: the first call starts the driver, which
 /// then keeps draining between calls the way it would in a foreground app —
@@ -89,31 +134,8 @@ async fn a_background_sync_is_bounded_idempotent_and_leaves_nothing_half_applied
     }
     wait_pending_zero(&peer, TIMEOUT).await;
 
-    // 1. A budget too small to finish is still a bounded call: it returns
-    //    incomplete, promptly, rather than overrunning what the OS granted.
-    let dir_starved = tempfile::tempdir().expect("vault dir");
-    let starved_device = asleep_replica(&peer, dir_starved.path()).await;
-    let starved = tokio::time::timeout(
-        Duration::from_secs(5),
-        starved_device.sync_once(url.clone(), None, None, 1, SyncCancel::new()),
-    )
-    .await
-    .expect("a 1 ms budget returns long before five seconds")
-    .expect("a starved run still returns an outcome");
-    assert!(!starved.completed, "{starved:?}");
-
-    // 1b. A handle the OS expired before the run reached Rust starts nothing:
-    //     the call answers at once, incomplete, and dials no session.
-    let precancelled = SyncCancel::new();
-    precancelled.cancel();
-    let skipped = tokio::time::timeout(
-        Duration::from_secs(5),
-        starved_device.sync_once(url.clone(), None, None, BUDGET_MS, precancelled),
-    )
-    .await
-    .expect("a run cancelled before it began returns at once")
-    .expect("a cancelled run still returns an outcome");
-    assert!(!skipped.completed, "{skipped:?}");
+    // 1. A budget too small to finish, and one cancelled before it began.
+    a_starved_run_returns_at_once(&peer).await;
 
     // 2. The OS expiring the task mid-drain: the foreign side cancels the
     //    handle it passed in, the only path a Swift cancel has into Rust.
@@ -193,7 +215,7 @@ async fn a_background_sync_is_bounded_idempotent_and_leaves_nothing_half_applied
     titles.push(late);
     assert_eq!(inbox_titles(&device).await, exactly_once(&titles));
 
-    for replica in [device, expired, starved_device] {
+    for replica in [device, expired] {
         replica.shutdown().await;
     }
     peer.shutdown().await;
