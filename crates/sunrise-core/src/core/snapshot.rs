@@ -297,6 +297,35 @@ impl Core {
         .unwrap()
     }
 
+    /// The key this device writes to `stream` under, where it has one.
+    pub(crate) fn live_key(&self, stream: [u8; 16]) -> Option<(u32, [u8; 32])> {
+        let mut db = self.db.lock();
+        let live = db.with_tx(|tx| self.engine.keychain().current_stream_key_tx(tx, &stream));
+        live.unwrap().map(|(epoch, key)| (epoch, *key.as_bytes()))
+    }
+
+    /// Put this vault back to what a build before migration 0069 left, with the last
+    /// certificate of `sender` parked as an op of a kind it did not know.
+    pub(crate) fn as_before_key_statements(&self, sender: &[u8; 16]) {
+        let db = self.db.lock();
+        db.conn()
+            .execute_batch(
+                "DELETE FROM stream_key_revocations;
+                 DELETE FROM stream_key_identities;
+                 DELETE FROM stream_key_statements_read;",
+            )
+            .unwrap();
+        let parked = db.conn().execute(
+            "INSERT INTO parked_ops
+                 (op_id, reason, kind, hlc_logical, parked_under_doc_schema_v, parked_at_ms)
+             SELECT op_id, 'unknown_kind', inner_kind, 0, 40, 0 FROM ops
+             WHERE device_id = ?1 AND inner_kind = 'device.cert'
+             ORDER BY seq DESC LIMIT 1",
+            [&sender[..]],
+        );
+        assert_eq!(parked.unwrap(), 1);
+    }
+
     /// Write a digest of `stream`, due or not.
     pub(crate) fn publish_digest(&self, stream: [u8; 16]) {
         let mut db = self.db.lock();

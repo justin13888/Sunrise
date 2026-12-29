@@ -426,11 +426,12 @@ impl Engine {
             .keychain
             .known_revocations_tx(tx, stream_id, epoch, key_id)?;
         let known = self.known_identities(tx)?;
-        let elsewhere = Self::told_identity(tx, &known, (*stream_id, epoch, key_id))?;
+        let named = (*stream_id, epoch, key_id);
+        let elsewhere = Self::told_identity(tx, &known, named)?;
         let identity = if to == EnvelopeRecipients::DevicesOnly {
             Some(NEXT_IDENTITY)
         } else {
-            self.identity_to_name(elsewhere)
+            self.identity_to_name(tx, named, elsewhere)?
         };
         let mut recipients: Vec<(Recipient, [u8; 32])> = Vec::new();
         if to != EnvelopeRecipients::IdentityOnly {
@@ -451,6 +452,7 @@ impl Engine {
                 Recipient::Identity(self.keychain.identity_id()),
                 self.keychain.identity_dh_pub(),
             ));
+            self.keychain.record_own_identity(tx, named)?;
         }
 
         // Every envelope lists every device the key is sealed to. Whoever
@@ -523,16 +525,26 @@ impl Engine {
         Ok(told.get(&key).copied())
     }
 
-    /// What an envelope names as the identity its key goes with: the one this device
-    /// was told, so that it travels with the key, or its own.
-    // `None` only from the `cfg(test)` branch below, as in `fresh_key`.
-    #[allow(clippy::unnecessary_wraps)]
-    fn identity_to_name(&self, told: Option<[u8; 16]>) -> Option<[u8; 16]> {
+    /// What an envelope names as the identity `key` goes with: the one this device was
+    /// `told` and does not know, or the replaced one the key was sealed to, so that
+    /// either travels with the key. Else its own.
+    fn identity_to_name(
+        &self,
+        tx: &Transaction<'_>,
+        key: ([u8; 16], u32, [u8; 8]),
+        told: Option<[u8; 16]>,
+    ) -> rusqlite::Result<Option<[u8; 16]>> {
         #[cfg(test)]
         if self.keychain.is_older_build() {
-            return None;
+            return Ok(None);
         }
-        Some(told.unwrap_or_else(|| self.keychain.identity_id()))
+        if told.is_some() {
+            return Ok(told);
+        }
+        let shut_out = Keychain::shut_out_identity_of_tx(tx, key)?;
+        Ok(Some(
+            shut_out.unwrap_or_else(|| self.keychain.identity_id()),
+        ))
     }
 
     /// The devices an epoch is sealed to, with their public keys: this one
@@ -808,11 +820,11 @@ impl Engine {
                 after: self
                     .keychain
                     .known_revocations_tx(tx, &stream_id, epoch, key_id)?,
-                identity: self.identity_to_name(Self::told_identity(
-                    tx,
-                    &known,
-                    (stream_id, epoch, key_id),
-                )?),
+                identity: {
+                    let named = (stream_id, epoch, key_id);
+                    let told = Self::told_identity(tx, &known, named)?;
+                    self.identity_to_name(tx, named, told)?
+                },
             });
             self.emit_control_op(tx, &inner, now_ms, Some(seal_under))?;
             let me = self.keychain.device_id();
@@ -1372,9 +1384,9 @@ pub(super) fn ops_run_end(
 /// asks for it there —
 /// `crates/sunrise-core/src/engine/oplog.rs#upsert_sync_cursor` is where the
 /// start is computed;
-/// `crates/sunrise-core/src/engine/oplog.rs:1136#ops_run_end` is parameterised
+/// `crates/sunrise-core/src/engine/oplog.rs:1148#ops_run_end` is parameterised
 /// on `start` at
-/// `crates/sunrise-core/src/engine/oplog.rs:1136#ops_run_end` and hard-codes
+/// `crates/sunrise-core/src/engine/oplog.rs:1148#ops_run_end` and hard-codes
 /// nothing. So an op delivered with a gap below it is in the log and outside
 /// the prefix: with the log holding `{2}` the `ELSE ?3 - 1` arm writes 0, and with
 /// it holding `{1, 3}` the run ends at 1. Refused or applied makes no

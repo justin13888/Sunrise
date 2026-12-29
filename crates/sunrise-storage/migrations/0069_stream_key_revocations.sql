@@ -19,7 +19,12 @@
 -- seal the key to the identity it does know. Sixteen zero bytes are an identity
 -- `named_by` had not moved to yet.
 --
--- Both start empty. A build before this one took envelopes that say either and
+-- `shut_out_identities` is the account identities that were replaced without handing
+-- the next one to whoever holds them. It is derived from `identity_transitions`,
+-- whose links only code can verify, at each open and with each transition. A key said
+-- to go with one of them is read with and not written under.
+--
+-- The first two start empty. A build before this one took envelopes that say either and
 -- ignored that, so the first open after this migration reads them again from the
 -- op log, and `stream_key_statements_read` then has its one row.
 CREATE TABLE stream_key_revocations (
@@ -42,6 +47,10 @@ CREATE TABLE stream_key_identities (
     named_by    BLOB    NOT NULL,
     identity_id BLOB    NOT NULL,
     PRIMARY KEY (stream_id, epoch, key_id, named_by, identity_id)
+) WITHOUT ROWID;
+
+CREATE TABLE shut_out_identities (
+    identity_id BLOB PRIMARY KEY NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE stream_key_statements_read (

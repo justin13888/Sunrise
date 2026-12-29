@@ -8,7 +8,7 @@
 
 use sunrise_storage::Db;
 
-use super::{Engine, EngineError};
+use super::{Engine, EngineError, META_STREAM};
 use crate::inner_op::InnerOp;
 
 impl Engine {
@@ -33,9 +33,10 @@ impl Engine {
         let me = self.keychain.device_id();
         let read = db.with_tx(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT envelope FROM ops WHERE inner_kind = 'key.envelope' AND device_id != ?1",
+                "SELECT envelope FROM ops
+                 WHERE stream_id = ?1 AND inner_kind = 'key.envelope' AND device_id != ?2",
             )?;
-            let mut rows = stmt.query([&me[..]])?;
+            let mut rows = stmt.query([&META_STREAM[..], &me[..]])?;
             let mut read = 0;
             while let Some(row) = rows.next()? {
                 let envelope: Vec<u8> = row.get(0)?;

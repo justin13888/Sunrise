@@ -80,14 +80,32 @@ pub(super) const ACCOUNTED_FOR: &str = accounted_for!();
 /// [`ACCOUNTED_FOR`], or no device is cut off here, so none can have planted it.
 pub(super) const KNOWN_ORIGIN: &str = known_origin!();
 
-/// The account may write under the key: no cut-off device is known to hold it,
-/// nor could one without this device being told. ADR-0041 §Decision 4 is the
-/// rule: a device writes under no other.
+macro_rules! unheld_key {
+    () => {
+        concat!(
+            "k.epoch >= 1 AND NOT ",
+            held_by_a_cut_off_device!(),
+            " AND ",
+            known_origin!()
+        )
+    };
+}
+
+/// No cut-off device is known to hold the key, nor could one without this device
+/// being told.
+pub(super) const UNHELD_KEY: &str = unheld_key!();
+
+/// The account may write under the key: [`UNHELD_KEY`], and no member says that it
+/// sealed the key to an account identity that was replaced to shut a device out
+/// (`shut_out_identities`). ADR-0041 §Decision 4 is the rule: a device writes under
+/// no other.
 pub(super) const WRITABLE_KEY: &str = concat!(
-    "k.epoch >= 1 AND NOT ",
-    held_by_a_cut_off_device!(),
-    " AND ",
-    known_origin!()
+    unheld_key!(),
+    " AND NOT EXISTS (
+    SELECT 1 FROM stream_key_identities i
+    JOIN shut_out_identities s ON s.identity_id = i.identity_id
+    WHERE i.stream_id = k.stream_id AND i.epoch = k.epoch AND i.key_id = k.key_id
+      AND NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = i.named_by))"
 );
 
 /// The key is the account's: this device minted it or was given it with its

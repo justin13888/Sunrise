@@ -166,6 +166,7 @@ use crate::unlock::IdentitySeed;
 use parking_lot::Mutex;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicUsize;
 use sunrise_crypto::identity_transition::IdentityTransitionError;
 use sunrise_crypto::{
     identity_id_from_pub, DeviceDhKeyPair, DeviceSigningKeyPair, HpkeError, IdentityDhKeyPair,
@@ -752,6 +753,8 @@ pub struct Keychain {
     /// *live epoch* is never read from here — that comes from the table inside
     /// the caller's transaction, where it is consistent by construction.
     cache: StreamKeyCache,
+    /// How many keys the last key bundle was without, for their account identity.
+    left_out: AtomicUsize,
     /// Engine unit tests only: mint and look up Stream keys by the
     /// pre-ADR-0024 derivation instead of drawing them at random.
     ///
@@ -1329,6 +1332,7 @@ impl Keychain {
             }),
             vault_root,
             cache: Mutex::new(HashMap::new()),
+            left_out: AtomicUsize::new(0),
             #[cfg(test)]
             test_derived_keys: false,
             #[cfg(test)]
@@ -1724,6 +1728,7 @@ impl Keychain {
             }),
             vault_root,
             cache: Mutex::new(HashMap::new()),
+            left_out: AtomicUsize::new(0),
             test_derived_keys,
             older_build: older_build::OlderBuild::default(),
         }

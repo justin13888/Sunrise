@@ -710,6 +710,48 @@ impl Engine {
         Ok(known)
     }
 
+    /// The identities of `chain` that one after them was made to shut a device out
+    /// of, and every sibling that lost to a link from one of those.
+    ///
+    /// A replacement that carries itself to the outgoing identity shuts out nobody
+    /// who holds that one. Without that, whoever holds its secret reads what is sealed
+    /// to it and nothing newer. That is where the founding device was removed, or the
+    /// recovery code retired.
+    fn shut_out_identities(
+        conn: &rusqlite::Connection,
+        chain: &[([u8; 16], [u8; 32])],
+    ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+        let mut out = BTreeSet::new();
+        let mut payload_of =
+            conn.prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?;
+        let mut last = None;
+        for (at, (to, _)) in chain.iter().enumerate().skip(1) {
+            let payload: Option<Vec<u8>> =
+                payload_of.query_row([&to[..]], |r| r.get(0)).optional()?;
+            let carried = payload.is_some_and(|p| {
+                matches!(decode_inner_op(&p), Ok(InnerOp::IdentityTransition(p))
+                    if p.identity_share.is_some())
+            });
+            if !carried {
+                last = Some(at);
+            }
+        }
+        let mut siblings_of = conn.prepare(
+            "SELECT to_identity_id FROM identity_transitions WHERE from_identity_id = ?1",
+        )?;
+        for (id, _) in chain.iter().take(last.unwrap_or(0)) {
+            out.insert(*id);
+            let rows = siblings_of
+                .query_map([&id[..]], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out.extend(rows.iter().filter_map(|id| to16(id)));
+        }
+        for (id, _) in &chain[last.unwrap_or(0)..] {
+            out.remove(id);
+        }
+        Ok(out)
+    }
+
     /// Whether `identity` is one this device does not know and a member says keys
     /// here go with.
     pub(super) fn is_a_next_identity(
@@ -1142,6 +1184,7 @@ impl Engine {
         let head = *chain
             .last()
             .expect("chain_identities always returns at least the genesis link");
+        Keychain::set_shut_out_identities_tx(tx, &Self::shut_out_identities(tx, &chain)?)?;
         if head.0 == self.keychain.identity_id() {
             return Ok(());
         }

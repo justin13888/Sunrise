@@ -259,7 +259,7 @@ KeyEnvelopePayload = {
     "hpke_ciphertext" => bstr,     ; enc(32) || ct(32) || tag(16)
     ? "held_by" => [ + { "device_id" => bstr .size 16 } ],  ; at most 64, never the recipient; the sender is on it only where it made the key or the maker told it so, and the maker is then first; a reader takes the first 64 and records those it has a certificate for
     ? "after" => [ + KnownRevocation ],  ; at most 64, those of devices the sender has a certificate for first and then the latest; a reader records the first 64
-    ? "identity" => bstr .size 16,  ; the account identity the sender was under, or one it was told the key goes with and does not know; sixteen zero bytes for a key made for an identity its maker had not moved to
+    ? "identity" => bstr .size 16,  ; the account identity the sender was under, or one it was told the key goes with and does not know; or the replaced one the key was sealed to; sixteen zero bytes for a key made for an identity its maker had not moved to
 }
 
 KnownRevocation = {

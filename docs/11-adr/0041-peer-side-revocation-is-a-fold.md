@@ -48,8 +48,8 @@ read bound the register can no longer be). §Decision 4 took `STORAGE_V` to 29
 with `0029_stream_key_senders.sql` (who delivered each absorbed Stream key), and
 to 68 with `0068_stream_key_holders.sql` (who is said to hold each, and by whom,
 and whose word there is that this is all of them), and to 69 with
-`0069_stream_key_revocations.sql` (which revocations each comes after, and which
-account identity it goes with).
+`0069_stream_key_revocations.sql` (which revocations each comes after, which
+account identity it goes with, and which of those were replaced to shut a device out).
 §Decision 5 took it to 30 with `0030_read_bounds_from_sponsor.sql` (which read
 bounds a paired device adopted), and added one optional field to the pairing
 grant and the pairing payload. No new op and no primitive change:
@@ -584,7 +584,12 @@ So every `key_envelope` also names the account identity its sender was under
 goes with and does not know, so that this too travels with the key. A key made for the
 next identity before its maker moves to it names sixteen zero bytes. The epoch a
 replacement is sealed under is one. A device then knows what the key goes with once it
-has a replacement that same device sealed under that epoch.
+has a replacement the key's maker sealed under that epoch or a later one. A later one
+counts because a replacement can be interrupted after its first step and tried again,
+which mints the next epoch. Who made the key is what the envelopes say (`held_by`), so
+that a device which passes the key on before it has the replacement repeats the zero
+bytes as the maker's and not as its own. Where the maker is cut off and replaced
+nothing, they stop counting.
 
 > **The rule.** A device does not seal a key to the account identity while a member
 > says that the key goes with an identity the device does not know.
@@ -600,6 +605,36 @@ has a replacement that same device sealed under that epoch.
   that claims to have every key, with the same effect.
 - *Where the identity did not change, nothing is left out*, whatever revocation is
   missing. Whoever made the key sealed it to the same identity.
+- *What is left out is logged* (`core.key.left_out_of_bundle`).
+- *A replacement that was begun and never finished* keeps the key of its first step out
+  of every bundle but its maker's, until the maker tries again or is removed. What was
+  written to the vault-meta stream under that key is not in a restore from the recovery
+  code before that. The maker finishes it by replacing the identity again.
+
+The other direction is a device that has not heard and makes a key. It seals that to the
+old identity, which it takes for the one in force, and names it. If the account went on
+writing under the key, the removed device would read that for good, also once everybody
+has heard everything.
+
+> **The rule for writing.** A device does not write under a key that a member says it
+> sealed to an account identity that was replaced to shut a device out. It reads with
+> the key, and its next write mints above it.
+
+- *Which identities those are.* Every one from before a replacement that has no copy for
+  the outgoing identity. An ordinary removal by the founding device has one, and hands
+  the next identity to whoever holds the one before. So it costs no Stream an epoch.
+  `shut_out_identities` (migration 0069) has them, from the replacements this device
+  verified.
+- *It ends.* Each device that knows better mints at most one epoch above such a key, and
+  names the identity in force. The one that has not heard writes under that epoch as
+  well, and makes another key for the old identity only when it rotates once more.
+- *The removal itself.* A restored vault that removes the founding device mints every
+  Stream before it replaces the identity, so those epochs are sealed to the old one too.
+  They are minted again with the next write.
+- *A key that names nothing is written under as before*: one from a build before
+  `DOC_SCHEMA_V` 41, a pairing grant or a key bundle. No Stream gets an epoch for the
+  upgrade.
+- *It stays in the key bundle.* A restore needs it to read what was written.
 
 Leaving out what comes after a missing revocation was the other choice. It is wrong in
 both directions. The relay can deliver the revocation and hold back only the
@@ -805,11 +840,15 @@ an epoch more than 64 above its highest.
   as it does. It does not pass on what the others made after the cut, by "What a key
   comes after" and "Which account identity a key goes with", with these exceptions:
   1. An older build does, as above, and so does any device for a key it has from such
-     a build alone.
+     a build alone. Such a build also writes under a key made for an identity since
+     replaced, and the others write under one that it made.
   2. A restored vault does for the keys of its bundle, which names nothing. So it does
      for those of the file a restore replaced, where that is from before migration
-     0069.
-  3. A joiner whose sponsor had not heard does for the keys of its grant
+     0069. It writes under such a key too, until a device that knows better mints
+     above.
+  3. A joiner does for the keys of its grant, which names neither, where its sponsor
+     had not heard of the revocation or of the replacement: to the removed device when
+     that asks, and to the old identity in the joiner's own bundle
      ([#1614](https://github.com/justin13888/Sunrise/issues/1614)).
   4. Any device does for a removed device that was not among the 64 named.
   5. Any device does for a key of which only devices it has cut off since said

@@ -61,8 +61,10 @@ struct Storm {
     held: Vec<Vec<String>>,
     written: usize,
     days: u64,
-    /// The member the relay keeps the revocation from.
+    /// The member the relay keeps something from.
     deaf: Option<deaf::Deaf>,
+    /// The keys a member made for an account identity that was replaced.
+    outdated: BTreeSet<[u8; 32]>,
 }
 
 /// Every key `core` holds.
@@ -133,6 +135,7 @@ impl Storm {
             written: 0,
             days: 0,
             deaf: None,
+            outdated: BTreeSet::new(),
             copy,
             account,
         };
@@ -360,6 +363,7 @@ impl Storm {
             self.deaf = None;
             self.share_meta().await;
         }
+        self.nobody_writes_for_the_old_identity().await;
         for d in [self.copied, self.whole] {
             self.read(d, usize::MAX).await;
         }

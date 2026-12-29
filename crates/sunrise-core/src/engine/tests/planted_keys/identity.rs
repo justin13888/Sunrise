@@ -6,6 +6,8 @@
 //! revokes it and replaces the identity, which mints every Stream again. The relay
 //! gives C the new keys and keeps the reason from it.
 
+use super::super::super::oplog::EnvelopeRecipients;
+use super::passed_on::own_meta_ops;
 use super::unheard::holds;
 use super::*;
 
@@ -215,4 +217,315 @@ fn a_missing_revocation_alone_leaves_no_key_out_of_the_bundle() {
     for (stream, (_, key)) in &live {
         assert!(got.contains(&(*stream, stream_key_id(key))), "{stream:?}");
     }
+}
+
+/// N replaces the identity and hands the next one to no holder of the old.
+fn replaces_the_identity(n: &mut [Node]) {
+    let Node { e, db } = &mut n[N];
+    let keep_recovery_code = false;
+    e.apply(db, Command::RotateIdentity { keep_recovery_code })
+        .unwrap();
+}
+
+/// Whether the laptop opens a copy of `key` that `from` sealed to the identity.
+fn laptop_opens(n: &[Node], from: usize, key: &StreamKey) -> bool {
+    own_meta_ops(&n[from]).iter().any(|op| {
+        let inner = n[from].e.keychain.open_op(op).unwrap();
+        let Ok(InnerOp::KeyEnvelope(p)) = crate::inner_op::decode_inner_op(&inner) else {
+            return false;
+        };
+        let to = crate::keychain::EnvelopeRecipient::Identity;
+        matches!(p.recipient, Recipient::Identity(_))
+            && p.key_id == stream_key_id(key)
+            && n[LAPTOP]
+                .e
+                .keychain
+                .open_key_envelope(to, &p.stream_id, p.epoch, &p.hpke_ciphertext)
+                .is_ok()
+    })
+}
+
+/// Every member writes to every Stream, and is told what the others wrote.
+fn all_write(n: &mut [Node], deaf: bool) -> Vec<(u32, [u8; 8])> {
+    let mut keys = Vec::new();
+    for who in [A, C, N] {
+        for stream in STREAMS {
+            let (epoch, key) = writes_under(&mut n[who], stream);
+            keys.push((epoch, stream_key_id(&key)));
+        }
+        for to in [A, C, N].into_iter().filter(|to| *to != who) {
+            if deaf && who == N && to == C {
+                pass_but(n, C, &["identity.transition"]);
+            } else {
+                let (from, to) = two(n, who, to);
+                deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+            }
+        }
+    }
+    keys
+}
+
+/// **What a device that has not heard of the new identity mints, nobody who has writes
+/// under** (D9): it is sealed to the old one, which the laptop holds. They mint above it
+/// once, and no two of them go on doing so, whether that device hears or not.
+#[test]
+fn nobody_who_knows_better_writes_under_a_key_for_the_old_identity() {
+    for hears in [true, false] {
+        let mut n = with_a_restored_vault();
+        removed_unheard(&mut n, KeptBack::Transition);
+        let Node { e, db } = &mut n[C];
+        for stream in STREAMS {
+            let stream = EntityRef::new(EntityKind::Stream, stream);
+            e.apply(db, Command::RotateStreamKey { stream }).unwrap();
+        }
+        let made = STREAMS.map(|stream| writes_under(&mut n[C], stream));
+        for (_, key) in &made {
+            assert!(laptop_opens(&n, C, key), "C knows no other identity");
+        }
+        let (c, a) = two(&mut n, C, A);
+        deliver(&c.e, &c.db, &a.e, &mut a.db, false);
+        let (c, restored) = two(&mut n, C, N);
+        deliver(&c.e, &c.db, &restored.e, &mut restored.db, false);
+        let (restored, a) = two(&mut n, N, A);
+        deliver(&restored.e, &restored.db, &a.e, &mut a.db, false);
+        if hears {
+            settle_with(&mut n, false);
+        }
+        for who in [A, N].into_iter().chain(hears.then_some(C)) {
+            for (stream, key) in STREAMS.into_iter().zip(&made) {
+                assert!(holds(&n[who], stream, key), "{who} reads with it");
+                let (_, writes) = writes_under(&mut n[who], stream);
+                assert_ne!(
+                    stream_key_id(&writes),
+                    stream_key_id(&key.1),
+                    "{who} {stream:?}"
+                );
+            }
+        }
+        all_write(&mut n, !hears);
+        let settled = all_write(&mut n, !hears);
+        assert_eq!(all_write(&mut n, !hears), settled, "nobody mints again");
+        assert_eq!(settled[..2], settled[2..4]);
+        assert_eq!(settled[..2], settled[4..]);
+        for (stream, key) in STREAMS.into_iter().zip(&made) {
+            assert_ne!(
+                writes_under(&mut n[C], stream).1.as_bytes(),
+                key.1.as_bytes()
+            );
+        }
+    }
+}
+
+/// `n` forgets who was sent what `holder` was, so that it sends it that again.
+fn forget_sent_to(n: &Node, holder: [u8; 16]) {
+    let sql = "DELETE FROM stream_key_holders WHERE holder_device_id = ?";
+    n.db.conn().execute(sql, [&holder[..]]).unwrap();
+}
+
+/// **A device that joins is told of it with the key**, by one that knows better and has
+/// not written since.
+#[test]
+fn a_key_for_the_old_identity_is_passed_on_as_one() {
+    let mut n = with_a_restored_vault();
+    removed_unheard(&mut n, KeptBack::Transition);
+    let stream = EntityRef::new(EntityKind::Stream, PRIVATE_DOMAIN_BYTES);
+    let Node { e, db } = &mut n[C];
+    e.apply(db, Command::RotateStreamKey { stream }).unwrap();
+    let (_, made) = writes_under(&mut n[C], PRIVATE_DOMAIN_BYTES);
+    let old = n[LAPTOP].e.keychain.identity_id();
+    settle_with(&mut n, false);
+    let head = n[A].e.keychain.identity_id();
+    assert_ne!(old, head);
+    let r = n[R].id();
+    forget_sent_to(&n[A], r);
+    let before = own_meta_ops(&n[A]).len();
+    n[R].publish_cert();
+    let (r, a) = two(&mut n, R, A);
+    deliver(&r.e, &r.db, &a.e, &mut a.db, false);
+    let mut said = Vec::new();
+    for op in &own_meta_ops(&n[A])[before..] {
+        let inner = n[A].e.keychain.open_op(op).unwrap();
+        if let Ok(InnerOp::KeyEnvelope(p)) = crate::inner_op::decode_inner_op(&inner) {
+            said.extend((p.key_id == stream_key_id(&made)).then_some(p.identity));
+        }
+    }
+    assert_eq!(said, [Some(old)]);
+}
+
+/// An ordinary removal by the founding device carries the next identity to whoever
+/// holds the one before, so no key for that one has to be replaced.
+#[test]
+fn a_replacement_that_carries_costs_no_stream_an_epoch() {
+    let mut n = account(4);
+    let r = n[R].id();
+    n[FOUNDER].revoke(r);
+    settle(&mut n);
+    let genesis = n[R].e.keychain.identity_id();
+    assert_ne!(n[A].e.keychain.identity_id(), genesis);
+    for stream in STREAMS {
+        let (_, made) = writes_under(&mut n[FOUNDER], stream);
+        for who in [A, B] {
+            let (_, writes) = writes_under(&mut n[who], stream);
+            assert_eq!(writes.as_bytes(), made.as_bytes());
+        }
+    }
+}
+
+/// N mints the vault-meta epoch a replacement of the identity starts with, and stops
+/// there. Returns the key.
+fn is_interrupted(n: &mut [Node]) -> (u32, StreamKey) {
+    let Node { e, db } = &mut n[N];
+    db.with_tx(|tx| {
+        let under = e.control_key(tx, T0)?;
+        let rng = e.rng.as_ref();
+        let (epoch, key) = e.keychain.mint_epoch(tx, &META_STREAM, rng, T0)?;
+        e.emit_key_envelopes_to(
+            tx,
+            &META_STREAM,
+            epoch,
+            &key,
+            T0,
+            Some(&under),
+            EnvelopeRecipients::DevicesOnly,
+        )?;
+        Ok((epoch, key))
+    })
+    .unwrap()
+}
+
+/// **A replacement that was interrupted and tried again leaves no key out for good**
+/// (D10): the maker's later one says what the first key was for. Until then it is out.
+#[test]
+fn a_replacement_tried_again_settles_the_key_of_the_first_try() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    let (_, first) = is_interrupted(&mut n);
+    let first = (META_STREAM, stream_key_id(&first));
+    settle_with(&mut n, false);
+    assert!(!in_the_bundle_of(&mut n, A, N).contains(&first));
+    replaces_the_identity(&mut n);
+    settle_with(&mut n, false);
+    for who in [A, C] {
+        assert!(in_the_bundle_of(&mut n, who, N).contains(&first), "{who}");
+    }
+}
+
+/// **Nor does a key passed on before the replacement was there**: what A says of it is
+/// said of its maker (D10).
+#[test]
+fn a_key_passed_on_early_is_its_makers_still() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    settle_with(&mut n, false);
+    let key = is_interrupted(&mut n);
+    let named = (META_STREAM, stream_key_id(&key.1));
+    let (restored, a) = two(&mut n, N, A);
+    deliver(&restored.e, &restored.db, &a.e, &mut a.db, false);
+    // C has the key from A alone.
+    let c = n[C].id();
+    forget_sent_to(&n[A], c);
+    n[C].publish_cert();
+    let (c, a) = two(&mut n, C, A);
+    deliver(&c.e, &c.db, &a.e, &mut a.db, false);
+    deliver(&a.e, &a.db, &c.e, &mut c.db, false);
+    assert!(holds(&n[C], META_STREAM, &key), "A sent it");
+    assert!(!in_the_bundle_of(&mut n, C, N).contains(&named));
+    replaces_the_identity(&mut n);
+    settle_with(&mut n, false);
+    assert!(in_the_bundle_of(&mut n, C, N).contains(&named));
+}
+
+/// **A device removed in the middle of a replacement holds nobody's bundle up.** It will
+/// not send another one.
+#[test]
+fn a_maker_that_was_removed_settles_its_key() {
+    let mut n = with_a_restored_vault();
+    let (_, key) = is_interrupted(&mut n);
+    settle_with(&mut n, false);
+    // Said by a member as well, who had it from N.
+    let named = (META_STREAM, 0, stream_key_id(&key));
+    let told = |n: &mut Node| {
+        let Node { e, db } = n;
+        db.with_tx(|tx| {
+            let known = e.known_identities(tx)?;
+            Keychain::of_another_identity_tx(tx, &known, None)
+        })
+        .unwrap()
+        .keys()
+        .any(|(_, _, id)| *id == named.2)
+    };
+    assert!(told(&mut n[A]));
+    let restored = n[N].id();
+    n[A].revoke(restored);
+    assert!(!told(&mut n[A]));
+}
+
+/// The ops of `n` but its key envelopes, as a relay has them after a trim.
+fn trimmed_ops(n: &Node) -> Vec<Vec<u8>> {
+    let sql = "SELECT envelope FROM ops WHERE device_id = ? AND inner_kind != 'key.envelope'
+               ORDER BY rowid";
+    let mut stmt = n.db.conn().prepare(sql).unwrap();
+    let rows = stmt.query_map([&n.id()[..]], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// **A vault restored from the code reads what was written under the key of a try that
+/// was interrupted**, with its maker gone and the envelopes trimmed (D10). It has the
+/// key from the bundle of another member alone.
+#[test]
+fn a_restore_has_the_key_of_the_first_try() {
+    let mut n = with_a_restored_vault();
+    let laptop = n[LAPTOP].id();
+    n[N].revoke(laptop);
+    let key = is_interrupted(&mut n);
+    settle_with(&mut n, false);
+    let Node { e, db } = &mut n[A];
+    let draft = StreamDraft {
+        name: "Under the first try".into(),
+        ..Default::default()
+    };
+    let written = e.apply(db, Command::CreateStream(draft)).unwrap().entity;
+    replaces_the_identity(&mut n);
+    settle_with(&mut n, false);
+
+    let seed = [0x5a; 32];
+    let blob = n[N].e.seal_recovery_blob(&n[N].db, &seed).unwrap();
+    let (genesis, _) = n[N].e.keychain.genesis_pair(&n[N].db).unwrap();
+    let code = sunrise_crypto::unseal_recovery_blob(&blob, &seed, &genesis).unwrap();
+    let chain = n[A].e.identity_chain_plan(&n[A].db).unwrap().unwrap();
+    let plan = plan_of(&mut n[A]);
+    let bundle = n[A].e.seal_key_bundle(&plan).unwrap();
+
+    let root = [0x52; 32];
+    let mut db = db_root(root);
+    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
+    let keychain = Keychain::open(
+        &mut db,
+        VaultRootKey::from_bytes(root),
+        clock.as_ref(),
+        &SystemRng,
+        &IdentitySeed::Recovered(Box::new(code)),
+    )
+    .unwrap();
+    let e = Engine::from_clock(clock, seeded_rng(), Arc::new(keychain));
+    e.seed_identity_chain(&mut db, &chain).unwrap();
+    e.apply_key_bundle(&mut db, &bundle).unwrap();
+    // Twice: some of A's ops come before what certifies it.
+    for op in [A, N, A, N].iter().flat_map(|who| trimmed_ops(&n[*who])) {
+        let _ = e.apply_remote_all(&mut db, &op);
+    }
+    let restored = Node { e, db };
+    assert!(holds(&restored, META_STREAM, &key));
+    let read: bool = restored
+        .db
+        .conn()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM streams WHERE stream_id = ?)",
+            [&written.bytes()[..]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(read);
 }

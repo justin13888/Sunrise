@@ -345,6 +345,11 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
+        // 0069: which was replaced to shut a device out.
+        table: "shut_out_identities",
+        values: &[("identity_id", B(&[0x1d; 16]))],
+    },
+    SeedRow {
         // 0069: the log was read for both.
         table: "stream_key_statements_read",
         values: &[("id", I(1))],
