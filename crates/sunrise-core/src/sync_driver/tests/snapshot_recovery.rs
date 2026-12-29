@@ -2,6 +2,7 @@
 
 mod relay;
 mod repair;
+mod standing;
 
 use self::relay::{EvictingRelay, EvictingTransport};
 use super::*;

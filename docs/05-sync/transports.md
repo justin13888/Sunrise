@@ -56,6 +56,10 @@ from the handlers themselves:
 | `POST /api/v1/sync/ops` | upstream ops, answered with a typed `Ack` |
 | `POST /api/v1/sync/session/refresh` | credential renewal |
 
+Beside them the driver asks a relay that may have been put back from a backup what it
+still knows: `POST /api/v1/devices/standing` and `POST /api/v1/blobs/missing`
+([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §6, §7).
+
 `Hello::negotiate` in `crates/sunrise-wire-protocol/src/negotiation.rs` keeps its
 rules, its error mapping and its frozen fixtures unchanged; only the frame that
 carries it moved. The `Transport` trait in `sunrise-sync` also keeps its purpose

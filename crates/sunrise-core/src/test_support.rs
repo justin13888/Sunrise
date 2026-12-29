@@ -213,6 +213,10 @@ pub(crate) struct BlobRelay {
     pub refuse_get: Option<Refusal>,
     /// Commit the next upload and lose the answer.
     pub lose_commit: bool,
+    /// Every question which blobs are missing.
+    pub asked: Vec<Vec<[u8; 16]>>,
+    /// Does not answer that question.
+    pub refuse_missing: Option<fn() -> TransportError>,
 }
 
 impl BlobRelay {
@@ -375,6 +379,14 @@ impl Transport for BlobRelay {
         }
         self.told.push(as_of_ms);
         Ok(self.now_ms())
+    }
+    async fn blobs_missing(&mut self, blobs: &[[u8; 16]]) -> Result<Vec<[u8; 16]>, TransportError> {
+        if let Some(refusal) = self.refuse_missing {
+            return Err(refusal());
+        }
+        self.asked.push(blobs.to_vec());
+        let missing = blobs.iter().filter(|id| !self.blobs.contains_key(*id));
+        Ok(missing.copied().collect())
     }
 }
 

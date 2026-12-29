@@ -7,7 +7,8 @@
 //! session (`crate::sync_driver`):
 //!
 //! - [`up_pass`]: what is queued for upload (`crate::blob_upload`), after what
-//!   has been removed or restored (`crate::blob_removal`);
+//!   has been removed or restored (`crate::blob_removal`), and then what the
+//!   relay lost (`crate::blob_reupload`);
 //! - [`down_pass`]: what somebody asked for (`crate::blob_fetch`), then what
 //!   this device fetches unasked, then the attachments of Streams shared with
 //!   this account.
@@ -48,6 +49,7 @@
 //! bounded by their own storage.
 
 use crate::blob_cache::{upsert_cached, AutoFetchPolicy, BlobRef};
+use crate::blob_reupload::put_back_lost;
 use crate::blob_transfer::{download, DownloadError, Downloaded, TransferDirection, Transferring};
 use crate::blob_upload::upload_queued_blobs;
 use crate::bytes::{hex_short, to16};
@@ -230,6 +232,7 @@ pub(crate) async fn drain<T: Transport + ?Sized>(core: &Core, transport: &mut T)
     // transport ends the drain without counting an attempt: the in-process
     // loopbacks carry the op stream and nothing else, and charging them would
     // delay the next try for a failure no wait can clear.
+    put_back_lost(core, transport).await;
     if crate::blob_removal::settle_removals(core, transport)
         .await
         .is_err()
@@ -246,7 +249,8 @@ pub(crate) async fn drain<T: Transport + ?Sized>(core: &Core, transport: &mut T)
     let _ = fetch_shared_blobs(core, transport).await;
 }
 
-/// Settle what was removed, then upload everything that is due.
+/// Settle what was removed, then upload everything that is due, and after it
+/// what the relay lost.
 ///
 /// `Err(())`, here and below, means the transport has no blob API.
 pub(crate) async fn up_pass<T: Transport + ?Sized>(
@@ -254,8 +258,12 @@ pub(crate) async fn up_pass<T: Transport + ?Sized>(
     transport: &mut T,
 ) -> Result<(), ()> {
     crate::blob_removal::settle_removals(core, transport).await?;
-    while upload_queued_blobs(core, transport).await? {}
-    Ok(())
+    loop {
+        while upload_queued_blobs(core, transport).await? {}
+        if !put_back_lost(core, transport).await {
+            return Ok(());
+        }
+    }
 }
 
 /// Fetch everything that is due: requested, unasked, shared.

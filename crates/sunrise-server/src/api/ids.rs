@@ -98,7 +98,7 @@ impl kynos::schema::ParamValue for UploadId {}
 
 /// A blob id in a URL path: `blb_` + 32 lowercase hex characters. See
 /// [`UploadId`] for why a path parameter needs a type to carry its pattern.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct BlobId(pub String);
 

@@ -73,6 +73,12 @@
 //! asked once more at each session start
 //! ([`ReinstatementPass::OwedAndRefused`]), and cleared once the relay
 //! accepts the device.
+//!
+//! # When the two are sent
+//!
+//! [`crate::relay_standing::Standing`] decides that. A reinstatement waits there
+//! until the relay has the op that withdraws the revocation, and a row the relay
+//! took is queued again where a restored relay forgot it (ADR-0086 §6).
 
 use rusqlite::{params, Connection, OptionalExtension};
 use sunrise_sync::{ReinstateOutcome, RevokeOutcome, Transport, TransportError};

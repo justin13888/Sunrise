@@ -4,7 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{Core, CoreError};
-use crate::engine::{Engine, EngineError, ForkJoined, PinClaim, PinMemory, META_STREAM};
+use crate::engine::{
+    Engine, EngineError, ForkJoined, PinClaim, PinMayLack, PinMemory, META_STREAM,
+};
 use crate::snapshot_sync::{blob_id_of, Publishable, Withheld};
 
 /// What this process has read of the pins another device should have kept
@@ -130,6 +132,7 @@ impl Core {
     /// it may lack ops this vault has held for long and the compactor has not
     /// acknowledged ([`Engine::pin_may_lack_ops`], ADR-0084). A stream is
     /// looked at once per [`crate::engine::CompactionPolicy::repair_every_ms`],
+    /// less often where only a digest is not acknowledged ([`PinMayLack::is_due`]),
     /// and again sooner where `withheld` says that a pin was kept for something
     /// that has come since. One whose pin could not be read or replaced waits
     /// first ([`Self::note_pin_failed`]).
@@ -162,12 +165,15 @@ impl Core {
             let checked = looks.checked_ms.get(&stream);
             let waits = ahead(memory.next_look_ms)
                 || checked.is_some_and(|t| now_ms.abs_diff(*t) < policy.repair_every_ms);
-            if waits && !withheld.get(&stream).is_some_and(|h| h.is_due(readiness)) {
+            let again = withheld.get(&stream).is_some_and(|h| h.is_due(readiness));
+            if waits && !again {
                 continue;
             }
-            if !Engine::can_write_snapshot(&db, &stream)?
-                || !self.engine.pin_may_lack_ops(&mut db, &stream, &policy)?
-            {
+            let looked_ms = memory.looked_ms(policy.repair_every_ms);
+            let lacks = self.engine.pin_may_lack_ops(&mut db, &stream, &policy)?;
+            let due =
+                lacks.is_due(&policy, looked_ms, now_ms) || (again && lacks != PinMayLack::Nothing);
+            if !due || !Engine::can_write_snapshot(&db, &stream)? {
                 looks.checked_ms.insert(stream, now_ms);
             } else if !self.engine.has_unsent(&db, &stream)? {
                 out.push(stream);
@@ -208,10 +214,7 @@ impl Core {
             every_ms
         };
         let at_ms = self.now_ms().saturating_add(wait_ms);
-        self.remember_pin(&stream, |it| {
-            it.next_look_ms = at_ms;
-            (it.failures, it.retry_at_ms) = (0, 0);
-        });
+        self.remember_pin(&stream, |it| it.note_look(at_ms, doubted));
     }
 
     /// Remember that `stream`'s pin was reached, so that the next failure counts
@@ -230,8 +233,7 @@ impl Core {
         self.remember_pin(&stream, |it| {
             let doubled = 1_u64.checked_shl(it.failures.min(32)).unwrap_or(u64::MAX);
             let wait_ms = FIRST_RETRY_MS.saturating_mul(doubled).min(most_ms);
-            it.failures = it.failures.saturating_add(1);
-            it.retry_at_ms = now_ms.saturating_add(wait_ms);
+            it.note_failure(now_ms.saturating_add(wait_ms));
         });
     }
 

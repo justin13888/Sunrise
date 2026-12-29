@@ -71,6 +71,7 @@ pub mod attach;
 mod blob_cache;
 mod blob_fetch;
 mod blob_removal;
+mod blob_reupload;
 mod blob_sync;
 mod blob_transfer;
 mod blob_upload;
@@ -94,6 +95,7 @@ mod key_bundle_sync;
 pub mod keychain;
 pub mod queries;
 mod relay_intents;
+mod relay_standing;
 mod snapshot_sync;
 pub mod sync_driver;
 #[cfg(test)]
