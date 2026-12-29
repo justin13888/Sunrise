@@ -65,16 +65,16 @@ struct RowContrastTests {
     /// What macOS 26.6 fills the selection with for each accent colour in System
     /// Settings, in light and in dark. An app reads its accent once, as it
     /// starts, so a test cannot choose one and ask the system.
-    private nonisolated static let accents: [(name: String, light: UInt32, dark: UInt32)] = [
-        ("blue", 0x0064E1, 0x0059D1), ("purple", 0x7D2A7E, 0x803482), ("pink", 0xD93B86, 0xC93379),
-        ("red", 0xC4262B, 0xD13539), ("orange", 0xD96B0A, 0xC96003), ("yellow", 0xE1AC15, 0xD19E00),
-        ("green", 0x4DA033, 0x43932A), ("graphite", 0x808080, 0x696969)
+    private nonisolated static let accents: [String: (light: UInt32, dark: UInt32)] = [
+        "blue": (0x0064E1, 0x0059D1), "purple": (0x7D2A7E, 0x803482), "pink": (0xD93B86, 0xC93379),
+        "red": (0xC4262B, 0xD13539), "orange": (0xD96B0A, 0xC96003), "yellow": (0xE1AC15, 0xD19E00),
+        "green": (0x4DA033, 0x43932A), "graphite": (0x808080, 0x696969)
     ]
 
     /// Whatever accent colour the user chose, and not only this machine's.
-    @Test(arguments: accents.map(\.name), [ColorScheme.light, .dark])
+    @Test(arguments: accents.keys.sorted(), [ColorScheme.light, .dark])
     func aSelectedRowCanBeReadOnEveryAccent(_ name: String, _ scheme: ColorScheme) async throws {
-        let accent = try #require(Self.accents.first { $0.name == name })
+        let accent = try #require(Self.accents[name])
         let hex = scheme == .dark ? accent.dark : accent.light
         let parts = [16, 8, 0].map { Double(hex >> $0 & 0xFF) / 255 }
         let fill = Color(.sRGB, red: parts[0], green: parts[1], blue: parts[2])
