@@ -52,8 +52,8 @@ The list is `ipad_tests` in the `ios-app` task:
 - the accessibility audits of Calendar, Browse, the calendar's task tray, Upcoming's three grids, and the
   palette and the `?` sheet at the largest text size. An iPad lays the first two out differently, and only an
   iPad has the others;
-- six of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
-  a task placed from the tray, the palette's Return, `?` on the
+- seven of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
+  a task placed from the tray, the tray's row after the `?` sheet closes, the palette's Return, `?` on the
   calendar, and ⌘. out of the capture field;
 - four of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, ⌘K on Search,
   and `?` and a row's keys after a switch to a list.
