@@ -7,6 +7,7 @@
 
 use super::super::block::read_block;
 use super::super::place::read_places;
+use super::super::shift::keyed_shifts;
 use super::super::task::read_task;
 use super::super::{Engine, EngineError};
 use super::PlanError;
@@ -15,7 +16,7 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use std::collections::BTreeMap;
 use sunrise_domain::planner::{solve, PlanIntent, PlanPosition, UnplacedReason, SPREAD_DAYS};
-use sunrise_domain::{expand_block, planner_day_of, to_plan, SunriseTime, Task};
+use sunrise_domain::{active_shift, expand_block, planner_day_of, to_plan, SunriseTime, Task};
 use sunrise_id::EntityRef;
 use sunrise_storage::Db;
 
@@ -52,15 +53,27 @@ impl Engine {
                 places: names,
             }
         };
-        let mut tasks = Vec::new();
+        let shifts = keyed_shifts(conn)?;
+        let shift = active_shift(&shifts, reader.now).map(|(_, s)| s);
+        let set_aside = |t: &Task| {
+            let (stream, due) = (t.stream_id.as_ref(), t.hard_due_at.as_ref());
+            shift.is_some_and(|s| s.sets_aside(stream, &t.contexts, due, reader.now, &reader.tz))
+        };
+        let (mut tasks, mut paused) = (Vec::new(), Vec::new());
         for task in today {
             let why = to_plan(&task, reader.today, &reader.tz, &reader.schedule);
             if why.is_some() && !block_ahead(conn, &task, reader.now, &reader.tz)? {
-                tasks.push(row(task, why));
+                let group = if set_aside(&task) {
+                    &mut paused
+                } else {
+                    &mut tasks
+                };
+                group.push(row(task, why));
             }
         }
         // Stable: within a group, by when each lands, as Today lists them.
         tasks.sort_by_key(|t| t.why);
+        paused.sort_by_key(|t| t.why);
         let mut loose = Vec::with_capacity(undated.tasks.len());
         for task in undated.tasks {
             if !block_ahead(conn, &task, reader.now, &reader.tz)? {
@@ -70,6 +83,8 @@ impl Engine {
         Ok(QueryResult::DayToPlan(Box::new(DayToPlan {
             date: reader.today,
             tasks,
+            paused_for: shift.filter(|_| !paused.is_empty()).map(|s| s.name.clone()),
+            paused,
             undated: loose,
         })))
     }
@@ -85,12 +100,14 @@ impl Engine {
         now_ms: u64,
     ) -> Result<FreeSlots, EngineError> {
         let reader = self.lateness_reader(db, now_ms)?;
+        let shown = self.occurrence_view(db.conn(), now_ms)?;
         let mut tasks = Vec::with_capacity(ids.len());
         let mut from = None;
         for id in ids {
             let Some(task) = read_task(db.conn(), id.bytes())?.filter(|t| !t.deleted) else {
                 continue;
             };
+            let task = shown.as_shown(task);
             let planned = task.planned_at.as_ref();
             let day = planned
                 .and_then(|p| planner_day_of(&reader.schedule, p, &reader.tz))

@@ -200,7 +200,7 @@ struct CommandPaletteTests {
             .calendar, .focus, .routines, .review, .morning, .evening, .search
         ]
         for screen in screens { #expect(reached.contains(screen), "\(screen.title)") }
-        for sheet in [AppAction.triage, .places, .settings, .planMyDay] {
+        for sheet in [AppAction.triage, .places, .settings, .planMyDay, .startTimeAway] {
             #expect(CommandPaletteModel.catalogue.contains(sheet))
         }
     }

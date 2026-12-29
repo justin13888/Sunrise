@@ -3,7 +3,8 @@
 //! that re-homes, and triage. `flavor = "multi_thread"` for the reason
 //! `seam.rs` gives.
 
-use sunrise_core_bindings::dto::{StreamDraftIn, StreamListRow, TaskDraftIn, TaskItem};
+use sunrise_core_bindings::dto::{StreamDraftIn, StreamListRow, TaskDraftIn, TaskItem, TimeValue};
+use sunrise_core_bindings::shifts::{shift_sets_aside, ShiftDraftIn};
 use sunrise_core_bindings::vocab::inbox_stream_id;
 use sunrise_core_bindings::{CoreCommand, CoreQuery, CoreQueryResult, SunriseCore};
 use sunrise_id::EntityRef;
@@ -36,6 +37,19 @@ async fn inbox(core: &SunriseCore) -> Vec<EntityRef> {
     }
 }
 
+fn stream(name: &str) -> StreamDraftIn {
+    StreamDraftIn {
+        name: name.into(),
+        description: None,
+        color: None,
+        parent_id: None,
+        review_cadence: None,
+        reminder_lead_s: None,
+        icon: None,
+        default_context: None,
+    }
+}
+
 /// A task with no stream reads `home_stream: None` and keeps the legacy Inbox
 /// id in `stream_id`; the stream list leads with the synthetic Inbox row,
 /// counting the view; deleting a stream into another moves its task there,
@@ -61,16 +75,6 @@ async fn a_task_with_no_stream_crosses_the_seam_the_shipped_client_reads() {
     assert_eq!(rows[0].id, inbox_stream_id());
     assert_eq!(rows[0].open_task_count, 1);
 
-    let stream = |name: &str| StreamDraftIn {
-        name: name.into(),
-        description: None,
-        color: None,
-        parent_id: None,
-        review_cadence: None,
-        reminder_lead_s: None,
-        icon: None,
-        default_context: None,
-    };
     let a = core
         .submit(CoreCommand::CreateStream { draft: stream("A") })
         .await
@@ -166,4 +170,57 @@ async fn undoing_a_streams_deletion_puts_its_task_back() {
     core.redo().await.expect("redo").expect("a step");
     assert_eq!(task(&core, filed).await.home_stream, None);
     core.shutdown().await;
+}
+
+/// What a shift sets aside of a list, over the rows the client holds: not a
+/// task of a stream it names, the Inbox by the id the client knows it by
+/// included, nor one whose deadline is due.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shift_sets_aside_what_it_does_not_name() {
+    let (_dir, core) = open_core().await;
+    let add = |title: &str, due: Option<&str>| {
+        let mut d = draft(title);
+        d.due_at = due.map(|date| TimeValue::AllDay {
+            date: date.parse().expect("a date"),
+        });
+        core.submit(CoreCommand::CreateTask { draft: d })
+    };
+    let loose = add("Loose", None).await.expect("create").entity;
+    let late = add("Late", Some("2020-01-01"))
+        .await
+        .expect("create")
+        .entity;
+    let trip = core
+        .submit(CoreCommand::CreateStream {
+            draft: stream("Trip"),
+        })
+        .await
+        .expect("stream")
+        .entity;
+    let rows = vec![task(&core, loose).await, task(&core, late).await];
+
+    let start = |streams: Vec<EntityRef>| ShiftDraftIn {
+        name: "Tokyo".into(),
+        starts_at: None,
+        ends_at: None,
+        zone: None,
+        place: None,
+        primary_streams: streams,
+        primary_contexts: vec![],
+    };
+    let shift = |draft| async {
+        core.submit(CoreCommand::CreateShift { draft })
+            .await
+            .expect("start");
+        match core.query(CoreQuery::ActiveShift).await.expect("active") {
+            CoreQueryResult::ActiveShift { shift: Some(s) } => s,
+            other => panic!("expected a shift, got {other:?}"),
+        }
+    };
+    let aside = |s| shift_sets_aside(s, rows.clone(), core.now_ms(), "UTC".into()).expect("read");
+    assert_eq!(aside(shift(start(vec![trip])).await), vec![loose]);
+    assert_eq!(
+        aside(shift(start(vec![trip, inbox_stream_id()])).await),
+        Vec::<EntityRef>::new(),
+    );
 }

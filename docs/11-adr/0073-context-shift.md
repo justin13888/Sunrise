@@ -79,6 +79,10 @@ Shift = {
 The product copy may still say "context shift". No identifier, table, command
 or FFI type uses "context" for it.
 
+*(Amended 2026-12: the apps say **time away** instead, since "context shift" is
+no plain word and "context" is already the tag's. See
+[time-away.md](../08-features/time-away.md). The CLI keeps `shift`.)*
+
 ### 3. Each routine carries a `shift_policy`
 
 `Routine.shift_policy`, one of `pause`, `shift_tz`, `skip`, `unchanged`, is a
@@ -136,6 +140,11 @@ when its stream is one of them or it carries one of the contexts; views demote
 the rest behind one collapsed group headed "Paused for *name*". Nothing is
 deleted, moved or rescheduled. A shift naming neither demotes nothing.
 
+*(Amended 2026-12: a task whose hard deadline is due today or late is never
+demoted, and naming the Inbox keeps the tasks with no stream primary. Today, a
+stream's list and a context's list group; the Inbox, Upcoming, Unplanned, a
+search, a place and a saved view do not.)*
+
 ### 6. Ending a shift, and "While you were away"
 
 Ending is a `Patch` of `ends_at`; per decision 4 there is nothing else to
@@ -158,6 +167,7 @@ it is still running):
   `sunrise shift end` and `sunrise shift status`.
 - macOS: a "Start shift…" command-palette action and a toolbar indicator, each
   with its key hint ([`../08-features/keyboard.md`](../08-features/keyboard.md)).
+- iPhone and iPad: a row in Browse's More menu and a bar above the tabs.
 
 ## Alternatives considered
 
@@ -220,9 +230,9 @@ it is still running):
   `crates/sunrise-core/src/engine/routine/view.rs`), and undo puts a routine's
   policy back.
 - **Built** (#1480): the apps' routine editor sets a routine's policy.
-- **Not yet built**: starting, showing and ending a shift in the apps, and focus
-  applied in the views (§5). They are tracked in
-  [#1603](https://github.com/justin13888/Sunrise/issues/1603).
+- **Built** (#1603): starting, changing, showing and ending a shift in the apps,
+  the summary, and focus applied in the views (§5, `Shift::sets_aside`,
+  `apps/apple/Sunrise/Shifts/`).
 
 ## What would force revisiting this
 

@@ -12,7 +12,7 @@ use std::io::Write as _;
 use serde_json::{json, Value};
 use sunrise_cli::i18n::strings;
 use sunrise_cli::when::{self, When};
-use sunrise_core::{DayToPlan, PlanError, Query, QueryResult};
+use sunrise_core::{DayToPlan, PlanError, Query, QueryResult, TaskToPlan};
 use sunrise_domain::planner::{
     PlanDiff, PlanIntent, PlanMove, PlanPin, PlanPosition, UnplacedReason,
 };
@@ -32,6 +32,8 @@ struct Args {
     at: Vec<(EntityRef, String)>,
     /// `--undated`: list the tasks with no date.
     undated: bool,
+    /// `--paused`: plan what the shift in force sets aside too.
+    paused: bool,
     /// `--yes`: apply without asking.
     yes: bool,
 }
@@ -44,6 +46,7 @@ fn args(rest: &[String]) -> CmdResult<Args> {
         match a.as_str() {
             "--yes" => out.yes = true,
             "--undated" => out.undated = true,
+            "--paused" => out.paused = true,
             "--skip" => out.skip.push(task_id(value()?)?),
             "--at" => {
                 let id = task_id(value()?)?;
@@ -56,7 +59,7 @@ fn args(rest: &[String]) -> CmdResult<Args> {
     Ok(out)
 }
 
-/// `plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--yes]`.
+/// `plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated] [--paused] [--yes]`.
 pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
     let args = args(rest)?;
     let files = files::counts(ctx).await?;
@@ -72,6 +75,7 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                 sunrise_cli::json::print(&day_json(ctx, &day, &files, (&none, &none), false));
             } else {
                 println!("{}", strings::plan::nothing(&day.date.to_string()));
+                print_paused(&day, args.paused);
                 print_undated(&day, &files, args.undated);
             }
             return Ok(());
@@ -81,6 +85,7 @@ pub(super) async fn plan(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
         if !ctx.json {
             println!("{}", strings::plan::heading(&day.date.to_string()));
             print_diff(ctx, &diff, &titles, Some(&day));
+            print_paused(&day, args.paused);
             print_undated(&day, &files, args.undated);
         }
         let label = strings::undo::plan_day(i64::try_from(diff.moves.len()).unwrap_or(i64::MAX));
@@ -106,7 +111,7 @@ fn day_intent(ctx: &Ctx<'_>, args: &Args, day: &DayToPlan) -> CmdResult<Option<P
         pinned.retain(|p| p.task != *task);
         pinned.push(PlanPin { task: *task, at });
     }
-    let own = day.tasks.iter().map(|t| t.task.id);
+    let own = own(args, day).map(|t| t.task.id);
     let mut tasks: Vec<EntityRef> = Vec::new();
     for id in own
         .chain(args.add.iter().copied())
@@ -123,6 +128,13 @@ fn day_intent(ctx: &Ctx<'_>, args: &Args, day: &DayToPlan) -> CmdResult<Option<P
         not_before: None,
         pinned,
     }))
+}
+
+/// The tasks the day takes, and those the shift in force sets aside when
+/// `args` asks for them.
+fn own<'a>(args: &Args, day: &'a DayToPlan) -> impl Iterator<Item = &'a TaskToPlan> {
+    let paused = if args.paused { &day.paused[..] } else { &[] };
+    day.tasks.iter().chain(paused)
 }
 
 /// `defer <id>... spread [--yes]`: defer the tasks into the free time of the
@@ -180,7 +192,8 @@ pub(super) async fn spread(ctx: &Ctx<'_>, mut tasks: Vec<EntityRef>, yes: bool) 
 /// made, which leaves a new one to show.
 ///
 /// `agreed` keeps what was said yes to: the same moves again need no second
-/// answer, and any others do.
+/// answer, and any others do. So do the same ones where a time has passed
+/// since: `--yes` answers for the plan first made, not for one in the past.
 async fn decide(
     ctx: &Ctx<'_>,
     diff: &PlanDiff,
@@ -191,8 +204,12 @@ async fn decide(
     if diff.is_empty() {
         return Ok(Some(false));
     }
-    let same = agreed.as_ref() == Some(&diff.moves);
-    if !(yes || same || (!ctx.json && confirmed()?)) {
+    let now_ms = i64::try_from(ctx.core.now_ms()).unwrap_or(i64::MAX);
+    let answer = answered(yes, agreed.as_deref(), &diff.moves, now_ms, &ctx.reader());
+    if answer == Answer::Passed {
+        eprintln!("{}", strings::general::note(&strings::plan::passed()));
+    }
+    if !(answer == Answer::Yes || (!ctx.json && confirmed()?)) {
         if !ctx.json {
             println!("{}", strings::plan::not_applied());
         }
@@ -217,6 +234,40 @@ async fn decide(
         println!("{}", strings::plan::applied());
     }
     Ok(Some(true))
+}
+
+/// What `--yes`, or an earlier yes, says about writing a plan.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Yes,
+    /// Nothing yet: it is a plan not seen before.
+    None,
+    /// Nothing any more: a time in it has passed since it was answered.
+    Passed,
+}
+
+/// Whether `moves` need no question: `yes`, or the same ones as were `agreed`
+/// to. A plan made again because it was stale is never written into the past
+/// on that, which only a time set by hand can ask for.
+fn answered(
+    yes: bool,
+    agreed: Option<&[PlanMove]>,
+    moves: &[PlanMove],
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Answer {
+    let passed = moves.iter().any(|m| match &m.after {
+        PlanPosition::Slot { start, .. } => start
+            .resolve_in(tz)
+            .is_some_and(|at| at.as_millisecond() < now_ms),
+        _ => false,
+    });
+    match agreed {
+        Some(_) if passed => Answer::Passed,
+        Some(was) if was == moves => Answer::Yes,
+        _ if yes => Answer::Yes,
+        _ => Answer::None,
+    }
 }
 
 /// Ask on stderr, and read the answer from stdin; no answer is a no.
@@ -314,6 +365,14 @@ fn print_diff(
     }
 }
 
+/// How many tasks the shift in force keeps out of the plan, unless `planned`.
+fn print_paused(day: &DayToPlan, planned: bool) {
+    let count = i64::try_from(day.paused.len()).unwrap_or(i64::MAX);
+    if let (false, Some(name)) = (planned, &day.paused_for) {
+        println!("{}", strings::plan::paused_count(count, name));
+    }
+}
+
 /// How many tasks have no date, or each of them when asked.
 fn print_undated(day: &DayToPlan, files: &BTreeMap<EntityRef, u32>, list: bool) {
     let count = i64::try_from(day.undated.len()).unwrap_or(i64::MAX);
@@ -331,9 +390,10 @@ fn print_undated(day: &DayToPlan, files: &BTreeMap<EntityRef, u32>, list: bool) 
     }
 }
 
-fn row_of(day: &DayToPlan, id: EntityRef) -> Option<&sunrise_core::TaskToPlan> {
+fn row_of(day: &DayToPlan, id: EntityRef) -> Option<&TaskToPlan> {
     day.tasks
         .iter()
+        .chain(&day.paused)
         .chain(&day.undated)
         .find(|t| t.task.id == id)
 }
@@ -419,12 +479,77 @@ fn day_json(
     applied: bool,
 ) -> Value {
     let reader = ctx.reader();
-    let undated: Vec<_> = day.undated.iter().map(|t| t.task.clone()).collect();
+    let list = |rows: &[TaskToPlan]| {
+        let tasks: Vec<_> = rows.iter().map(|t| t.task.clone()).collect();
+        sunrise_cli::json::tasks(&tasks, &reader, Some(files))
+    };
     json!({
         "date": day.date.to_string(),
         "placed": placed,
         "unplaced": unplaced,
-        "undated": sunrise_cli::json::tasks(&undated, &reader, Some(files)),
+        "paused": list(&day.paused),
+        "undated": list(&day.undated),
         "applied": applied,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_domain::{Task, TaskDraft};
+    use sunrise_id::EntityKind;
+
+    /// A time set by hand that passed while the question was open is asked
+    /// about again, whatever was answered (#1627).
+    #[test]
+    fn a_time_that_has_passed_is_asked_about_again() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let at = |ms: i64| SunriseTime::instant(jiff::Timestamp::from_millisecond(ms).unwrap());
+        let moves = [PlanMove {
+            item: EntityRef::new(EntityKind::Task, [1; 16]),
+            occurrence: None,
+            before: PlanPosition::Unplanned,
+            after: PlanPosition::Slot {
+                start: at(1000),
+                end: at(2000),
+            },
+            role: sunrise_domain::planner::MoveRole::Subject,
+        }];
+        let agreed = Some(&moves[..]);
+        for yes in [false, true] {
+            assert_eq!(answered(yes, agreed, &moves, 1000, &utc), Answer::Yes);
+            assert_eq!(answered(yes, agreed, &moves, 1001, &utc), Answer::Passed);
+        }
+        // The first plan shown is answered as it is, past or not.
+        assert_eq!(answered(true, None, &moves, 1001, &utc), Answer::Yes);
+        assert_eq!(answered(false, None, &moves, 0, &utc), Answer::None);
+        assert_eq!(answered(false, Some(&[]), &moves, 0, &utc), Answer::None);
+    }
+
+    #[test]
+    fn what_a_shift_sets_aside_is_planned_only_when_asked() {
+        let row = |b: u8| TaskToPlan {
+            task: Task::from_draft(
+                EntityRef::new(EntityKind::Task, [b; 16]),
+                jiff::Timestamp::UNIX_EPOCH,
+                TaskDraft::default(),
+            ),
+            why: None,
+            places: Vec::new(),
+        };
+        let day = DayToPlan {
+            date: jiff::civil::date(2026, 3, 4),
+            tasks: vec![row(1)],
+            paused: vec![row(2)],
+            paused_for: Some("Tokyo".into()),
+            undated: vec![row(3)],
+        };
+        let taken = |line: &[&str]| {
+            let line: Vec<String> = line.iter().map(|a| (*a).to_owned()).collect();
+            let args = args(&line).unwrap();
+            own(&args, &day).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(taken(&[]), [row(1)]);
+        assert_eq!(taken(&["--paused"]), [row(1), row(2)]);
+    }
 }
