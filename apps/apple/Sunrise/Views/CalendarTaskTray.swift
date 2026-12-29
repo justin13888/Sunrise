@@ -231,10 +231,22 @@ struct CalendarTray: ViewModifier {
     let model: CalendarModel
     var focus: FocusState<String?>.Binding
 
+    /// On an iPad the system may close the tray and not open it. As the
+    /// calendar is first laid out, iPadOS 26 says the panel is shown when it
+    /// was asked not to be, and the tray would open with nobody asking and be
+    /// kept open. Only the tray's own commands open it.
+    private var isPresented: Binding<Bool> {
+        #if os(iOS)
+        Binding { tray.isOpen } set: { if !$0 { tray.isOpen = false } }
+        #else
+        $tray.isOpen
+        #endif
+    }
+
     func body(content: Content) -> some View {
         if KeyboardClass.isDesktopClass {
             content
-                .inspector(isPresented: $tray.isOpen) {
+                .inspector(isPresented: isPresented) {
                     CalendarTaskTray(model: model, focus: focus)
                         .inspectorColumnWidth(min: 220, ideal: 280, max: 420)
                 }

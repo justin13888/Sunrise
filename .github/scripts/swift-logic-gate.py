@@ -158,6 +158,7 @@ ALLOWED: dict[str, str] = {
     "apps/apple/Sunrise/Identity/SnapshotBrowserModel.swift": SEAM,
     "apps/apple/Sunrise/Identity/SnapshotsModel.swift": SEAM,
     "apps/apple/Sunrise/Identity/UITestHarness.swift": PLATFORM,
+    "apps/apple/Sunrise/Identity/UITestTouchWatch.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/VaultLocation.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/VaultRegistry.swift": PLATFORM,
     "apps/apple/Sunrise/Identity/VaultRepairModel.swift": SEAM,

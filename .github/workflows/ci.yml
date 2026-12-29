@@ -555,7 +555,11 @@ jobs:
     # not hide a green macOS one, nor cost the macOS build its result when the
     # simulator is the thing that broke.
     runs-on: macos-26
-    timeout-minutes: 60
+    # The build and the iPhone's tests take up to 52 minutes, and the iPad's
+    # about ten more; at 60 a slow runner was cancelled in the middle of them
+    # (run 52198841674). The limit is a guard against a hang, so it is well
+    # clear of that: a green job cut off costs another whole one.
+    timeout-minutes: 90
     needs: apple-xcframework
     # The event condition is repeated here, not inherited: `!cancelled()`
     # replaces the implicit `success()`, so on its own it would run this job
@@ -616,7 +620,7 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks | grep -i ios
-          xcrun simctl list devices available | grep -i iphone
+          xcrun simctl list devices available | grep -iE 'iphone|ipad'
           du -sh out/SunriseCore.xcframework out/swift "$SUNRISE_UI_TEST_RELAY_BIN"
       # One task, as with macOS. `mise run ios-app` runs `xcodegen generate`,
       # `swiftlint --strict`, and `xcodebuild build-for-testing` then
@@ -625,12 +629,18 @@ jobs:
       # `SunriseTests` bundle and, unlike the macOS job, the UI tests: a
       # simulator runner needs no change to the machine's security posture,
       # so there is nothing to opt into.
+      #
+      # The same task then runs a chosen set of the UI tests on an iPad, from
+      # the same build (#1546). A step of this job and not a job of its own:
+      # GitHub runs about five macOS jobs at once for this repository, and a
+      # second one would repeat the ten-minute build.
       - name: mise run ios-app
         run: mise run ios-app
-      # The bundle `mise run ios-app` leaves at `out/test-results/ios.xcresult`
-      # is the one thing a red run of this job produces that is worth
-      # anything, and until now it died with the runner. The task writes it
-      # (`mise.toml:942-974`) and then hands it to
+      # The bundle `mise run ios-app` leaves at `out/test-results/ios.xcresult`,
+      # and the iPad pass's `ipad.xcresult` beside it, is the one thing a red
+      # run of this job produces that is worth anything, and until now it died
+      # with the runner. The task writes it (`mise.toml:942-974`) and then
+      # hands it to
       # `.github/scripts/xcresult-failures.py`, which is why a failure here
       # names a file and a line rather than only a test method. What the log
       # cannot carry is the rest of the bundle: the automation activity
@@ -645,10 +655,10 @@ jobs:
       # neither of these two functions is ever true on a job that succeeded.
       #
       # The `cancelled()` half is load-bearing, not decoration. GitHub
-      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 60`
+      # documents `jobs.<job_id>.timeout-minutes` — `timeout-minutes: 90`
       # above — as "the maximum number of minutes to let a job run before
-      # GitHub automatically cancels it", so a wedged simulator that eats the
-      # hour ends this job *cancelled* rather than failed, and `if: failure()`
+      # GitHub automatically cancels it", so a wedged simulator that eats
+      # them ends this job *cancelled* rather than failed, and `if: failure()`
       # alone would skip this step on exactly the shape #277 calls its class E
       # and the hardest to read from a log. `cancelled()` is a job-status
       # check and not a workflow-status one, which is what makes it fire for a
