@@ -109,22 +109,15 @@ final class DeviceListModel {
         /// by ``revoked``: a removal of this device's that the account gates
         /// is still this device's to withdraw.
         let withdrawable: Bool
+        /// Removing this device ends the account's recovery code (ADR-0089 §5), which the
+        /// confirmation says first.
+        let removalRetiresCode: Bool
         /// Whether this row is the device the user is holding.
         let isThisDevice: Bool
         /// Where the relay's reinstatement of this device stands, read on
         /// every refresh (ADR-0056 §5). The drain records a refusal after the
         /// withdrawal's report was shown, so this row is where a user sees it.
         var relay: RelayReinstatementKind = .clear
-
-        /// The row's mark for ``relay``: queued for the next sync, or refused,
-        /// which names the remedy. `nil` when there is nothing to ask.
-        func relayMark(device: String) -> String? {
-            switch relay {
-            case .pending: L10n.Devices.markRelayQueued(device: device)
-            case .refused: L10n.Devices.markRelayRefused(device: device)
-            case .clear: nil
-            }
-        }
     }
 
     /// What a finished withdrawal achieved (ADR-0056 §6).
@@ -256,6 +249,9 @@ final class DeviceListModel {
         let unwound: [String]
         /// Which kind of removal this was (ADR-0058 §7).
         let authority: Authority
+        /// `true` when the recovery code the person wrote down stopped working with
+        /// this removal, so they need a new one (ADR-0089 §6).
+        let codeRetired: Bool
 
         /// Whether a removal carries the account identity's signature, and if
         /// it could have but did not, what stood in the way.
@@ -300,6 +296,7 @@ final class DeviceListModel {
             gated = outcome.revocationGated
             unwound = outcome.revocationUnwound
             authority = Authority(outcome: outcome)
+            codeRetired = outcome.recoveryCodeRetired
         }
     }
 
@@ -352,6 +349,7 @@ final class DeviceListModel {
                     admittedAfterRevocation: row.admittedAfterRevocation,
                     revokedByAuthority: row.revokedByAuthority,
                     withdrawable: row.withdrawable,
+                    removalRetiresCode: row.removalRetiresCode,
                     isThisDevice: row.deviceId == me,
                     relay: relays[row.deviceRef] ?? .clear
                 )

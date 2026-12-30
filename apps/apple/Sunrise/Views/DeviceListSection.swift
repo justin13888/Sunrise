@@ -17,7 +17,12 @@ import SwiftUI
 /// `[apple.devices]` table: the first view read from the string catalog.
 struct DeviceListSection: View {
     @Bindable var model: DeviceListModel
+    /// Starts the ceremony for a new recovery code. `nil` where no session is behind
+    /// the list, which leaves the button out.
+    var newCode: (() -> RecoveryCodeModel)?
 
+    @State private var ceremony: RecoveryCodeModel?
+    @State private var confirmingNewCode = false
     @State private var revoking: DeviceListModel.DeviceRow?
     @State private var withdrawing: DeviceListModel.DeviceRow?
     /// The name field's text, seeded from the certificate and committed on
@@ -65,7 +70,21 @@ struct DeviceListSection: View {
             }
             Button(L10n.Devices.cancel, role: .cancel) { revoking = nil }
         } message: {
-            Text(L10n.Devices.removeConfirmMessage)
+            Text(Self.removeConfirmMessage(retiresCode: revoking?.removalRetiresCode ?? false))
+        }
+        .confirmationDialog(
+            L10n.Devices.newCodeConfirmTitle,
+            isPresented: $confirmingNewCode,
+            titleVisibility: .visible
+        ) {
+            Button(L10n.Devices.newCodeConfirm) { ceremony = newCode?() }
+                .accessibilityIdentifier("devices.newCodeConfirm")
+            Button(L10n.Devices.cancel, role: .cancel) {}
+        } message: {
+            Text(L10n.Devices.newCodeConfirmMessage)
+        }
+        .sheet(item: $ceremony) { code in
+            RecoveryCodeView(model: code) { ceremony = nil }
         }
         // ADR-0056 §6: the three things a withdrawal does that a user would
         // not guess, stated before the button rather than after it.
@@ -91,6 +110,14 @@ struct DeviceListSection: View {
     nonisolated static func removeConfirmTitle(nickname: String?) -> String {
         guard let nickname, !nickname.isEmpty else { return L10n.Devices.removeConfirmTitleUnnamed }
         return L10n.Devices.removeConfirmTitle(name: nickname)
+    }
+
+    /// The removal's confirmation. Where it retires the recovery code that comes
+    /// first, because it is the one thing the person has to do something about
+    /// (ADR-0089 §6).
+    nonisolated static func removeConfirmMessage(retiresCode: Bool) -> String {
+        let message = L10n.Devices.removeConfirmMessage
+        return retiresCode ? "\(L10n.Devices.removeRetiresCode)\n\n\(message)" : message
     }
 
     /// The withdrawal confirmation's title, unnamed on the same terms as
@@ -249,6 +276,10 @@ struct DeviceListSection: View {
             .font(.caption)
             .foregroundStyle(.muted)
             .accessibilityIdentifier("devices.identityKey")
+            if newCode != nil {
+                Button(L10n.Devices.newCodeEllipsis) { confirmingNewCode = true }
+                    .accessibilityIdentifier("devices.newCode")
+            }
         }
     }
 
@@ -288,6 +319,15 @@ struct DeviceListSection: View {
                     Text(L10n.Devices.removedSomeUnrotated(count: done.unrotatedStreams.count))
                     ForEach(done.unrotatedStreams, id: \.self) { id in
                         Text(id).monospaced()
+                    }
+                }
+                if done.codeRetired {
+                    Text(L10n.Devices.removedCodeRetired)
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("devices.codeRetired")
+                    if newCode != nil {
+                        Button(L10n.Devices.newCodeNow) { ceremony = newCode?() }
+                            .accessibilityIdentifier("devices.newCodeNow")
                     }
                 }
                 authorityNotice(done)
@@ -384,6 +424,18 @@ private enum RevokeReasonChoice: String, CaseIterable, Identifiable {
         case .stolen: .stolen
         case .retired: .retired
         case .compromised: .compromised
+        }
+    }
+}
+
+extension DeviceListModel.DeviceRow {
+    /// The row's mark for ``relay``: queued for the next sync, or refused,
+    /// which names the remedy. `nil` when there is nothing to ask.
+    func relayMark(device: String) -> String? {
+        switch relay {
+        case .pending: L10n.Devices.markRelayQueued(device: device)
+        case .refused: L10n.Devices.markRelayRefused(device: device)
+        case .clear: nil
         }
     }
 }
