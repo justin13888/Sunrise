@@ -134,7 +134,15 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
             by,
             this_device: event.this_device,
         }),
-        SecurityEventKind::IdentityRefused => Some(IdentityNotice::Refused { by }),
+        SecurityEventKind::IdentityRefused => {
+            let how = event.removal.clone().unwrap_or_default();
+            Some(IdentityNotice::Refused {
+                by,
+                removed_by: how.by,
+                removed_here: how.here,
+                remover_removed: how.remover_removed,
+            })
+        }
         SecurityEventKind::RemovalUnfinished => Some(IdentityNotice::RemovalUnfinished {
             device: event.nickname.clone(),
         }),
@@ -342,6 +350,7 @@ pub(super) fn removal_alert(device: [u8; 16], now: Timestamp) -> PlannedNotifica
         at_ms: u64::try_from(now.as_millisecond()).unwrap_or(0),
         nickname: None,
         by: None,
+        removal: None,
         this_device: true,
     };
     let alert = security_alert(&event, now);

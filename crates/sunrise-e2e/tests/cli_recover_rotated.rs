@@ -349,7 +349,8 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
         for side in sides {
             assert_eq!(side["followed"], side["id"] == own.as_str(), "{side}");
             assert_eq!(side["names_this_device"], true, "{side}");
-            assert_eq!(side["maker_removed"], false, "{side}");
+            assert_eq!(side["needs_care"], false, "{side}");
+            assert_eq!(side["answered"], side["followed"], "{side}");
         }
     }
 
@@ -364,7 +365,9 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
         let (_, now, current) = identity(device).await;
         assert_eq!((now, current), (of_b.clone(), true));
         let sides = device.json(&["identity", "sides"]).await;
-        assert_eq!(sides, serde_json::json!([]), "asked no more");
+        let sides = sides.as_array().expect("rows");
+        assert_eq!(sides.len(), 2, "the way back stays");
+        assert!(sides.iter().all(|s| s["answered"] == true), "{sides:?}");
     }
 
     a.ok(&["capture", "from a"]).await;

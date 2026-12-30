@@ -28,6 +28,7 @@ pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
                     "replaced_by": st.replaced_by.as_ref().map(hex16),
                     "sides": st.sides.iter().map(sunrise_cli::json::identity_side)
                         .collect::<Vec<_>>(),
+                    "sides_not_shown": st.sides_not_shown,
                 }));
                 return Ok(());
             }
@@ -41,7 +42,7 @@ pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
             if let Some(by) = &st.replaced_by {
                 println!("made by   {}", hex16(by)); // i18n-exempt: a row label, as above
             }
-            if !st.sides.is_empty() {
+            if st.sides.iter().any(|side| !side.answered) {
                 println!("  {}", strings::identity::contested());
             }
             println!(
@@ -189,62 +190,106 @@ const FIRST_MS: u64 = 10_000;
 /// it without hearing of each other leave the person a choice to make. A device with no
 /// way to the relay is told so and goes on.
 pub(super) async fn sync_first(core: &Core) {
-    let cause = if std::env::var(sunrise_cli::livesync::ENV_SYNC_URL).is_err() {
-        strings::identity::no_relay_set()
-    } else {
-        let waited =
-            sunrise_client_core::sync::wait_until_caught_up(core, FIRST_MS, &mut |_| {}).await;
-        match waited {
-            Ok(Ok(())) => return,
-            Ok(Err(last)) => super::plumbing::not_caught_up(&last, core.sync_last_refusal()),
-            Err(e) => e.to_string(),
-        }
-    };
-    eprintln!("{}", strings::identity::not_synced_first(&cause));
+    if let Some(cause) = not_caught_up(core).await {
+        eprintln!("{}", strings::identity::not_synced_first(&cause));
+    }
 }
 
-async fn read_sides(core: &Core) -> CmdResult<Vec<IdentitySide>> {
+/// Send and take in what there is, for [`FIRST_MS`] at most. Why not, where it did not
+/// work out.
+async fn not_caught_up(core: &Core) -> Option<String> {
+    if std::env::var(sunrise_cli::livesync::ENV_SYNC_URL).is_err() {
+        return Some(strings::identity::no_relay_set());
+    }
+    match sunrise_client_core::sync::wait_until_caught_up(core, FIRST_MS, &mut |_| {}).await {
+        Ok(Ok(())) => None,
+        Ok(Err(last)) => Some(super::plumbing::not_caught_up(
+            &last,
+            core.sync_last_refusal(),
+        )),
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+async fn read_sides(core: &Core) -> CmdResult<(Vec<IdentitySide>, usize)> {
     match core.query(Query::IdentityStatus).await? {
-        QueryResult::Identity(st) => Ok(st.sides),
+        QueryResult::Identity(st) => Ok((st.sides, st.sides_not_shown)),
         _ => Err(strings::general::expected_identity_status().into()),
     }
 }
 
+/// The device behind `side`. Its name alone says nothing, since it writes that itself.
 fn maker(side: &IdentitySide) -> String {
-    side.maker_name
-        .clone()
-        .unwrap_or_else(|| hex16(&side.maker))
+    match side.maker_name.as_deref() {
+        Some(name) if !name.is_empty() => format!("{name} ({})", side.maker_short_id),
+        _ => side.maker_short_id.clone(),
+    }
 }
 
 fn made_at(ctx: &Ctx<'_>, side: &IdentitySide) -> String {
     super::share::local_time(ctx, side.made_at_ms)
 }
 
-/// What a person compares two sides by, one line each.
-fn side_lines(side: &IdentitySide) -> Vec<String> {
+/// The reasons there are to doubt the device behind `side`.
+fn doubts(side: &IdentitySide) -> Vec<String> {
+    use strings::identity as words;
     let mut lines = Vec::new();
-    if side.followed {
-        lines.push(strings::identity::side_followed());
-    }
     if side.maker_removed {
-        lines.push(strings::identity::side_removed());
+        lines.push(match &side.maker_removed_by {
+            _ if side.maker_removed_here => words::side_removed_here(),
+            Some(remover) => words::side_removed_by(remover),
+            None => words::side_removed(),
+        });
+        if let (true, Some(remover)) = (side.remover_removed, &side.maker_removed_by) {
+            lines.push(words::side_remover_removed(remover));
+        }
+    } else if !side.maker_in_account {
+        lines.push(words::side_not_member());
     }
-    if !side.names_this_device {
-        lines.push(strings::identity::side_leaves_out());
-    }
-    if !side.devices.is_empty() {
-        lines.push(strings::identity::side_keeps(&side.devices.join(", ")));
-    }
-    if side.unknown_devices > 0 {
-        let count = i64::try_from(side.unknown_devices).unwrap_or(i64::MAX);
-        lines.push(strings::identity::side_keeps_unknown(count));
+    if side.maker_new_after_removal {
+        lines.push(words::side_new_after_removal());
     }
     lines
 }
 
+/// What a person compares two sides by, one line each.
+fn side_lines(ctx: &Ctx<'_>, side: &IdentitySide) -> Vec<String> {
+    use strings::identity as words;
+    let mut lines = vec![words::side_made(&made_at(ctx, side))];
+    if side.followed {
+        lines.push(words::side_followed());
+    }
+    lines.extend(doubts(side));
+    if !side.names_this_device {
+        lines.push(words::side_leaves_out());
+    }
+    if !side.devices.is_empty() {
+        lines.push(words::side_keeps(&side.devices.join(", ")));
+    }
+    if side.unknown_devices > 0 {
+        let count = i64::try_from(side.unknown_devices).unwrap_or(i64::MAX);
+        lines.push(words::side_keeps_unknown(count));
+    }
+    lines.push(words::side_choose(&hex16(&side.identity_id)));
+    lines
+}
+
+fn print_sides(ctx: &Ctx<'_>, sides: &[&IdentitySide], more: usize) {
+    for side in sides {
+        println!("{}", maker(side));
+        for line in side_lines(ctx, side) {
+            println!("    {line}");
+        }
+    }
+    if more > 0 {
+        let count = i64::try_from(more).unwrap_or(i64::MAX);
+        println!("{}", strings::identity::sides_more(count));
+    }
+}
+
 /// `identity sides`.
 async fn sides(ctx: &Ctx<'_>) -> CmdResult {
-    let sides = read_sides(ctx.core).await?;
+    let (sides, more) = read_sides(ctx.core).await?;
     if ctx.json {
         let rows: Vec<_> = sides.iter().map(sunrise_cli::json::identity_side).collect();
         sunrise_cli::json::print(&rows.into());
@@ -254,29 +299,27 @@ async fn sides(ctx: &Ctx<'_>) -> CmdResult {
         println!("{}", strings::identity::no_sides());
         return Ok(());
     }
-    for side in &sides {
-        println!(
-            "{}  {}  {}",
-            hex16(&side.identity_id),
-            made_at(ctx, side),
-            maker(side)
-        );
-        for line in side_lines(side) {
-            println!("    {line}");
-        }
+    if sides.iter().all(|side| side.answered) {
+        println!("{}", strings::identity::sides_settled());
+    } else {
+        println!("{}", strings::identity::sides_question());
     }
+    print_sides(ctx, &sides.iter().collect::<Vec<_>>(), more);
     println!("{}", strings::identity::sides_note());
     Ok(())
 }
 
-/// `identity choose <id> [--yes] [--made-by-removed-device]`.
+/// `identity choose <id> [--yes] [--i-know-this-device]`.
+///
+/// What it lists at the end is what counts as shown. One that arrived after the person
+/// ran `identity sides` is listed there too, or asked about.
 async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     let raw = args
         .iter()
         .find(|a| !a.starts_with("--"))
         .ok_or_else(strings::identity::choose_usage)?;
     let wanted = raw.to_ascii_lowercase();
-    let sides = read_sides(ctx.core).await?;
+    let (sides, more) = read_sides(ctx.core).await?;
     let mut named = sides
         .iter()
         .filter(|s| !wanted.is_empty() && hex16(&s.identity_id).starts_with(&wanted));
@@ -285,32 +328,57 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     };
     let said = |flag: &str| args.iter().any(|a| a == flag);
     let name = maker(side);
-    if !side.followed {
-        if side.maker_removed && !(said("--yes") && said("--made-by-removed-device")) {
-            return Err(strings::identity::choose_removed(&name).into());
-        }
-        if !said("--yes") {
-            return Err(strings::identity::choose_confirm(&name, &made_at(ctx, side)).into());
+    let refused = if side.needs_care() && !(said("--yes") && said("--i-know-this-device")) {
+        let why = doubts(side).join("; ");
+        Some(strings::identity::choose_doubted(&name, &why))
+    } else if !side.followed && !said("--yes") {
+        Some(strings::identity::choose_confirm(
+            &name,
+            &made_at(ctx, side),
+        ))
+    } else {
+        None
+    };
+    let mut unsent = Vec::new();
+    if !side.followed && !side.names_this_device {
+        unsent.push(strings::identity::choose_unsent());
+        if let Some(cause) = not_caught_up(ctx.core).await {
+            unsent.push(strings::identity::choose_unsent_now(&cause));
         }
     }
-    let identity = EntityRef::new(EntityKind::Identity, side.identity_id);
+    if let Some(refused) = refused {
+        unsent.push(refused);
+        return Err(unsent.join("\n").into());
+    }
+    for line in unsent {
+        eprintln!("{line}");
+    }
+    let id = |side: &IdentitySide| EntityRef::new(EntityKind::Identity, side.identity_id);
     let done = ctx
         .core
-        .submit(Command::FollowIdentity { identity })
+        .submit(Command::FollowIdentity {
+            identity: id(side),
+            shown: sides.iter().map(id).collect(),
+        })
         .await?;
     if side.followed {
         println!("{}", strings::identity::kept(&name));
-        return Ok(());
+    } else {
+        println!("{}", strings::identity::chosen(&name));
+        let QueryResult::Identity(st) = ctx.core.query(Query::IdentityStatus).await? else {
+            return Err(strings::general::expected_identity_status().into());
+        };
+        if !st.this_device_is_current {
+            println!("  {}", strings::identity::chosen_pair_again());
+        }
+        if done.recovery_code_retired {
+            println!("  {}", strings::identity::chosen_code());
+        }
     }
-    println!("{}", strings::identity::chosen(&name));
-    let QueryResult::Identity(st) = ctx.core.query(Query::IdentityStatus).await? else {
-        return Err(strings::general::expected_identity_status().into());
-    };
-    if !st.this_device_is_current {
-        println!("  {}", strings::identity::chosen_pair_again());
-    }
-    if done.recovery_code_retired {
-        println!("  {}", strings::identity::chosen_code());
+    let others: Vec<_> = sides.iter().filter(|other| *other != side).collect();
+    if !others.is_empty() {
+        println!("{}", strings::identity::sides_left());
+        print_sides(ctx, &others, more);
     }
     Ok(())
 }

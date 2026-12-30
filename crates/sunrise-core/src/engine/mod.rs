@@ -584,7 +584,9 @@ impl Engine {
                 self.revoke_device(db, device_id, reason)
             }
             Command::WithdrawRevocation { device_id } => self.withdraw_revocation(db, device_id),
-            Command::FollowIdentity { identity } => self.follow_identity(db, identity),
+            Command::FollowIdentity { identity, shown } => {
+                self.follow_identity(db, identity, &shown)
+            }
             Command::RenameDevice { nickname } => self.rename_this_device(db, &nickname),
             Command::RotateIdentity { keep_recovery_code } => {
                 let out = if keep_recovery_code {

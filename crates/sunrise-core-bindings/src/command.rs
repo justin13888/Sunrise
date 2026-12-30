@@ -420,6 +420,9 @@ pub enum CoreCommand {
     FollowIdentity {
         /// The side's `identityRef`.
         identity: EntityRef,
+        /// The `identityRef` of each side that was on screen. The person is asked about
+        /// any other.
+        shown: Vec<EntityRef>,
     },
     /// Start a context shift (ADR-0073). See
     /// [`sunrise_core::Command::CreateShift`].
@@ -660,7 +663,7 @@ impl CoreCommand {
             },
             Self::DeletePlace { id } => Command::DeletePlace(id),
             Self::WithdrawRevocation { device_id } => Command::WithdrawRevocation { device_id },
-            Self::FollowIdentity { identity } => Command::FollowIdentity { identity },
+            Self::FollowIdentity { identity, shown } => Command::FollowIdentity { identity, shown },
             Self::CreateShift { draft } => Command::CreateShift(draft.into()),
             Self::UpdateShift { id, edit } => Command::UpdateShift {
                 id,

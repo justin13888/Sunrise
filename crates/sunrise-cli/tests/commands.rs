@@ -957,7 +957,7 @@ const JSON_OBJECTS: &[JsonObject] = &[
         &["identity"],
         "",
         "{account, current, rotations, this_device_is_current, holds_recovery_key, \
-             can_sponsor, replaced_by, sides}",
+             can_sponsor, replaced_by, sides, sides_not_shown}",
         PLAIN,
     ),
     (
@@ -1159,8 +1159,10 @@ fn a_row_of_the_page_is_read_as_every_command_it_names() {
 /// between, so the row is made here.
 #[test]
 fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
-    const SIDE: &str = "{id, replaced, maker, maker_name, maker_removed, made_at_ms, devices, \
-         unknown_devices, names_this_device, followed}";
+    const SIDE: &str = "{id, replaced, maker, maker_name, maker_short_id, maker_removed, \
+         maker_removed_by, maker_removed_here, remover_removed, maker_in_account, \
+         maker_new_after_removal, needs_care, made_at_ms, devices, unknown_devices, \
+         names_this_device, followed, answered}";
     assert!(
         json_contract().contains(SIDE),
         "the page does not document {SIDE}"
@@ -1170,12 +1172,19 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         identity_id: [2; 16],
         maker: [3; 16],
         maker_name: None,
+        maker_short_id: "0303030303030303".into(),
         maker_removed: true,
+        maker_removed_by: None,
+        maker_removed_here: true,
+        remover_removed: false,
+        maker_in_account: false,
+        maker_new_after_removal: false,
         made_at_ms: 4,
         devices: vec!["Phone".into()],
         unknown_devices: 1,
         names_this_device: true,
         followed: false,
+        answered: false,
     });
     let printed: BTreeSet<String> = row
         .as_object()

@@ -140,8 +140,20 @@ fn said(n: &PlannedNotification) -> (String, String) {
         Some(IdentityNotice::Contested { by, .. }) => {
             (words::contested_title(), words::contested_body(&name(by)))
         }
-        Some(IdentityNotice::Refused { by }) => {
-            (words::refused_title(), words::refused_body(&name(by)))
+        Some(IdentityNotice::Refused {
+            by,
+            removed_by,
+            removed_here,
+            remover_removed,
+        }) => {
+            let by = name(by);
+            let body = match removed_by {
+                _ if *removed_here => words::refused_here_body(&by),
+                Some(remover) if *remover_removed => words::refused_both_body(&by, remover),
+                Some(remover) => words::refused_by_body(&by, remover),
+                None => words::refused_body(&by),
+            };
+            (words::refused_title(), body)
         }
         Some(IdentityNotice::RemovalUnfinished { device }) => {
             let name = name(device);

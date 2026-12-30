@@ -312,12 +312,20 @@ pub fn identity_side(s: &IdentitySide) -> Value {
         "replaced": sunrise_client_core::ids::hex_id(&s.replaced_identity_id),
         "maker": sunrise_client_core::ids::hex_id(&s.maker),
         "maker_name": s.maker_name,
+        "maker_short_id": s.maker_short_id,
         "maker_removed": s.maker_removed,
+        "maker_removed_by": s.maker_removed_by,
+        "maker_removed_here": s.maker_removed_here,
+        "remover_removed": s.remover_removed,
+        "maker_in_account": s.maker_in_account,
+        "maker_new_after_removal": s.maker_new_after_removal,
+        "needs_care": s.needs_care(),
         "made_at_ms": s.made_at_ms,
         "devices": s.devices,
         "unknown_devices": s.unknown_devices,
         "names_this_device": s.names_this_device,
         "followed": s.followed,
+        "answered": s.answered,
     })
 }
 

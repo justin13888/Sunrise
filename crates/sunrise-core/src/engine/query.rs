@@ -539,12 +539,14 @@ impl Engine {
             .0;
         let current = self.current_identity(db.conn())?.identity_id;
         let followed = self.followed_replacements(db.conn())?;
+        let (sides, sides_not_shown) = self.identity_sides(db.conn())?;
         Ok(QueryResult::Identity(Box::new(IdentityStatus {
             genesis_identity_id: genesis,
             current_identity_id: current,
             transitions: chain.len() - 1,
             replaced_by: followed.last().map(|f| f.maker),
-            sides: self.identity_sides(db.conn())?,
+            sides,
+            sides_not_shown,
             this_device_is_current: self.keychain.identity_id() == current,
             holds_recovery_key: self.keychain.holds_only_copy_of_identity_key(),
             can_sponsor: self.keychain.can_rotate_identity(),

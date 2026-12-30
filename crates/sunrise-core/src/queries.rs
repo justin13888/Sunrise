@@ -908,6 +908,13 @@ pub struct ContextRow {
 ///
 /// Whoever holds the secret of the replaced identity can make one, a device that was
 /// removed included. [`crate::Command::FollowIdentity`] is how the person chooses.
+///
+/// Its maker writes the name and the date, so neither says who it is. The rest is what this
+/// device knows of the maker.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one device, not positions of one state"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentitySide {
     /// The identity that was replaced.
@@ -919,11 +926,24 @@ pub struct IdentitySide {
     /// The device that made this replacement.
     #[serde(with = "serde_bytes")]
     pub maker: [u8; 16],
-    /// That device's name, where this one knows it.
+    /// The name that device gives itself, where this one has its certificate. Another
+    /// device can have the same one: show [`Self::maker_short_id`] beside it.
     pub maker_name: Option<String>,
-    /// Whether this device knows that the maker was removed. A client then says so and
-    /// does not offer this one in a single step.
+    /// The start of its id: 16 hex digits, or all 32 where another device here begins
+    /// with the same 16.
+    pub maker_short_id: String,
+    /// Whether this device knows that the maker was removed.
     pub maker_removed: bool,
+    /// Which device removed it, by name and short id, where that was another one.
+    pub maker_removed_by: Option<String>,
+    /// Whether the person removed it on this device.
+    pub maker_removed_here: bool,
+    /// Whether the device that removed it was removed as well.
+    pub remover_removed: bool,
+    /// Whether the maker is in the account as this device follows it.
+    pub maker_in_account: bool,
+    /// Whether this device first heard of the maker after a device was removed.
+    pub maker_new_after_removal: bool,
     /// When, by the maker's clock, epoch ms.
     pub made_at_ms: u64,
     /// The names of the devices it keeps, of those this device knows.
@@ -935,6 +955,19 @@ pub struct IdentitySide {
     pub names_this_device: bool,
     /// Whether this device follows it now.
     pub followed: bool,
+    /// Whether there is nothing to ask about it: this device follows it, or the person
+    /// was shown it when they chose. It can still be chosen.
+    pub answered: bool,
+}
+
+impl IdentitySide {
+    /// **Whether a client asks once more before the person takes or keeps this one**, and
+    /// never offers it in a single step: this device knows that the maker was removed, or
+    /// does not count it as a member, or first heard of it after a device was removed.
+    #[must_use]
+    pub const fn needs_care(&self) -> bool {
+        self.maker_removed || !self.maker_in_account || self.maker_new_after_removal
+    }
 }
 
 /// The account's identity chain, as one replica folds it (ADR-0032).
@@ -978,9 +1011,12 @@ pub struct IdentityStatus {
     pub this_device_is_current: bool,
     /// The device that made the identity in force, `None` where it is the first one.
     pub replaced_by: Option<[u8; 16]>,
-    /// The replacements of the identity that the person has to choose between, each beside
-    /// the one this device follows (ADR-0089). Empty where there is nothing to choose.
+    /// The replacements of the identity that the person can choose between, each beside
+    /// the one this device follows (ADR-0089). The person is asked as long as one of them
+    /// is not [`IdentitySide::answered`]. Empty where there is only one.
     pub sides: Vec<IdentitySide>,
+    /// How many more there are than `sides` lists.
+    pub sides_not_shown: usize,
     /// Whether this device holds `ID_D_priv` and can therefore seal a recovery
     /// blob.
     ///

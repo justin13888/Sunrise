@@ -6860,7 +6860,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device now follows the account identity made by %1$@."
+            "value": "This device now goes with %1$@."
           }
         }
       }
@@ -6882,7 +6882,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It does not keep this device. Pair this device again with one that follows the same identity."
+            "value": "This device is not on its list. Pair this device again with one that is."
           }
         }
       }
@@ -6893,7 +6893,29 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow %1$@"
+            "value": "Go with %1$@"
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_doubted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Be sure that %1$@ is yours. Whoever has it would decide which devices are in your account."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep %1$@"
           }
         }
       }
@@ -6904,18 +6926,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ made it on %2$@. That device then decides, with the ones it keeps, who is in your account. If you do not know that device, stay with what this %3$@ follows."
-          }
-        }
-      }
-    },
-    "apple.identity_sides.confirm_removed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ was removed from your account. Whoever has it would decide which devices are in the account."
+            "value": "It renewed the list on %1$@. From then on this %2$@ shares what is new only with the devices on that list, and %3$@ can add and remove devices. If you do not know it, leave things as they are."
           }
         }
       }
@@ -6926,7 +6937,51 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow the identity made by %1$@?"
+            "value": "Go with %1$@?"
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_unsent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing again starts with an empty vault. Anything this %1$@ has not sent to your other devices by then stays behind."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_unsent_offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ is not up to date with your others now. Connect it first."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renewed the list on %1$@"
+          }
+        }
+      }
+    },
+    "apple.identity_sides.doubted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I Know This Device"
           }
         }
       }
@@ -6937,7 +6992,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow This One…"
+            "value": "This One Is Mine…"
           }
         }
       }
@@ -6948,18 +7003,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Follow It Anyway…"
-          }
-        }
-      }
-    },
-    "apple.identity_sides.follow_removed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "If you are sure the removal was a mistake"
+            "value": "Go with It Anyway…"
           }
         }
       }
@@ -6970,7 +7014,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This %1$@ follows it."
+            "value": "This %1$@ goes with it now."
           }
         }
       }
@@ -6986,13 +7030,24 @@
         }
       }
     },
+    "apple.identity_sides.keep_anyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep It Anyway…"
+          }
+        }
+      }
+    },
     "apple.identity_sides.keeps": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keeps %1$@."
+            "value": "On its list: %1$@."
           }
         }
       }
@@ -7014,13 +7069,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Keeps %arg device this one does not know."
+                      "value": "On its list is also %arg device this one does not know."
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Keeps %arg devices this one does not know."
+                      "value": "On its list are also %arg devices this one does not know."
                     }
                   }
                 }
@@ -7036,29 +7091,62 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It does not keep this %1$@, which would have to be paired again."
+            "value": "This %1$@ is not on its list, and would have to be paired again as a new device."
           }
         }
       }
     },
-    "apple.identity_sides.made_by": {
+    "apple.identity_sides.more": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Made by %1$@, %2$@"
+            "value": "%#@count@ The devices this %2$@ has known longest come first."
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg more is not shown."
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg more are not shown."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
     },
-    "apple.identity_sides.maker_removed": {
+    "apple.identity_sides.new_after_removal": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The device that made it was removed from the account."
+            "value": "This %1$@ first heard of it after a device was removed."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.not_member": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It is not in your account, as far as this %1$@ knows."
           }
         }
       }
@@ -7069,7 +7157,73 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "More than one device replaced your account identity, and a device you removed may be behind one of them. This %1$@ stays with what it follows until you choose."
+            "value": "More than one device renewed the list of devices in your account. One of them may be a device you removed, or a stranger's under a name you know. This %1$@ stays with the one marked below until you choose. To check, open this list on the other device and compare the id."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It was removed from your account."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removed_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed it."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removed_here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You removed it on this %1$@."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.remover_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ was removed as well, so this %2$@ cannot tell which of the two is yours."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.settled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several devices renewed the list of devices in your account, and you chose one."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.show_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the Choice…"
           }
         }
       }
@@ -7080,7 +7234,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stay as It Is"
+            "value": "Leave as It Is"
           }
         }
       }
@@ -7091,7 +7245,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose an Account Identity"
+            "value": "Which Device Is Yours?"
           }
         }
       }
@@ -21780,13 +21934,24 @@
         }
       }
     },
+    "common.identity_notice.check_devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look through the list of devices, and remove any you do not know: a removed device may have added one."
+          }
+        }
+      }
+    },
     "common.identity_notice.contested_body": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose."
+            "value": "%1$@ renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours."
           }
         }
       }
@@ -21797,7 +21962,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose."
+            "value": "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours."
           }
         }
       }
@@ -21808,7 +21973,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose an account identity"
+            "value": "Which device is yours?"
           }
         }
       }
@@ -21819,7 +21984,40 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ was removed and then replaced the account identity. This device did not follow it. If %1$@ should not have been removed, compare them under Devices and choose."
+            "value": "%1$@ was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether %1$@ is yours."
+          }
+        }
+      }
+    },
+    "common.identity_notice.refused_both_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@, and %1$@ was removed as well. %2$@ then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose."
+          }
+        }
+      }
+    },
+    "common.identity_notice.refused_by_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@, and then %2$@ renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours."
+          }
+        }
+      }
+    },
+    "common.identity_notice.refused_here_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You removed %1$@ on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose %1$@ under Devices only if removing it was a mistake."
           }
         }
       }
@@ -21830,7 +22028,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A removed device was refused"
+            "value": "A removed device renewed your list of devices"
           }
         }
       }
@@ -21841,7 +22039,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This was done by %1$@. If you had removed %1$@, choose another identity on this device, or remove this device and pair it again."
+            "value": "%1$@ did this, and this device went along. If you do not know %1$@, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again."
           }
         }
       }
@@ -21852,7 +22050,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Account identity replaced"
+            "value": "Your list of devices was renewed"
           }
         }
       }
@@ -21863,7 +22061,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ was removed, but may still be able to speak for your account. Remove it again on this device to finish."
+            "value": "%1$@ was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too."
           }
         }
       }

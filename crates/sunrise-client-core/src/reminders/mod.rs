@@ -145,6 +145,12 @@ pub enum IdentityNotice {
     Refused {
         /// The device's name, where it is known.
         by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+        /// Whether the person removed it on this device.
+        removed_here: bool,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
     },
     /// `device` was removed and may hold its secret still.
     RemovalUnfinished {

@@ -224,6 +224,10 @@ pub struct DeviceListRow {
 
 /// See [`sunrise_core::queries::IdentitySide`]: one of several replacements of the
 /// account identity (ADR-0089).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one device, not positions of one state"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IdentitySideRow {
     /// What [`crate::CoreCommand::FollowIdentity`] takes.
@@ -233,11 +237,26 @@ pub struct IdentitySideRow {
     pub replaced_identity_id: String,
     /// The device that made this one, as lowercase hex.
     pub maker: String,
-    /// Its name, where this device knows it.
+    /// The name it gives itself, where this device knows it. Another device can have the
+    /// same one, so show `maker_short_id` beside it.
     pub maker_name: Option<String>,
-    /// Whether this device knows that the maker was removed. Say so, and do not offer
-    /// this side in a single step.
+    /// The start of its id, long enough to tell it from any other device here.
+    pub maker_short_id: String,
+    /// Whether this device knows that the maker was removed.
     pub maker_removed: bool,
+    /// Which other device removed it, by name and short id.
+    pub maker_removed_by: Option<String>,
+    /// Whether the person removed it on this device.
+    pub maker_removed_here: bool,
+    /// Whether the device that removed it was removed as well.
+    pub remover_removed: bool,
+    /// Whether the maker is in the account as this device follows it.
+    pub maker_in_account: bool,
+    /// Whether this device first heard of the maker after a device was removed.
+    pub maker_new_after_removal: bool,
+    /// Whether to ask once more before the person takes or keeps this one. Never offer it
+    /// in a single step then.
+    pub needs_care: bool,
     /// When, by the maker's clock, epoch ms.
     pub made_at_ms: i64,
     /// The names of the devices it keeps, of those this device knows.
@@ -248,6 +267,8 @@ pub struct IdentitySideRow {
     pub names_this_device: bool,
     /// Whether this device follows it now.
     pub followed: bool,
+    /// Whether there is nothing to ask about it. It can still be chosen.
+    pub answered: bool,
 }
 
 impl From<&IdentitySide> for IdentitySideRow {
@@ -257,24 +278,39 @@ impl From<&IdentitySide> for IdentitySideRow {
             identity_id,
             maker,
             maker_name,
+            maker_short_id,
             maker_removed,
+            maker_removed_by,
+            maker_removed_here,
+            remover_removed,
+            maker_in_account,
+            maker_new_after_removal,
             made_at_ms,
             devices,
             unknown_devices,
             names_this_device,
             followed,
+            answered,
         } = s;
         Self {
             identity_ref: EntityRef::new(EntityKind::Identity, *identity_id).to_str(),
             replaced_identity_id: hex16(replaced_identity_id),
             maker: hex16(maker),
             maker_name: maker_name.clone(),
+            maker_short_id: maker_short_id.clone(),
             maker_removed: *maker_removed,
+            maker_removed_by: maker_removed_by.clone(),
+            maker_removed_here: *maker_removed_here,
+            remover_removed: *remover_removed,
+            maker_in_account: *maker_in_account,
+            maker_new_after_removal: *maker_new_after_removal,
+            needs_care: s.needs_care(),
             made_at_ms: i64::try_from(*made_at_ms).unwrap_or(i64::MAX),
             devices: devices.clone(),
             unknown_devices: u32::try_from(*unknown_devices).unwrap_or(u32::MAX),
             names_this_device: *names_this_device,
             followed: *followed,
+            answered: *answered,
         }
     }
 }

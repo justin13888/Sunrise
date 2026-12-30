@@ -18,15 +18,19 @@ const catalog: Catalog = {
     "en": {
         "common.product_name": [{ kind: "text", value: "Sunrise" }],
         "common.identity_notice.a_device": [{ kind: "text", value: "A device" }],
-        "common.identity_notice.replaced_title": [{ kind: "text", value: "Account identity replaced" }],
-        "common.identity_notice.replaced_body": [{ kind: "text", value: "This was done by " }, { kind: "arg", name: "name" }, { kind: "text", value: ". If you had removed " }, { kind: "arg", name: "name" }, { kind: "text", value: ", choose another identity on this device, or remove this device and pair it again." }],
-        "common.identity_notice.contested_title": [{ kind: "text", value: "Choose an account identity" }],
-        "common.identity_notice.contested_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose." }],
-        "common.identity_notice.contested_own_body": [{ kind: "text", value: "This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose." }],
-        "common.identity_notice.refused_title": [{ kind: "text", value: "A removed device was refused" }],
-        "common.identity_notice.refused_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed and then replaced the account identity. This device did not follow it. If " }, { kind: "arg", name: "name" }, { kind: "text", value: " should not have been removed, compare them under Devices and choose." }],
+        "common.identity_notice.replaced_title": [{ kind: "text", value: "Your list of devices was renewed" }],
+        "common.identity_notice.replaced_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " did this, and this device went along. If you do not know " }, { kind: "arg", name: "name" }, { kind: "text", value: ", or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again." }],
+        "common.identity_notice.contested_title": [{ kind: "text", value: "Which device is yours?" }],
+        "common.identity_notice.contested_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours." }],
+        "common.identity_notice.contested_own_body": [{ kind: "text", value: "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours." }],
+        "common.identity_notice.refused_title": [{ kind: "text", value: "A removed device renewed your list of devices" }],
+        "common.identity_notice.refused_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether " }, { kind: "arg", name: "name" }, { kind: "text", value: " is yours." }],
+        "common.identity_notice.refused_here_body": [{ kind: "text", value: "You removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose " }, { kind: "arg", name: "name" }, { kind: "text", value: " under Devices only if removing it was a mistake." }],
+        "common.identity_notice.refused_by_body": [{ kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: ", and then " }, { kind: "arg", name: "name" }, { kind: "text", value: " renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours." }],
+        "common.identity_notice.refused_both_body": [{ kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: ", and " }, { kind: "arg", name: "remover" }, { kind: "text", value: " was removed as well. " }, { kind: "arg", name: "name" }, { kind: "text", value: " then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose." }],
         "common.identity_notice.unfinished_title": [{ kind: "text", value: "Finish removing " }, { kind: "arg", name: "name" }],
-        "common.identity_notice.unfinished_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed, but may still be able to speak for your account. Remove it again on this device to finish." }],
+        "common.identity_notice.unfinished_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too." }],
+        "common.identity_notice.check_devices": [{ kind: "text", value: "Look through the list of devices, and remove any you do not know: a removed device may have added one." }],
         "web.app.title": [{ kind: "text", value: "Sunrise — Web" }],
         "web.app.empty": [{ kind: "text", value: "Nothing on the list." }],
         "web.app.list_failed": [{ kind: "text", value: "Today's list could not be read. Reload the page to try again. (" }, { kind: "arg", name: "reason" }, { kind: "text", value: ")" }],
@@ -122,29 +126,40 @@ export function messagesOver(
             identityNotice: {
                 /** A device */
                 aDevice: (): string => f("common.identity_notice.a_device"),
-                /** Account identity replaced */
+                /** Your list of devices was renewed */
                 replacedTitle: (): string => f("common.identity_notice.replaced_title"),
-                /** This was done by {name}. If you had removed {name}, choose another identity on this device, or remove this device and pair it again. */
+                /** {name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again. */
                 replacedBody: (args: { readonly name: string }): string =>
                     f("common.identity_notice.replaced_body", args),
-                /** Choose an account identity */
+                /** Which device is yours? */
                 contestedTitle: (): string => f("common.identity_notice.contested_title"),
-                /** {name} replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose. */
+                /** {name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours. */
                 contestedBody: (args: { readonly name: string }): string =>
                     f("common.identity_notice.contested_body", args),
-                /** This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose. */
+                /** This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours. */
                 contestedOwnBody: (): string => f("common.identity_notice.contested_own_body"),
-                /** A removed device was refused */
+                /** A removed device renewed your list of devices */
                 refusedTitle: (): string => f("common.identity_notice.refused_title"),
-                /** {name} was removed and then replaced the account identity. This device did not follow it. If {name} should not have been removed, compare them under Devices and choose. */
+                /** {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether {name} is yours. */
                 refusedBody: (args: { readonly name: string }): string =>
                     f("common.identity_notice.refused_body", args),
+                /** You removed {name} on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose {name} under Devices only if removing it was a mistake. */
+                refusedHereBody: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.refused_here_body", args),
+                /** {remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours. */
+                refusedByBody: (args: { readonly remover: string; readonly name: string }): string =>
+                    f("common.identity_notice.refused_by_body", args),
+                /** {remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose. */
+                refusedBothBody: (args: { readonly remover: string; readonly name: string }): string =>
+                    f("common.identity_notice.refused_both_body", args),
                 /** Finish removing {name} */
                 unfinishedTitle: (args: { readonly name: string }): string =>
                     f("common.identity_notice.unfinished_title", args),
-                /** {name} was removed, but may still be able to speak for your account. Remove it again on this device to finish. */
+                /** {name} was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too. */
                 unfinishedBody: (args: { readonly name: string }): string =>
                     f("common.identity_notice.unfinished_body", args),
+                /** Look through the list of devices, and remove any you do not know: a removed device may have added one. */
+                checkDevices: (): string => f("common.identity_notice.check_devices"),
             },
         },
         web: {

@@ -22,7 +22,9 @@ use sunrise_id::{EntityKind, EntityRef};
 use sunrise_storage::Db;
 
 use super::identity::SIBLING_ORDER_DESC;
+use super::notify::name_of;
 use super::{Engine, EngineError, META_STREAM};
+use crate::alerts::Removal;
 use crate::bytes::{hex_short, to16, to32, to64};
 use crate::commands::CommandResult;
 use crate::inner_op::{decode_inner_op, InnerOp};
@@ -258,6 +260,7 @@ impl Engine {
         &self,
         db: &mut Db,
         to: EntityRef,
+        shown: &[EntityRef],
     ) -> Result<CommandResult, EngineError> {
         let target = *to.bytes();
         let unknown = || EngineError::NotFound(format!("identity {}", hex_short(&target)));
@@ -277,19 +280,27 @@ impl Engine {
                 if at != on.0 || steps.is_empty() {
                     return Err(rusqlite::Error::QueryReturnedNoRows);
                 }
+                let left = before.iter().map(|(id, _)| *id);
+                let answered: BTreeSet<Id> = left
+                    .chain([target])
+                    .chain(shown.iter().map(|side| *side.bytes()))
+                    .collect();
                 for (from, to) in steps.into_iter().rev() {
                     on = replacement_to(tx, &on, &to)?
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     if to != target && stored_choice(tx, &from)? == Some(to) {
                         continue;
                     }
-                    // Whoever chooses here has seen what is here.
                     tx.execute(
                         "INSERT OR REPLACE INTO identity_choices
-                     (from_identity_id, to_identity_id, answered)
-                     SELECT ?1, ?2, max(arrived) FROM identity_transitions
-                     WHERE from_identity_id = ?1",
+                         (from_identity_id, to_identity_id) VALUES (?1, ?2)",
                         params![&from[..], &to[..]],
+                    )?;
+                }
+                for id in answered {
+                    tx.execute(
+                        "UPDATE identity_transitions SET answered = 1 WHERE to_identity_id = ?1",
+                        [&id[..]],
                     )?;
                 }
                 tracing::warn!(
@@ -342,45 +353,59 @@ impl Engine {
     }
 
     /// **The replacements that compete with one this device follows, and those it waits
-    /// with**, for the person to choose from, each beside the one that is followed. Not
-    /// those the person has chosen between.
+    /// with**, for the person to choose from, each beside the one that is followed; and
+    /// how many more there are. One that was answered stays, as the way back.
     ///
     /// Every one is of an identity on the chain, whose signature was checked when it was
-    /// stored. [`MAX_SHOWN`] of each identity are shown, the first of each maker before
-    /// others.
-    pub(crate) fn identity_sides(&self, conn: &Connection) -> rusqlite::Result<Vec<IdentitySide>> {
+    /// stored. Of each identity [`MAX_SHOWN`] are listed that the person was not shown
+    /// yet, and as many that they were. The first of each maker comes before others, and
+    /// then **the maker that this device has known longest**: a removed device can make up
+    /// any number of makers, but not one that is older than an honest one.
+    pub(crate) fn identity_sides(
+        &self,
+        conn: &Connection,
+    ) -> rusqlite::Result<(Vec<IdentitySide>, usize)> {
         let mut rivals = conn.prepare(
-            "SELECT to_identity_id
-             FROM (SELECT to_identity_id, arrived, row_number() OVER
-                       (PARTITION BY emitter_device_id ORDER BY arrived, to_identity_id) AS nth
-                   FROM identity_transitions
-                   WHERE from_identity_id = ?1 AND to_identity_id IS NOT ?2
-                     AND arrived > ifnull((SELECT answered FROM identity_choices
-                                           WHERE from_identity_id = ?1), -1))
-             ORDER BY nth, arrived, to_identity_id LIMIT ?3",
+            "SELECT to_identity_id, place, answered FROM (
+                 SELECT *, row_number() OVER (PARTITION BY answered
+                     ORDER BY nth, known IS NULL, known, arrived, to_identity_id) AS place
+                 FROM (SELECT t.to_identity_id, t.answered, t.arrived, d.rowid AS known,
+                              row_number() OVER (PARTITION BY t.answered, t.emitter_device_id
+                                  ORDER BY t.arrived, t.to_identity_id) AS nth
+                       FROM identity_transitions t
+                       LEFT JOIN devices d ON d.device_id = t.emitter_device_id
+                       WHERE t.from_identity_id = ?1 AND t.to_identity_id IS NOT ?2))
+             WHERE place <= ?3 ORDER BY answered, place",
+        )?;
+        let mut count = conn.prepare(
+            "SELECT count(*) FROM identity_transitions
+             WHERE from_identity_id = ?1 AND to_identity_id IS NOT ?2",
         )?;
         let chain = self.chain_identities(conn)?;
-        let mut out = Vec::new();
+        let limit = i64::try_from(MAX_SHOWN).unwrap_or(i64::MAX);
+        let (mut out, mut more) = (Vec::new(), 0);
         for (at, (from, _)) in chain.iter().enumerate() {
             let followed = chain.get(at + 1).map(|(to, _)| *to);
-            let limit = i64::try_from(MAX_SHOWN).unwrap_or(i64::MAX);
+            let but = followed.map(|f| f.to_vec());
             let found = rivals
-                .query_map(
-                    params![&from[..], followed.map(|f| f.to_vec()), limit],
-                    |r| r.get::<_, Vec<u8>>(0),
-                )?
+                .query_map(params![&from[..], but, limit], |r| {
+                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, bool>(2)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if found.is_empty() {
                 continue;
             }
-            for to in followed
-                .into_iter()
-                .chain(found.iter().filter_map(|to| to16(to)))
-            {
-                out.push(self.identity_side(conn, from, &to, followed == Some(to))?);
+            let all: i64 = count.query_row(params![&from[..], but], |r| r.get(0))?;
+            more += usize::try_from(all).unwrap_or(0) - found.len();
+            if let Some(to) = followed {
+                out.push(self.identity_side(conn, from, &to, true, true)?);
+            }
+            for (to, answered) in found {
+                let to = to16(&to).unwrap_or_default();
+                out.push(self.identity_side(conn, from, &to, false, answered)?);
             }
         }
-        Ok(out)
+        Ok((out, more))
     }
 
     /// What a person is told of the replacement of `from` by `to`.
@@ -390,6 +415,7 @@ impl Engine {
         from: &Id,
         to: &Id,
         followed: bool,
+        answered: bool,
     ) -> rusqlite::Result<IdentitySide> {
         let (maker, made_at, payload): (Vec<u8>, i64, Vec<u8>) = conn.query_row(
             "SELECT emitter_device_id, hlc_physical_ms, payload
@@ -398,24 +424,81 @@ impl Engine {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let maker = to16(&maker).unwrap_or_default();
+        let mine = maker == self.keychain.device_id();
         let roster = roster_of(&payload);
         // The maker writes the names in the roster, so only one that this device has from
         // elsewhere is said.
         let mut devices = Vec::new();
         for id in &roster {
-            devices.extend(super::notify::name_of(conn, id)?);
+            devices.extend(name_of(conn, id)?);
         }
+        let head = self.current_identity(conn)?.identity_id;
+        let known: Option<(bool, bool)> = conn
+            .query_row(
+                "SELECT identity_id IS ?2, admitted_after_revocation FROM devices
+                 WHERE device_id = ?1",
+                params![&maker[..], &head[..]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let removed = !mine && self.is_known_to_be_removed(conn, &maker)?;
+        let removal = if removed {
+            self.removal_of(conn, &maker)?
+        } else {
+            Removal::default()
+        };
         Ok(IdentitySide {
             replaced_identity_id: *from,
             identity_id: *to,
             maker,
-            maker_name: super::notify::name_of(conn, &maker)?,
-            maker_removed: self.is_known_to_be_removed(conn, &maker)?,
+            maker_name: name_of(conn, &maker)?,
+            maker_short_id: self.short_id(conn, &maker)?,
+            maker_removed: removed,
+            maker_removed_by: removal.by,
+            maker_removed_here: removal.here,
+            remover_removed: removal.remover_removed,
+            maker_in_account: mine || (!removed && known.is_some_and(|(member, _)| member)),
+            maker_new_after_removal: !mine && known.is_some_and(|(_, late)| late),
             made_at_ms: u64::try_from(made_at).unwrap_or(0),
             names_this_device: roster.contains(&self.keychain.device_id()),
             unknown_devices: roster.len() - devices.len(),
             devices,
             followed,
+            answered,
+        })
+    }
+
+    /// Who removed `device`, and whether that one was removed as well.
+    ///
+    /// Read from every removal that is stored, and not only from those that count here. Of
+    /// two devices that removed each other only the one that was heard first counts, and
+    /// the person has to know of both.
+    fn removal_of(&self, conn: &Connection, device: &Id) -> rusqlite::Result<Removal> {
+        let me = self.keychain.device_id();
+        let by: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT sender FROM device_revoke_ops WHERE revoked_device_id = ?1
+                 ORDER BY sender IS NOT ?2, op_hlc_ms, op_hlc_logical, sender LIMIT 1",
+                params![&device[..], &me[..]],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(by) = by.as_deref().and_then(to16) else {
+            return Ok(Removal::default());
+        };
+        let here = by == me;
+        Ok(Removal {
+            by: if here {
+                None
+            } else {
+                Some(self.described(conn, &by)?)
+            },
+            here,
+            remover_removed: conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM device_revoke_ops WHERE revoked_device_id = ?1)",
+                [&by[..]],
+                |r| r.get(0),
+            )?,
         })
     }
 

@@ -128,12 +128,14 @@ fn security_events_are_what_happened_after_this_device_joined() {
         ],
         "the other devices are told of both"
     );
-    let name = |e: &Engine, db: &Db| device_list_row(e, db, &a.keychain.device_id()).nickname;
+    let row = device_list_row(&b, &bdb, &a.keychain.device_id());
+    let id = crate::bytes::hex_bytes(&row.device_id);
+    let named = format!("{} ({})", row.nickname, &id[..16]);
     assert!(b
         .security_events(&bdb)
         .unwrap()
         .iter()
-        .all(|e| !e.this_device && e.by.as_ref() == Some(&name(&b, &bdb))));
+        .all(|e| !e.this_device && e.by.as_ref() == Some(&named)));
 
     // A revocation names its subject on each device.
     *a_clock.0.lock() = T0 + 240_000;

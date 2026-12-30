@@ -13,26 +13,26 @@ use crate::queries::IdentitySide;
 use rand::seq::SliceRandom;
 use rand::SeedableRng;
 
-const LAPTOP: usize = FOUNDER;
+pub(super) const LAPTOP: usize = FOUNDER;
 /// What orders above everything an honest device writes in these tests.
-const HIGH: (u32, u64) = (90, T0 + 60_000);
-const LOW: (u32, u64) = (2, T0 + 1);
+pub(super) const HIGH: (u32, u64) = (90, T0 + 60_000);
+pub(super) const LOW: (u32, u64) = (2, T0 + 1);
 
 /// A replacement of the identity, as a device hears of it.
 #[derive(Clone)]
-struct Replaced {
-    op: InnerOp,
-    to: [u8; 16],
-    by: [u8; 16],
-    at: (u32, u64),
+pub(super) struct Replaced {
+    pub(super) op: InnerOp,
+    pub(super) to: [u8; 16],
+    pub(super) by: [u8; 16],
+    pub(super) at: (u32, u64),
 }
 
 /// The laptop at 0, `paired` devices that it paired, and N after them.
-fn devices(paired: u8) -> Vec<Node> {
+pub(super) fn devices(paired: u8) -> Vec<Node> {
     restored_beside(paired + 1)
 }
 
-fn replaces(n: &[Node], by: usize, keeps: &[usize], at: (u32, u64)) -> Replaced {
+pub(super) fn replaces(n: &[Node], by: usize, keeps: &[usize], at: (u32, u64)) -> Replaced {
     replaces_and(n, by, keeps, &[], at, false)
 }
 
@@ -52,17 +52,17 @@ fn replaces_and(
     Replaced { op, to, by, at }
 }
 
-fn hears(n: &mut Node, what: &Replaced) {
+pub(super) fn hears(n: &mut Node, what: &Replaced) {
     let at = Hlc::at(what.at.1);
     apply_control_at(&n.e, &mut n.db, &what.op, &what.by, at, what.at.0);
 }
 
-fn head(n: &Node) -> [u8; 16] {
+pub(super) fn head(n: &Node) -> [u8; 16] {
     n.e.current_identity(n.db.conn()).unwrap().identity_id
 }
 
 /// Everything each of `who` wrote reaches the others, their words among it.
-fn talk(n: &mut [Node], who: &[usize]) {
+pub(super) fn talk(n: &mut [Node], who: &[usize]) {
     for _ in 0..3 {
         for (i, j) in who.iter().flat_map(|i| who.iter().map(move |j| (*i, *j))) {
             if i != j {
@@ -73,26 +73,28 @@ fn talk(n: &mut [Node], who: &[usize]) {
     }
 }
 
-/// The person chooses `side` on this device.
-fn chooses(n: &mut Node, side: [u8; 16]) -> CommandResult {
-    let identity = EntityRef::new(EntityKind::Identity, side);
-    n.e.apply(&mut n.db, Command::FollowIdentity { identity })
+/// The person chooses `side` on this device, with all that is listed on screen.
+pub(super) fn chooses(n: &mut Node, side: [u8; 16]) -> CommandResult {
+    let id = |side| EntityRef::new(EntityKind::Identity, side);
+    let shown = sides(n).iter().map(|s| id(s.identity_id)).collect();
+    let identity = id(side);
+    n.e.apply(&mut n.db, Command::FollowIdentity { identity, shown })
         .unwrap()
 }
 
-fn sides(n: &Node) -> Vec<IdentitySide> {
-    n.e.identity_sides(n.db.conn()).unwrap()
+pub(super) fn sides(n: &Node) -> Vec<IdentitySide> {
+    n.e.identity_sides(n.db.conn()).unwrap().0
 }
 
 /// What the person is told that hangs on several replacements.
-fn told(n: &Node) -> Vec<K> {
+pub(super) fn told(n: &Node) -> Vec<K> {
     let events = n.e.security_events(&n.db).unwrap();
     let of = |k: &K| matches!(k, K::IdentityContested | K::IdentityRefused);
     events.into_iter().map(|e| e.kind).filter(of).collect()
 }
 
 /// Every device hears N's removal of the laptop, and nothing more.
-fn all_hear_the_removal(n: &mut [Node]) {
+pub(super) fn all_hear_the_removal(n: &mut [Node]) {
     let (laptop, by) = (n[LAPTOP].id(), n.len() - 1);
     let (left, right) = n.split_at_mut(by);
     for node in left.iter_mut().skip(1) {
@@ -106,13 +108,13 @@ fn engine(seed: u8) -> Engine {
     engine_random_keys(ROOT, [seed; 32], Arc::new(FakeClock(PLMutex::new(T0))))
 }
 
-fn all_but(n: &[Node], out: usize) -> Vec<usize> {
+pub(super) fn all_but(n: &[Node], out: usize) -> Vec<usize> {
     (0..n.len()).filter(|i| *i != out).collect()
 }
 
 /// N's replacement, which leaves the laptop out, and the laptop's, which keeps everybody
 /// but N and ranks above it.
-fn two_sides(n: &[Node]) -> (Replaced, Replaced) {
+pub(super) fn two_sides(n: &[Node]) -> (Replaced, Replaced) {
     let new = n.len() - 1;
     let ours = replaces(n, new, &all_but(n, LAPTOP), LOW);
     (ours, replaces(n, LAPTOP, &all_but(n, new), HIGH))
@@ -192,7 +194,7 @@ fn a_device_that_followed_the_laptop_stays_until_the_person_chooses() {
         assert!(chooses(&mut n[A], ours.to).recovery_code_retired);
         assert_eq!(head(&n[A]), ours.to);
         assert_eq!(n[A].e.keychain.identity_id(), ours.to, "it has its share");
-        assert!(sides(&n[A]).is_empty() && told(&n[A]).is_empty());
+        assert!(sides(&n[A]).iter().all(|s| s.answered) && told(&n[A]).is_empty());
         hears(&mut n[A], &theirs);
         assert_eq!(head(&n[A]), ours.to);
     }
@@ -208,10 +210,17 @@ fn a_choice_to_stay_is_kept() {
         hears(&mut n[A], op);
     }
     assert!(!chooses(&mut n[A], ours.to).recovery_code_retired);
-    assert_eq!((head(&n[A]), sides(&n[A]).len()), (ours.to, 0));
+    assert_eq!((head(&n[A]), told(&n[A])), (ours.to, vec![]));
     hears(&mut n[A], &next);
-    let shown: Vec<_> = sides(&n[A]).iter().map(|s| s.identity_id).collect();
-    assert_eq!(shown, [ours.to, next.to]);
+    let shown: Vec<_> = sides(&n[A])
+        .iter()
+        .map(|s| (s.identity_id, s.answered))
+        .collect();
+    assert_eq!(
+        shown,
+        [(ours.to, true), (next.to, false), (theirs.to, true)]
+    );
+    assert_eq!(told(&n[A]), [K::IdentityContested]);
     assert_eq!(head(&n[A]), ours.to);
 }
 
@@ -233,7 +242,13 @@ fn a_choice_that_leaves_this_device_out_says_so() {
 
     let identity = EntityRef::new(EntityKind::Identity, [7; 16]);
     let Node { e, db } = &mut n[new];
-    let refused = e.apply(db, Command::FollowIdentity { identity });
+    let refused = e.apply(
+        db,
+        Command::FollowIdentity {
+            identity,
+            shown: vec![],
+        },
+    );
     assert!(matches!(refused, Err(EngineError::NotFound(_))));
     assert_eq!(head(&n[new]), theirs.to);
 }

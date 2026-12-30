@@ -11,7 +11,7 @@ use super::preferences::read_preferences;
 use super::review::read_live_tasks;
 use super::stream::read_stream;
 use super::{Engine, EngineError};
-use crate::alerts::{SecurityEvent, SecurityEventKind as K};
+use crate::alerts::{Removal, SecurityEvent, SecurityEventKind as K};
 use crate::queries::{IdentitySide, QueryResult};
 use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
@@ -276,6 +276,7 @@ impl Engine {
                 at_ms: ms(at),
                 nickname: Some(nickname),
                 by: None,
+                removal: None,
                 this_device: false,
             });
         }
@@ -304,6 +305,7 @@ impl Engine {
                 at_ms: ms(at),
                 nickname,
                 by: by.map(|by| name_of(conn, &by)).transpose()?.flatten(),
+                removal: None,
                 this_device: subject == me,
             });
         }
@@ -325,7 +327,12 @@ impl Engine {
                 subject: f.to,
                 at_ms: ms(f.at_ms),
                 nickname: None,
-                by: if mine { None } else { name_of(conn, &f.maker)? },
+                by: if mine {
+                    None
+                } else {
+                    Some(self.described(conn, &f.maker)?)
+                },
+                removal: None,
                 this_device: mine,
             });
         }
@@ -342,8 +349,8 @@ impl Engine {
     ) -> rusqlite::Result<Vec<SecurityEvent>> {
         let mut out = Vec::new();
         // The maker of a replacement chooses its date, so these are told whatever it says.
-        let sides = self.identity_sides(conn)?;
-        for side in sides.iter().filter(|side| !side.followed) {
+        let (sides, _) = self.identity_sides(conn)?;
+        for side in sides.iter().filter(|side| !side.answered) {
             let chosen = |s: &IdentitySide| {
                 s.followed && s.replaced_identity_id == side.replaced_identity_id
             };
@@ -356,7 +363,12 @@ impl Engine {
                 subject: side.identity_id,
                 at_ms: side.made_at_ms,
                 nickname: None,
-                by: side.maker_name.clone(),
+                by: Some(self.described(conn, &side.maker)?),
+                removal: side.maker_removed.then(|| Removal {
+                    by: side.maker_removed_by.clone(),
+                    here: side.maker_removed_here,
+                    remover_removed: side.remover_removed,
+                }),
                 this_device: side.maker == self.keychain.device_id(),
             });
         }
@@ -374,6 +386,7 @@ impl Engine {
                 at_ms: u64::try_from(cut.unwrap_or(0)).unwrap_or(0),
                 nickname: name_of(conn, &device)?,
                 by: None,
+                removal: None,
                 this_device: false,
             });
         }
@@ -408,6 +421,42 @@ pub(super) fn name_of(
         |r| r.get(0),
     )
     .optional()
+}
+
+impl Engine {
+    /// The start of `device`'s id, as a person compares it: 16 hex digits, or all of them
+    /// where another device that this one has heard of, or this one itself, begins with the
+    /// same. A device chooses its own id, so a made-up one can begin like any other.
+    pub(super) fn short_id(
+        &self,
+        conn: &rusqlite::Connection,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<String> {
+        let alike: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM (SELECT device_id AS id FROM devices
+                                           UNION SELECT emitter_device_id FROM identity_transitions
+                                           UNION SELECT ?2)
+                            WHERE id != ?1 AND substr(id, 1, 8) = substr(?1, 1, 8))",
+            [&device[..], &self.keychain.device_id()[..]],
+            |r| r.get(0),
+        )?;
+        let digits = if alike { 32 } else { 16 };
+        Ok(crate::bytes::hex_bytes(device)[..digits].to_owned())
+    }
+
+    /// `device` by its name and [`Self::short_id`], or by that alone where it has no name
+    /// here.
+    pub(super) fn described(
+        &self,
+        conn: &rusqlite::Connection,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<String> {
+        let id = self.short_id(conn, device)?;
+        Ok(match name_of(conn, device)? {
+            Some(name) if !name.is_empty() => format!("{name} ({id})"),
+            _ => id,
+        })
+    }
 }
 
 #[cfg(test)]

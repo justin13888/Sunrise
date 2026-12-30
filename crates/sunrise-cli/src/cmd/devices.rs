@@ -497,6 +497,7 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
             strings::devices::revoked_unfinished(&hex16(&target))
         );
     }
+    println!("  - {}", strings::common::identity_notice::check_devices());
     print_revocation_authority(&outcome);
     println!("  - {}", strings::devices::no_recertify());
     // Said on the effective branch only: a gated revocation revoked nothing,

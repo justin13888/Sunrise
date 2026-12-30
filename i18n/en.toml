@@ -27,23 +27,32 @@
 product_name = "Sunrise"
 
 [common.identity_notice]
-# Security notifications about the account identity, the key that says which devices are
-# in the account. {name} is a device's name, or `a_device` where it is not known. Each
-# title is a few words; each body says what happened and what to do.
+# Security notifications about who decides which devices are in the account. A device
+# "renews the list of your devices" when another one is removed or a new recovery code is
+# made. Two devices can each do that, and one of them can be a removed one. {name} is a
+# device's name with the start of its id in brackets, or `a_device`. Each title is a few
+# words; each body says what happened, that nothing changes by itself, and what to do.
 a_device = "A device"
-replaced_title = "Account identity replaced"
-replaced_body = "This was done by {name}. If you had removed {name}, choose another identity on this device, or remove this device and pair it again."
-# Two devices replaced the identity, and this one stays with what it has until the person
-# chooses. Must keep that a removed device may be behind either.
-contested_title = "Choose an account identity"
-contested_body = "{name} replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose."
-contested_own_body = "This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose."
-# {name} was removed from the account and signed a replacement of its identity anyway.
-refused_title = "A removed device was refused"
-refused_body = "{name} was removed and then replaced the account identity. This device did not follow it. If {name} should not have been removed, compare them under Devices and choose."
-# {name} was removed on a device that cannot replace the identity.
+replaced_title = "Your list of devices was renewed"
+replaced_body = "{name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again."
+# Several devices renewed the list, and this one stays with what it has until the person
+# chooses.
+contested_title = "Which device is yours?"
+contested_body = "{name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours."
+contested_own_body = "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours."
+# {name} was removed from the account and renewed the list anyway. Nothing changed here.
+refused_title = "A removed device renewed your list of devices"
+refused_body = "{name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether {name} is yours."
+refused_here_body = "You removed {name} on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose {name} under Devices only if removing it was a mistake."
+# {remover} removed {name}. Must not say which of the two is right.
+refused_by_body = "{remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours."
+# The same, where {remover} was removed too. Must keep that this device cannot tell.
+refused_both_body = "{remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose."
+# {name} was removed on a device that cannot finish the removal.
 unfinished_title = "Finish removing {name}"
-unfinished_body = "{name} was removed, but may still be able to speak for your account. Remove it again on this device to finish."
+unfinished_body = "{name} was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too."
+# After every removal, below what it did.
+check_devices = "Look through the list of devices, and remove any you do not know: a removed device may have added one."
 
 [web.app]
 # <title> of the web client, and its page heading.
@@ -209,33 +218,53 @@ nav_adrs = "Decisions"
 nav_roadmap = "Roadmap"
 
 [apple.identity_sides]
-# Above the device list, where two devices each replaced the account identity, the key
-# that says which devices are in the account, and the person has to choose which one this
-# device follows. A removed device can be behind one of them. {device} is the platform's
-# word for the device in the hand ("Mac"); {name} is the device that made one.
-title = "Choose an Account Identity"
-note = "More than one device replaced your account identity, and a device you removed may be behind one of them. This {device} stays with what it follows until you choose."
-made_by = "Made by {name}, {date}"
-followed = "This {device} follows it."
-maker_removed = "The device that made it was removed from the account."
-leaves_out = "It does not keep this {device}, which would have to be paired again."
+# Above the device list, where several devices each renewed the list of devices in the
+# account, and the person says which of them is theirs. One can be a removed device, or one
+# that a removed device made up under any name. {device} is the platform's word for the
+# device in the hand ("Mac"); {name} is the device that renewed the list. Say nothing of an
+# "account identity" here: the question is which device the person owns.
+title = "Which Device Is Yours?"
+note = "More than one device renewed the list of devices in your account. One of them may be a device you removed, or a stranger's under a name you know. This {device} stays with the one marked below until you choose. To check, open this list on the other device and compare the id."
+# In place of `note` and the list, once the person has chosen.
+settled = "Several devices renewed the list of devices in your account, and you chose one."
+show_all = "Review the Choice…"
+# {count} is how many are not in the list.
+more = "{count, plural, one {# more is not shown.} other {# more are not shown.}} The devices this {device} has known longest come first."
+date = "Renewed the list on {date}"
+followed = "This {device} goes with it now."
+removed_here = "You removed it on this {device}."
+# {remover} is another device.
+removed_by = "{remover} removed it."
+removed = "It was removed from your account."
+remover_removed = "{remover} was removed as well, so this {device} cannot tell which of the two is yours."
+not_member = "It is not in your account, as far as this {device} knows."
+new_after_removal = "This {device} first heard of it after a device was removed."
+leaves_out = "This {device} is not on its list, and would have to be paired again as a new device."
 # {devices} is a list of device names.
-keeps = "Keeps {devices}."
-keeps_unknown = "{count, plural, one {Keeps # device this one does not know.} other {Keeps # devices this one does not know.}}"
+keeps = "On its list: {devices}."
+keeps_unknown = "{count, plural, one {On its list is also # device this one does not know.} other {On its list are also # devices this one does not know.}}"
 # Buttons. `keep` stays with the one that is followed and ends the question.
 keep = "Keep This One"
-follow = "Follow This One…"
-# What hides the button `follow_anyway` for one that a removed device made.
-follow_removed = "If you are sure the removal was a mistake"
-follow_anyway = "Follow It Anyway…"
-confirm_title = "Follow the identity made by {name}?"
-confirm_message = "{name} made it on {date}. That device then decides, with the ones it keeps, who is in your account. If you do not know that device, stay with what this {device} follows."
-# First in that dialog, where {name} was removed from the account.
-confirm_removed = "{name} was removed from your account. Whoever has it would decide which devices are in the account."
-confirm = "Follow {name}"
-stay = "Stay as It Is"
-chosen = "This device now follows the account identity made by {name}."
-chosen_pair_again = "It does not keep this device. Pair this device again with one that follows the same identity."
+follow = "This One Is Mine…"
+# A button in place of the two above, where there is a reason to doubt the device. It only
+# shows the button `follow_anyway` or `keep_anyway`.
+doubted = "I Know This Device"
+follow_anyway = "Go with It Anyway…"
+keep_anyway = "Keep It Anyway…"
+# The confirmation. {name} is the device's name with the start of its id.
+confirm_title = "Go with {name}?"
+confirm_message = "It renewed the list on {date}. From then on this {device} shares what is new only with the devices on that list, and {name} can add and remove devices. If you do not know it, leave things as they are."
+# First in that dialog, above the reasons, where there is one to doubt the device.
+confirm_doubted = "Be sure that {name} is yours. Whoever has it would decide which devices are in your account."
+# Last in that dialog, where the device in the hand has to be paired again. Must keep that
+# unsent changes can be lost.
+confirm_unsent = "Pairing again starts with an empty vault. Anything this {device} has not sent to your other devices by then stays behind."
+confirm_unsent_offline = "This {device} is not up to date with your others now. Connect it first."
+confirm = "Go with {name}"
+confirm_keep = "Keep {name}"
+stay = "Leave as It Is"
+chosen = "This device now goes with {name}."
+chosen_pair_again = "This device is not on its list. Pair this device again with one that is."
 chosen_code = "A recovery code made before this choice no longer works. Make a new one on a device that can."
 
 [apple.devices]
@@ -3775,13 +3804,13 @@ USAGE:
     sunrise identity status      the account's identity chain: its stable name,
                                  the identity in force, and whether this device
                                  still speaks for it
-    sunrise identity sides       the replacements of the account identity to
-                                 choose between, if two devices made one: who
-                                 made each, when, and which devices it keeps
-    sunrise identity choose <id> [--yes] [--made-by-removed-device]
-                                 follow that replacement on this device, or
-                                 keep the one it follows. A device never moves
-                                 by itself
+    sunrise identity sides       the devices that renewed the list of devices in
+                                 your account, if more than one did: which is
+                                 yours, and what each has on its list
+    sunrise identity choose <id> [--yes] [--i-know-this-device]
+                                 go with that one on this device, or stay with
+                                 the one it goes with. A device never changes
+                                 by itself, and you can choose again
     sunrise identity rotate [--keep-code]
                                  replace the account identity, keeping every
                                  current device, and print a new recovery code:
@@ -5002,34 +5031,51 @@ can_seal = "this device can seal a recovery code"
 cannot_seal = "this device cannot seal a recovery code"
 can_sponsor = "this device can add another device"
 cannot_sponsor = "this device was added by pairing and cannot add another; run `sunrise pair` on the device the account was created on"
-# Under `made by` in `sunrise identity status`, where several devices replaced the account
-# identity and the person has not chosen. Must keep the command.
-contested = "more than one device replaced the account identity, and a device you removed may be behind one of them. This device stays with what it has until you choose: run `sunrise identity sides`"
+# Under `made by` in `sunrise identity status`, where several devices renewed the list of
+# devices in the account and the person has not said which is theirs. Must keep the command.
+contested = "more than one device renewed the list of devices in your account, and one of them may be a device you removed. This device stays with the one it has until you choose: run `sunrise identity sides`"
 # `sunrise identity sides`, where there is nothing to choose.
-no_sides = "there is nothing to choose: no other replacement of the account identity is here"
-# Under the list of `sunrise identity sides`. Must keep the command.
-sides_note = "Nothing changes until you choose. A device you removed may have made one of these. To choose one, or to keep the one you follow: sunrise identity choose <id>"
-# Labels after a side in that list, and the device names it keeps. {devices} is a list of
-# names; {count} is how many more there are that this device does not know.
-side_followed = "followed on this device"
-side_removed = "made by a device that was removed"
-side_leaves_out = "does not keep this device: choosing it means pairing this device again"
-side_keeps = "keeps {devices}"
-side_keeps_unknown = "{count, plural, one {and # device this one does not know} other {and # devices this one does not know}}"
-choose_usage = "usage: identity choose <id> [--yes] [--made-by-removed-device]"
+no_sides = "there is nothing to choose: no other device renewed the list of devices in your account"
+# Above and below the list of `sunrise identity sides`. Must keep the commands.
+sides_question = "Which of these devices is yours? Each of them renewed the list of devices in your account. One may be a device you removed, or a stranger's under a name you know."
+sides_settled = "You have chosen between these devices. If that was wrong, choose again."
+sides_note = "This device stays with the one it goes with until you choose. To check an id, run `sunrise devices` on the other device."
+sides_more = "{count, plural, one {# more is not shown.} other {# more are not shown.}} The devices this one has known longest come first."
+# After a choice, above the others that were there.
+sides_left = "These were there too. You are not asked about them again, and can still choose one:"
+# Under one of them. {name} is a device, {date} is when it renewed the list, and {id} is
+# what to type.
+side_made = "renewed the list on {date}"
+side_choose = "to choose it: sunrise identity choose {id}"
+side_followed = "this device goes with it now"
+side_removed_here = "you removed it on this device"
+side_removed_by = "{remover} removed it"
+side_removed = "it was removed from your account"
+side_remover_removed = "{remover} was removed as well, so this device cannot tell which of the two is yours"
+side_not_member = "it is not in your account, as far as this device knows"
+side_new_after_removal = "this device first heard of it after a device was removed"
+side_leaves_out = "this device is not on its list, and would have to be paired again as a new device"
+side_keeps = "on its list: {devices}"
+side_keeps_unknown = "{count, plural, one {on its list is also # device this one does not know} other {on its list are also # devices this one does not know}}"
+choose_usage = "usage: identity choose <id> [--yes] [--i-know-this-device]"
 # {raw} is what the person typed.
-no_such_side = "`{raw}` names none of the replacements; run `sunrise identity sides`"
-# The confirmation: {name} is the device that made the chosen replacement, and {date} is
-# when. Must keep the maker, the date and the flag.
-choose_confirm = "this makes this device follow the account identity that {name} made on {date}. If you do not know that device, or you removed it, stop here. Run it again with --yes to go ahead"
-# The same, where that device was removed. Must keep the warning and both flags.
-choose_removed = "{name} was removed from the account, and whoever has it would decide which devices are in the account. Keep what this device follows, unless you are sure that the removal was wrong. To go ahead all the same, run it again with --yes --made-by-removed-device"
-chosen = "This device now follows the account identity that {name} made."
-kept = "This device keeps the account identity that {name} made, and does not ask again."
-# After a choice, where this device got no share of the chosen identity.
-chosen_pair_again = "that identity does not keep this device: pair it again with a device that follows the same one"
-# After a choice that left another identity.
-chosen_code = "a recovery code made for the identity you left no longer works. Make a new one with `sunrise identity new-code`, on a device that can"
+no_such_side = "`{raw}` names none of them; run `sunrise identity sides`"
+# The confirmation. Must keep the device, the date and the flag.
+choose_confirm = "{name} renewed the list on {date}. If you go with it, this device shares what is new only with the devices on that list, and {name} can add and remove devices. If you do not know it, stop here. Run it again with --yes to go ahead"
+# The same, where there is a reason to doubt the device. {why} is one or more of the lines
+# above, in one line. Must keep both flags.
+choose_doubted = "be sure that {name} is yours ({why}). Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device"
+# After either, where this device has to be paired again. Must keep that unsent changes can
+# be lost.
+choose_unsent = "This device is not on its list. Pairing it again starts with an empty vault, and anything it has not sent to your other devices by then stays behind."
+# {cause} is why this device could not send what it has.
+choose_unsent_now = "It may have changes that it has not sent ({cause}). Run `sunrise sync --once` first."
+chosen = "This device now goes with {name}."
+kept = "This device stays with {name}."
+# After a choice, where this device is not on the list that was chosen.
+chosen_pair_again = "this device is not on its list: pair it again with one that is"
+# After a choice that ended a recovery code.
+chosen_code = "a recovery code made before this choice no longer works. Make a new one with `sunrise identity new-code`, on a device that can"
 # Before a removal or `identity rotate`, where the relay could not be asked first. {cause}
 # is why. Must keep the advice.
 not_synced_first = "this was not checked with the relay first ({cause}). If another of your devices does the same meanwhile, you will have to choose between the two. It is better done online"

@@ -538,6 +538,9 @@ pub enum Command {
     FollowIdentity {
         /// [`crate::queries::IdentitySide::identity_id`].
         identity: EntityRef,
+        /// The ones that the person was shown. They are not asked about these again, and
+        /// are asked about any other.
+        shown: Vec<EntityRef>,
     },
     /// Rename **this** device.
     ///

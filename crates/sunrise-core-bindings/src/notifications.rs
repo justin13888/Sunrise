@@ -186,6 +186,12 @@ pub enum IdentityNotice {
     Refused {
         /// The device's name, where it is known.
         by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+        /// Whether the person removed it on this device.
+        removed_here: bool,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
     },
     /// `device` was removed and may hold the identity's secret still.
     RemovalUnfinished {
@@ -201,7 +207,17 @@ impl From<plan::IdentityNotice> for IdentityNotice {
             plan::IdentityNotice::Contested { by, this_device } => {
                 Self::Contested { by, this_device }
             }
-            plan::IdentityNotice::Refused { by } => Self::Refused { by },
+            plan::IdentityNotice::Refused {
+                by,
+                removed_by,
+                removed_here,
+                remover_removed,
+            } => Self::Refused {
+                by,
+                removed_by,
+                removed_here,
+                remover_removed,
+            },
             plan::IdentityNotice::RemovalUnfinished { device } => {
                 Self::RemovalUnfinished { device }
             }

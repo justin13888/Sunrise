@@ -47,6 +47,18 @@ pub enum SecurityEventKind {
     RemovalUnfinished,
 }
 
+/// Who removed a device, as far as this one knows.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Removal {
+    /// The device that did it, by name and the start of its id, where that is another one.
+    pub by: Option<String>,
+    /// Whether the person did it on this device.
+    pub here: bool,
+    /// Whether the device that did it was removed as well. Then this device cannot tell
+    /// which of the two is the person's.
+    pub remover_removed: bool,
+}
+
 /// One security event this replica knows of, from after this device joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityEvent {
@@ -62,7 +74,11 @@ pub struct SecurityEvent {
     pub nickname: Option<String>,
     /// The device that did it, where that was another one: which device removed this
     /// one, replaced the account identity, or made the replacement that is in question.
+    /// The last two are named with the start of the device's id, since a removed device
+    /// can make one up under any name.
     pub by: Option<String>,
+    /// For a replacement by a removed device: how it came to be removed.
+    pub removal: Option<Removal>,
     /// Whether the event is about this device: its own revocation, or an identity it
     /// replaced itself.
     pub this_device: bool,

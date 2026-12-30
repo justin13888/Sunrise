@@ -23,65 +23,107 @@ enum L10n {
     }
 
     enum IdentitySides {
-        /// Choose an Account Identity
+        /// Which Device Is Yours?
         static var title: String { L10n.tr("apple.identity_sides.title") }
-        /// More than one device replaced your account identity, and a device you removed may be behind one of them. This {device} stays with what it follows until you choose.
+        /// More than one device renewed the list of devices in your account. One of them may be a device you removed, or a stranger's under a name you know. This {device} stays with the one marked below until you choose. To check, open this list on the other device and compare the id.
         static func note(device: String) -> String {
             L10n.tr("apple.identity_sides.note", device)
         }
-        /// Made by {name}, {date}
-        static func madeBy(name: String, date: String) -> String {
-            L10n.tr("apple.identity_sides.made_by", name, date)
+        /// Several devices renewed the list of devices in your account, and you chose one.
+        static var settled: String { L10n.tr("apple.identity_sides.settled") }
+        /// Review the Choice…
+        static var showAll: String { L10n.tr("apple.identity_sides.show_all") }
+        /// {count, plural, one {# more is not shown.} other {# more are not shown.}} The devices this {device} has known longest come first.
+        static func more(count: Int, device: String) -> String {
+            L10n.tr("apple.identity_sides.more", count, device)
         }
-        /// This {device} follows it.
+        /// Renewed the list on {date}
+        static func date(date: String) -> String {
+            L10n.tr("apple.identity_sides.date", date)
+        }
+        /// This {device} goes with it now.
         static func followed(device: String) -> String {
             L10n.tr("apple.identity_sides.followed", device)
         }
-        /// The device that made it was removed from the account.
-        static var makerRemoved: String { L10n.tr("apple.identity_sides.maker_removed") }
-        /// It does not keep this {device}, which would have to be paired again.
+        /// You removed it on this {device}.
+        static func removedHere(device: String) -> String {
+            L10n.tr("apple.identity_sides.removed_here", device)
+        }
+        /// {remover} removed it.
+        static func removedBy(remover: String) -> String {
+            L10n.tr("apple.identity_sides.removed_by", remover)
+        }
+        /// It was removed from your account.
+        static var removed: String { L10n.tr("apple.identity_sides.removed") }
+        /// {remover} was removed as well, so this {device} cannot tell which of the two is yours.
+        static func removerRemoved(remover: String, device: String) -> String {
+            L10n.tr("apple.identity_sides.remover_removed", remover, device)
+        }
+        /// It is not in your account, as far as this {device} knows.
+        static func notMember(device: String) -> String {
+            L10n.tr("apple.identity_sides.not_member", device)
+        }
+        /// This {device} first heard of it after a device was removed.
+        static func newAfterRemoval(device: String) -> String {
+            L10n.tr("apple.identity_sides.new_after_removal", device)
+        }
+        /// This {device} is not on its list, and would have to be paired again as a new device.
         static func leavesOut(device: String) -> String {
             L10n.tr("apple.identity_sides.leaves_out", device)
         }
-        /// Keeps {devices}.
+        /// On its list: {devices}.
         static func keeps(devices: String) -> String {
             L10n.tr("apple.identity_sides.keeps", devices)
         }
-        /// {count, plural, one {Keeps # device this one does not know.} other {Keeps # devices this one does not know.}}
+        /// {count, plural, one {On its list is also # device this one does not know.} other {On its list are also # devices this one does not know.}}
         static func keepsUnknown(count: Int) -> String {
             L10n.tr("apple.identity_sides.keeps_unknown", count)
         }
         /// Keep This One
         static var keep: String { L10n.tr("apple.identity_sides.keep") }
-        /// Follow This One…
+        /// This One Is Mine…
         static var follow: String { L10n.tr("apple.identity_sides.follow") }
-        /// If you are sure the removal was a mistake
-        static var followRemoved: String { L10n.tr("apple.identity_sides.follow_removed") }
-        /// Follow It Anyway…
+        /// I Know This Device
+        static var doubted: String { L10n.tr("apple.identity_sides.doubted") }
+        /// Go with It Anyway…
         static var followAnyway: String { L10n.tr("apple.identity_sides.follow_anyway") }
-        /// Follow the identity made by {name}?
+        /// Keep It Anyway…
+        static var keepAnyway: String { L10n.tr("apple.identity_sides.keep_anyway") }
+        /// Go with {name}?
         static func confirmTitle(name: String) -> String {
             L10n.tr("apple.identity_sides.confirm_title", name)
         }
-        /// {name} made it on {date}. That device then decides, with the ones it keeps, who is in your account. If you do not know that device, stay with what this {device} follows.
-        static func confirmMessage(name: String, date: String, device: String) -> String {
-            L10n.tr("apple.identity_sides.confirm_message", name, date, device)
+        /// It renewed the list on {date}. From then on this {device} shares what is new only with the devices on that list, and {name} can add and remove devices. If you do not know it, leave things as they are.
+        static func confirmMessage(date: String, device: String, name: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_message", date, device, name)
         }
-        /// {name} was removed from your account. Whoever has it would decide which devices are in the account.
-        static func confirmRemoved(name: String) -> String {
-            L10n.tr("apple.identity_sides.confirm_removed", name)
+        /// Be sure that {name} is yours. Whoever has it would decide which devices are in your account.
+        static func confirmDoubted(name: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_doubted", name)
         }
-        /// Follow {name}
+        /// Pairing again starts with an empty vault. Anything this {device} has not sent to your other devices by then stays behind.
+        static func confirmUnsent(device: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_unsent", device)
+        }
+        /// This {device} is not up to date with your others now. Connect it first.
+        static func confirmUnsentOffline(device: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_unsent_offline", device)
+        }
+        /// Go with {name}
         static func confirm(name: String) -> String {
             L10n.tr("apple.identity_sides.confirm", name)
         }
-        /// Stay as It Is
+        /// Keep {name}
+        static func confirmKeep(name: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_keep", name)
+        }
+        /// Leave as It Is
         static var stay: String { L10n.tr("apple.identity_sides.stay") }
-        /// This device now follows the account identity made by {name}.
+        /// This device now goes with {name}.
         static func chosen(name: String) -> String {
             L10n.tr("apple.identity_sides.chosen", name)
         }
-        /// It does not keep this device. Pair this device again with one that follows the same identity.
+        /// This device is not on its list. Pair this device again with one that is.
         static var chosenPairAgain: String { L10n.tr("apple.identity_sides.chosen_pair_again") }
         /// A recovery code made before this choice no longer works. Make a new one on a device that can.
         static var chosenCode: String { L10n.tr("apple.identity_sides.chosen_code") }
@@ -4941,34 +4983,48 @@ enum L10n {
         enum IdentityNotice {
             /// A device
             static var aDevice: String { L10n.tr("common.identity_notice.a_device") }
-            /// Account identity replaced
+            /// Your list of devices was renewed
             static var replacedTitle: String { L10n.tr("common.identity_notice.replaced_title") }
-            /// This was done by {name}. If you had removed {name}, choose another identity on this device, or remove this device and pair it again.
+            /// {name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again.
             static func replacedBody(name: String) -> String {
                 L10n.tr("common.identity_notice.replaced_body", name)
             }
-            /// Choose an account identity
+            /// Which device is yours?
             static var contestedTitle: String { L10n.tr("common.identity_notice.contested_title") }
-            /// {name} replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose.
+            /// {name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours.
             static func contestedBody(name: String) -> String {
                 L10n.tr("common.identity_notice.contested_body", name)
             }
-            /// This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose.
+            /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours.
             static var contestedOwnBody: String { L10n.tr("common.identity_notice.contested_own_body") }
-            /// A removed device was refused
+            /// A removed device renewed your list of devices
             static var refusedTitle: String { L10n.tr("common.identity_notice.refused_title") }
-            /// {name} was removed and then replaced the account identity. This device did not follow it. If {name} should not have been removed, compare them under Devices and choose.
+            /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether {name} is yours.
             static func refusedBody(name: String) -> String {
                 L10n.tr("common.identity_notice.refused_body", name)
+            }
+            /// You removed {name} on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose {name} under Devices only if removing it was a mistake.
+            static func refusedHereBody(name: String) -> String {
+                L10n.tr("common.identity_notice.refused_here_body", name)
+            }
+            /// {remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours.
+            static func refusedByBody(remover: String, name: String) -> String {
+                L10n.tr("common.identity_notice.refused_by_body", remover, name)
+            }
+            /// {remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose.
+            static func refusedBothBody(remover: String, name: String) -> String {
+                L10n.tr("common.identity_notice.refused_both_body", remover, name)
             }
             /// Finish removing {name}
             static func unfinishedTitle(name: String) -> String {
                 L10n.tr("common.identity_notice.unfinished_title", name)
             }
-            /// {name} was removed, but may still be able to speak for your account. Remove it again on this device to finish.
+            /// {name} was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too.
             static func unfinishedBody(name: String) -> String {
                 L10n.tr("common.identity_notice.unfinished_body", name)
             }
+            /// Look through the list of devices, and remove any you do not know: a removed device may have added one.
+            static var checkDevices: String { L10n.tr("common.identity_notice.check_devices") }
         }
     }
 }
