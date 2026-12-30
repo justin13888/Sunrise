@@ -268,8 +268,13 @@ impl Storm {
             Step::Forge(how) => {
                 let writer = self.core(self.revoked);
                 let record = record_of(writer, INBOX);
+                // A member that has not heard believes the revoked device, for good where
+                // the lie is about its own place (#1648).
+                let believed = self.deaf.as_ref().is_some_and(deaf::Deaf::trusts);
                 let mut forged = match how % 4 {
-                    1 => writer.reclaimed_snapshot(&record, 1, |_, seq, _| *seq = u64::MAX >> 2),
+                    1 if !believed => {
+                        writer.reclaimed_snapshot(&record, 1, |_, seq, _| *seq = u64::MAX >> 2)
+                    }
                     2 => writer.reclaimed_snapshot(&record, 1, |_, _, root| root[0] ^= 1),
                     _ => record,
                 };
