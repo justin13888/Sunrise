@@ -392,18 +392,33 @@ the others' record goes further than it does. So a device compares what a record
 what it holds. Where the record states a place it has not reached, and lacks a write that
 stands here from below that place, or an op it would have to carry, the device takes the
 place with a root of its own and adds its side to the pin. Where it does not
-believe the place, it leaves that alone and only adds, eight times at most.
+believe the place, it leaves that alone and only adds. It does so again for each later
+record that lacks something of that log, eight times at most in a Stream.
 
 **The gap goes on being shown.** An op that may be missing counts as missing until an op has
 come for each place in the gap, or until the device reads a record that the gap's own device
 wrote: that device knows what it wrote. Where it is gone for good, that never happens, and
 the count stays, since an edit may be lost. A leap counts as skipped, as before.
 
+**It goes on counting wherever a device asks whether it has heard all of a log:**
+
+- *A copy of a file that the owner of a shared Stream removed* stays on a recipient's device,
+  since the op that is missing may restore it. So it stays for as long as the gap counts, which
+  is for good where the owner's device is gone. After a leap it goes when its time is over.
+- *A key that `core-v0.2.0` made* is sent to nobody who asks for it, and is not written under
+  while any device is removed. That build says in earlier ops, and not with the key, whom it
+  had removed and whom it sent the key to (ADR-0041 §Decision 4). The next write makes a new
+  key, and a new device has its keys from the one that pairs it. A build since says both with
+  the key.
+- *What a relay is told of a revocation* (§6) names the place below the gap, since a withdrawal
+  may be in it.
+
 **Whose clock.** The wait counts from when this vault got the op above the gap, by its own
 clock and not by a stamp of the writer's. That clock can be set forward, and would then cut
 the wait short. So another device has to have written something stamped after the wait as
 well, in any stream. Where none has, as in an account with one device in use, or one nobody
-writes in, the wait is 74 days. A clock that is wrong by more than that goes on too
+writes in, the wait is 74 days. An op that came while the clock was ahead counts from
+when the clock is right again, and never from before it was written. A clock that is wrong by more than that goes on too
 early. It costs no edit, since what comes later is applied and added. It costs a fork that
 is shown.
 
@@ -421,6 +436,10 @@ What this does not close:
 - **A device that was caught up by a record knows of no gap below it.** An op of the gap that
   comes to it later is covered, and dropped. The op's writer has another root, so the next
   digest shows the fork, and the edit comes with the pin.
+- **Nor does it know whom a `core-v0.2.0` device had removed**, where the vault-meta stream is what
+  it was caught up in, and the removal was in the gap. It may then send a key that device made
+  to the one it had removed. That takes a lost op, a relay that has dropped the log since, and a
+  key of that build. Updating every device before one is removed avoids it.
 - **An op of the gap goes past a device that is not connected when it comes.** The cursor it
   sends is above the gap, so the relay does not send it that op later. It gets the edit the
   same way, from the pin. Rejected: a cursor that stays below the gap, for which the relay

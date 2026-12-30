@@ -4,6 +4,8 @@
 use super::*;
 use std::collections::HashMap;
 
+mod late;
+
 /// The wait after which nothing can fill a gap any more, in days.
 const WAIT: u32 = 37;
 
@@ -113,13 +115,20 @@ pub(super) async fn edits_of(core: &Core) -> Vec<String> {
 /// Inbox as all there is to read.
 pub(super) async fn paired_later(account: &Account, by: &Arc<Core>, relay: &Relay) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
-    let new = behind_as(41, by, repair_cfg(&account.clock, dir.path())).await;
-    for op in by.own_stream_ops(META_STREAM) {
-        let _ = new.apply_remote_all(&op).await;
+    edits_of(&joins(account, by, relay, dir.path()).await).await
+}
+
+/// The device of [`paired_later`], with its vault in `dir`.
+async fn joins(account: &Account, by: &Arc<Core>, relay: &Relay, dir: &Path) -> Core {
+    let new = behind_as(41, by, repair_cfg(&account.clock, dir)).await;
+    for core in std::iter::once(by).chain(&account.devices) {
+        for op in core.own_stream_ops(META_STREAM) {
+            let _ = new.apply_remote_all(&op).await;
+        }
     }
     let pinned = relay.lock().pinned.clone().expect("a record is pinned");
     new.apply_stream_snapshot(&pinned).unwrap();
-    edits_of(&new).await
+    new
 }
 
 /// The whole path: a restore whose old vault cannot be read, an edit by each

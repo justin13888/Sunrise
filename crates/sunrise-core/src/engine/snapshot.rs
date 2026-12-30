@@ -85,11 +85,10 @@ use sunrise_storage::{Db, DbError};
 use super::chain::{claim_missing, frontier, held_op_hash, settle_below_floor};
 use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor, Reach};
 use super::groups::event_of;
+use super::joined_fork::note_joined;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
-use super::passed::{
-    lacking, note_lacking, note_other, note_passed_by, own_root, settle_by_writer, Body,
-};
+use super::passed::{lacking, note_lacking, note_passed_by, own_root, settle_by_writer, Body};
 use super::{Engine, EngineError, LogKeys, ShareKeys, META_STREAM};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
@@ -1113,15 +1112,13 @@ impl Engine {
             }
             upsert_sync_cursor(tx, &stream_id, &e.device, now_ms)?;
             if floor.root != e.floor.root {
-                note_other(tx, &stream_id, &rec.generated_by, e, &floor.root, now_ms)?;
+                // The other side of the fork is what this record brings.
+                note_joined(tx, &stream_id, &e.device, floor.seq, &e.floor.root, now_ms)?;
             }
         }
-        // A place that is not believed, or that another chain has: only the pin is to
-        // get what the record lacks.
+        // Also where this device added its side before: the record lacks it now.
         for device in &lacking {
-            if !entries.iter().any(|e| e.device == *device) {
-                note_lacking(tx, &stream_id, device)?;
-            }
+            note_lacking(tx, &stream_id, device)?;
         }
         if let Some(own) = rec.entries.iter().find(|e| e.device == rec.generated_by) {
             settle_by_writer(tx, &stream_id, &own.device, own.floor.seq)?;

@@ -136,8 +136,8 @@ async fn a_device_that_is_behind_undoes_no_withdrawal() {
 }
 
 /// The revoker's later ops arrived and its withdrawal did not. What lies above a
-/// gap is not read as far as the relay is told, and neither is an op this build
-/// keeps and cannot apply.
+/// gap is not read as far as the relay is told, also once the gap was passed, and
+/// neither is an op this build keeps and cannot apply.
 #[tokio::test]
 async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
     let it = revoked(Undone::Withdrawn).await;
@@ -161,6 +161,15 @@ async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
     };
     let read = seen(&it.core);
     assert!(read > 0 && read < withdrawal, "{read} of {withdrawal}");
+    // The log goes on past the gap after a time, and the withdrawal is still missing.
+    it.core.set_compaction_policy(crate::CompactionPolicy {
+        pass_gap_after_ms: 0,
+        ..crate::CompactionPolicy::default()
+    });
+    it.core.compact_op_log().unwrap();
+    acknowledged(&it.core);
+    assert_eq!(it.core.can_seal(META_STREAM).unwrap(), None);
+    assert_eq!(seen(&it.core), read, "past a gap");
 
     let parked = it.core.db().conn().execute(
         "INSERT INTO parked_ops SELECT op_id, 'unknown_kind', 'future.kind', 0, 1, 0

@@ -8,14 +8,15 @@
 //! A replica that may be behind erases nothing, since the restore could be the
 //! next op to arrive: a pass runs only in a session that has read every share it
 //! subscribes to, and leaves out one with an op it could not apply or knows it
-//! lacks, and a file removed where a device of the owner's has two histories: a
-//! replica joins no other one. A share that is no longer read, because it expired
-//! or the owner ended it, is as current as it will ever be. Its removed files go
-//! too, with a fork or without.
+//! lacks, for as long as it may lack it, and a file removed where a device of the
+//! owner's has two histories: a replica joins no other one. A share that is no
+//! longer read, because it expired or the owner ended it, is as current as it will
+//! ever be. Its removed files go too, with a fork or without.
 
 use super::{held_shares, load_reader, ShareKey};
 use crate::blob_removal::{shared, Forks, Removal};
 use crate::core::{Core, CoreError};
+use crate::engine::Engine;
 use rusqlite::params;
 use sunrise_storage::{BlobStore, Db};
 use sunrise_sync::SyncState;
@@ -142,12 +143,12 @@ impl Core {
             |r| r.get(0),
         )?;
         let missing: bool = replica.conn().query_row(
-            "SELECT EXISTS (SELECT 1 FROM deferred_ops) OR EXISTS (SELECT 1 FROM parked_ops)
-                 OR EXISTS (SELECT 1 FROM chain_expected) OR EXISTS (SELECT 1 FROM chain_claims)",
+            "SELECT EXISTS (SELECT 1 FROM deferred_ops) OR EXISTS (SELECT 1 FROM parked_ops)",
             [],
             |r| r.get(0),
         )?;
-        Ok(newer || waiting || missing)
+        // A gap that was passed goes on counting where an op of it may be missing.
+        Ok(newer || waiting || missing || Engine::chain_wanted(replica)? > 0)
     }
 }
 

@@ -65,7 +65,8 @@ difference is that an earlier envelope for the device does not count. So:
   an identity it does not know, and then it is left to those that do know. That also holds
   where the removed device has revoked whoever said so.
 - A key from a key bundle alone is left to the bundle's publisher, and one a member made
-  to that member while its log has a hole here.
+  to that member while its log has a hole here. One that was passed (ADR-0086 §9) counts
+  where the member runs `core-v0.2.0`.
 - The envelope names what the key comes after and goes with, and who made it, as any
   other does.
 

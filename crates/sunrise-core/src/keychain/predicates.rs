@@ -32,9 +32,26 @@ macro_rules! held_by_a_cut_off_device {
     };
 }
 
+/// SQL for "an op of device `$device` below `$seq` in the vault-meta stream may be
+/// missing, though the log goes on past it" (`engine::passed`, ADR-0086 §9).
+macro_rules! passed_hole {
+    ($device:literal, $seq:literal) => {
+        concat!(
+            "EXISTS (
+    SELECT 1 FROM chain_expected g
+    WHERE g.stream_id = zeroblob(16) AND g.device_id = ",
+            $device,
+            " AND g.seq < ",
+            $seq,
+            " AND g.op_hash = zeroblob(32))"
+        )
+    };
+}
+
 macro_rules! accounted_for {
     () => {
-        "(k.source IN ('local', 'legacy', 'recovery') OR EXISTS (
+        concat!(
+            "(k.source IN ('local', 'legacy', 'recovery') OR EXISTS (
     SELECT 1 FROM stream_key_origins o
     WHERE o.stream_id = k.stream_id AND o.epoch = k.epoch AND o.key_id = k.key_id
       AND NOT EXISTS (
@@ -42,7 +59,11 @@ macro_rules! accounted_for {
       AND (o.known_from_seq = 0 OR EXISTS (
           SELECT 1 FROM sync_cursors s
           WHERE s.stream_id = zeroblob(16) AND s.device_id = o.named_by
-            AND s.last_applied_seq >= o.known_from_seq))))"
+            AND s.last_applied_seq >= o.known_from_seq
+            AND NOT ",
+            passed_hole!("o.named_by", "o.known_from_seq"),
+            "))))"
+        )
     };
 }
 
@@ -57,6 +78,11 @@ macro_rules! known_origin {
 }
 
 pub(super) const BELIEVED: &str = believed!();
+
+/// Over an `o` of `stream_key_origins`: something its maker wrote before it said that it
+/// made the key may be missing for good. Never where the key's own envelope says what it
+/// comes after and who holds it.
+pub(super) const MAKER_HAS_A_PASSED_HOLE: &str = passed_hole!("o.made_by", "o.known_from_seq");
 
 /// Over the device id `$id`: this device itself revoked it, at its own user's word.
 macro_rules! removed_here {

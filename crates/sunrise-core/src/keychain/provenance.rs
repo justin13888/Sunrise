@@ -31,7 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sunrise_crypto::{stream_key_id, unwrap_stream_key, StreamKey, STREAM_KEY_ID_LEN};
 
 use super::predicates::{
-    ACCOUNTED_FOR, BELIEVED, COUNTED_KEY, GRANTED, KNOWN_ORIGIN, MADE_BY_A_MEMBER, WRITABLE_KEY,
+    ACCOUNTED_FOR, BELIEVED, COUNTED_KEY, GRANTED, KNOWN_ORIGIN, MADE_BY_A_MEMBER,
+    MAKER_HAS_A_PASSED_HOLE, WRITABLE_KEY,
 };
 use super::rows::{insert_holder_row, insert_origin_row};
 use super::{Keychain, GENESIS_EPOCH};
@@ -274,7 +275,8 @@ impl Keychain {
     ///
     /// It lacks something where the maker's vault-meta log has a hole here, or
     /// where only others say who made the key, because its maker's own envelopes
-    /// come after whatever it revoked first.
+    /// come after whatever it revoked first. A hole that was passed counts where the
+    /// maker's build does not name what a key comes after (`MAKER_HAS_A_PASSED_HOLE`).
     ///
     /// # Errors
     /// SQLite failure.
@@ -286,9 +288,9 @@ impl Keychain {
         key_id: [u8; STREAM_KEY_ID_LEN],
         recipient: &[u8; 16],
     ) -> rusqlite::Result<bool> {
-        let (makers, heard): (i64, i64) = tx.query_row(
+        let sql = format!(
             "SELECT count(*), count(*) FILTER (WHERE o.made_by IN (?4, ?5) OR (
-                 o.made_by = o.named_by AND NOT EXISTS (
+                 o.made_by = o.named_by AND NOT {MAKER_HAS_A_PASSED_HOLE} AND NOT EXISTS (
                      SELECT 1 FROM ops p
                      WHERE p.stream_id = zeroblob(16) AND p.device_id = o.made_by
                        AND p.seq > COALESCE((
@@ -297,7 +299,10 @@ impl Keychain {
              FROM stream_key_origins o
              WHERE o.stream_id = ?1 AND o.epoch = ?2 AND o.key_id = ?3
                AND NOT EXISTS (SELECT 1 FROM cut_off_devices n
-                               WHERE n.device_id IN (o.named_by, o.made_by))",
+                               WHERE n.device_id IN (o.named_by, o.made_by))"
+        );
+        let (makers, heard): (i64, i64) = tx.query_row(
+            &sql,
             params![
                 &stream_id[..],
                 epoch,

@@ -38,7 +38,15 @@
 //! be set forward, so another device has to have written something stamped after the
 //! wait as well. Where none did, as in an account with one device left, the wait is
 //! twice as long. A clock wrong by more than that makes a device pass too early. It
-//! loses nothing by that: what comes later is still applied.
+//! loses nothing by that: what comes later is still applied. An op that came while the
+//! clock was ahead counts from when it is right again ([`received_by_now`]).
+//!
+//! # Who made a key
+//!
+//! `core-v0.2.0` says only by earlier ops whom it sent a key it made and whom it had
+//! removed. So a [`HOLE`] in the vault-meta log of such a device goes on counting there as
+//! something not heard ([`crate::keychain`]), and so it does for how far a relay is told
+//! that a device's log was read ([`super::standing`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,10 +54,9 @@ use ciborium::value::Value;
 use rusqlite::{params, OptionalExtension, Transaction};
 use sunrise_crypto::{chain_root_step, decode_envelope};
 
-use super::chain::{fold_chain, held_op_hash, judge, root_at, settle_below_floor};
+use super::chain::{fold_chain, held_op_hash, root_at, settle_below_floor};
 use super::compaction::{compactable_kinds, raise_floor, CompactionPolicy, Floor};
 use super::ids::i64_of;
-use super::joined_fork::note_joined;
 use super::leap::leapt;
 use super::merge::unstated_writers;
 use super::oplog::upsert_sync_cursor;
@@ -154,8 +161,13 @@ fn pass_one(
     let Some((seq, received_ms, op_id, envelope)) = above else {
         return Ok(false);
     };
+    let Ok(env) = decode_envelope(&envelope) else {
+        return Ok(false);
+    };
     let seq = u64_of(seq);
-    let due_ms = u64_of(received_ms).saturating_add(wait_ms);
+    let received_ms =
+        received_by_now(tx, &op_id, u64_of(received_ms), env.hlc.physical_ms, now_ms)?;
+    let due_ms = received_ms.saturating_add(wait_ms);
     if now_ms < due_ms
         || (heard_ms < due_ms && now_ms < due_ms.saturating_add(wait_ms))
         || waits_for_key(tx, stream_id, device, held, seq)?
@@ -168,9 +180,6 @@ fn pass_one(
         root_at(tx, stream_id, device, held)?,
         held_op_hash(tx, stream_id, device, seq)?,
     ) else {
-        return Ok(false);
-    };
-    let Ok(env) = decode_envelope(&envelope) else {
         return Ok(false);
     };
     let floor = Floor {
@@ -194,6 +203,26 @@ fn pass_one(
         "nothing can fill a gap in a device's log any more; its prefix goes on past it"
     );
     Ok(true)
+}
+
+/// When the op came, for one that this clock says is still to come: the clock was
+/// ahead then, and the wait would be longer by as much. It counts from now, which is
+/// kept. A clock that is behind now does not take it back to before the op was written.
+fn received_by_now(
+    tx: &Transaction<'_>,
+    op_id: &[u8],
+    received_ms: u64,
+    written_ms: u64,
+    now_ms: u64,
+) -> rusqlite::Result<u64> {
+    let known_ms = received_ms.min(now_ms.max(written_ms));
+    if known_ms < received_ms {
+        tx.execute(
+            "UPDATE ops SET received_at = ?2 WHERE op_id = ?1",
+            params![op_id, i64_of(known_ms)],
+        )?;
+    }
+    Ok(known_ms)
 }
 
 /// The newest stamp of anything another device than `me` wrote, in any stream.
@@ -288,10 +317,10 @@ pub(super) fn note_late(
     })
 }
 
-/// A record lacks what this replica holds of `device` below the place it states, and
-/// that place is not taken from it: only the pin has to get what is held here. A
-/// record that goes on lacking it is one of a build that adds nothing, so there is
-/// an end to it.
+/// A record lacks what this replica holds of `device` below the place it states: the
+/// pin has to get what is held here, also where this device added its side of that log
+/// before. A record that goes on lacking it is one of a build that adds nothing, so
+/// there is an end to it.
 pub(super) fn note_lacking(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
@@ -462,19 +491,4 @@ pub(super) fn own_root(
     let root = root_at(tx, stream_id, &e.device, held)?
         .map_or(e.floor.root, |held| chain_root_step(&held, &e.floor.root));
     Ok(Floor { root, ..e.floor })
-}
-
-/// Record that `by`'s record has another chain of `e`'s device than the one held
-/// here since [`own_root`], and that its side is joined.
-pub(super) fn note_other(
-    tx: &Transaction<'_>,
-    stream_id: &[u8; 16],
-    by: &[u8; 16],
-    e: &Entry,
-    held_root: &[u8; 32],
-    now_ms: u64,
-) -> rusqlite::Result<()> {
-    let (seq, theirs) = (e.floor.seq, &e.floor.root);
-    judge(tx, stream_id, &e.device, by, seq, theirs, held_root, now_ms)?;
-    note_joined(tx, stream_id, &e.device, seq, theirs, now_ms)
 }

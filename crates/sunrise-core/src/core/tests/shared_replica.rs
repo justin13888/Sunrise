@@ -946,6 +946,24 @@ async fn a_replica_is_caught_up_from_the_owners_snapshot() {
     assert_eq!(rows(&recipient, "tasks"), tasks);
 }
 
+/// `core` signs its next op 2^20 places up, as after a restore that could not read what
+/// it replaced.
+fn leaps(core: &Core) {
+    let sql = "INSERT INTO own_seq_floor (stream_id, seq)
+               SELECT x'', MAX(seq) + 1048576 FROM ops WHERE true
+               ON CONFLICT(stream_id) DO UPDATE SET seq = excluded.seq";
+    core.db.lock().conn().execute(sql, []).unwrap();
+}
+
+/// `core` goes on past every gap, as after the wait.
+fn passes_gaps(core: &Core) {
+    core.set_compaction_policy(crate::CompactionPolicy {
+        pass_gap_after_ms: 0,
+        ..crate::CompactionPolicy::default()
+    });
+    core.compact_op_log().unwrap();
+}
+
 /// The owner skipped places of its own, and later goes on past them (ADR-0086 §9).
 /// A replica that read the op above the gap takes the record that states a place
 /// above it, and the ops after that.
@@ -958,25 +976,11 @@ async fn a_replica_follows_its_owner_past_a_gap() {
     share_and_accept(&owner, s, &recipient, None);
     task(&owner, s, "below the gap").await;
     let below = envelopes(&owner, s).len();
-    owner
-        .db
-        .lock()
-        .conn()
-        .execute(
-            "INSERT INTO own_seq_floor (stream_id, seq)
-             SELECT x'', MAX(seq) + 1048576 FROM ops WHERE true
-             ON CONFLICT(stream_id) DO UPDATE SET seq = excluded.seq",
-            [],
-        )
-        .unwrap();
+    leaps(&owner);
     task(&owner, s, "above the gap").await;
     apply_all(&recipient, &owner, s, &envelopes(&owner, s));
     assert!(owner.can_seal(*s.bytes()).unwrap().is_some());
-    owner.set_compaction_policy(crate::CompactionPolicy {
-        pass_gap_after_ms: 0,
-        ..crate::CompactionPolicy::default()
-    });
-    owner.compact_op_log().unwrap();
+    passes_gaps(&owner);
     let record = owner_record(&owner, s);
     let applied = recipient
         .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
