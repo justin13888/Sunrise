@@ -169,6 +169,8 @@ struct Run {
     /// A key, and a device it was minted to be kept from, where an older B is why
     /// the key reached somebody that had not heard of that and was not told.
     early: BTreeSet<([u8; 8], usize)>,
+    /// Who sealed each key R planted to each device that holds it, as of when it came.
+    given: BTreeMap<([u8; 8], usize), BTreeSet<[u8; 16]>>,
     /// The last row of `stream_keys` seen at each device.
     seen: Vec<i64>,
 }
@@ -183,6 +185,27 @@ const fn revoker(target: usize) -> usize {
 }
 
 impl Run {
+    /// Six devices, none of which has done anything yet.
+    fn new(older_b: bool, reorders: bool) -> Self {
+        let mut run = Self {
+            n: account(6),
+            older_b,
+            reorders,
+            planted: BTreeSet::new(),
+            under: BTreeMap::new(),
+            aware: Vec::new(),
+            honest: Vec::new(),
+            made: BTreeMap::new(),
+            early: BTreeSet::new(),
+            given: BTreeMap::new(),
+            seen: vec![0; 6],
+        };
+        for who in 0..run.n.len() {
+            run.note_keys(who);
+        }
+        run
+    }
+
     fn knows_is_cut(&self, who: usize, target: usize) -> bool {
         let target = self.n[target].id();
         let n = &self.n[who];
@@ -215,6 +238,9 @@ impl Run {
                 self.made.entry(key).or_insert((who, cut));
                 continue;
             }
+            if self.planted.contains(&key) {
+                self.given.insert((key, who), self.senders(who, key));
+            }
             let Some((maker, cut)) = self.made.get(&key) else {
                 continue;
             };
@@ -231,6 +257,15 @@ impl Run {
                 }
             }
         }
+    }
+
+    /// The devices that have sealed `key` to `who`, which each names itself for.
+    fn senders(&self, who: usize, key: [u8; 8]) -> BTreeSet<[u8; 16]> {
+        let sql = "SELECT named_by FROM stream_key_holders
+                   WHERE key_id = ? AND holder_device_id = named_by";
+        let mut stmt = self.n[who].db.conn().prepare(sql).unwrap();
+        let ids = stmt.query_map([&key[..]], |r| r.get(0)).unwrap();
+        ids.collect::<rusqlite::Result<_>>().unwrap()
     }
 
     /// Whether an envelope that reached `who` says that `key` comes after a
@@ -382,14 +417,17 @@ impl Run {
     ///
     /// Narrowed (5 of 5): but for a write under a key R planted, by a device that has
     /// not heard that R is cut off, and was told who made the key and not that `target`
-    /// has it. R can give a key to anybody, at any time, and say nothing. ADR-0041
+    /// has it. R can give a key to anybody, at any time, and say nothing. Only where R
+    /// alone gave it to `target`: another device that passes it on is held to it. ADR-0041
     /// §Decision 4, "What is left open". Shown by
     /// `limits::a_removed_device_hands_on_a_key_and_does_not_say_so`.
     fn assert_closed_to(&self, target: usize) {
+        let r = BTreeSet::from([self.n[R].id()]);
         for w in self.aware.iter().filter(|w| w.cut.contains(&target)) {
             let early = |key| {
                 let named = (stream_key_id(key), target);
-                self.early.contains(&named) || w.unsaid.contains(&named)
+                self.early.contains(&named)
+                    || (w.unsaid.contains(&named) && self.given.get(&named) == Some(&r))
             };
             for (stream, epoch, key) in w.keys.iter().filter(|(.., key)| !early(key)) {
                 assert!(
@@ -731,21 +769,7 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
         q_first,
         reorders,
     } = case;
-    let mut run = Run {
-        n: account(6),
-        older_b: *older_b,
-        reorders: *reorders,
-        planted: BTreeSet::new(),
-        under: BTreeMap::new(),
-        aware: Vec::new(),
-        honest: Vec::new(),
-        made: BTreeMap::new(),
-        early: BTreeSet::new(),
-        seen: vec![0; 6],
-    };
-    for who in 0..run.n.len() {
-        run.note_keys(who);
-    }
+    let mut run = Run::new(*older_b, *reorders);
     let (b, r, q) = (run.n[B].id(), run.n[R].id(), run.n[Q].id());
     run.n[B].is_older_build(*older_b);
 
