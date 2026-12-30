@@ -178,7 +178,8 @@ extension SunriseUITestCase {
         XCTAssertTrue(sheet.appears(within: 10), "the Settings sheet is presented", file: file, line: line)
     }
 
-    /// Scroll the Settings form until `element` is built and hittable.
+    /// Scroll the form in front, Settings or a task's page, until `element` is
+    /// built and hittable.
     ///
     /// The form is a lazily built list: a row below the fold does not exist in
     /// the tree until it is scrolled to, so waiting for it would wait forever.
@@ -205,7 +206,7 @@ extension SunriseUITestCase {
     ) {
         let homeIndicator: CGFloat = 34
         let bottom = app.frame.maxY - homeIndicator
-        var form: XCUIElement?
+        var form: CGRect?
         // The last rows are nine steps down on an iPhone 17 Pro.
         for _ in 0..<20 {
             var below: CGFloat = 0
@@ -213,26 +214,52 @@ extension SunriseUITestCase {
                 below = element.frame.maxY - bottom
                 if below <= 0, element.isHittable { return }
             }
-            // The list behind the sheet is covered, so it is not hittable.
-            form = form ?? app.collectionViews.allElementsBoundByIndex.first(where: \.isHittable)
-            guard let form else { break }
-            let step = form.frame.height * 0.8
+            if form == nil {
+                // A sheet can still be on its way, and one without a form
+                // can only show its element.
+                var isShown = false
+                _ = waitUntil(timeout: 10) {
+                    form = shownPartOfTheForm()
+                    isShown = form == nil && element.exists && element.isHittable
+                    return form != nil || isShown
+                }
+                if isShown { return }
+            }
+            guard let form else {
+                return XCTFail(
+                    "\(name) is not on screen, and there is no form to scroll to it", file: file, line: line
+                )
+            }
+            let step = form.height * 0.8
             // The first points of a drag only start the scrolling.
             pull(form, up: below > 0 ? min(below + 30, step) : step)
         }
         XCTAssertTrue(
             element.exists && element.isHittable,
-            "\(name) is reachable by scrolling the Settings form",
+            "\(name) is reachable by scrolling the form",
             file: file,
             line: line
         )
     }
 
+    /// What no bar covers of the form in front, or nil if there is none. The
+    /// list behind a sheet is covered, so it is not hittable. The bars behind
+    /// one count too, which only makes the steps a little shorter.
+    private func shownPartOfTheForm() -> CGRect? {
+        let lists = app.collectionViews.allElementsBoundByIndex
+        guard let frame = lists.first(where: \.isHittable)?.frame else { return nil }
+        let above = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY)
+        let under = app.tabBars.allElementsBoundByIndex.map(\.frame.minY)
+        let top = max(frame.minY, above.max() ?? 0)
+        let bottom = min(frame.maxY, under.min() ?? .infinity)
+        return CGRect(x: frame.minX, y: top, width: frame.width, height: bottom - top)
+    }
+
     /// Drag `form` up by `distance` and hold, so that it stops there. Along
     /// its margin: a drag that starts on a control can be the control's.
-    private func pull(_ form: XCUIElement, up distance: CGFloat) {
-        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.92))
-            .withOffset(CGVector(dx: 8, dy: 0))
+    private func pull(_ form: CGRect, up distance: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: form.minX + 8, dy: form.maxY - form.height * 0.08))
         start.press(
             forDuration: 0.05,
             thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
