@@ -928,7 +928,7 @@ run = """
 set -euo pipefail
 
 # CI builds this once, in the `apple-xcframework` job, and hands it to the
-# `macos-app` and `ios-app` jobs as an artefact; `SUNRISE_FFI_PREBUILT=1` is
+# `macos-app`, `ios-app` and `ipad-app` jobs as an artefact; `SUNRISE_FFI_PREBUILT=1` is
 # how those jobs say the framework already in `out/` is the right one. Two
 # paths would otherwise rebuild it, and both reach this line: this task,
 # because `macos-app` and `ios-app` run it first, and the `SunriseFFI`
@@ -1138,6 +1138,13 @@ dir = "apps/apple"
 shell = "bash -c"
 run = """
 set -euo pipefail
+# Which simulators to test on: `both`, or the one a CI job is for. CI has a job
+# for each, because the two passes together did not leave one enough time.
+pass="${SUNRISE_IOS_PASS:-both}"
+case "$pass" in
+  both | iphone | ipad) ;;
+  *) echo "SUNRISE_IOS_PASS is '$pass'; it is both, iphone or ipad" >&2; exit 2 ;;
+esac
 mise run apple-preflight xcodegen swiftlint sim
 mise run apple-xcframework
 
@@ -1168,7 +1175,9 @@ print(max(found)[1])
 }
 udid=$(pick_sim "$ios_sim")
 ipad_udid=$(pick_sim "$ipad_sim")
-echo "testing on $ios_sim ($udid) and $ipad_sim ($ipad_udid), iOS Simulator SDK $sdk"
+echo "testing on $pass of $ios_sim ($udid) and $ipad_sim ($ipad_udid), iOS Simulator SDK $sdk"
+first="$ios_sim ($udid)" first_udid=$udid
+[ "$pass" != ipad ] || first="$ipad_sim ($ipad_udid)" first_udid=$ipad_udid
 
 # Boot it now, behind the lint and the build rather than in front of the
 # tests. Left to `xcodebuild test`, a cold boot is paid serially after the
@@ -1200,7 +1209,7 @@ finish_boot() {
   done
   wait "$boot_pid"
 }
-start_boot "$udid"
+start_boot "$first_udid"
 trap 'kill "$boot_pid" 2>/dev/null || true' EXIT
 
 xcodegen generate --quiet
@@ -1271,8 +1280,8 @@ xcodebuild build-for-testing \\
 # How long the tests then wait on the boot is the number that says whether it
 # is still on the critical path; zero means the build covered all of it.
 built_at=$SECONDS
-finish_boot "$ios_sim ($udid)"
-echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s more for $ios_sim to finish booting"
+finish_boot "$first"
+echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s more for $first to finish booting"
 # Under a throwaway loopback relay, so `RestoreFromCodeUITests` runs instead
 # of skipping (#1242). The wrapper starts `sunrise-server` with a fresh data
 # directory, hands its URL to the runner as `TEST_RUNNER_SUNRISE_UI_TEST_RELAY`,
@@ -1280,6 +1289,7 @@ echo "built in $((built_at - boot_started))s; waited $((SECONDS - built_at))s mo
 # every run needs a relay of its own. CI sets `SUNRISE_UI_TEST_RELAY_BIN` to the
 # binary `apple-xcframework` built; here the wrapper builds it with cargo.
 status=0
+if [ "$pass" != ipad ]; then
 ../../tools/apple-ui-test-relay.sh xcodebuild test-without-building \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseiOS \\
@@ -1291,15 +1301,14 @@ if [ "$status" -ne 0 ]; then
   echo "--- assertions on $ios_sim, from $bundle ---" >&2
   ../../.github/scripts/xcresult-failures.py "$bundle" >&2 || true
 fi
+fi
+[ "$pass" != iphone ] || exit "$status"
 
 # The iPad pass: the tests of what only an iPad draws or takes, each shown to
 # pass there. Not the whole suite, which drives a phone's tab bar, and not all
-# that could run: CI's job has 90 minutes, and the iPhone's pass takes most of it.
-# `apps/apple/README.md` says what is left out.
+# that could run. `apps/apple/README.md` says what is left out.
 #
-# It runs after a red iPhone pass too, so one run reports both. On a CI runner,
-# whose memory is small, the iPhone is shut down first; on a laptop it may be
-# in use, so it is left alone.
+# It runs after a red iPhone pass too, so one run reports both.
 ipad_tests=(
   AccessibilityAuditUITests/testBrowsePassesTheAudit
   AccessibilityAuditUITests/testCalendarPassesTheAudit
@@ -1320,36 +1329,41 @@ ipad_tests=(
   PadKeyboardUITests/testQuestionMarkInAListOpensTheCheatSheet
   PadKeyboardUITests/testRowKeysWorkAfterSwitchingToAnotherList
 )
+# And one unit suite: tests in it attach a hardware keyboard, which changes
+# nothing on a phone (#1638).
+ipad_unit_suite=HeldFocusTests
 ipad_bundle="../../out/test-results/ipad.xcresult"
 rm -rf "$ipad_bundle"
 ipad_started=$SECONDS
-[ -z "${CI:-}" ] || xcrun simctl shutdown "$udid" || true
-start_boot "$ipad_udid"
-finish_boot "$ipad_sim ($ipad_udid)"
-echo "$ipad_sim booted in $((SECONDS - ipad_started))s"
+if [ "$pass" = both ]; then
+  start_boot "$ipad_udid"
+  finish_boot "$ipad_sim ($ipad_udid)"
+  echo "$ipad_sim booted in $((SECONDS - ipad_started))s"
+fi
 ipad_status=0
 xcodebuild test-without-building \\
   -project Sunrise.xcodeproj \\
   -scheme SunriseiOS \\
   -destination "platform=iOS Simulator,id=$ipad_udid,arch=arm64" \\
   "${ipad_tests[@]/#/-only-testing:SunriseiOSUITests/}" \\
+  "-only-testing:SunriseiOSTests/$ipad_unit_suite" \\
   -enableCodeCoverage NO \\
   -resultBundlePath "$ipad_bundle" \\
   -quiet || ipad_status=$?
-echo "the $ipad_sim pass took $((SECONDS - ipad_started))s, its boot included"
+echo "the $ipad_sim pass took $((SECONDS - ipad_started))s"
 if [ "$ipad_status" -ne 0 ]; then
   echo "--- assertions on $ipad_sim, from $ipad_bundle ---" >&2
   ../../.github/scripts/xcresult-failures.py "$ipad_bundle" >&2 || true
 else
   # `-only-testing` is silent about a name that matches no test.
-  ../../.github/scripts/xcresult-failures.py "$ipad_bundle" --passed "${ipad_tests[@]}" || ipad_status=$?
+  ../../.github/scripts/xcresult-failures.py "$ipad_bundle" --passed "$ipad_unit_suite" "${ipad_tests[@]}" || ipad_status=$?
 fi
 [ "$status" -ne 0 ] || status=$ipad_status
 exit "$status"
 """
 
 [tasks.apple-app]
-description = "Both Apple apps, back to back. What CI runs across two of its three Apple jobs"
+description = "Both Apple apps, back to back. What CI runs across three of its four Apple jobs"
 # Sequential rather than `depends`, which mise runs in parallel: two release
 # builds of the C dependencies at once is how the disk fills.
 run = ["mise run macos-app", "mise run ios-app"]

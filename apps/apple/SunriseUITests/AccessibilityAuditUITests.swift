@@ -271,11 +271,11 @@ class AccessibilityAuditUITests: SunriseUITestCase {
         assertDrawnInForcedAppearance(screen, file: file, line: line)
         scene = AuditScene(app)
         var issues: [String] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
-            if !self.acceptsIssue(issue) {
-                issues.append(Self.describe(issue))
+        try onceMoreIfTheAuditTimedOut {
+            try app.performAccessibilityAudit(for: .all) { issue in
+                if !self.acceptsIssue(issue) { issues.append(Self.describe(issue)) }
+                return true
             }
-            return true
         }
         if !issues.isEmpty {
             XCTFail(

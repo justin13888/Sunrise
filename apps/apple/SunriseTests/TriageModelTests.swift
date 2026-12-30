@@ -29,7 +29,7 @@ struct TriageModelTests {
     }
 
     /// A task whose hard deadline passed yesterday, and one with no deadline.
-    private func seed(_ vault: borrowing TestVault) async throws -> EntityRef {
+    func seed(_ vault: borrowing TestVault) async throws -> EntityRef {
         let now = Int64(await vault.bridge.nowMs())
         let late = try await vault.bridge.submit(
             .createTask(draft: draft("Renew the passport", dueAt: .instant(at: now - Self.dayMs)))

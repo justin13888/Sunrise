@@ -229,11 +229,12 @@ struct NoLiteralChordTests {
 
     /// Every other way to hear a key, and the only files that may use it. Each
     /// asks the keymap what it heard: `onKeyChord` and ``PlanningKeys`` for
-    /// every press, and the recorder to hand it to Settings. The two
+    /// every press, and the recorder to hand it to Settings. ``HeldFocus`` asks
+    /// nothing itself: its stand-in passes the press on to those. The two
     /// `onExitCommand`s are Esc in a field, which the table has as Leave Field,
     /// and Esc in the capture sheet.
     @Test(arguments: [
-        ("onKeyPress(phases:", ["KeyboardCommands.swift", "BlockChip.swift"]),
+        ("onKeyPress(phases:", ["KeyboardCommands.swift", "BlockChip.swift", "HeldFocus.swift"]),
         ("onKeyPress(keys:", []), ("onKeyPress(characters:", []), ("onKeyPress {", []),
         ("onExitCommand", ["TaskInspector.swift", "QuickCaptureView.swift"]),
         ("onDeleteCommand", []), ("onMoveCommand", []), ("onCommand(", []),
@@ -298,8 +299,13 @@ struct NoLiteralChordTests {
             seen.insert(site.file)
         }
         #expect(seen == Set(expected.keys))
-        // And no other way to ask: these take one scope, or the block's.
-        #expect(Set(try Self.sites(of: ".action(for:").map(\.file)) == ["KeyboardCommands.swift"])
+        // And no other way to ask: these take one scope, or the block's. The
+        // tray's is for the keys its stand-in passes on.
+        let asked = try Self.sites(of: ".action(for:")
+        #expect(Set(asked.map(\.file)) == ["KeyboardCommands.swift", "CalendarTaskTray.swift"])
+        for site in asked where site.file == "CalendarTaskTray.swift" {
+            #expect(site.argument.hasPrefix("chord, scope: .tray)"), "\(site.line) \(site.argument)")
+        }
         let planning = Set(try Self.sites(of: ".planKey(for:").map(\.file))
         #expect(planning == ["BlockChip.swift", "UpcomingViews.swift"])
     }

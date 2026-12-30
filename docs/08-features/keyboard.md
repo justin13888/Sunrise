@@ -102,13 +102,29 @@ from someone who is typing.** On Apple, `RowKeyboard` and `RowSight`
   There is one such hand-off for each window, and it ends when a field takes the
   keyboard or another command runs.
   A view behind the list on screen (`RowHolder`) takes the keyboard for them
-  through UIKit, because iOS 27 often ignores a focus that SwiftUI is asked to
-  set.
-  Each row of the calendar's tray has one of its own (`TrayRowHolders`), for
-  the same reason. Opening the tray asks for its first row under the same rule:
-  not under a sheet, and not once a field is typed in.
-  SwiftUI can miss that such a view took the keyboard, and then no key reaches
-  the row, so the tray takes it again until the focus is on the row.
+  through UIKit. While a hardware keyboard is attached, iOS puts off a focus that
+  SwiftUI is asked to set until the person has moved the focus themselves. Only a
+  text field gets it.
+  Each block of the calendar, each row of its tray and the triage queue has such
+  a view of its own (`HeldFocus`), for the same reason. They are given the
+  keyboard under the same rule: not under a sheet, and not once a field is typed
+  in. SwiftUI can miss that such a view took the keyboard, and then no key
+  reaches it, so it takes it again until the focus is on it.
+  On iPadOS 26 SwiftUI does not see that a view inside a scroll view has the
+  keyboard while a hardware one is attached. There one view behind the grid, and
+  one behind the tray, has it for the block or row that is marked, and passes on
+  its keys. ⌘↓ and ⌘↑ walk the blocks, and ↑ and ↓ the tray, as on iPadOS 27.
+  Tab does not walk them on either. The system's own focus is nowhere until the
+  first Tab, which goes to a block the system picks and not on from the marked
+  one.
+  While a hardware keyboard is attached, a ring marks the block or row that has
+  the keyboard. The iPad app draws it, because the system draws none for a view
+  that took the keyboard this way.
+  On an iPad the capture field and the field of Search are asked for until they
+  have the keyboard as well: iPadOS 26 ignores a request made while the screen is
+  still coming.
+  All of this about iPads was tried on simulators of iPadOS 26.0 and 27.0 only,
+  not on a real iPad.
 
 ## Per-platform default keymaps
 
