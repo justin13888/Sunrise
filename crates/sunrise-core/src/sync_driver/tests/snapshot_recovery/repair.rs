@@ -4,6 +4,7 @@ mod backoff;
 mod forks;
 mod forks_and_files;
 mod gaps;
+mod places;
 mod refused;
 mod rollback;
 mod storm;

@@ -110,13 +110,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL;
 use crate::config::Rng;
 use crate::core::Core;
 use crate::relay_intents::ReinstatementPass;
 use crate::relay_standing::Standing;
 use crate::snapshot_sync::rollback::Rollback;
-use crate::snapshot_sync::{fill_holes, recover_gaps, GapRecovery};
+use crate::snapshot_sync::{fill_holes, recover_gaps, GapRecovery, Round};
 use frames::{
     build_hello, decode_hello_ack, encode_hello, encode_subscribe_session, subscribe_to_new_streams,
 };
@@ -1093,14 +1092,14 @@ async fn session(
                     core.sync_publish_due_digests();
                     // The compactor's daily record rides the same tick as the
                     // compaction that wrote it (ADR-0068).
-                    let mut patience = RATE_LIMIT_WAIT_TOTAL;
+                    let mut round = Round::default();
                     if see_to_pins(
                         core,
                         shared,
                         transport.as_mut(),
                         &caught_up,
                         &mut recovery,
-                        &mut patience,
+                        &mut round,
                     )
                     .await
                     {
@@ -1112,7 +1111,8 @@ async fn session(
                         .await;
                     // And the account's key bundle, when this device holds
                     // keys the pinned one lacks (ADR-0069).
-                    crate::key_bundle_sync::publish(core, transport.as_mut(), &mut patience).await;
+                    crate::key_bundle_sync::publish(core, transport.as_mut(), &mut round.patience)
+                        .await;
                     // And the account's identity chain, when this device folds
                     // further than the relay's record (ADR-0070).
                     crate::identity_chain_sync::publish(core, transport.as_mut()).await;
@@ -1542,24 +1542,24 @@ fn meta_read(
 /// Publish the snapshot records that are due, put back what the relay lost, and
 /// read the pins that may fill a hole here. Returns whether reading one brought
 /// this vault anything, so the session has to re-subscribe. All three wait out
-/// the relay's rate limit for as long as `patience` lasts.
+/// the relay's rate limit for as long as `round` does.
 async fn see_to_pins<T: Transport + ?Sized>(
     core: &Core,
     shared: &SyncShared,
     transport: &mut T,
     caught_up: &HashSet<[u8; 16]>,
     recovery: &mut GapRecovery,
-    patience: &mut Duration,
+    round: &mut Round,
 ) -> bool {
     let meta = meta_read(shared, caught_up, recovery);
     let withheld = &mut recovery.withheld;
     let repaired = recovery
         .rollback
-        .repair(core, shared, transport, withheld, meta, patience)
+        .repair(core, shared, transport, withheld, meta, round)
         .await;
-    let published = crate::snapshot_sync::publish(core, transport, withheld, meta, patience).await;
+    let published = crate::snapshot_sync::publish(core, transport, withheld, meta, round).await;
     let replayed = |s: &[u8; 16]| caught_up.contains(s);
-    let filled = fill_holes(core, transport, recovery, replayed, patience).await;
+    let filled = fill_holes(core, transport, recovery, replayed, round).await;
     published | repaired | filled
 }
 
@@ -1643,8 +1643,8 @@ async fn maybe_live<T: Transport + ?Sized>(
             }
         }
         core.sync_compact_if_due();
-        let mut patience = RATE_LIMIT_WAIT_TOTAL;
-        if see_to_pins(core, shared, transport, caught_up, recovery, &mut patience).await {
+        let mut round = Round::default();
+        if see_to_pins(core, shared, transport, caught_up, recovery, &mut round).await {
             // An encode that fails leaves the session `CatchingUp`, and the
             // resync tick asks again.
             if let Ok(frame) = encode_subscribe_all(core, subscribed) {
@@ -1653,7 +1653,7 @@ async fn maybe_live<T: Transport + ?Sized>(
             replay_again(shared, caught_up, recovery);
             return;
         }
-        crate::key_bundle_sync::publish(core, transport, &mut patience).await;
+        crate::key_bundle_sync::publish(core, transport, &mut round.patience).await;
         crate::identity_chain_sync::publish(core, transport).await;
         if shared.current_state() != SyncState::CatchingUp {
             return;

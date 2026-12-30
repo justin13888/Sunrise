@@ -5,7 +5,7 @@
 //! the relay still retains of the owner's Stream. The owner's compactor pins
 //! the Stream's snapshot record, and the relay serves it, and the blob it
 //! names, to a holder of the Stream's viewer grant. [`Core::apply_shared_snapshot`]
-//! applies it in the replica the way `Engine::apply_snapshot` applies one in
+//! applies it in the replica the way `Engine::apply_snapshot_into` applies one in
 //! the vault, under the share's own trust roots:
 //!
 //! 1. The body opens under the key held for the share at the record's epoch
@@ -30,7 +30,7 @@
 //! newer build's (ADR-0083 §4). The replica logs no such op, so a floor
 //! raised past it would cover it when the updated build is offered it again.
 //! The vault has no such case: it logs the op it parks, and
-//! `Engine::apply_snapshot` joins around the row.
+//! `Engine::apply_snapshot_into` joins around the row.
 
 use super::{held_share, load_reader, unreadable, waiting_envelopes, Landed, ShareKey};
 use crate::core::{Core, CoreError};

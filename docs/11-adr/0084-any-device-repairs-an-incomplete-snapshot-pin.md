@@ -223,7 +223,8 @@ a relay restored from a backup, calls that.
   `core-v0.2.0`, it waits until one can.
 - **A member is believed.** A record signed by a device that is not revoked
   counts for as far as it says it reaches, so one that lies about it is taken for
-  complete until its writer is revoked.
+  complete until its writer is revoked. A device that reads it believes less
+  ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §8).
 - **A refused pin can still be blocked.** One refused as `revoked_writer` or
   `unverified` waits for the whole vault-meta stream here as it does for the
   compactor. An op of that stream nobody can open keeps it for good

@@ -922,31 +922,43 @@ pub(super) fn reconcile(
                 )?;
             }
         } else {
-            let n = tx.execute(
-                "INSERT INTO chain_claims (stream_id, device_id, claimed_by, seq, root)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(stream_id, device_id, claimed_by) DO UPDATE SET
-                   seq = excluded.seq, root = excluded.root
-                 WHERE excluded.seq > chain_claims.seq",
-                params![
-                    &stream_id[..],
-                    &e.device_id[..],
-                    &peer[..],
-                    i64_of(e.seq),
-                    &e.root[..]
-                ],
-            )?;
-            if n > 0 {
-                tracing::debug!(
-                    ev = "core.chain.missing",
-                    reason = "digest",
-                    stream_h = hex_short(stream_id),
-                    subject_h = hex_short(&e.device_id),
-                    seq = e.seq,
-                    "a peer holds ops of a device this replica does not"
-                );
-            }
+            claim_missing(tx, stream_id, peer, &e)?;
         }
+    }
+    Ok(())
+}
+
+/// Keep that `peer` says it holds the ops of `e`'s device through a place this
+/// replica does not reach.
+pub(super) fn claim_missing(
+    tx: &Transaction<'_>,
+    stream_id: &[u8; 16],
+    peer: &[u8; 16],
+    e: &FrontierEntry,
+) -> rusqlite::Result<()> {
+    let n = tx.execute(
+        "INSERT INTO chain_claims (stream_id, device_id, claimed_by, seq, root)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(stream_id, device_id, claimed_by) DO UPDATE SET
+           seq = excluded.seq, root = excluded.root
+         WHERE excluded.seq > chain_claims.seq",
+        params![
+            &stream_id[..],
+            &e.device_id[..],
+            &peer[..],
+            i64_of(e.seq),
+            &e.root[..]
+        ],
+    )?;
+    if n > 0 {
+        tracing::debug!(
+            ev = "core.chain.missing",
+            reason = "claimed",
+            stream_h = hex_short(stream_id),
+            subject_h = hex_short(&e.device_id),
+            seq = e.seq,
+            "a peer holds ops of a device this replica does not"
+        );
     }
     Ok(())
 }
@@ -1081,11 +1093,11 @@ impl Engine {
     /// # Errors
     /// Storage failures.
     pub(crate) fn streams_with_holes(db: &Db) -> Result<Vec<[u8; 16]>, EngineError> {
-        let mut stmt = db.conn().prepare(
+        let mut stmt = db.conn().prepare(&format!(
             "SELECT stream_id FROM (SELECT stream_id FROM chain_expected
-                                    UNION SELECT stream_id FROM chain_claims)
+                                    UNION SELECT stream_id FROM chain_claims WHERE {COUNTS})
              WHERE stream_id NOT IN (SELECT stream_id FROM deferred_ops)",
-        )?;
+        ))?;
         let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
         Ok(rows
             .filter_map(|r| r.map(|v| crate::bytes::to16(&v)).transpose())
@@ -1153,13 +1165,20 @@ fn log_digest_published(stream_id: &[u8; 16], seq: u64) {
 /// The op-log `inner_kind` of a `StreamDigest`.
 const DIGEST_KIND: &str = "stream.digest";
 
+/// SQL for "this row of `chain_claims` says that an op is missing". What a
+/// device said of another's ops counts for nothing once it is revoked: it may
+/// have made them up, and nothing would ever settle that.
+const COUNTS: &str = "(claimed_by = device_id
+    OR claimed_by NOT IN (SELECT device_id FROM device_revocations))";
+
 /// The counts of [`ChainIntegrity`], but for `skipped`, which costs a query per stream.
 pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIntegrity> {
     conn.query_row(
         &format!(
             "SELECT (SELECT COUNT(*) FROM fork_evidence),
                 (SELECT COUNT(*) FROM chain_divergence WHERE {}),
-                (SELECT COUNT(*) FROM chain_expected) + (SELECT COUNT(*) FROM chain_claims)",
+                (SELECT COUNT(*) FROM chain_expected)
+                    + (SELECT COUNT(*) FROM chain_claims WHERE {COUNTS})",
             is_peer("peer_device_id")
         ),
         [],

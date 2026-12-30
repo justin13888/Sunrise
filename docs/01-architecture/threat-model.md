@@ -86,6 +86,8 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 
 **Residual: a relay restored from a backup serves a removed device again, for a time.** The relay has forgotten every revocation made since the backup, and it is the only write boundary there is. The time ends when a device that has read the revocation connects and tells the relay, or later if that device has not read all that the revoking device wrote. If no such device connects, it does not end until the device is revoked again. Meanwhile the removed device can do what it could before it was revoked, except read what is new:
 
+**Residual: a removed device or a lying member can still say false things of a Stream in a snapshot record.** How far each device's ops go in it is believed only as far as the relay had ops of that device, so a lie no longer hides later edits or makes a device skip places ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §8). It still can with a relay that works with the liar or that does not require signed requests, which is how a single-tenant self-hosted one runs, with one too old to be asked, and in a Stream another account shares. What the record says of the tasks themselves is believed from any member.
+
 - It gets what the relay sends. That is ciphertext, and it holds no key to what an informed device wrote since the revocation.
 - It can write ops in its own name, and peers apply its entity ops, as above. It cannot write in another device's name: the relay refuses the batch.
 - It can revoke the account's other devices at the relay with a `DELETE`. The relay then refuses them and records the removed device as the only one that can undo it.

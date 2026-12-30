@@ -18,7 +18,10 @@ use rusqlite::{params, OptionalExtension, Transaction};
 use sunrise_crypto::{decode_envelope, op_hash, FrontierEntry};
 use sunrise_storage::Db;
 
-use super::{adds, held_entries, in_tx, malformed, parse, refused, Entry, Record, SnapshotRefusal};
+use super::{
+    adds, held_entries, in_tx, malformed, note_beyond, parse, refused, Entry, Record, RelayReach,
+    SnapshotRefusal,
+};
 use crate::engine::chain::{fold_chain, held_op_hash, judge, root_at};
 use crate::engine::compaction::{raise_floor, CompactionPolicy, Reach};
 use crate::engine::ids::i64_of;
@@ -274,10 +277,10 @@ impl Engine {
         }
     }
 
-    /// Join `record`, which [`Self::apply_snapshot`] refused as
+    /// Join `record`, which [`Self::apply_snapshot_into`] refused as
     /// [`SnapshotRefusal::OtherHistory`]: its state, the ops it retains, and
-    /// its frontier but for the devices whose chain is another here. The caller
-    /// broadcasts `events`.
+    /// its frontier but for the devices whose chain is another here, and for the
+    /// places `reach` does not vouch for. The caller broadcasts `events`.
     ///
     /// The floor of each such device rises to the end of the prefix held here,
     /// which claims nothing new: every op below it is in the log or was
@@ -286,11 +289,12 @@ impl Engine {
     /// again.
     ///
     /// # Errors
-    /// Those of [`Self::apply_snapshot`], and storage failures.
+    /// Those of [`Self::apply_snapshot_into`], and storage failures.
     pub(crate) fn join_fork(
         &self,
         db: &mut Db,
         record: &[u8],
+        reach: &RelayReach,
         events: &mut Vec<DomainEvent>,
     ) -> Result<ForkJoined, EngineError> {
         let rec = parse(record)?;
@@ -335,14 +339,15 @@ impl Engine {
             if joined.missing > 0 {
                 return Ok(joined);
             }
-            for e in entries() {
-                joined.raised |= cursor(tx, &rec.stream_id, &e.device_id)? < e.seq;
-            }
+            let beyond = self.beyond(tx, &rec, reach)?;
             let (kept, forked): (Vec<Entry>, Vec<Entry>) = rec
-                .entries
-                .iter()
-                .copied()
+                .believed(&beyond)
+                .into_iter()
                 .partition(|e| !joined.forks.contains(&e.device));
+            for e in &kept {
+                joined.raised |= cursor(tx, &rec.stream_id, &e.device)? < e.floor.seq;
+            }
+            note_beyond(tx, &rec, &beyond)?;
             let before = dump_stream_state(tx, &rec.stream_id)?;
             let (_, changed) =
                 self.join_state(tx, LogKeys::Account, &rec, &kept, &doc_state, now_ms)?;
