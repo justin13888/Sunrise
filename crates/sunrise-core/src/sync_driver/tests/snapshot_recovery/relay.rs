@@ -27,7 +27,7 @@ pub(super) struct EvictingRelay {
     /// How often a pin was read, and how many of `uploads` a test has counted.
     pub(super) asks: u32,
     pub(super) counted: usize,
-    /// How many calls of the snapshot and blob routes are still answered, where
+    /// How many calls of the snapshot, blob and heads routes are still answered, where
     /// they are to fail after that, and whether every upload is refused once it
     /// is whole.
     pub(super) fails_after: Option<u32>,
@@ -72,7 +72,7 @@ impl EvictingRelay {
         *stream == self.pins.unwrap_or(sunrise_domain::INBOX_STREAM_BYTES)
     }
 
-    /// One call of the snapshot and blob routes.
+    /// One call of the snapshot, blob and heads routes.
     fn reached(&mut self) -> Result<(), TransportError> {
         match &mut self.fails_after {
             Some(0) => Err(TransportError::Unavailable("down".into())),
@@ -183,6 +183,7 @@ impl Transport for EvictingTransport {
     ) -> Result<sunrise_sync::RelayHeads, TransportError> {
         let mut relay = self.0.lock();
         relay.head_asks += 1;
+        relay.reached()?;
         match relay.heads.clone() {
             None => Err(TransportError::Unsupported),
             Some(Err(())) => Err(TransportError::Unavailable("down".into())),

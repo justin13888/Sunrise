@@ -139,6 +139,7 @@ impl Storm {
             copy,
             account,
         };
+        it.relay.lock().heads = Some(Ok(std::collections::HashMap::new()));
         // Something of the revoked device's own is in the account.
         it.write(revoked).await;
         for d in 0..4 {
@@ -196,8 +197,19 @@ impl Storm {
                     unread.push(self.ops.len());
                 }
             }
-            self.ops.push(op);
+            self.take(op);
         }
+    }
+
+    /// The relay has `op`, and says so when it is asked how far it reaches.
+    fn take(&mut self, op: Vec<u8>) {
+        let env = sunrise_crypto::decode_envelope(&op).unwrap();
+        if let Some(Ok(heads)) = &mut self.relay.lock().heads {
+            let head = heads.entry(INBOX).or_default().entry(env.device_id);
+            let head = head.or_default();
+            *head = env.seq.max(*head);
+        }
+        self.ops.push(op);
     }
 
     /// What `d`'s log keeping wrote reaches the relay.
@@ -249,7 +261,7 @@ impl Storm {
                 // The relay sends a device what is signed as its own, too.
                 for op in ops {
                     self.unread[self.copied].push(self.ops.len());
-                    self.ops.push(op);
+                    self.take(op);
                 }
             }
             Step::Read(d, n) => self.read(self.member(d), n).await,
@@ -489,6 +501,24 @@ async fn a_device_that_joined_stops_answering_an_older_compactor() {
     }
     storm.has(joined, &all).await;
     assert_eq!(days, (7..15).collect::<Vec<_>>());
+}
+
+/// A device joins from a record with one side of a fork. The next record has both, and
+/// states the same places as the first, so its frontier says that it adds nothing.
+#[tokio::test]
+async fn a_device_that_joined_gets_the_side_a_later_record_adds() {
+    let steps = [
+        Step::WriteOther,
+        Step::WriteOther,
+        Step::Read(2, 1),
+        Step::WriteOther,
+        Step::Tick(2, u32::MAX),
+        Step::Outage(0),
+        Step::Write(0),
+        Step::Write(2),
+        Step::Pair,
+    ];
+    weathers(Some(1), &steps).await;
 }
 
 /// Orders a change to this code could break first, whatever the generator finds.

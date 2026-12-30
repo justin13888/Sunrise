@@ -9,9 +9,11 @@ use zeroize::Zeroize;
 
 use super::{PairingOffer, PairingRequest};
 use crate::codec::{
-    arr32, decode_message, int, read_bounds_value, read_read_bounds, read_stream_keys,
+    arr32, decode_message, encode_with_statements, int, read_bounds_value, read_read_bounds,
+    read_stream_keys,
 };
 use crate::payload::{PairingPayload, PairingPayloadError, MAX_PAIRING_PAYLOAD};
+use crate::statements::KeyStatements;
 
 /// Message 3: the sponsor's grant.
 ///
@@ -34,6 +36,8 @@ pub struct PairingGrant {
     /// See [`PairingPayload::read_bounds`] for why the bound travels and the
     /// ledger does not.
     pub read_bounds: BTreeSet<[u8; 16]>,
+    /// What the sponsor says of the keys. See [`PairingPayload::statements`].
+    pub statements: Option<KeyStatements>,
 }
 
 impl Zeroize for PairingGrant {
@@ -75,8 +79,11 @@ impl PairingGrant {
     ///     2: bstr .size 32,   ; vault_root
     ///     3: { * bstr .size 16 => { * uint => bstr .size 32 } },  ; stream_keys
     ///   ? 4: [ * bstr .size 16 ],  ; read_bounds, omitted when empty
+    ///   ? 5: KeyStatements,        ; what the sponsor says of the keys
     /// }
     /// ```
+    ///
+    /// Statements that would not fit are merged first ([`KeyStatements::merged`]).
     ///
     /// # Errors
     /// [`PairingPayloadError::Cbor`] on an encode failure, or
@@ -104,15 +111,7 @@ impl PairingGrant {
         if let Some(bounds) = read_bounds_value(&self.read_bounds) {
             map.push((int(4), bounds));
         }
-        let mut out = Vec::with_capacity(512);
-        ciborium::ser::into_writer(&Value::Map(map), &mut out)
-            .map_err(|e| PairingPayloadError::Cbor(e.to_string()))?;
-        if out.len() > MAX_PAIRING_PAYLOAD {
-            let len = out.len();
-            out.zeroize();
-            return Err(PairingPayloadError::TooLarge { len });
-        }
-        Ok(out)
+        encode_with_statements(map, 5, self.statements.as_ref())
     }
 
     /// Total `(stream, epoch)` pairs carried.
@@ -137,6 +136,8 @@ impl PairingGrant {
     /// - the cert names *this* joiner's `d_s_pub`, `d_d_pub` and derived
     ///   `device_id`. A sponsor that certified a different device's keys would
     ///   hand over a credential the joiner holds no signing key for.
+    /// - what is said of the keys is not said in this joiner's own name. It would
+    ///   be believed for good, since no device cuts itself off.
     ///
     /// `d_s_priv` and `d_d_priv` are the secrets the joiner minted for
     /// [`PairingRequest`] and never sent.
@@ -167,6 +168,13 @@ impl PairingGrant {
                 "granted cert names a different device",
             ));
         }
+        if self
+            .statements
+            .as_ref()
+            .is_some_and(|s| s.named_by == request.device_id)
+        {
+            return Err(PairingPayloadError::BadField("key statements"));
+        }
         // Moved out field by field so `PairingGrant`'s `Drop` does not scrub
         // values that are now the payload's.
         let mut grant = self;
@@ -174,6 +182,7 @@ impl PairingGrant {
         let vault_root = grant.vault_root;
         let stream_keys = std::mem::take(&mut grant.stream_keys);
         let read_bounds = std::mem::take(&mut grant.read_bounds);
+        let statements = grant.statements.take();
         grant.vault_root.zeroize();
         Ok(PairingPayload {
             id_s_pub: offer.id_s_pub,
@@ -187,6 +196,7 @@ impl PairingGrant {
             vault_root,
             stream_keys,
             read_bounds,
+            statements,
         })
     }
 }
@@ -214,6 +224,7 @@ pub fn decode_pairing_grant(bytes: &[u8]) -> Result<PairingGrant, PairingPayload
     let mut vault_root: Option<[u8; 32]> = None;
     let mut stream_keys: BTreeMap<[u8; 16], BTreeMap<u32, [u8; 32]>> = BTreeMap::new();
     let mut read_bounds: BTreeSet<[u8; 16]> = BTreeSet::new();
+    let mut statements = None;
 
     for (k, v) in map {
         let Value::Integer(i) = k else {
@@ -228,6 +239,8 @@ pub fn decode_pairing_grant(bytes: &[u8]) -> Result<PairingGrant, PairingPayload
             // Optional, and absent from a sponsor that predates it: the joiner
             // then adopts no bound, which is where every joiner used to start.
             (4, Value::Array(ids)) => read_read_bounds(ids, &mut read_bounds)?,
+            // Absent from a sponsor that predates it, which says nothing of its keys.
+            (5, said) => statements = Some(KeyStatements::from_value(said)?),
             (id, _) if (1..=4).contains(&id) => {
                 return Err(PairingPayloadError::BadField("grant field shape"));
             }
@@ -240,6 +253,7 @@ pub fn decode_pairing_grant(bytes: &[u8]) -> Result<PairingGrant, PairingPayload
         vault_root: vault_root.ok_or(PairingPayloadError::BadField("grant vault_root"))?,
         stream_keys,
         read_bounds,
+        statements,
     })
 }
 
@@ -278,6 +292,77 @@ mod tests {
         g.read_bounds.clear();
         let bytes = g.encode().unwrap();
         assert!(decode_pairing_grant(&bytes).unwrap().read_bounds.is_empty());
+    }
+
+    /// What the sponsor says of its keys reaches the payload, and a sponsor that says
+    /// nothing leaves the field out.
+    #[test]
+    fn statements_reach_the_payload() {
+        let (d_s, d_d, request) = joiner();
+        let mut g = grant_for(&request, &sponsor_identity());
+        let silent = g.encode().unwrap();
+        assert!(decode_pairing_grant(&silent).unwrap().statements.is_none());
+        g.statements = Some(crate::statements::tests::statements());
+        let back = decode_pairing_grant(&g.encode().unwrap()).unwrap();
+        let payload = back
+            .accept(&offer(), d_s.secret_bytes(), d_d.secret_bytes(), &request)
+            .unwrap();
+        assert_eq!(payload.statements, g.statements);
+    }
+
+    /// Nobody can say something of the keys in the joiner's own name, which it would
+    /// believe for good.
+    #[test]
+    fn statements_in_the_joiners_own_name_are_refused() {
+        let (d_s, d_d, request) = joiner();
+        let mut g = grant_for(&request, &sponsor_identity());
+        let mut said = crate::statements::tests::statements();
+        said.named_by = request.device_id;
+        g.statements = Some(said);
+        let refused = g.accept(&offer(), d_s.secret_bytes(), d_d.secret_bytes(), &request);
+        assert!(matches!(
+            refused,
+            Err(PairingPayloadError::BadField("key statements"))
+        ));
+    }
+
+    /// **No member can stop a pairing by having the sponsor told too much.** The
+    /// sponsor was told of sixty-four revocations of each of fifty keys, all
+    /// different, which is more than one message takes.
+    #[test]
+    fn statements_that_do_not_fit_are_merged_and_not_dropped() {
+        use crate::statements::{KeyStatement, ToldRevocation};
+        let (_, _, request) = joiner();
+        let mut g = grant_for(&request, &sponsor_identity());
+        let mut told = Vec::new();
+        for n in 0..50u8 {
+            g.stream_keys
+                .insert([n; 16], BTreeMap::from([(1, [n; 32])]));
+            told.push(KeyStatement {
+                keys: BTreeMap::from([([n; 16], BTreeSet::from([1]))]),
+                after: (0..64u8)
+                    .map(|m| ToldRevocation {
+                        device_id: std::array::from_fn(|i| if i % 2 == 0 { n } else { m }),
+                        revoked_by: [m; 16],
+                        hlc_ms: u64::MAX,
+                        hlc_logical: u32::MAX,
+                        by_identity: false,
+                    })
+                    .collect(),
+                goes_with: Vec::new(),
+            });
+        }
+        g.statements = Some(KeyStatements {
+            named_by: [0xb0; 16],
+            told,
+            bundled: BTreeMap::new(),
+        });
+        let back = decode_pairing_grant(&g.encode().unwrap()).unwrap();
+        assert_eq!(back.stream_keys, g.stream_keys);
+        let said = back.statements.clone().unwrap();
+        assert_eq!(said.told.len(), 1);
+        assert_eq!(said.told[0].keys.len(), 50, "each key is still kept back");
+        assert_eq!(said.told[0].after.len(), crate::MAX_TOLD_REVOCATIONS);
     }
 
     /// The check that makes a second sponsor useless. A request replayed at a

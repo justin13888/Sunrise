@@ -1958,6 +1958,7 @@
         "ContextUpdate",
         "DeviceCertPublish",
         "DeviceFeatures",
+        "DeviceKeyRequest",
         "DeviceReadBound",
         "DeviceRevoke",
         "DeviceRevokeByIdentity",
@@ -1996,6 +1997,10 @@
         {
             "payload": "DeviceFeaturesPayload",
             "variant": "DeviceFeatures"
+        },
+        {
+            "payload": "DeviceKeyRequestPayload",
+            "variant": "DeviceKeyRequest"
         },
         {
             "payload": "DeviceReadBoundPayload",
@@ -2215,6 +2220,17 @@
             ],
             "keeps_unknowns": true,
             "name": "DeviceFeaturesPayload",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "keys",
+                    "type": "Vec<WantedKey>"
+                }
+            ],
+            "keeps_unknowns": true,
+            "name": "DeviceKeyRequestPayload",
             "shape": "record"
         },
         {
@@ -2974,6 +2990,21 @@
             ],
             "keeps_unknowns": true,
             "name": "ViewFilter",
+            "shape": "record"
+        },
+        {
+            "fields": [
+                {
+                    "name": "epoch",
+                    "type": "u32"
+                },
+                {
+                    "name": "stream_id",
+                    "type": "[u8;16]"
+                }
+            ],
+            "keeps_unknowns": false,
+            "name": "WantedKey",
             "shape": "record"
         },
         {

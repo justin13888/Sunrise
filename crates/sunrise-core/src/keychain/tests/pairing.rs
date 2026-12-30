@@ -402,6 +402,7 @@ fn a_paired_device_cannot_issue_a_cert_for_a_fresh_device_id() {
             },
             BTreeMap::new(),
             BTreeSet::new(),
+            None,
             1_700_000_002_000
         ),
         Err(KeychainError::IdentitySigningKeyAbsent)

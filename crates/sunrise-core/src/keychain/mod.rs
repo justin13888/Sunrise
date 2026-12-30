@@ -137,6 +137,7 @@
 //! `to16`, `to32` and `to64` live in `crate::bytes` and are re-exported here
 //! for the callers that still name them through this module.
 
+mod bundled;
 mod crypto;
 mod device;
 mod early;
@@ -146,6 +147,7 @@ mod envelopes;
 /// `tests/` because the AAD builders it asserts against are `pub(super)`.
 #[cfg(test)]
 mod fixture;
+mod granted;
 mod held_shares;
 mod legacy;
 #[cfg(test)]
@@ -179,6 +181,7 @@ use zeroize::Zeroize;
 pub use held_shares::HeldShare;
 pub(crate) use held_shares::{drop_held_share, held_shares, HoldShareKey};
 
+pub(crate) use bundled::AccountKeys;
 use crypto::{
     device_aad, device_dh_aad, unwrap_identity, unwrap_secret, wrap_device_secrets, wrap_identity,
 };
@@ -186,6 +189,7 @@ use device::{
     adopt_granted_device_keys, device_id_from_pub, issue_cert, mint_own_device_keys, DeviceMaterial,
 };
 pub use device::{check_nickname, fit_nickname, DEFAULT_DEVICE_NICKNAME};
+pub(crate) use granted::granted_source;
 use legacy::{legacy_cert_labels, legacy_derived_stream_key, legacy_stream_set, LEGACY_EPOCH};
 pub(crate) use other_identity::{KnownIdentities, NEXT_IDENTITY};
 pub(crate) use provenance::{
@@ -1105,6 +1109,10 @@ impl Keychain {
                 &device_dh.public_bytes(),
                 now_ms,
             )?;
+            let said = match seed {
+                IdentitySeed::Paired(p) => p.statements.as_ref(),
+                IdentitySeed::Own | IdentitySeed::Recovered(_) => None,
+            };
             for (stream_id, epochs) in &imported {
                 for (epoch, key) in epochs {
                     insert_stream_key_row(
@@ -1113,7 +1121,7 @@ impl Keychain {
                         stream_id,
                         *epoch,
                         &StreamKey::from_bytes(*key),
-                        KeySource::Pairing,
+                        granted_source(said, stream_id, *epoch),
                         rng,
                         now_ms,
                     )?;
@@ -1138,6 +1146,10 @@ impl Keychain {
             // and sealed keys to devices its sponsor had cut off (#282).
             if let IdentitySeed::Paired(p) = seed {
                 crate::engine::adopt_sponsor_read_bounds(tx, &p.read_bounds, now_ms)?;
+                // And what it says of the keys, for the same reason (#1614).
+                if let Some(said) = &p.statements {
+                    Self::record_granted_statements(tx, &p.stream_keys, said, &p.identity_id)?;
+                }
             }
             Ok(())
         })?;

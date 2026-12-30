@@ -377,6 +377,39 @@ async fn a_relay_that_lost_ops_leaves_a_gap_that_is_shown() {
     }
 }
 
+/// A record with a side of a fork that the reader lacks states only places it has
+/// (#1647), or lies about them as well. The side comes, and no place moves.
+#[tokio::test]
+async fn a_side_that_a_record_adds_moves_no_place() {
+    for far in [0, 1, 1 << 62] {
+        let mut account = Account::of(3).await;
+        let (copy, _dir) = account.fork(1).await;
+        let [reader, copied, holder] = &account.devices[..] else {
+            unreachable!()
+        };
+        let one = write(copied, "One side").await;
+        write(&copy, "The other").await;
+        read(reader, &one).await;
+        read(holder, &one).await;
+        holder.join_fork(&record_of(&copy, INBOX)).unwrap();
+        let record = holder.reclaimed_snapshot(&record_of(holder, INBOX), 1, |device, seq, _| {
+            *seq += if *device == copied.device_id() {
+                far
+            } else {
+                0
+            };
+        });
+        let relay = relay_with(record, heads(&account.devices));
+        let caught = catches_up(reader, &relay).await;
+        assert_eq!(caught, Recovery::Failed("covered"), "by {far}");
+        assert_eq!(titles(reader).await, ["One side", "The other"], "by {far}");
+        assert_eq!(at(reader, copied), at(copied, copied), "by {far}");
+        read(reader, &write(copied, "Later").await).await;
+        let all = ["Later", "One side", "The other"];
+        assert_eq!(titles(reader).await, all, "by {far}");
+    }
+}
+
 /// A record of another history lies too. Its state is joined, and no place moves.
 #[tokio::test]
 async fn a_lie_beside_a_fork_moves_no_place() {

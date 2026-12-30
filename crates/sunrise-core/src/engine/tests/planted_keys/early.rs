@@ -155,19 +155,23 @@ fn what_a_key_comes_after_travels_with_it() {
 
 /// How many envelopes with `key` `from` sealed to `to`, which may not know `from`
 /// and so not have taken them.
-fn sealed_to(from: &Node, key: &StreamKey, to: &Node) -> i64 {
-    let sql = "SELECT count(*) FROM stream_key_holders
-               WHERE key_id = ? AND named_by = ? AND holder_device_id = ?";
-    let (id, by, to) = (stream_key_id(key), from.id(), to.id());
-    let args = [&id[..], &by[..], &to[..]];
-    from.db.conn().query_row(sql, args, |r| r.get(0)).unwrap()
+pub(super) fn sealed_to(from: &Node, key: &StreamKey, to: &Node) -> usize {
+    let sealed = own_meta_ops(from).into_iter().filter(|op| {
+        let inner = from.e.keychain.open_op(op).unwrap();
+        matches!(
+            crate::inner_op::decode_inner_op(&inner),
+            Ok(InnerOp::KeyEnvelope(p))
+                if p.recipient == Recipient::Device(to.id()) && p.key_id == stream_key_id(key)
+        )
+    });
+    sealed.count()
 }
 
-/// **A device whose sponsor had not heard answers for what its grant had**, until
-/// it is sent what the key's maker wrote. A grant cannot say what a key comes after
-/// (#1614).
+/// **A device keeps what its sponsor was told to keep**, though it was sent nothing
+/// but its grant (#1614). It reads and writes under the key all the same, and answers
+/// once it has heard of the revocation.
 #[test]
-fn a_joiner_answers_for_a_key_its_sponsor_was_told_to_keep() {
+fn a_joiner_keeps_a_key_its_sponsor_was_told_to_keep() {
     let mut n = account(5);
     let live = sent_out_of_order(&mut n);
     let j = joiner(&mut n[C], 9);
@@ -179,7 +183,34 @@ fn a_joiner_answers_for_a_key_its_sponsor_was_told_to_keep() {
     }
     asks(&mut n, R, new);
     for (_, (_, key)) in &live {
-        assert_eq!(sealed_to(&n[new], key, &n[R]), 1);
+        assert_eq!(sealed_to(&n[new], key, &n[R]), 0);
+    }
+    for (stream, key) in &live {
+        assert_eq!(&writes_under(&mut n[new], *stream), key);
+    }
+    let b_id = n[B].id();
+    let sql = "DELETE FROM stream_key_holders WHERE holder_device_id = ?";
+    n[new].db.conn().execute(sql, [&b_id[..]]).unwrap();
+    asks(&mut n, B, new);
+    for (_, (_, key)) in &live {
+        assert_eq!(sealed_to(&n[new], key, &n[B]), 0, "not before it has heard");
+    }
+    pass(&mut n, A, new);
+    asks(&mut n, B, new);
+    for (_, (_, key)) in &live {
+        assert_eq!(sealed_to(&n[new], key, &n[B]), 1, "it has heard");
+    }
+
+    // A grant says it again of the keys a joiner had from one.
+    let mut n = account(5);
+    let live = sent_out_of_order(&mut n);
+    let mut first = joiner(&mut n[C], 9);
+    let second = joiner(&mut first, 10);
+    n.push(second);
+    asks(&mut n, R, new);
+    for (_, (_, key)) in &live {
+        assert_eq!(told_of(&n[new], key), 1);
+        assert_eq!(sealed_to(&n[new], key, &n[R]), 0);
     }
 
     let mut n = account(5);
@@ -280,7 +311,7 @@ fn a_false_claim_delays_a_key_and_no_more() {
 
 /// `n` says what `key` comes after and which identity it goes with, to nobody in
 /// particular.
-fn names_for(
+pub(super) fn names_for(
     n: &mut Node,
     (epoch, key): &(u32, StreamKey),
     after: Vec<KnownRevocation>,
@@ -464,7 +495,8 @@ fn shares_a_planted_key(told: &[(Vec<KnownRevocation>, Option<[u8; 16]>)]) -> [b
 }
 
 /// **Where C passes a planted key on to whoever lacks it, it leaves out the device named
-/// as revoked, and an account identity the key does not go with.**
+/// as revoked.** One that goes with an account identity C does not know it passes on to
+/// nobody: whoever that one shut out can have certified itself here since (#1640).
 #[test]
 fn a_shared_key_goes_to_nobody_it_is_said_to_be_kept_from() {
     let r_id = account(4)[R].id();
@@ -479,7 +511,7 @@ fn a_shared_key_goes_to_nobody_it_is_said_to_be_kept_from() {
     let revoked = (vec![known], None);
     assert_eq!(shares_a_planted_key(&[revoked]), [false, true, true]);
     let elsewhere = (Vec::new(), Some([7; 16]));
-    assert_eq!(shares_a_planted_key(&[elsewhere]), [true, true, false]);
+    assert_eq!(shares_a_planted_key(&[elsewhere]), [false, false, false]);
 }
 
 /// **An upgrade reads what the build before it ignored.** C took the founder's keys as

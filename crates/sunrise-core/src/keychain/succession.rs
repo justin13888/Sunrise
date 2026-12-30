@@ -53,6 +53,18 @@ impl Keychain {
         Ok(DeviceCert::issue(body, successor.signing.require()?)?.to_cbor()?)
     }
 
+    /// The certificate a pairing grant of this device has for these keys.
+    #[cfg(test)]
+    pub(crate) fn certify_for_test(
+        &self,
+        device_id: [u8; 16],
+        d_s_pub: [u8; 32],
+        d_d_pub: [u8; 32],
+    ) -> Vec<u8> {
+        let identity = &self.identity.lock().identity;
+        Self::issue_roster_cert(identity, device_id, d_s_pub, d_d_pub, "device", "test", 0).unwrap()
+    }
+
     /// Sign a transition body with the **outgoing** identity this keychain
     /// holds and the successor's own key.
     ///

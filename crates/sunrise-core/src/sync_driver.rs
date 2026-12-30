@@ -1131,6 +1131,9 @@ async fn session(
                     // edit. This is the timer that makes both converge without
                     // one.
                     transfers.kick(transport.as_mut()).await;
+                    if caught_up.contains(&crate::engine::META_STREAM) {
+                        core.request_missing_keys(false);
+                    }
                     deadlines.resynced();
                 }
             }
@@ -1213,6 +1216,9 @@ async fn session(
                 )
                 .await;
                 let replayed = caught_up.contains(&crate::engine::META_STREAM);
+                if replayed {
+                    core.request_missing_keys(true);
+                }
                 standing
                     .see_to(core, transport.as_mut(), replayed, false)
                     .await;

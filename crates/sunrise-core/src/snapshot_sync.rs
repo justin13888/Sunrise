@@ -211,7 +211,7 @@ async fn recover_within<T: Transport + ?Sized>(
     };
     let outcome = match core.apply_record(&record, &reach) {
         Ok(SnapshotApplied::Applied { .. }) => Recovery::Applied,
-        Ok(SnapshotApplied::Covered) => Recovery::Failed("covered"),
+        Ok(SnapshotApplied::Covered) => join_unstated(core, stream, &record, &reach),
         Ok(SnapshotApplied::NoKey) => Recovery::Deferred("no_key"),
         Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
         Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
@@ -244,6 +244,17 @@ async fn recover_within<T: Transport + ?Sized>(
         Recovery::NeedsUpdate | Recovery::Failed(_) | Recovery::Unchanged => {}
     }
     outcome
+}
+
+/// Take from `record` what its frontier, which this vault reaches, does not state:
+/// the other side of a fork that was added to it (ADR-0084 §3). A device that joined
+/// from a record without that side knows of no fork, and gets it nowhere else.
+fn join_unstated(core: &Core, stream: [u8; 16], record: &[u8], reach: &RelayReach) -> Recovery {
+    match core.join_pinned(stream, record, reach) {
+        Ok(Some(joined)) if joined.missing > 0 => Recovery::Deferred("pending"),
+        Ok(_) => Recovery::Failed("covered"),
+        Err(_) => Recovery::Failed("rejected"),
+    }
 }
 
 /// Catch up from `record`, whose frontier disagrees with this vault's chain of

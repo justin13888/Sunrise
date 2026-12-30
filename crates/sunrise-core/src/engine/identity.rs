@@ -683,7 +683,13 @@ impl Engine {
     ) -> rusqlite::Result<KnownIdentities> {
         let chain = self.chain_identities(conn)?;
         let mut known = KnownIdentities {
-            ids: chain.iter().map(|(id, _)| *id).collect(),
+            // And the one this device seals under, which a device paired after a
+            // replacement has before it has the chain.
+            ids: chain
+                .iter()
+                .map(|(id, _)| *id)
+                .chain([self.keychain.identity_id()])
+                .collect(),
             sealed_under: BTreeSet::new(),
         };
         let mut stmt = conn.prepare(
@@ -721,7 +727,6 @@ impl Engine {
         conn: &rusqlite::Connection,
         chain: &[([u8; 16], [u8; 32])],
     ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
-        let mut out = BTreeSet::new();
         let mut payload_of =
             conn.prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?;
         let mut last = None;
@@ -736,17 +741,28 @@ impl Engine {
                 last = Some(at);
             }
         }
+        Self::identities_before(conn, chain, last.unwrap_or(0))
+    }
+
+    /// The first `at` links of `chain`, and every sibling that lost to a link from one of
+    /// those.
+    fn identities_before(
+        conn: &rusqlite::Connection,
+        chain: &[([u8; 16], [u8; 32])],
+        at: usize,
+    ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+        let mut out = BTreeSet::new();
         let mut siblings_of = conn.prepare(
             "SELECT to_identity_id FROM identity_transitions WHERE from_identity_id = ?1",
         )?;
-        for (id, _) in chain.iter().take(last.unwrap_or(0)) {
+        for (id, _) in &chain[..at] {
             out.insert(*id);
             let rows = siblings_of
                 .query_map([&id[..]], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             out.extend(rows.iter().filter_map(|id| to16(id)));
         }
-        for (id, _) in &chain[last.unwrap_or(0)..] {
+        for (id, _) in &chain[at..] {
             out.remove(id);
         }
         Ok(out)
@@ -1129,6 +1145,17 @@ impl Engine {
         Ok(())
     }
 
+    /// [`Self::apply_roster`] with the roster of the stored transition to `to`, which was
+    /// verified when it was stored.
+    pub(super) fn apply_stored_roster(tx: &Transaction<'_>, to: &[u8; 16]) -> rusqlite::Result<()> {
+        let sql = "SELECT payload FROM identity_transitions WHERE to_identity_id = ?";
+        let payload: Option<Vec<u8>> = tx.query_row(sql, [&to[..]], |r| r.get(0)).optional()?;
+        match payload.as_deref().map(decode_inner_op) {
+            Some(Ok(InnerOp::IdentityTransition(p))) => Self::apply_roster(tx, &p.roster, to),
+            _ => Ok(()),
+        }
+    }
+
     /// Bring this device's own identity into step with the chain head.
     ///
     /// [`Self::chain_identities`] decides who the account *is*; this decides
@@ -1185,6 +1212,8 @@ impl Engine {
             .last()
             .expect("chain_identities always returns at least the genesis link");
         Keychain::set_shut_out_identities_tx(tx, &Self::shut_out_identities(tx, &chain)?)?;
+        let replaced = Self::identities_before(tx, &chain, chain.len() - 1)?;
+        Keychain::set_replaced_identities_tx(tx, &replaced)?;
         if head.0 == self.keychain.identity_id() {
             return Ok(());
         }

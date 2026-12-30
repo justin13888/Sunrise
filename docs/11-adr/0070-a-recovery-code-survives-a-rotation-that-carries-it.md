@@ -173,8 +173,11 @@ vault.
 gains nothing after.** It holds the old identity's keys: it reads every epoch
 sealed to that identity before the rotation (backward exposure was never
 bounded), and it can sign as that identity. A competing transition it signs
-sorts below the honest one by vault-meta epoch; a cert it signs under the old
-identity is under a retired link and confers no membership; it cannot open the
+sorts below the honest one by vault-meta epoch, unless it makes a higher epoch
+and seals it to the members, which is open
+([#1642](https://github.com/justin13888/Sunrise/issues/1642)); a cert it signs under the old
+identity is under a retired link and confers no membership, and what such a device says
+of keys, shares and revocations counts for nothing (ADR-0041 §Decision 4); it cannot open the
 key bundle, sealed to the successor. This holds from the moment the rotation is
 on the relay, which is why the CLI pushes it before showing the new code.
 
@@ -199,7 +202,9 @@ opened and not current, which the client reports as such.
 successor to every holder of the outgoing `ID_D_priv`. A revocation of a device
 restored from the code, run from the creator, still carries, because the
 creator's replica records itself as the holder; such a device can open the carry
-and follow the account. That gap predates this ADR and is not closed by it.
+and follow the account. That gap predates this ADR and is not closed by it. It is the
+same the other way round, where a restored vault removes the creator
+([#1646](https://github.com/justin13888/Sunrise/issues/1646)).
 
 ## Consequences
 

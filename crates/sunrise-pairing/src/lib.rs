@@ -50,6 +50,7 @@ pub mod protocol;
 pub mod qr;
 pub mod rate_limit;
 pub mod sas;
+mod statements;
 
 pub use handshake::{
     PairedChannel, PairingError, PairingSession, Role, StaticKeyPair, MAX_NOISE_MESSAGE,
@@ -71,3 +72,7 @@ pub use rate_limit::{
     AttemptLimit, AttemptWindow, RATE_LIMIT_DAILY, RATE_LIMIT_HOURLY, RATE_LIMIT_PER_ADDRESS_HOURLY,
 };
 pub use sas::{compute_sas, SAS_LEN};
+pub use statements::{
+    GrantedKeys, KeyStatement, KeyStatements, ToldIdentity, ToldRevocation, MAX_TOLD_IDENTITIES,
+    MAX_TOLD_REVOCATIONS,
+};

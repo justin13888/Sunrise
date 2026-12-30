@@ -26,12 +26,14 @@
 //!    13: bstr .size 32,   ; D_D_priv, minted by this device
 //!    14: bstr,            ; DeviceCert issued for this device under ID_S
 //!  ? 15: [ * bstr .size 16 ],  ; read_bounds: the sponsor's bounded device ids
+//!  ? 16: KeyStatements,  ; what the sponsor says of the keys
 //! }
 //! ```
 //!
 //! Field 15 is omitted when the set is empty, so a payload with no read bound
 //! encodes to the bytes it did before the field existed. Its reason for
-//! existing is [`PairingPayload::read_bounds`].
+//! existing is [`PairingPayload::read_bounds`]. Field 16 is
+//! [`PairingPayload::statements`].
 //!
 //! # Why `ID_S_priv` does not travel (field 1, burned)
 //!
@@ -133,9 +135,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::codec::{
-    arr16, arr32, decode_message, int, read_bounds_value, read_read_bounds, read_stream_keys,
+    arr16, arr32, decode_message, encode_with_statements, int, read_bounds_value, read_read_bounds,
+    read_stream_keys,
 };
 use crate::handshake::MAX_NOISE_MESSAGE;
+use crate::statements::KeyStatements;
 
 /// Largest encoded payload the Noise transport can carry in one message.
 ///
@@ -221,6 +225,12 @@ pub struct PairingPayload {
     /// the device holding `ID_S_priv`, and this same message hands over every
     /// Stream key in the account. Not secret, so not zeroized.
     pub read_bounds: BTreeSet<[u8; 16]>,
+    /// What the sponsor says of the keys: the revocations and the account identity
+    /// that it was told of with a key and lacks itself. The joiner lacks them too,
+    /// and would otherwise hand such a key to the device that was removed
+    /// ([#1614](https://github.com/justin13888/Sunrise/issues/1614)). `None` from a
+    /// sponsor that predates the field.
+    pub statements: Option<KeyStatements>,
 }
 
 impl Zeroize for PairingPayload {
@@ -309,15 +319,7 @@ pub fn encode_pairing_payload(p: &PairingPayload) -> Result<Vec<u8>, PairingPayl
     if let Some(bounds) = read_bounds_value(&p.read_bounds) {
         map.push((int(15), bounds));
     }
-    let mut out = Vec::with_capacity(512);
-    ciborium::ser::into_writer(&Value::Map(map), &mut out)
-        .map_err(|e| PairingPayloadError::Cbor(e.to_string()))?;
-    if out.len() > MAX_PAIRING_PAYLOAD {
-        let len = out.len();
-        out.zeroize();
-        return Err(PairingPayloadError::TooLarge { len });
-    }
-    Ok(out)
+    encode_with_statements(map, 16, p.statements.as_ref())
 }
 
 /// Decode and validate a pairing payload.
@@ -358,6 +360,7 @@ pub fn decode_pairing_payload(bytes: &[u8]) -> Result<PairingPayload, PairingPay
     let mut device_cert: Option<Vec<u8>> = None;
     let mut stream_keys: BTreeMap<[u8; 16], BTreeMap<u32, [u8; 32]>> = BTreeMap::new();
     let mut read_bounds: BTreeSet<[u8; 16]> = BTreeSet::new();
+    let mut statements = None;
 
     for (k, v) in map {
         let Value::Integer(i) = k else {
@@ -399,6 +402,7 @@ pub fn decode_pairing_payload(bytes: &[u8]) -> Result<PairingPayload, PairingPay
             // Optional: a sponsor with nothing bounded omits it, and so does
             // one that predates it. Either way the set starts empty.
             (15, Value::Array(ids)) => read_read_bounds(ids, &mut read_bounds)?,
+            (16, said) => statements = Some(KeyStatements::from_value(said)?),
             // The reserved range: every field this version defines, plus the
             // four burned ones. A value in it that matched none of the arms
             // above is either the wrong CBOR shape for a field we know or a
@@ -435,6 +439,7 @@ pub fn decode_pairing_payload(bytes: &[u8]) -> Result<PairingPayload, PairingPay
         vault_root: vault_root.ok_or(PairingPayloadError::BadField("vault_root"))?,
         stream_keys,
         read_bounds,
+        statements,
     };
 
     // Both comparisons are constant-time, which is what
@@ -499,7 +504,23 @@ mod tests {
             vault_root: [0x25; 32],
             stream_keys,
             read_bounds: BTreeSet::new(),
+            statements: None,
         }
+    }
+
+    /// What the sponsor says of its keys survives the seam.
+    #[test]
+    fn statements_round_trip() {
+        let mut p = payload(1, 1);
+        let without = encode_pairing_payload(&p).unwrap();
+        assert!(!contains_key(&without, 16));
+        assert!(decode_pairing_payload(&without)
+            .unwrap()
+            .statements
+            .is_none());
+        p.statements = Some(crate::statements::tests::statements());
+        let back = decode_pairing_payload(&encode_pairing_payload(&p).unwrap()).unwrap();
+        assert_eq!(back.statements, p.statements);
     }
 
     /// The sponsor's read bound survives the seam, and an empty one is not

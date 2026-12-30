@@ -90,7 +90,8 @@ gap.
 
 A record is believed only as far as the relay's heads reach (§8), and here they do
 not reach what was lost. So a device that reads it shows the edits, and goes on
-counting the ops as missing until the device that wrote them writes again.
+counting the ops as missing until the device that wrote them connects and sends them
+again. Where that device has folded them, the gap closes with the next op it writes.
 
 **Peers do not serve each other's ops yet.** A device could hand on another
 device's sealed op: its writer signed it, and the relay does not ask who brings
@@ -346,7 +347,8 @@ order the hole stays.
 - **An honest place above the heads is not believed either.** A relay restored from a
   backup, or a new one the account moved to, has lower heads than a true record states. A
   device that reads it then has every edit, and shows "Changes missing" for the device
-  whose ops the relay lost until that device writes again. If it is gone, that stays.
+  whose ops the relay lost until that device sends them again (§3). If it is gone, that
+  stays.
   Such a device states less in its own record than one that holds the ops. Where it is
   the compactor, the other puts its record back once for each of the compactor's, so once
   a day at most.

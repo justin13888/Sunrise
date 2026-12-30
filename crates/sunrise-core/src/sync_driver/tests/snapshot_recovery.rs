@@ -1040,12 +1040,14 @@ async fn revoked_in(undone: Undone, order: Option<Order>) -> Revoked {
     revoke(&revoker, &writer).await;
     read_meta(&revoker, &core).await;
     read_meta(&revoker, &third).await;
-    if order.is_some() {
-        let context = sunrise_domain::ContextDraft {
-            name: "Errands".into(),
+    let context = |name: &str| {
+        Command::CreateContext(sunrise_domain::ContextDraft {
+            name: name.into(),
             ..Default::default()
-        };
-        third.submit(Command::CreateContext(context)).await.unwrap();
+        })
+    };
+    if order.is_some() {
+        third.submit(context("Errands")).await.unwrap();
     }
     let mut envelopes = Vec::new();
     match undone {
@@ -1077,8 +1079,13 @@ async fn revoked_in(undone: Undone, order: Option<Order>) -> Revoked {
             let envelopes = third.own_ops("key.envelope");
             ops.sort_by_key(|op| !envelopes.contains(op));
         }
+        let revocation = third.own_ops("device.revoke").pop().unwrap();
         for op in ops {
             writer.apply_remote_all(&op).await.unwrap();
+            // What it writes as soon as it has heard.
+            if op == revocation {
+                writer.submit(context("Calls")).await.unwrap();
+            }
         }
     }
     read_meta(&third, &writer).await;
