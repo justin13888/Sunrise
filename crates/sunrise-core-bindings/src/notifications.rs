@@ -166,6 +166,91 @@ pub fn notification_prefixes() -> NotificationPrefixes {
     }
 }
 
+/// See [`sunrise_client_core::reminders::IdentityNotice`]: the parts of a sentence that
+/// the client writes from its catalog.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum IdentityNotice {
+    /// `by` replaced the account identity.
+    Replaced {
+        /// The device's name, where it is known.
+        by: Option<String>,
+    },
+    /// There are several replacements to choose from.
+    Contested {
+        /// Who made the one this device does not follow, where that is known.
+        by: Option<String>,
+        /// Whether that was this device.
+        this_device: bool,
+        /// The devices that its list removed, which does not count on this device.
+        removed: Vec<String>,
+    },
+    /// `by` was removed and replaced the identity. This device did not take that.
+    Refused {
+        /// The device's name, where it is known.
+        by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+        /// Whether the person removed it on this device.
+        removed_here: bool,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
+    },
+    /// This device follows what `by` made, and `by` was removed since the person chose it.
+    Doubted {
+        /// The device's name, where it is known.
+        by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
+    },
+    /// `device` was removed and may hold the identity's secret still.
+    RemovalUnfinished {
+        /// The device's name, where it is known.
+        device: Option<String>,
+    },
+}
+
+impl From<plan::IdentityNotice> for IdentityNotice {
+    fn from(n: plan::IdentityNotice) -> Self {
+        match n {
+            plan::IdentityNotice::Replaced { by } => Self::Replaced { by },
+            plan::IdentityNotice::Contested {
+                by,
+                this_device,
+                removed,
+            } => Self::Contested {
+                by,
+                this_device,
+                removed,
+            },
+            plan::IdentityNotice::Refused {
+                by,
+                removed_by,
+                removed_here,
+                remover_removed,
+            } => Self::Refused {
+                by,
+                removed_by,
+                removed_here,
+                remover_removed,
+            },
+            plan::IdentityNotice::Doubted {
+                by,
+                removed_by,
+                remover_removed,
+            } => Self::Doubted {
+                by,
+                removed_by,
+                remover_removed,
+            },
+            plan::IdentityNotice::RemovalUnfinished { device } => {
+                Self::RemovalUnfinished { device }
+            }
+        }
+    }
+}
+
 /// See [`sunrise_client_core::reminders::PlannedNotification`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlannedNotificationItem {
@@ -184,6 +269,8 @@ pub struct PlannedNotificationItem {
     pub title: String,
     /// The line under it, in English; empty when the title says everything.
     pub body: String,
+    /// Where present, the title and the line are empty and the client writes them.
+    pub notice: Option<IdentityNotice>,
     /// The task, block, session or device it is about.
     pub entity: Option<EntityRef>,
     /// A name it carries: a device's nickname, a zone.
@@ -213,6 +300,7 @@ impl From<plan::PlannedNotification> for PlannedNotificationItem {
             occurrence: n.occurrence,
             title: n.title,
             body: n.body,
+            notice: n.notice.map(IdentityNotice::from),
             entity: n.entity,
             subject: n.subject,
             count: n.count,

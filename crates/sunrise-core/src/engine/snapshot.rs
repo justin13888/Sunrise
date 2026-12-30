@@ -496,6 +496,15 @@ impl Engine {
             .collect::<Vec<_>>()
             .join(", ");
         let doc_state = dump_stream_state(tx, stream_id)?;
+        // A replacement of the account identity that this device does not follow comes last.
+        // A device that reads the record follows the first one it reads, and any device
+        // that held the old identity can date its own back (ADR-0089).
+        let followed = self
+            .chain_identities(tx)?
+            .iter()
+            .map(|(id, _)| format!("x'{}'", crate::bytes::hex_bytes(id)))
+            .collect::<Vec<_>>()
+            .join(", ");
         let retained: Vec<Value> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT envelope FROM ops
@@ -503,7 +512,9 @@ impl Engine {
                    AND (inner_kind NOT IN ({in_list})
                         OR op_id IN (SELECT op_id FROM parked_ops)
                         OR op_id IN (SELECT op_id FROM pending_groups WHERE applied = 0))
-                 ORDER BY ts_ms, device_id, seq"
+                 ORDER BY inner_kind = 'identity.transition'
+                          AND coalesce(target_id, x'') NOT IN ({followed}),
+                          ts_ms, device_id, seq"
             ))?;
             let rows = stmt.query_map(params![&stream_id[..]], |r| r.get::<_, Vec<u8>>(0))?;
             rows.map(|r| r.map(Value::Bytes))

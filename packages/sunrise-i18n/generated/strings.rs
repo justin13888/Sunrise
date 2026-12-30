@@ -215,6 +215,7 @@ pub mod usage {
     ///     sunrise devices              list this account's devices, marking revoked
     ///                                  and non-current ones distinctly
     ///     sunrise device revoke <id-prefix> [--reason lost|stolen|retired|compromised]
+    ///                           [--retire-code] [--finish-elsewhere]
     ///                                  revoke a device and rotate every Stream key, so
     ///                                  it reads nothing written afterwards. Update
     ///                                  Sunrise on every other device first: an older
@@ -223,7 +224,14 @@ pub mod usage {
     ///                                  that created the account. Only the device
     ///                                  that revoked it can withdraw the revocation;
     ///                                  otherwise, to use the device again, pair it
-    ///                                  as a new device
+    ///                                  as a new device. Removing a device this one
+    ///                                  did not pair also retires the recovery code,
+    ///                                  and is done only with --retire-code; make a
+    ///                                  new code after it with
+    ///                                  `sunrise identity new-code`. On a device that
+    ///                                  cannot replace the account identity,
+    ///                                  --finish-elsewhere accepts that the removal
+    ///                                  has to be finished on one that can
     ///     sunrise device withdraw <id-prefix>
     ///                                  withdraw this device's own revocation of a
     ///                                  device, and send it every key this device
@@ -234,6 +242,13 @@ pub mod usage {
     ///     sunrise identity status      the account's identity chain: its stable name,
     ///                                  the identity in force, and whether this device
     ///                                  still speaks for it
+    ///     sunrise identity sides       the devices that renewed the list of devices in
+    ///                                  your account, if more than one did: which is
+    ///                                  yours, and what each has on its list
+    ///     sunrise identity choose <id> [--yes] [--i-know-this-device]
+    ///                                  go with that one on this device, or stay with
+    ///                                  the one it goes with. A device never changes
+    ///                                  by itself, and you can choose again
     ///     sunrise identity rotate [--keep-code]
     ///                                  replace the account identity, keeping every
     ///                                  current device, and print a new recovery code:
@@ -398,7 +413,7 @@ pub mod usage {
     #[must_use]
     pub fn text() -> String {
         let mut out = String::new();
-        out.push_str("sunrise — command-line client for Sunrise\n\nUSAGE:\n  capture and triage\n    sunrise capture <text>...    parse and commit one task, then exit\n    sunrise edit <id>... <tokens>...\n                                 change a task's fields (see EDIT SYNTAX)\n    sunrise retitle <id> <text>...\n                                 give one task a new title\n    sunrise defer <id>... <when> push tasks out, counting the deferral; a day\n                                 keeps the plan's time and kind\n    sunrise defer <id>... spread [--yes]\n                                 push tasks into the free time of the next 7\n                                 days, none past its deadline; shows where each\n                                 goes and what did not fit, and asks first\n    sunrise schedule <id>... <when>|-\n                                 set or clear the plan, without counting a\n                                 deferral\n    sunrise done <id>...         complete one or more tasks\n    sunrise drop <id>... [--reason <text>]\n                                 cancel tasks that will not be done, saying\n                                 why; they stay on record\n    sunrise delete <id>...       delete tasks, as if never captured; `undo`\n                                 or `restore` brings them back\n    sunrise move <id>... before|after <id>\n    sunrise move <id>... first|last\n                                 hand-arrange tasks within their stream; the\n                                 order syncs to every device\n    sunrise restore <id>...      bring back deleted tasks, streams, contexts,\n                                 routines or blocks\n    sunrise conflicts [list] [<id>] [--all]\n                                 the fields two devices wrote without seeing\n                                 each other, with every write kept; --all adds\n                                 the quiet ones (priority, energy, ...)\n    sunrise conflicts resolve <id> <field> (--pick <version> | --value <v>)\n                                 settle one field on a kept write, or on a new\n                                 value (JSON, or plain text)\n    sunrise note <id> [<text>...|-|--file <path|->] [--force]\n                                 print, replace or clear a task's note\n    sunrise show <id>            one task's fields, each time with its kind\n    sunrise undo | redo          reverse or replay this vault's last write\n    sunrise today                list today's tasks\n    sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]\n                 [--paused] [--yes]\n                                 give today's tasks times in its free time:\n                                 those planned for today with no time, carried\n                                 over, or due today, and any <id> named. Shows\n                                 the plan, then asks before it writes; `undo`\n                                 takes it all back. --undated lists the tasks\n                                 with no date, which are not planned; --paused\n                                 plans those the shift in force sets aside\n    sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then\n                                 the undated tasks of each stream\n    sunrise inbox                list the Inbox: open tasks with no stream,\n                                 no date, and not triaged\n    sunrise triage <id>...       take tasks out of the Inbox and leave them\n                                 with no stream and no date\n    sunrise untriage <id>...     put triaged tasks back in the Inbox\n    sunrise triage [list]        the tasks that need a decision: a plan that\n                                 breaks a hard constraint first (flagged\n                                 hard_violation), then late, hard then soft,\n                                 then stale, oldest first\n    sunrise triage defer <id>... <when>|next\n                                 move their plan; `next` is the next free slot\n    sunrise triage done <id>... [--on <when>]\n                                 already done, now or when it was done\n    sunrise triage drop <id>... [--reason <text>]\n                                 drop them, saying why\n    sunrise triage keep <id>...  leave them as they are until their lateness\n                                 changes\n    sunrise triage never <id>... never ask about them for lying untouched; not\n                                 for a task with a target or a deadline\n    sunrise next                 the focus planner's top picks\n    sunrise search [--kind <k>] [--all] <query>...\n                                 search everything, grouped by kind; the\n                                 query takes #stream, @context, !1, state:,\n                                 kind:, is:, has: and due<fri-style dates\n\n  the vault's shape\n    sunrise streams              list streams with open counts\n    sunrise streams move <id|name> before <id|name>\n    sunrise streams move <id|name> last\n                                 reorder the stream list; syncs to every device\n    sunrise stream <id|name>     list the tasks in one stream; `none` lists\n                                 the tasks of no stream\n    sunrise streams create|edit|archive|unarchive|delete <id|name> ...\n                                 change the stream list\n    sunrise streams delete <id|name> [--move-to <id|name>]\n                                 delete a stream and move everything it held,\n                                 its tasks, blocks and routines, to another\n                                 stream or to no stream; its sub-streams\n                                 become top-level\n    sunrise contexts             list contexts with task counts\n    sunrise context <id|name>    list the tasks carrying one context\n    sunrise contexts create|edit|archive|unarchive|delete <id|name> ...\n                                 change the context list\n    sunrise routines             list routines with cadence and streak\n    sunrise routines create <title>... --rule <RRULE> [--zone <IANA>]\n                                 [--starts <when>] [--all-day] [--ends <when>]\n                                 --rule \"3 days after completion\" repeats\n                                 from when it was last done\n                                 [--rules <rules>]\n                                 --rules takes the only: and prefer: tokens of\n                                 EDIT SYNTAX, for each task it makes\n    sunrise routines edit <id|title> [--starts <when>] [--ends <when>|-] ...\n                                 change its rule, start, end, zone, deadlines\n                                 or what its tasks are made of; --all-day\n                                 gives up the time of day, and an end on a day\n                                 includes that day\n    sunrise routines archive|unarchive|pause|resume|delete <id|title>\n    sunrise routines skip|unskip <id|title> [--at <occurrence>]\n                                 skip the next occurrence, or a named one, or\n                                 give one back\n    sunrise routines lapsed      list the missed occurrences the lists leave out\n    sunrise shift start <name>... [--zone <IANA>] [--place <plc_id>]\n                                 start a context shift, such as a trip; each\n                                 routine follows its shift policy until the\n                                 shift ends\n    sunrise shift end            end the shift in force, and print what was\n                                 missed, passed or captured while it ran\n    sunrise shift status         the shift in force, and what it has\n                                 gathered so far\n\n  calendar\n    sunrise blocks [day|week] [<when>]\n                                 list the blocks on one day or week\n    sunrise block create --from <when> (--to <when> | --for <length>)\n                                 [--title <t>] [--task <id>]... [--kind <k>]\n    sunrise block move <block-id> --from <when> [--to <when>]\n                                 move or resize; each bound keeps its kind\n    sunrise block bind|unbind <block-id> <task-id>...\n    sunrise block merge <block-id> <block-id>\n                                 replace two overlapping blocks with their union\n    sunrise block delete <block-id>\n\n  attachments\n    sunrise attachments <task-id>\n                                 list a task's attachments, marking which are\n                                 on this device\n    sunrise attachment get <attachment-id> [path]\n                                 download one attachment's bytes on demand,\n                                 whatever its size, and write them to `path`\n                                 or to stdout\n    sunrise attachment cancel <attachment-id>\n                                 stop a download this vault has outstanding and\n                                 mark it partial; `get` restarts it from byte 0\n    sunrise attachment add <task-id> <path> [--name <n>] [--mime <type>]\n                                 attach a file; it uploads on the next sync\n    sunrise attachment remove <attachment-id>\n\n  review and reporting\n    sunrise review               print this week's review summary\n    sunrise review daily         the glance since the start of yesterday\n    sunrise review save [note]   record that this week was reviewed\n    sunrise brief morning|evening\n                                 the morning or evening brief\n    sunrise reminders plan       this device's reminders for the next day\n    sunrise reminders kinds      every notification kind, and whether it is on\n    sunrise reminders on|off <kind>... [--device]\n                                 turn notification kinds on or off\n    sunrise export <dataset> [json|csv] [path]\n                                 trends | activity | focus | streaks\n    sunrise export all <dir> [--no-fetch]\n                                 write everything, decrypted, into an empty\n                                 directory: every record as JSON, notes as\n                                 Markdown, blocks as .ics, attachment bytes,\n                                 and a manifest of BLAKE3 digests\n\n  calendar interchange (RFC 5545)\n    sunrise ical import <path|-> [--stream <id>] [--source <name>]\n                                 read an .ics file (or stdin) as time blocks\n    sunrise ical export [today|day|week] [path]\n                                 write .ics to stdout, or to a path\n\n  importing tasks\n    sunrise import tasks <path|-> [--format jsonl|csv] [--source <name>]\n        [--create-missing] [--dry-run]\n                                 create or update one task per row; a re-run\n                                 updates instead of duplicating (see\n                                 docs/07-clients/importing.md)\n\n  devices and identity\n    sunrise pair join [--email <address>] [--yes | --confirm-sas <digits>]\n                                 (on the device being added) pair over the\n                                 relay: show a code, compare the six digits,\n                                 and open the vault here. Needs SUNRISE_SYNC_URL\n                                 and a sign-in\n    sunrise pair add <code|-> [--yes | --confirm-sas <digits>]\n                                 (on the device with the vault) pair with the\n                                 device showing <code>, over the relay\n    sunrise pair offer --out <file>\n                                 (on the device with the vault) write the\n                                 account's public identity. Carries no key\n    sunrise pair request --offer <file> --out <file>\n                                 (on the device being added) mint this device's\n                                 keys and ask for a certificate\n    sunrise pair issue --request <file> --out <file>\n                                 (on the device with the vault) certify those\n                                 keys and hand over the vault. This file carries\n                                 your vault key\n    sunrise pair accept --response <file>\n                                 (on the device being added) adopt the\n                                 certificate and open the vault\n    sunrise devices              list this account's devices, marking revoked\n                                 and non-current ones distinctly\n    sunrise device revoke <id-prefix> [--reason lost|stolen|retired|compromised]\n                                 revoke a device and rotate every Stream key, so\n                                 it reads nothing written afterwards. Update\n                                 Sunrise on every other device first: an older\n                                 version can still pass it new keys. Also\n                                 rotates the account identity, on the device\n                                 that created the account. Only the device\n                                 that revoked it can withdraw the revocation;\n                                 otherwise, to use the device again, pair it\n                                 as a new device\n    sunrise device withdraw <id-prefix>\n                                 withdraw this device's own revocation of a\n                                 device, and send it every key this device\n                                 holds. Refused until every device runs a\n                                 build that reads a withdrawal. Run it again\n                                 to send the keys again, if the device still\n                                 cannot read what was written while it was out\n    sunrise identity status      the account's identity chain: its stable name,\n                                 the identity in force, and whether this device\n                                 still speaks for it\n    sunrise identity rotate [--keep-code]\n                                 replace the account identity, keeping every\n                                 current device, and print a new recovery code:\n                                 the old one stops opening the account. Needs\n                                 SUNRISE_SYNC_URL. --keep-code carries the old\n                                 code forward instead; never use it when the\n                                 code itself may be in someone else's hands\n    sunrise identity new-code    print a new recovery code for the identity in\n                                 force and retire the old one\n\n  sharing\n    sunrise share key            print this account's share key: what someone\n                                 who shares a Stream with you needs. Only the\n                                 device that created the account can open a\n                                 share\n    sunrise share <stream> <share-key> [--days <n>]\n                                 share a Stream, read-only, with the account\n                                 whose key it is, for n days or for good, and\n                                 print the sunrise://share link to send them.\n                                 Needs SUNRISE_SYNC_URL and a sign-in\n    sunrise share list <stream>  list who a Stream is shared with, and the\n                                 shares that were revoked or declined\n    sunrise share revoke <stream> <identity>\n                                 end a share: rotate the Stream's key so they\n                                 read nothing new, and withdraw the relay\n                                 grant this device registered for it\n    sunrise share declined <stream> <identity>\n                                 record that they declined a share\n    sunrise accept <link>        check that a sunrise://share link was made\n                                 for this account, show who shared which\n                                 Stream, claim it on the relay, and keep the\n                                 Stream's key\n    sunrise share decline <stream>\n                                 decline a share you accepted: withdraw its\n                                 relay grant and drop its key\n\n  views and preferences\n    sunrise views                list saved views\n    sunrise views save <name> <view> [--query <q>] [--contexts a,b]\n                                 [--stream <s>] [--sort <order>]\n                                 save or edit a view; it syncs to every\n                                 device, and names contexts by id\n    sunrise views apply|delete <name>\n    sunrise views rename <name> <new name>\n    sunrise prefs [list]         every preference, its value and its source\n    sunrise prefs get <key>\n    sunrise prefs set <key> <value> [--device]\n    sunrise prefs clear <key> [--device]\n\n  account\n    sunrise vaults               list this machine's vaults, marking the open one\n    sunrise login                sign in via OIDC and store the token\n    sunrise logout               forget the stored token\n    sunrise whoami               report the stored token's state\n    sunrise bootstrap [email]    publish this vault's identity to the relay,\n                                 register this device, and print the 24-word\n                                 recovery code once. Write that code down\n    sunrise recover <word>...    rebuild this account from the 24-word code,\n                                 in a directory with no vault.db and no\n                                 written vault-id. Reads the code from stdin\n                                 if none is given, and signs you in again\n                                 first — the relay only releases a recovery\n                                 blob to a fresh authentication\n\n  plumbing\n    sunrise focus <id>           open a focus session on a task\n    sunrise focus end [--done]   close every running session; --done also\n                                 completes the task it was opened on\n    sunrise sync --once          drain the outbox and exit (cron / CI)\n    sunrise sync --watch [--rounds <n>]\n                                 keep draining until Ctrl-C, backing off while\n                                 the relay is unreachable\n    sunrise sync status          this vault's sync badge and outbox depth\n    sunrise tz [set <IANA>|clear]\n                                 the zone times are read in, and where it\n                                 came from\n    sunrise day-schedule [show [<date>]]\n                                 when you usually wake and sleep, and the\n                                 planner day it makes of today (or <date>)\n    sunrise day-schedule set <days>|day <n|last>|date <date> <wake>-<sleep>|none\n                                 days: MO..SU, mo,we, weekdays, weekend or\n                                 daily; a sleep at or before the wake is the\n                                 next morning\n    sunrise day-schedule clear <days>|day <n|last>|date <date>\n    sunrise rebuild              rebuild every task, stream and other row\n                                 from this vault's own op log, in one\n                                 transaction, under a copy of the vault taken\n                                 first; nothing is sent\n    sunrise rebuild --repair     the same, for a vault that failed its\n                                 integrity check and will not open\n    sunrise backups [restore <file>]\n                                 the copies of this vault kept beside it, or\n                                 put one back in its place\n    sunrise vault info           which vault this is, without opening it: its\n                                 id, when it was made and last opened, and\n                                 the vaults set aside beside it\n    sunrise vault reset --yes    set this vault aside and start with an empty\n                                 one; nothing is deleted\n    sunrise vault restore <dir>  put a vault set aside back, setting aside\n                                 the one that is there\n    sunrise snapshot create|list|verify <id>|restore <id>\n                                 take a snapshot of this vault now, list its\n                                 snapshots, check one, or put one back\n    sunrise --snapshot <id> <command>\n                                 run a read-only command (today, show,\n                                 export all, …) against a snapshot\n    sunrise help                 show this message\n\nCAPTURE SYNTAX:\n    #stream  @context  ^when  !priority(1-5)  ~duration  *target:when*  *due:when*\n\n    sunrise capture 'Renew passport #travel ^next saturday !1 ~1h'\n\nEDIT SYNTAX:\n    #stream  @ctx  @-ctx  !priority  %energy  ~duration  ^when  target:when  due:when\n    a trailing `-` clears a field:  !-  %-  ~-  ^-  target:-  due:-  @-\n\n    only:<rule>  prefer:<rule>   when or where it may, or should, be done:\n                                 9am-12pm, weekdays, mon,wed, mon-fri,\n                                 2026-08-01..2026-08-31, today.., at:<place>\n    only:-<rule>  only:-         take one rule away, or every `only:` rule\n    blocked:<id>  blocked:-<id>  wait on another task, or stop waiting on it\n    blocked:-                    wait on nothing\n    stale:never  stale:-         never ask about it for lying untouched, or\n                                 ask again\n\n    sunrise edit tsk_01J… '#work !1 ^next friday'\n    sunrise edit tsk_01J… tsk_01K… '@errands ~30m'\n    sunrise edit tsk_01J… 'only:weekdays prefer:9am-12pm blocked:tsk_01K…'\n\n    Bare words are refused: an edit line is not a title, and the whole\n    line is rejected if any token is, so nothing is half-applied.\n    The title is `sunrise retitle`, which is all title and no grammar.\n\nENVIRONMENT:\n    SUNRISE_VAULT             vault directory (default ~/.sunrise/vault).\n                              Each one is a separate account: the first open\n                              mints a random 32-byte root for it\n    SUNRISE_KEYSTORE          where those roots are kept, mode 0600 and one\n                              file per vault (default\n                              $XDG_DATA_HOME/sunrise/keys). Deliberately not\n                              inside the vault: a vault directory copied on\n                              its own must stay ciphertext. Back both up\n    SUNRISE_VAULT_ROOT        open with this root (64 hex chars) and touch no\n                              keystore — how to open a vault made before\n                              per-vault keys\n    SUNRISE_SYNC_URL          relay endpoint; unset means fully offline\n    SUNRISE_SYNC_TOKEN        OIDC bearer for the relay; overrides a stored\n                              login. Unset, with no stored login, only works\n                              against a self-host relay\n    SUNRISE_OIDC_ISSUER       OIDC issuer URL, for `sunrise login`\n    SUNRISE_OIDC_CLIENT_ID    OIDC client id, for `sunrise login`\n    SUNRISE_LOG_FILE          override the NDJSON log destination\n    SUNRISE_TZ                the zone times are read in (IANA name); wins\n                              over `sunrise tz set`, loses to --tz\n\nGLOBAL FLAGS (anywhere on the line; `--` ends them):\n    --json                    print a query's result as one JSON document\n    --tz <IANA>               read times in this zone for this command\n");
+        out.push_str("sunrise — command-line client for Sunrise\n\nUSAGE:\n  capture and triage\n    sunrise capture <text>...    parse and commit one task, then exit\n    sunrise edit <id>... <tokens>...\n                                 change a task's fields (see EDIT SYNTAX)\n    sunrise retitle <id> <text>...\n                                 give one task a new title\n    sunrise defer <id>... <when> push tasks out, counting the deferral; a day\n                                 keeps the plan's time and kind\n    sunrise defer <id>... spread [--yes]\n                                 push tasks into the free time of the next 7\n                                 days, none past its deadline; shows where each\n                                 goes and what did not fit, and asks first\n    sunrise schedule <id>... <when>|-\n                                 set or clear the plan, without counting a\n                                 deferral\n    sunrise done <id>...         complete one or more tasks\n    sunrise drop <id>... [--reason <text>]\n                                 cancel tasks that will not be done, saying\n                                 why; they stay on record\n    sunrise delete <id>...       delete tasks, as if never captured; `undo`\n                                 or `restore` brings them back\n    sunrise move <id>... before|after <id>\n    sunrise move <id>... first|last\n                                 hand-arrange tasks within their stream; the\n                                 order syncs to every device\n    sunrise restore <id>...      bring back deleted tasks, streams, contexts,\n                                 routines or blocks\n    sunrise conflicts [list] [<id>] [--all]\n                                 the fields two devices wrote without seeing\n                                 each other, with every write kept; --all adds\n                                 the quiet ones (priority, energy, ...)\n    sunrise conflicts resolve <id> <field> (--pick <version> | --value <v>)\n                                 settle one field on a kept write, or on a new\n                                 value (JSON, or plain text)\n    sunrise note <id> [<text>...|-|--file <path|->] [--force]\n                                 print, replace or clear a task's note\n    sunrise show <id>            one task's fields, each time with its kind\n    sunrise undo | redo          reverse or replay this vault's last write\n    sunrise today                list today's tasks\n    sunrise plan [<id>...] [--skip <id>]... [--at <id> <time>]... [--undated]\n                 [--paused] [--yes]\n                                 give today's tasks times in its free time:\n                                 those planned for today with no time, carried\n                                 over, or due today, and any <id> named. Shows\n                                 the plan, then asks before it writes; `undo`\n                                 takes it all back. --undated lists the tasks\n                                 with no date, which are not planned; --paused\n                                 plans those the shift in force sets aside\n    sunrise upcoming [7|14|30]   the next 7, 14 or 30 days, day by day, then\n                                 the undated tasks of each stream\n    sunrise inbox                list the Inbox: open tasks with no stream,\n                                 no date, and not triaged\n    sunrise triage <id>...       take tasks out of the Inbox and leave them\n                                 with no stream and no date\n    sunrise untriage <id>...     put triaged tasks back in the Inbox\n    sunrise triage [list]        the tasks that need a decision: a plan that\n                                 breaks a hard constraint first (flagged\n                                 hard_violation), then late, hard then soft,\n                                 then stale, oldest first\n    sunrise triage defer <id>... <when>|next\n                                 move their plan; `next` is the next free slot\n    sunrise triage done <id>... [--on <when>]\n                                 already done, now or when it was done\n    sunrise triage drop <id>... [--reason <text>]\n                                 drop them, saying why\n    sunrise triage keep <id>...  leave them as they are until their lateness\n                                 changes\n    sunrise triage never <id>... never ask about them for lying untouched; not\n                                 for a task with a target or a deadline\n    sunrise next                 the focus planner's top picks\n    sunrise search [--kind <k>] [--all] <query>...\n                                 search everything, grouped by kind; the\n                                 query takes #stream, @context, !1, state:,\n                                 kind:, is:, has: and due<fri-style dates\n\n  the vault's shape\n    sunrise streams              list streams with open counts\n    sunrise streams move <id|name> before <id|name>\n    sunrise streams move <id|name> last\n                                 reorder the stream list; syncs to every device\n    sunrise stream <id|name>     list the tasks in one stream; `none` lists\n                                 the tasks of no stream\n    sunrise streams create|edit|archive|unarchive|delete <id|name> ...\n                                 change the stream list\n    sunrise streams delete <id|name> [--move-to <id|name>]\n                                 delete a stream and move everything it held,\n                                 its tasks, blocks and routines, to another\n                                 stream or to no stream; its sub-streams\n                                 become top-level\n    sunrise contexts             list contexts with task counts\n    sunrise context <id|name>    list the tasks carrying one context\n    sunrise contexts create|edit|archive|unarchive|delete <id|name> ...\n                                 change the context list\n    sunrise routines             list routines with cadence and streak\n    sunrise routines create <title>... --rule <RRULE> [--zone <IANA>]\n                                 [--starts <when>] [--all-day] [--ends <when>]\n                                 --rule \"3 days after completion\" repeats\n                                 from when it was last done\n                                 [--rules <rules>]\n                                 --rules takes the only: and prefer: tokens of\n                                 EDIT SYNTAX, for each task it makes\n    sunrise routines edit <id|title> [--starts <when>] [--ends <when>|-] ...\n                                 change its rule, start, end, zone, deadlines\n                                 or what its tasks are made of; --all-day\n                                 gives up the time of day, and an end on a day\n                                 includes that day\n    sunrise routines archive|unarchive|pause|resume|delete <id|title>\n    sunrise routines skip|unskip <id|title> [--at <occurrence>]\n                                 skip the next occurrence, or a named one, or\n                                 give one back\n    sunrise routines lapsed      list the missed occurrences the lists leave out\n    sunrise shift start <name>... [--zone <IANA>] [--place <plc_id>]\n                                 start a context shift, such as a trip; each\n                                 routine follows its shift policy until the\n                                 shift ends\n    sunrise shift end            end the shift in force, and print what was\n                                 missed, passed or captured while it ran\n    sunrise shift status         the shift in force, and what it has\n                                 gathered so far\n\n  calendar\n    sunrise blocks [day|week] [<when>]\n                                 list the blocks on one day or week\n    sunrise block create --from <when> (--to <when> | --for <length>)\n                                 [--title <t>] [--task <id>]... [--kind <k>]\n    sunrise block move <block-id> --from <when> [--to <when>]\n                                 move or resize; each bound keeps its kind\n    sunrise block bind|unbind <block-id> <task-id>...\n    sunrise block merge <block-id> <block-id>\n                                 replace two overlapping blocks with their union\n    sunrise block delete <block-id>\n\n  attachments\n    sunrise attachments <task-id>\n                                 list a task's attachments, marking which are\n                                 on this device\n    sunrise attachment get <attachment-id> [path]\n                                 download one attachment's bytes on demand,\n                                 whatever its size, and write them to `path`\n                                 or to stdout\n    sunrise attachment cancel <attachment-id>\n                                 stop a download this vault has outstanding and\n                                 mark it partial; `get` restarts it from byte 0\n    sunrise attachment add <task-id> <path> [--name <n>] [--mime <type>]\n                                 attach a file; it uploads on the next sync\n    sunrise attachment remove <attachment-id>\n\n  review and reporting\n    sunrise review               print this week's review summary\n    sunrise review daily         the glance since the start of yesterday\n    sunrise review save [note]   record that this week was reviewed\n    sunrise brief morning|evening\n                                 the morning or evening brief\n    sunrise reminders plan       this device's reminders for the next day\n    sunrise reminders kinds      every notification kind, and whether it is on\n    sunrise reminders on|off <kind>... [--device]\n                                 turn notification kinds on or off\n    sunrise export <dataset> [json|csv] [path]\n                                 trends | activity | focus | streaks\n    sunrise export all <dir> [--no-fetch]\n                                 write everything, decrypted, into an empty\n                                 directory: every record as JSON, notes as\n                                 Markdown, blocks as .ics, attachment bytes,\n                                 and a manifest of BLAKE3 digests\n\n  calendar interchange (RFC 5545)\n    sunrise ical import <path|-> [--stream <id>] [--source <name>]\n                                 read an .ics file (or stdin) as time blocks\n    sunrise ical export [today|day|week] [path]\n                                 write .ics to stdout, or to a path\n\n  importing tasks\n    sunrise import tasks <path|-> [--format jsonl|csv] [--source <name>]\n        [--create-missing] [--dry-run]\n                                 create or update one task per row; a re-run\n                                 updates instead of duplicating (see\n                                 docs/07-clients/importing.md)\n\n  devices and identity\n    sunrise pair join [--email <address>] [--yes | --confirm-sas <digits>]\n                                 (on the device being added) pair over the\n                                 relay: show a code, compare the six digits,\n                                 and open the vault here. Needs SUNRISE_SYNC_URL\n                                 and a sign-in\n    sunrise pair add <code|-> [--yes | --confirm-sas <digits>]\n                                 (on the device with the vault) pair with the\n                                 device showing <code>, over the relay\n    sunrise pair offer --out <file>\n                                 (on the device with the vault) write the\n                                 account's public identity. Carries no key\n    sunrise pair request --offer <file> --out <file>\n                                 (on the device being added) mint this device's\n                                 keys and ask for a certificate\n    sunrise pair issue --request <file> --out <file>\n                                 (on the device with the vault) certify those\n                                 keys and hand over the vault. This file carries\n                                 your vault key\n    sunrise pair accept --response <file>\n                                 (on the device being added) adopt the\n                                 certificate and open the vault\n    sunrise devices              list this account's devices, marking revoked\n                                 and non-current ones distinctly\n    sunrise device revoke <id-prefix> [--reason lost|stolen|retired|compromised]\n                          [--retire-code] [--finish-elsewhere]\n                                 revoke a device and rotate every Stream key, so\n                                 it reads nothing written afterwards. Update\n                                 Sunrise on every other device first: an older\n                                 version can still pass it new keys. Also\n                                 rotates the account identity, on the device\n                                 that created the account. Only the device\n                                 that revoked it can withdraw the revocation;\n                                 otherwise, to use the device again, pair it\n                                 as a new device. Removing a device this one\n                                 did not pair also retires the recovery code,\n                                 and is done only with --retire-code; make a\n                                 new code after it with\n                                 `sunrise identity new-code`. On a device that\n                                 cannot replace the account identity,\n                                 --finish-elsewhere accepts that the removal\n                                 has to be finished on one that can\n    sunrise device withdraw <id-prefix>\n                                 withdraw this device's own revocation of a\n                                 device, and send it every key this device\n                                 holds. Refused until every device runs a\n                                 build that reads a withdrawal. Run it again\n                                 to send the keys again, if the device still\n                                 cannot read what was written while it was out\n    sunrise identity status      the account's identity chain: its stable name,\n                                 the identity in force, and whether this device\n                                 still speaks for it\n    sunrise identity sides       the devices that renewed the list of devices in\n                                 your account, if more than one did: which is\n                                 yours, and what each has on its list\n    sunrise identity choose <id> [--yes] [--i-know-this-device]\n                                 go with that one on this device, or stay with\n                                 the one it goes with. A device never changes\n                                 by itself, and you can choose again\n    sunrise identity rotate [--keep-code]\n                                 replace the account identity, keeping every\n                                 current device, and print a new recovery code:\n                                 the old one stops opening the account. Needs\n                                 SUNRISE_SYNC_URL. --keep-code carries the old\n                                 code forward instead; never use it when the\n                                 code itself may be in someone else's hands\n    sunrise identity new-code    print a new recovery code for the identity in\n                                 force and retire the old one\n\n  sharing\n    sunrise share key            print this account's share key: what someone\n                                 who shares a Stream with you needs. Only the\n                                 device that created the account can open a\n                                 share\n    sunrise share <stream> <share-key> [--days <n>]\n                                 share a Stream, read-only, with the account\n                                 whose key it is, for n days or for good, and\n                                 print the sunrise://share link to send them.\n                                 Needs SUNRISE_SYNC_URL and a sign-in\n    sunrise share list <stream>  list who a Stream is shared with, and the\n                                 shares that were revoked or declined\n    sunrise share revoke <stream> <identity>\n                                 end a share: rotate the Stream's key so they\n                                 read nothing new, and withdraw the relay\n                                 grant this device registered for it\n    sunrise share declined <stream> <identity>\n                                 record that they declined a share\n    sunrise accept <link>        check that a sunrise://share link was made\n                                 for this account, show who shared which\n                                 Stream, claim it on the relay, and keep the\n                                 Stream's key\n    sunrise share decline <stream>\n                                 decline a share you accepted: withdraw its\n                                 relay grant and drop its key\n\n  views and preferences\n    sunrise views                list saved views\n    sunrise views save <name> <view> [--query <q>] [--contexts a,b]\n                                 [--stream <s>] [--sort <order>]\n                                 save or edit a view; it syncs to every\n                                 device, and names contexts by id\n    sunrise views apply|delete <name>\n    sunrise views rename <name> <new name>\n    sunrise prefs [list]         every preference, its value and its source\n    sunrise prefs get <key>\n    sunrise prefs set <key> <value> [--device]\n    sunrise prefs clear <key> [--device]\n\n  account\n    sunrise vaults               list this machine's vaults, marking the open one\n    sunrise login                sign in via OIDC and store the token\n    sunrise logout               forget the stored token\n    sunrise whoami               report the stored token's state\n    sunrise bootstrap [email]    publish this vault's identity to the relay,\n                                 register this device, and print the 24-word\n                                 recovery code once. Write that code down\n    sunrise recover <word>...    rebuild this account from the 24-word code,\n                                 in a directory with no vault.db and no\n                                 written vault-id. Reads the code from stdin\n                                 if none is given, and signs you in again\n                                 first — the relay only releases a recovery\n                                 blob to a fresh authentication\n\n  plumbing\n    sunrise focus <id>           open a focus session on a task\n    sunrise focus end [--done]   close every running session; --done also\n                                 completes the task it was opened on\n    sunrise sync --once          drain the outbox and exit (cron / CI)\n    sunrise sync --watch [--rounds <n>]\n                                 keep draining until Ctrl-C, backing off while\n                                 the relay is unreachable\n    sunrise sync status          this vault's sync badge and outbox depth\n    sunrise tz [set <IANA>|clear]\n                                 the zone times are read in, and where it\n                                 came from\n    sunrise day-schedule [show [<date>]]\n                                 when you usually wake and sleep, and the\n                                 planner day it makes of today (or <date>)\n    sunrise day-schedule set <days>|day <n|last>|date <date> <wake>-<sleep>|none\n                                 days: MO..SU, mo,we, weekdays, weekend or\n                                 daily; a sleep at or before the wake is the\n                                 next morning\n    sunrise day-schedule clear <days>|day <n|last>|date <date>\n    sunrise rebuild              rebuild every task, stream and other row\n                                 from this vault's own op log, in one\n                                 transaction, under a copy of the vault taken\n                                 first; nothing is sent\n    sunrise rebuild --repair     the same, for a vault that failed its\n                                 integrity check and will not open\n    sunrise backups [restore <file>]\n                                 the copies of this vault kept beside it, or\n                                 put one back in its place\n    sunrise vault info           which vault this is, without opening it: its\n                                 id, when it was made and last opened, and\n                                 the vaults set aside beside it\n    sunrise vault reset --yes    set this vault aside and start with an empty\n                                 one; nothing is deleted\n    sunrise vault restore <dir>  put a vault set aside back, setting aside\n                                 the one that is there\n    sunrise snapshot create|list|verify <id>|restore <id>\n                                 take a snapshot of this vault now, list its\n                                 snapshots, check one, or put one back\n    sunrise --snapshot <id> <command>\n                                 run a read-only command (today, show,\n                                 export all, …) against a snapshot\n    sunrise help                 show this message\n\nCAPTURE SYNTAX:\n    #stream  @context  ^when  !priority(1-5)  ~duration  *target:when*  *due:when*\n\n    sunrise capture 'Renew passport #travel ^next saturday !1 ~1h'\n\nEDIT SYNTAX:\n    #stream  @ctx  @-ctx  !priority  %energy  ~duration  ^when  target:when  due:when\n    a trailing `-` clears a field:  !-  %-  ~-  ^-  target:-  due:-  @-\n\n    only:<rule>  prefer:<rule>   when or where it may, or should, be done:\n                                 9am-12pm, weekdays, mon,wed, mon-fri,\n                                 2026-08-01..2026-08-31, today.., at:<place>\n    only:-<rule>  only:-         take one rule away, or every `only:` rule\n    blocked:<id>  blocked:-<id>  wait on another task, or stop waiting on it\n    blocked:-                    wait on nothing\n    stale:never  stale:-         never ask about it for lying untouched, or\n                                 ask again\n\n    sunrise edit tsk_01J… '#work !1 ^next friday'\n    sunrise edit tsk_01J… tsk_01K… '@errands ~30m'\n    sunrise edit tsk_01J… 'only:weekdays prefer:9am-12pm blocked:tsk_01K…'\n\n    Bare words are refused: an edit line is not a title, and the whole\n    line is rejected if any token is, so nothing is half-applied.\n    The title is `sunrise retitle`, which is all title and no grammar.\n\nENVIRONMENT:\n    SUNRISE_VAULT             vault directory (default ~/.sunrise/vault).\n                              Each one is a separate account: the first open\n                              mints a random 32-byte root for it\n    SUNRISE_KEYSTORE          where those roots are kept, mode 0600 and one\n                              file per vault (default\n                              $XDG_DATA_HOME/sunrise/keys). Deliberately not\n                              inside the vault: a vault directory copied on\n                              its own must stay ciphertext. Back both up\n    SUNRISE_VAULT_ROOT        open with this root (64 hex chars) and touch no\n                              keystore — how to open a vault made before\n                              per-vault keys\n    SUNRISE_SYNC_URL          relay endpoint; unset means fully offline\n    SUNRISE_SYNC_TOKEN        OIDC bearer for the relay; overrides a stored\n                              login. Unset, with no stored login, only works\n                              against a self-host relay\n    SUNRISE_OIDC_ISSUER       OIDC issuer URL, for `sunrise login`\n    SUNRISE_OIDC_CLIENT_ID    OIDC client id, for `sunrise login`\n    SUNRISE_LOG_FILE          override the NDJSON log destination\n    SUNRISE_TZ                the zone times are read in (IANA name); wins\n                              over `sunrise tz set`, loses to --tz\n\nGLOBAL FLAGS (anywhere on the line; `--` ends them):\n    --json                    print a query's result as one JSON document\n    --tz <IANA>               read times in this zone for this command\n");
         out
     }
 }
@@ -6063,12 +6078,12 @@ pub mod devices {
     }
 
     /// ```text
-    /// usage: sunrise device revoke <id-prefix> [--reason <r>] | sunrise device withdraw <id-prefix>
+    /// usage: sunrise device revoke <id-prefix> [--reason <r>] [--retire-code] [--finish-elsewhere] | sunrise device withdraw <id-prefix>
     /// ```
     #[must_use]
     pub fn revoke_usage() -> String {
         let mut out = String::new();
-        out.push_str("usage: sunrise device revoke <id-prefix> [--reason <r>] | sunrise device withdraw <id-prefix>");
+        out.push_str("usage: sunrise device revoke <id-prefix> [--reason <r>] [--retire-code] [--finish-elsewhere] | sunrise device withdraw <id-prefix>");
         out
     }
 
@@ -6164,6 +6179,26 @@ pub mod devices {
     pub fn unrotated_row() -> String {
         let mut out = String::new();
         out.push_str("(not a 16-byte stream id; nothing to rotate)");
+        out
+    }
+
+    /// NOT revoked yet. This device did not pair {id}, so {id} may hold what your recovery code opens, and removing it retires that code: the one you wrote down will no longer open this account. To go ahead, run this again with --retire-code, and then `sunrise identity new-code` to get a new one.
+    #[must_use]
+    pub fn revoke_retires_code(id: &str) -> String {
+        let mut out = String::new();
+        out.push_str("NOT revoked yet. This device did not pair ");
+        out.push_str(id);
+        out.push_str(", so ");
+        out.push_str(id);
+        out.push_str(" may hold what your recovery code opens, and removing it retires that code: the one you wrote down will no longer open this account. To go ahead, run this again with --retire-code, and then `sunrise identity new-code` to get a new one.");
+        out
+    }
+
+    /// your old recovery code is retired and no longer opens this account: run `sunrise identity new-code` now to get a new one, and write it down
+    #[must_use]
+    pub fn revoked_code_retired() -> String {
+        let mut out = String::new();
+        out.push_str("your old recovery code is retired and no longer opens this account: run `sunrise identity new-code` now to get a new one, and write it down");
         out
     }
 
@@ -6374,10 +6409,44 @@ pub mod devices {
         out.push_str("the relay has been told");
         out
     }
+
+    /// this device cannot replace the account identity, so {id} may still be able to speak for the account after this. Finish it with `sunrise device revoke {id}` on the device the account was created on, or on one restored with the recovery code. Run it again with --finish-elsewhere to go ahead here
+    #[must_use]
+    pub fn revoke_unfinished(id: &str) -> String {
+        let mut out = String::new();
+        out.push_str("this device cannot replace the account identity, so ");
+        out.push_str(id);
+        out.push_str(" may still be able to speak for the account after this. Finish it with `sunrise device revoke ");
+        out.push_str(id);
+        out.push_str("` on the device the account was created on, or on one restored with the recovery code. Run it again with --finish-elsewhere to go ahead here");
+        out
+    }
+
+    /// NOT finished: {id} may still be able to speak for the account. Run `sunrise device revoke {id}` on the device the account was created on, or on one restored with the recovery code
+    #[must_use]
+    pub fn revoked_unfinished(id: &str) -> String {
+        let mut out = String::new();
+        out.push_str("NOT finished: ");
+        out.push_str(id);
+        out.push_str(" may still be able to speak for the account. Run `sunrise device revoke ");
+        out.push_str(id);
+        out.push_str("` on the device the account was created on, or on one restored with the recovery code");
+        out
+    }
+
+    /// removal not finished; revoke it again here
+    #[must_use]
+    pub fn mark_unfinished() -> String {
+        let mut out = String::new();
+        out.push_str("removal not finished; revoke it again here");
+        out
+    }
 }
 
 /// `identity` messages.
 pub mod identity {
+    use super::rt;
+
     /// speaks for the account
     #[must_use]
     pub fn speaks() -> String {
@@ -6423,6 +6492,370 @@ pub mod identity {
     pub fn cannot_sponsor() -> String {
         let mut out = String::new();
         out.push_str("this device was added by pairing and cannot add another; run `sunrise pair` on the device the account was created on");
+        out
+    }
+
+    /// more than one device renewed the list of devices in your account, and one of them may be a device you removed. This device stays with the one it has until you choose: run `sunrise identity sides`
+    #[must_use]
+    pub fn contested() -> String {
+        let mut out = String::new();
+        out.push_str("more than one device renewed the list of devices in your account, and one of them may be a device you removed. This device stays with the one it has until you choose: run `sunrise identity sides`");
+        out
+    }
+
+    /// there is nothing to choose: no other device renewed the list of devices in your account
+    #[must_use]
+    pub fn no_sides() -> String {
+        let mut out = String::new();
+        out.push_str("there is nothing to choose: no other device renewed the list of devices in your account");
+        out
+    }
+
+    /// Which of these devices do you still have and trust? Each of them renewed the list of devices in your account. One may be a device you lost, or a stranger's under a name you know. If you have and trust both, choose the same one on every device.
+    #[must_use]
+    pub fn sides_question() -> String {
+        let mut out = String::new();
+        out.push_str("Which of these devices do you still have and trust? Each of them renewed the list of devices in your account. One may be a device you lost, or a stranger's under a name you know. If you have and trust both, choose the same one on every device.");
+        out
+    }
+
+    /// You have chosen between these devices. If that was wrong, choose again.
+    #[must_use]
+    pub fn sides_settled() -> String {
+        let mut out = String::new();
+        out.push_str("You have chosen between these devices. If that was wrong, choose again.");
+        out
+    }
+
+    /// This device stays with the one it goes with until you choose. To check an id, run `sunrise devices` on the other device.
+    #[must_use]
+    pub fn sides_note() -> String {
+        let mut out = String::new();
+        out.push_str("This device stays with the one it goes with until you choose. To check an id, run `sunrise devices` on the other device.");
+        out
+    }
+
+    /// {count, plural, one {# more is not shown.} other {# more are not shown.}} The devices this one has known longest come first.
+    #[must_use]
+    pub fn sides_more(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more is not shown.");
+            }
+            _ => {
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more are not shown.");
+            }
+        }
+        out.push_str(" The devices this one has known longest come first.");
+        out
+    }
+
+    /// These were there too. You are not asked about them again, and can still choose one:
+    #[must_use]
+    pub fn sides_left() -> String {
+        let mut out = String::new();
+        out.push_str("These were there too. You are not asked about them again, and can still choose one:");
+        out
+    }
+
+    /// renewed the list on {date}
+    #[must_use]
+    pub fn side_made(date: &str) -> String {
+        let mut out = String::new();
+        out.push_str("renewed the list on ");
+        out.push_str(date);
+        out
+    }
+
+    /// to choose it: sunrise identity choose {id}
+    #[must_use]
+    pub fn side_choose(id: &str) -> String {
+        let mut out = String::new();
+        out.push_str("to choose it: sunrise identity choose ");
+        out.push_str(id);
+        out
+    }
+
+    /// this device goes with it now
+    #[must_use]
+    pub fn side_followed() -> String {
+        let mut out = String::new();
+        out.push_str("this device goes with it now");
+        out
+    }
+
+    /// you removed it on this device
+    #[must_use]
+    pub fn side_removed_here() -> String {
+        let mut out = String::new();
+        out.push_str("you removed it on this device");
+        out
+    }
+
+    /// {remover} removed it
+    #[must_use]
+    pub fn side_removed_by(remover: &str) -> String {
+        let mut out = String::new();
+        out.push_str(remover);
+        out.push_str(" removed it");
+        out
+    }
+
+    /// it was removed from your account
+    #[must_use]
+    pub fn side_removed() -> String {
+        let mut out = String::new();
+        out.push_str("it was removed from your account");
+        out
+    }
+
+    /// {remover} was removed as well, so this device cannot tell which of the two to believe
+    #[must_use]
+    pub fn side_remover_removed(remover: &str) -> String {
+        let mut out = String::new();
+        out.push_str(remover);
+        out.push_str(" was removed as well, so this device cannot tell which of the two to believe");
+        out
+    }
+
+    /// this device first heard of it on {date}
+    #[must_use]
+    pub fn side_first_heard(date: &str) -> String {
+        let mut out = String::new();
+        out.push_str("this device first heard of it on ");
+        out.push_str(date);
+        out
+    }
+
+    /// this device first heard of it on {date}, after a device was removed
+    #[must_use]
+    pub fn side_first_heard_after_removal(date: &str) -> String {
+        let mut out = String::new();
+        out.push_str("this device first heard of it on ");
+        out.push_str(date);
+        out.push_str(", after a device was removed");
+        out
+    }
+
+    /// this device knew it before Sunrise was updated here
+    #[must_use]
+    pub fn side_known_before_update() -> String {
+        let mut out = String::new();
+        out.push_str("this device knew it before Sunrise was updated here");
+        out
+    }
+
+    /// this device has not heard of it otherwise
+    #[must_use]
+    pub fn side_never_heard() -> String {
+        let mut out = String::new();
+        out.push_str("this device has not heard of it otherwise");
+        out
+    }
+
+    /// removed by devices on its list: {devices}. This device does not count that while it goes with another one
+    #[must_use]
+    pub fn side_removals(devices: &str) -> String {
+        let mut out = String::new();
+        out.push_str("removed by devices on its list: ");
+        out.push_str(devices);
+        out.push_str(". This device does not count that while it goes with another one");
+        out
+    }
+
+    /// {count, plural, one {so was # more} other {so were # more}}
+    #[must_use]
+    pub fn side_removals_more(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str("so was ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more");
+            }
+            _ => {
+                out.push_str("so were ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more");
+            }
+        }
+        out
+    }
+
+    /// this device is not on its list, and would have to be paired again as a new device
+    #[must_use]
+    pub fn side_leaves_out() -> String {
+        let mut out = String::new();
+        out.push_str("this device is not on its list, and would have to be paired again as a new device");
+        out
+    }
+
+    /// on its list: {devices}
+    #[must_use]
+    pub fn side_keeps(devices: &str) -> String {
+        let mut out = String::new();
+        out.push_str("on its list: ");
+        out.push_str(devices);
+        out
+    }
+
+    /// {count, plural, one {on its list is also # device this one does not know} other {on its list are also # devices this one does not know}}
+    #[must_use]
+    pub fn side_keeps_unknown(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str("on its list is also ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" device this one does not know");
+            }
+            _ => {
+                out.push_str("on its list are also ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" devices this one does not know");
+            }
+        }
+        out
+    }
+
+    /// ```text
+    /// usage: identity choose <id> [--yes] [--i-know-this-device]
+    /// ```
+    #[must_use]
+    pub fn choose_usage() -> String {
+        let mut out = String::new();
+        out.push_str("usage: identity choose <id> [--yes] [--i-know-this-device]");
+        out
+    }
+
+    /// `{raw}` names none of them; run `sunrise identity sides`
+    #[must_use]
+    pub fn no_such_side(raw: &str) -> String {
+        let mut out = String::new();
+        out.push('`');
+        out.push_str(raw);
+        out.push_str("` names none of them; run `sunrise identity sides`");
+        out
+    }
+
+    /// {name} renewed the list on {date}. If you go with it, this device shares what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have it or do not trust it, stop here.
+    #[must_use]
+    pub fn choose_confirm(name: &str, date: &str) -> String {
+        let mut out = String::new();
+        out.push_str(name);
+        out.push_str(" renewed the list on ");
+        out.push_str(date);
+        out.push_str(". If you go with it, this device shares what is new only with the devices on that list, and ");
+        out.push_str(name);
+        out.push_str(" can add and remove devices. If you no longer have it or do not trust it, stop here.");
+        out
+    }
+
+    /// {name} renewed the list on {date}. This device goes on sharing what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have it or do not trust it, do not keep it: choose another one.
+    #[must_use]
+    pub fn choose_confirm_keep(name: &str, date: &str) -> String {
+        let mut out = String::new();
+        out.push_str(name);
+        out.push_str(" renewed the list on ");
+        out.push_str(date);
+        out.push_str(". This device goes on sharing what is new only with the devices on that list, and ");
+        out.push_str(name);
+        out.push_str(" can add and remove devices. If you no longer have it or do not trust it, do not keep it: choose another one.");
+        out
+    }
+
+    /// To go ahead, run it again with --yes
+    #[must_use]
+    pub fn choose_yes() -> String {
+        let mut out = String::new();
+        out.push_str("To go ahead, run it again with --yes");
+        out
+    }
+
+    /// What this device knows of {name}: {why}. Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device
+    #[must_use]
+    pub fn choose_care(name: &str, why: &str) -> String {
+        let mut out = String::new();
+        out.push_str("What this device knows of ");
+        out.push_str(name);
+        out.push_str(": ");
+        out.push_str(why);
+        out.push_str(". Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device");
+        out
+    }
+
+    /// This device is not on its list. Pairing it again starts with an empty vault, and anything it has not sent to your other devices by then stays behind.
+    #[must_use]
+    pub fn choose_unsent() -> String {
+        let mut out = String::new();
+        out.push_str("This device is not on its list. Pairing it again starts with an empty vault, and anything it has not sent to your other devices by then stays behind.");
+        out
+    }
+
+    /// It may have changes that it has not sent ({cause}). Run `sunrise sync --once` first.
+    #[must_use]
+    pub fn choose_unsent_now(cause: &str) -> String {
+        let mut out = String::new();
+        out.push_str("It may have changes that it has not sent (");
+        out.push_str(cause);
+        out.push_str("). Run `sunrise sync --once` first.");
+        out
+    }
+
+    /// This device now goes with {name}.
+    #[must_use]
+    pub fn chosen(name: &str) -> String {
+        let mut out = String::new();
+        out.push_str("This device now goes with ");
+        out.push_str(name);
+        out.push('.');
+        out
+    }
+
+    /// This device stays with {name}.
+    #[must_use]
+    pub fn kept(name: &str) -> String {
+        let mut out = String::new();
+        out.push_str("This device stays with ");
+        out.push_str(name);
+        out.push('.');
+        out
+    }
+
+    /// this device is not on its list: pair it again with one that is
+    #[must_use]
+    pub fn chosen_pair_again() -> String {
+        let mut out = String::new();
+        out.push_str("this device is not on its list: pair it again with one that is");
+        out
+    }
+
+    /// a recovery code made before this choice no longer works. Make a new one with `sunrise identity new-code`, on a device that can
+    #[must_use]
+    pub fn chosen_code() -> String {
+        let mut out = String::new();
+        out.push_str("a recovery code made before this choice no longer works. Make a new one with `sunrise identity new-code`, on a device that can");
+        out
+    }
+
+    /// this was not checked with the relay first ({cause}). If another of your devices does the same meanwhile, you will have to choose between the two. It is better done online
+    #[must_use]
+    pub fn not_synced_first(cause: &str) -> String {
+        let mut out = String::new();
+        out.push_str("this was not checked with the relay first (");
+        out.push_str(cause);
+        out.push_str("). If another of your devices does the same meanwhile, you will have to choose between the two. It is better done online");
+        out
+    }
+
+    /// no relay is set
+    #[must_use]
+    pub fn no_relay_set() -> String {
+        let mut out = String::new();
+        out.push_str("no relay is set");
         out
     }
 
@@ -7227,5 +7660,205 @@ pub mod common {
         let mut out = String::new();
         out.push_str("Sunrise");
         out
+    }
+
+    /// `common.identity_notice` messages.
+    pub mod identity_notice {
+        /// A device
+        #[must_use]
+        pub fn a_device() -> String {
+            let mut out = String::new();
+            out.push_str("A device");
+            out
+        }
+
+        /// Your list of devices was renewed
+        #[must_use]
+        pub fn replaced_title() -> String {
+            let mut out = String::new();
+            out.push_str("Your list of devices was renewed");
+            out
+        }
+
+        /// {name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose one that you still have and trust, or remove this device and pair it again.
+        #[must_use]
+        pub fn replaced_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(name);
+            out.push_str(" did this, and this device went along. If you do not know ");
+            out.push_str(name);
+            out.push_str(", or had removed it, open Devices and choose one that you still have and trust, or remove this device and pair it again.");
+            out
+        }
+
+        /// Which device do you still have and trust?
+        #[must_use]
+        pub fn contested_title() -> String {
+            let mut out = String::new();
+            out.push_str("Which device do you still have and trust?");
+            out
+        }
+
+        /// {name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
+        #[must_use]
+        pub fn contested_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(name);
+            out.push_str(" renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.");
+            out
+        }
+
+        /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
+        #[must_use]
+        pub fn contested_own_body() -> String {
+            let mut out = String::new();
+            out.push_str("This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.");
+            out
+        }
+
+        /// Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them.
+        #[must_use]
+        pub fn contested_removals(devices: &str) -> String {
+            let mut out = String::new();
+            out.push_str("Removed by devices on a list that this device does not go with: ");
+            out.push_str(devices);
+            out.push_str(". That does not count here yet, so this device may still share new changes with them.");
+            out
+        }
+
+        /// A removed device renewed your list of devices
+        #[must_use]
+        pub fn refused_title() -> String {
+            let mut out = String::new();
+            out.push_str("A removed device renewed your list of devices");
+            out
+        }
+
+        /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.
+        #[must_use]
+        pub fn refused_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(name);
+            out.push_str(" was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.");
+            out
+        }
+
+        /// You removed {name} on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose {name} under Devices only if removing it was a mistake.
+        #[must_use]
+        pub fn refused_here_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("You removed ");
+            out.push_str(name);
+            out.push_str(" on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose ");
+            out.push_str(name);
+            out.push_str(" under Devices only if removing it was a mistake.");
+            out
+        }
+
+        /// {remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.
+        #[must_use]
+        pub fn refused_by_body(remover: &str, name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(", and then ");
+            out.push_str(name);
+            out.push_str(" renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.");
+            out
+        }
+
+        /// {remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them to believe, and changed nothing. Open Devices and choose one that you still have and trust.
+        #[must_use]
+        pub fn refused_both_body(remover: &str, name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(", and ");
+            out.push_str(remover);
+            out.push_str(" was removed as well. ");
+            out.push_str(name);
+            out.push_str(" then renewed the list of your devices. This device cannot tell which of them to believe, and changed nothing. Open Devices and choose one that you still have and trust.");
+            out
+        }
+
+        /// Do you still trust {name}?
+        #[must_use]
+        pub fn doubted_title(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("Do you still trust ");
+            out.push_str(name);
+            out.push('?');
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed, and {name} was removed since you chose it. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed, and ");
+            out.push_str(name);
+            out.push_str(" was removed since you chose it. Open Devices and choose again.");
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed, and {remover} removed {name} since you chose it. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_by_body(name: &str, remover: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed, and ");
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(" since you chose it. Open Devices and choose again.");
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed. {remover} removed {name} since you chose it, and {remover} was removed as well. This device cannot tell which of them to believe. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_both_body(name: &str, remover: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed. ");
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(" since you chose it, and ");
+            out.push_str(remover);
+            out.push_str(" was removed as well. This device cannot tell which of them to believe. Open Devices and choose again.");
+            out
+        }
+
+        /// Finish removing {name}
+        #[must_use]
+        pub fn unfinished_title(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("Finish removing ");
+            out.push_str(name);
+            out
+        }
+
+        /// {name} was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too.
+        #[must_use]
+        pub fn unfinished_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str(name);
+            out.push_str(" was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too.");
+            out
+        }
+
+        /// Look through the list of devices, and remove any you do not know: a removed device may have added one.
+        #[must_use]
+        pub fn check_devices() -> String {
+            let mut out = String::new();
+            out.push_str("Look through the list of devices, and remove any you do not know: a removed device may have added one.");
+            out
+        }
     }
 }

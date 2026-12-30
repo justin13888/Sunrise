@@ -90,7 +90,7 @@ the code rather than from the issue:
   sentence that mentions the table.
 - Since migration 0028 the key-distribution side reads `device_read_bounds`
   rather than the register, so the register's own predicate `Engine::is_revoked`
-  (`crates/sunrise-core/src/engine/revocation.rs:722#is_revoked`) has exactly
+  (`crates/sunrise-core/src/engine/revocation.rs:728#is_revoked`) has exactly
   **one** non-test caller and it is not on the apply path at all: the revoking
   command reads it to report whether its own row survived the fold
   (`crates/sunrise-core/src/engine/revocation.rs:358#revoke_device`). What the
@@ -160,7 +160,7 @@ Revocation today is a **register plus a read bound**:
 - A device may not move its own cut: the one edit the register never accepts
   from the party it is about. It is refused at ingest with a
   `core.device.revoke_refused` warning
-  (`crates/sunrise-core/src/engine/revocation.rs:1548#apply_device_revoke`), and
+  (`crates/sunrise-core/src/engine/revocation.rs:1554#apply_device_revoke`), and
   since ADR-0041 the same rule is held **again** in the fold
   (`crates/sunrise-core/src/engine/revocation.rs:1302#refold_device_revocations`),
   because the fold is the register's sole author and a rule enforced only on the
@@ -195,7 +195,7 @@ Revocation today is a **register plus a read bound**:
   of the ledger** is skipped
   (`crates/sunrise-core/src/engine/revocation.rs:1319-1333#refold_device_revocations`),
   one naming its own sender is refused at ingest
-  (`crates/sunrise-core/src/engine/revocation.rs:1548#apply_device_revoke`), and
+  (`crates/sunrise-core/src/engine/revocation.rs:1554#apply_device_revoke`), and
   a read-bounded sender's third-party `key_envelope` recipient claim is not
   believed (`crates/sunrise-core/src/engine/sync.rs:846#try_control_op`). That
   is [ADR-0041](./0041-peer-side-revocation-is-a-fold.md), and it reaches no
@@ -347,7 +347,7 @@ The guarantee, stated positively and in the terms a reader of
 > (`crates/sunrise-core/src/engine/revocation.rs:1319-1333#refold_device_revocations`).
 > The one other writer is a joiner adopting its sponsor's bound in the
 > transaction that creates its vault
-> (`crates/sunrise-core/src/engine/revocation.rs:1746-1777#adopt_sponsor_read_bounds`),
+> (`crates/sunrise-core/src/engine/revocation.rs:1764-1778#adopt_sponsor_read_bounds`),
 > so on a paired device a row can bound a device whose revocation every fold
 > there gates — the #282 case, and the point of the adoption
 > ([ADR-0041 §5. A paired device adopts its sponsor's read

@@ -22,10 +22,7 @@ use super::block::*;
 use super::context::*;
 use super::deferred::{DEFERRED_PER_EPOCH_CAP, DEFERRED_TTL_MS};
 use super::focus::*;
-use super::identity::{
-    SiblingRank, MAX_ROSTER_ENTRIES, MAX_SIBLINGS_PER_PREDECESSOR, MAX_SIBLING_CANDIDATES,
-    SIBLING_ORDER_DESC,
-};
+use super::identity::MAX_ROSTER_ENTRIES;
 use super::ids::*;
 use super::lww::*;
 use super::oplog::*;

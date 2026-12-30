@@ -122,7 +122,9 @@ PROPAGATES: dict[str, str] = {
     "purge_unverifiable_siblings": "identity chain write",
     "recompute_identity_head": "identity chain write; a bad link is logged",
     "apply_roster": "roster write",
-    "apply_stored_roster": "roster write",
+    "apply_roster_of": "roster write; a payload that does not decode is skipped",
+    "follow_the_chain": "identity chain write; a bad link is logged",
+    "note_first_heard": "devices write of this device's own clock; reads nothing of the op",
     # Revocation register and its tables (revocation.rs).
     "is_read_bounded": "device_read_bounds read",
     "record_key_recipient": "stream_key_holders provenance write",

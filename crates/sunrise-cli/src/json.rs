@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use jiff::tz::TimeZone;
 use serde_json::{json, Value};
 use sunrise_client_core::history::ReplayedStep;
-use sunrise_core::queries::{ContextRow, DeviceRow, SearchResults, StreamRow};
+use sunrise_core::queries::{ContextRow, DeviceRow, IdentitySide, SearchResults, StreamRow};
 use sunrise_domain::search::Highlighted;
 use sunrise_domain::{Block, RoutineView, SavedView, SunriseTime, Task};
 use sunrise_id::EntityRef;
@@ -298,6 +298,36 @@ pub fn device(d: &DeviceRow, this_device: &[u8; 16]) -> Value {
         "admitted_after_revocation": d.admitted_after_revocation,
         "revoked_by_authority": d.revoked_by_authority,
         "withdrawable": d.withdrawable,
+        "removal_retires_code": d.removal_retires_code,
+        "removal_leaves_identity": d.removal_leaves_identity,
+        "removal_unfinished": d.removal_unfinished,
+    })
+}
+
+/// A row of `sunrise identity sides`, and of `sides` in `sunrise identity`.
+#[must_use]
+pub fn identity_side(s: &IdentitySide) -> Value {
+    json!({
+        "id": sunrise_client_core::ids::hex_id(&s.identity_id),
+        "replaced": sunrise_client_core::ids::hex_id(&s.replaced_identity_id),
+        "maker": sunrise_client_core::ids::hex_id(&s.maker),
+        "maker_name": s.maker_name,
+        "maker_short_id": s.maker_short_id,
+        "maker_removed": s.maker_removed,
+        "maker_removed_by": s.maker_removed_by,
+        "maker_removed_here": s.maker_removed_here,
+        "remover_removed": s.remover_removed,
+        "maker_first_heard_ms": s.maker_first_heard_ms,
+        "maker_new_after_removal": s.maker_new_after_removal,
+        "needs_care": s.needs_care(),
+        "made_at_ms": s.made_at_ms,
+        "devices": s.devices,
+        "unknown_devices": s.unknown_devices,
+        "removals": s.removals,
+        "removals_not_shown": s.removals_not_shown,
+        "names_this_device": s.names_this_device,
+        "followed": s.followed,
+        "answered": s.answered,
     })
 }
 

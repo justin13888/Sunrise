@@ -463,7 +463,7 @@ fn shared_tasks(ctx: &Ctx<'_>, typed: &str) -> CmdResult {
 }
 
 /// `ms` as `YYYY-MM-DD HH:MM` in the reader's zone.
-fn local_time(ctx: &Ctx<'_>, ms: u64) -> String {
+pub(super) fn local_time(ctx: &Ctx<'_>, ms: u64) -> String {
     jiff::Timestamp::from_millisecond(i64::try_from(ms).unwrap_or(i64::MAX))
         .map(|t| {
             t.to_zoned(ctx.reader())

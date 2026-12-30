@@ -76,6 +76,17 @@ fn ungated(revokers: &Revokers, device: &[u8]) -> bool {
     revokers.get(device).is_none_or(BTreeSet::is_empty)
 }
 
+/// The devices whose certificate is of an identity that was replaced. One that the
+/// replacement kept has a certificate of the next identity.
+pub(super) fn replaced_devices(conn: &rusqlite::Connection) -> rusqlite::Result<BTreeSet<Vec<u8>>> {
+    let mut stmt = conn.prepare(
+        "SELECT d.device_id FROM devices d
+         JOIN replaced_identities r ON r.identity_id = d.identity_id",
+    )?;
+    let ids = stmt.query_map([], |r| r.get(0))?.collect();
+    ids
+}
+
 /// Bound each device a stored claim the fold believes names (ADR-0078 §3).
 /// Run by [`Engine::refold_device_revocations`] after its own upsert, so a
 /// device its own fold bounds stays its own row.

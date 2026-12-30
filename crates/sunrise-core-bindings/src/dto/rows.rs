@@ -1,7 +1,7 @@
 //! List rows and status: the read models the lists and status views render.
 
 use sunrise_core::{
-    queries::{ContextRow, DeviceRow, StreamRow},
+    queries::{ContextRow, DeviceRow, IdentitySide, StreamRow},
     CommandResult,
 };
 use sunrise_domain::{StreamColor, TaskState};
@@ -206,6 +206,123 @@ pub struct DeviceListRow {
     /// defaulted, so the seam changes additively.
     #[uniffi(default = false)]
     pub withdrawable: bool,
+    /// Removing this device from here retires the account's recovery code (ADR-0089).
+    /// A client says so before the person confirms, and leads them to make a new code
+    /// after. Last and defaulted, so the seam changes additively.
+    #[uniffi(default = false)]
+    pub removal_retires_code: bool,
+    /// Removing this device from here leaves the account identity as it is, and the
+    /// device may hold its secret. A client says before the person confirms that the
+    /// removal has to be finished on a device that can replace the identity.
+    #[uniffi(default = false)]
+    pub removal_leaves_identity: bool,
+    /// This device was removed and may still speak for the account. Removing it again
+    /// from here finishes the removal.
+    #[uniffi(default = false)]
+    pub removal_unfinished: bool,
+}
+
+/// See [`sunrise_core::queries::IdentitySide`]: one of several replacements of the
+/// account identity (ADR-0089).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one device, not positions of one state"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IdentitySideRow {
+    /// What [`crate::CoreCommand::FollowIdentity`] takes.
+    pub identity_ref: String,
+    /// The identity that was replaced, as lowercase hex: the sides of one are chosen
+    /// between.
+    pub replaced_identity_id: String,
+    /// The device that made this one, as lowercase hex.
+    pub maker: String,
+    /// The name it gives itself, where this device knows it. Another device can have the
+    /// same one, so show `maker_short_id` beside it.
+    pub maker_name: Option<String>,
+    /// The start of its id, long enough to tell it from any other device here.
+    pub maker_short_id: String,
+    /// Whether any device removed the maker.
+    pub maker_removed: bool,
+    /// Which other device removed it, by name and short id.
+    pub maker_removed_by: Option<String>,
+    /// Whether the person removed it on this device.
+    pub maker_removed_here: bool,
+    /// Whether the device that removed it was removed as well.
+    pub remover_removed: bool,
+    /// When this device first heard of the maker, epoch ms. `None` of one with a name was
+    /// known before the vault was upgraded to keep it.
+    pub maker_first_heard_ms: Option<i64>,
+    /// Whether this device first heard of the maker after a device was removed.
+    pub maker_new_after_removal: bool,
+    /// Whether to ask once more before the person takes or keeps this one. Never offer it
+    /// in a single step then.
+    pub needs_care: bool,
+    /// When, by the maker's clock, epoch ms.
+    pub made_at_ms: i64,
+    /// The devices it keeps, of those this device knows: each by name and short id.
+    pub devices: Vec<String>,
+    /// How many more it keeps, which this device does not know.
+    pub unknown_devices: u32,
+    /// The devices its list removed, where that does not count here, by name and short id.
+    pub removals: Vec<String>,
+    /// How many more of those there are.
+    pub removals_not_shown: u32,
+    /// Whether it keeps this device, which else has to be paired again.
+    pub names_this_device: bool,
+    /// Whether this device follows it now.
+    pub followed: bool,
+    /// Whether there is nothing to ask about it. It can still be chosen.
+    pub answered: bool,
+}
+
+impl From<&IdentitySide> for IdentitySideRow {
+    fn from(s: &IdentitySide) -> Self {
+        let IdentitySide {
+            replaced_identity_id,
+            identity_id,
+            maker,
+            maker_name,
+            maker_short_id,
+            maker_removed,
+            maker_removed_by,
+            maker_removed_here,
+            remover_removed,
+            maker_is_this_device: _,
+            maker_first_heard_ms,
+            maker_new_after_removal,
+            made_at_ms,
+            devices,
+            unknown_devices,
+            removals,
+            removals_not_shown,
+            names_this_device,
+            followed,
+            answered,
+        } = s;
+        Self {
+            identity_ref: EntityRef::new(EntityKind::Identity, *identity_id).to_str(),
+            replaced_identity_id: hex16(replaced_identity_id),
+            maker: hex16(maker),
+            maker_name: maker_name.clone(),
+            maker_short_id: maker_short_id.clone(),
+            maker_removed: *maker_removed,
+            maker_removed_by: maker_removed_by.clone(),
+            maker_removed_here: *maker_removed_here,
+            remover_removed: *remover_removed,
+            maker_first_heard_ms: maker_first_heard_ms.and_then(|at| i64::try_from(at).ok()),
+            maker_new_after_removal: *maker_new_after_removal,
+            needs_care: s.needs_care(),
+            made_at_ms: i64::try_from(*made_at_ms).unwrap_or(i64::MAX),
+            devices: devices.clone(),
+            unknown_devices: u32::try_from(*unknown_devices).unwrap_or(u32::MAX),
+            removals: removals.clone(),
+            removals_not_shown: u32::try_from(*removals_not_shown).unwrap_or(u32::MAX),
+            names_this_device: *names_this_device,
+            followed: *followed,
+            answered: *answered,
+        }
+    }
 }
 
 impl From<&DeviceRow> for DeviceListRow {
@@ -220,6 +337,9 @@ impl From<&DeviceRow> for DeviceListRow {
             admitted_after_revocation,
             revoked_by_authority,
             withdrawable,
+            removal_retires_code,
+            removal_leaves_identity,
+            removal_unfinished,
         } = d;
         Self {
             device_id: hex16(device_id),
@@ -232,6 +352,9 @@ impl From<&DeviceRow> for DeviceListRow {
             admitted_after_revocation: *admitted_after_revocation,
             revoked_by_authority: *revoked_by_authority,
             withdrawable: *withdrawable,
+            removal_retires_code: *removal_retires_code,
+            removal_leaves_identity: *removal_leaves_identity,
+            removal_unfinished: *removal_unfinished,
         }
     }
 }
@@ -458,6 +581,14 @@ pub struct CommandOutcome {
     /// Last and defaulted, so the seam changes additively.
     #[uniffi(default = None)]
     pub withdrawal: Option<WithdrawalReport>,
+    /// This `revokeDevice` retired the recovery code: the code the person wrote down no
+    /// longer opens the account, and they need a new one (ADR-0089).
+    #[uniffi(default = false)]
+    pub recovery_code_retired: bool,
+    /// This `revokeDevice` left the account identity as it was, and the removed device
+    /// may hold its secret: say where to finish the removal (ADR-0089).
+    #[uniffi(default = false)]
+    pub identity_not_replaced: bool,
 }
 
 /// Whether a withdrawal reinstated its device, and if not, why not
@@ -566,6 +697,8 @@ impl From<&CommandResult> for CommandOutcome {
             revocation_unwound,
             revoked_by_authority,
             authority_awaits_update,
+            recovery_code_retired,
+            identity_not_replaced,
             withdrawal,
             // What the undo history leaves out of a step; no client reads it.
             unchanged: _,
@@ -589,6 +722,8 @@ impl From<&CommandResult> for CommandOutcome {
             revoked_by_authority: *revoked_by_authority,
             authority_awaits_update: authority_awaits_update.clone(),
             withdrawal: withdrawal.as_ref().map(WithdrawalReport::from),
+            recovery_code_retired: *recovery_code_retired,
+            identity_not_replaced: *identity_not_replaced,
         }
     }
 }

@@ -527,6 +527,21 @@ pub enum Command {
         /// The device whose revocation by this device is withdrawn.
         device_id: EntityRef,
     },
+    /// Follow this replacement of the account identity on this device, where there are
+    /// several (ADR-0089). It is the person's choice, and nothing else makes a device
+    /// leave the one it follows. Naming the one it follows keeps that one, and the person
+    /// is not asked again.
+    ///
+    /// It writes no op: every device is asked. Where the replacement does not name this
+    /// device, it has to be paired again. The result says whether the recovery code
+    /// may have stopped working.
+    FollowIdentity {
+        /// [`crate::queries::IdentitySide::identity_id`].
+        identity: EntityRef,
+        /// The ones that the person was shown. They are not asked about these again, and
+        /// are asked about any other.
+        shown: Vec<EntityRef>,
+    },
     /// Rename **this** device.
     ///
     /// A device's name lives in its `DeviceCert`, which is signed by the
@@ -1003,6 +1018,10 @@ pub struct Withdrawal {
 /// Result of a command, returned synchronously to the caller after the
 /// in-process apply step.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing a removal did or could not do, which a client says by itself"
+)]
 pub struct CommandResult {
     /// Stable id of the entity touched.
     pub entity: EntityRef,
@@ -1113,6 +1132,19 @@ pub struct CommandResult {
     /// not describe it as permanent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revoked_by_authority: bool,
+    /// This `RevokeDevice` retired the account's recovery code: this device did not pair
+    /// the one it removed, which may hold what the code opens (ADR-0089).
+    ///
+    /// The code the person wrote down no longer opens the account, so a caller must lead
+    /// them to make a new one. [`crate::queries::DeviceRow::removal_retires_code`] says
+    /// it before the removal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovery_code_retired: bool,
+    /// This `RevokeDevice` left the account identity as it was, and the device it removed
+    /// may hold its secret (ADR-0089 §5). A device that can replace the identity has to
+    /// remove it too, so a caller must say where to finish.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identity_not_replaced: bool,
     /// The devices whose build has to be updated before this device can
     /// revoke by authority, as lowercase hex ids. Empty for every other
     /// command, and for every revocation this device either signed or could
@@ -1176,6 +1208,8 @@ impl CommandResult {
             revocation_gated: false,
             revocation_unwound: Vec::new(),
             revoked_by_authority: false,
+            recovery_code_retired: false,
+            identity_not_replaced: false,
             authority_awaits_update: Vec::new(),
             withdrawal: None,
             unchanged: Vec::new(),
@@ -1211,6 +1245,20 @@ impl CommandResult {
     pub fn with_revocation_authority(mut self, signed: bool, awaiting: Vec<String>) -> Self {
         self.revoked_by_authority = signed;
         self.authority_awaits_update = awaiting;
+        self
+    }
+
+    /// Record that a revocation retired the recovery code.
+    #[must_use]
+    pub const fn with_recovery_code_retired(mut self, retired: bool) -> Self {
+        self.recovery_code_retired = retired;
+        self
+    }
+
+    /// Record that a revocation left an identity whose secret the device may hold.
+    #[must_use]
+    pub const fn with_identity_not_replaced(mut self, left: bool) -> Self {
+        self.identity_not_replaced = left;
         self
     }
 

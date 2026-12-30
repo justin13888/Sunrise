@@ -33,6 +33,33 @@ pub enum SecurityEventKind {
     /// An identity rotation retired the recovery code: it carried no share
     /// to the code's holders (#15, ADR-0070 §1).
     RecoveryCodeRetired,
+    /// Another device replaced the account identity, and the recovery code still
+    /// works (ADR-0089).
+    IdentityReplaced,
+    /// Another replacement of an account identity exists beside the one this device
+    /// follows, and the person has to choose (ADR-0089).
+    IdentityContested,
+    /// A device that was removed replaced the account identity, and this device did not
+    /// take it (ADR-0089).
+    IdentityRefused,
+    /// The device whose replacement this one follows was removed after the person chose it,
+    /// so they are asked again (ADR-0089).
+    IdentityDoubted,
+    /// A device was removed and may still hold the secret of the account identity. This
+    /// device can finish the removal by removing it again (ADR-0089).
+    RemovalUnfinished,
+}
+
+/// Who removed a device, as far as this one knows.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Removal {
+    /// The device that did it, by name and the start of its id, where that is another one.
+    pub by: Option<String>,
+    /// Whether the person did it on this device.
+    pub here: bool,
+    /// Whether the device that did it was removed as well. Then this device cannot tell
+    /// which of the two is the person's.
+    pub remover_removed: bool,
 }
 
 /// One security event this replica knows of, from after this device joined.
@@ -48,7 +75,18 @@ pub struct SecurityEvent {
     pub at_ms: u64,
     /// The device's nickname, for a device event.
     pub nickname: Option<String>,
-    /// Whether the event is about this device: its own revocation.
+    /// The device that did it, where that was another one: which device removed this
+    /// one, replaced the account identity, or made the replacement that is in question.
+    /// The last two are named with the start of the device's id, since a removed device
+    /// can make one up under any name.
+    pub by: Option<String>,
+    /// For a replacement by a removed device: how it came to be removed.
+    pub removal: Option<Removal>,
+    /// For a replacement this device does not follow: the devices that its list removed,
+    /// where that does not count here.
+    pub removed: Vec<String>,
+    /// Whether the event is about this device: its own revocation, or an identity it
+    /// replaced itself.
     pub this_device: bool,
 }
 

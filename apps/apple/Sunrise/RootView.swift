@@ -141,7 +141,12 @@ struct RootView: View {
             get: { session.restoration.model },
             set: { if $0 == nil { session.endRestore() } }
         )) { model in
-            RestoreFromCodeView(model: model, bridge: session.bridge) { session.endRestore() }
+            RestoreFromCodeView(
+                model: model,
+                bridge: session.bridge,
+                newCode: { session.newCodeCeremony() },
+                dismiss: { session.endRestore() }
+            )
         }
         // Every `sunrise://` link the OS hands this process arrives here.
         // Attached to the window's root rather than to a scene that may not

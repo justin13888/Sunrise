@@ -15,7 +15,7 @@
 
 use super::chain::{check_covered, check_duplicate, check_links, reconcile};
 use super::groups::{event_of, Folded};
-use super::identity::{SiblingRank, MAX_ROSTER_ENTRIES};
+use super::identity::MAX_ROSTER_ENTRIES;
 use super::lww::{remap_legacy_inbox, LwwStamp};
 use super::merge::{check_patch, to_sql, PatchProblem};
 use super::oplog::{remote_op_id, upsert_sync_cursor, BackfillScope};
@@ -29,7 +29,6 @@ use crate::feature::READ_BOUND_FEATURE;
 use crate::inner_op::{decode_inner_op, encode_inner_op, InnerOp, InnerOpError, OpEffect};
 use crate::keychain::{EnvelopeRecipient, KeySource, GENESIS_EPOCH};
 use rusqlite::{params, OptionalExtension, Transaction};
-use std::collections::BTreeSet;
 use sunrise_cbor::hlc::Hlc;
 use sunrise_cbor::version::DOC_SCHEMA_V;
 use sunrise_crypto::op_envelope::open_envelope;
@@ -1240,6 +1239,7 @@ impl Engine {
                         is_late,
                     ],
                 )?;
+                super::identity_contest::note_first_heard(tx, now_ms)?;
                 // What a device says of the others counts only while its identity does.
                 self.refold_device_revocations(tx)?;
                 // The device is a member as of this line, so anything this
@@ -1425,35 +1425,11 @@ impl Engine {
                     return Ok(None);
                 }
 
-                // `prev_sig`, **when this replica can already check it**.
-                //
-                // The arm's own note above says the signatures live in the fold
-                // because `prev_sig` needs a predecessor the verifier has
-                // established, and a replica may hold a transition two links
-                // ahead of what it knows. That stays true — and it is not a
-                // reason to skip the check in the case where the predecessor
-                // *is* known, which is the ordinary one.
-                //
-                // Checking it here is what makes the sibling cap below safe to
-                // impose. Without it, a row that the fold will certainly reject
-                // still occupies one of a predecessor's sixteen places, so a
-                // member could fill all sixteen above an honest successor and
-                // suppress it permanently. With it, a stored sibling of an
-                // established link is one whose `prev_sig` verified, which costs
-                // its writer the predecessor's `ID_S_priv`.
-                //
-                // The fold still re-checks. A row admitted here while its
-                // predecessor was unknown is verified when the predecessor
-                // lands, and nothing downstream may assume this ran.
-                //
-                // **What this check does not do is bound the register.** It
-                // cannot run in the case where a forged sibling is cheapest —
-                // an unestablished predecessor — which is #232: while the cap
-                // below counted arrivals, sixteen rows nothing had verified
-                // took every place and the honest successor was refused for
-                // good. `admit_sibling` is what bounds it now, and this check
-                // is what keeps a row that fails it from being stored at all
-                // once the predecessor is known.
+                // `prev_sig`, **when this replica can already check it**: the
+                // predecessor is on the chain. One further ahead is stored as it is
+                // and judged when its predecessor arrives, or this replica could not
+                // receive a chain newest first. So a stored replacement of an
+                // identity on the chain is one that identity signed.
                 //
                 // **Untested, and here is why.** The payload that reaches this
                 // check and fails it is one whose `next_sig` was taken over a
@@ -1467,12 +1443,7 @@ impl Engine {
                 // through the public API. A peer implementing the published
                 // format directly can — the domain strings are in
                 // `key-rotation.md` — and that is the reader this check is for.
-                // Narrowed once, and used for both the ordering decision and the
-                // stored column, so a row can never sort by one value and be
-                // written with another.
-                let hlc_physical_ms_i64 = i64::try_from(hlc.physical_ms).unwrap_or(i64::MAX);
                 let chain = self.chain_identities(tx)?;
-                let established: BTreeSet<[u8; 16]> = chain.iter().map(|(id, _)| *id).collect();
                 if let Some((_, from_pub)) = chain.iter().find(|(id, _)| *id == p.from_identity_id)
                 {
                     if sunrise_crypto::verify_identity_transition(&body, from_pub, &sigs).is_err() {
@@ -1485,35 +1456,28 @@ impl Engine {
                         );
                         return Ok(None);
                     }
-                    // Sweep before counting, not after. A predecessor
-                    // established between two deliveries can be holding rows
-                    // admitted while it was unknown, and those places are what
-                    // the row about to be judged needs.
-                    Self::purge_unverifiable_siblings(tx, &p.from_identity_id, from_pub)?;
+                    // Whoever holds the successor's secret can store one that says it
+                    // replaced something else first. This one is proven, so it takes
+                    // the place of one that is not.
+                    let known: Vec<&[u8]> = chain.iter().map(|(id, _)| &id[..]).collect();
+                    let stored: Option<Vec<u8>> = tx
+                        .query_row(
+                            "SELECT from_identity_id FROM identity_transitions
+                             WHERE to_identity_id = ?1",
+                            params![&p.to_identity_id[..]],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if stored.is_some_and(|from| !known.contains(&from.as_slice())) {
+                        tx.execute(
+                            "DELETE FROM identity_transitions WHERE to_identity_id = ?1",
+                            params![&p.to_identity_id[..]],
+                        )?;
+                    }
                 }
-
-                // Which rows one predecessor keeps. A place is taken by rank
-                // rather than by arrival, so a register at the cap still admits
-                // a row that outranks its weakest — see
-                // `identity::MAX_SIBLINGS_PER_PREDECESSOR` for why that is the
-                // difference between a bound and a weapon.
-                let rank = SiblingRank {
-                    meta_epoch: i64::from(meta_epoch),
-                    hlc_physical_ms: hlc_physical_ms_i64,
-                    hlc_logical: i64::from(hlc.logical),
-                    emitter_device_id: sender.to_vec(),
-                    to_identity_id: p.to_identity_id.to_vec(),
-                };
-                if !Self::admit_sibling(tx, &p.from_identity_id, &rank)? {
-                    tracing::warn!(
-                        ev = "core.identity.transition_rejected",
-                        reason = "siblings",
-                        sender_h = hex_short(sender),
-                        "an identity already has as many recorded successors as the fold \
-                         will verify, and every one of them outranks this transition"
-                    );
-                    return Ok(Some(Vec::new()));
-                }
+                // Used for both the order and the stored column, so a row can never
+                // sort by one value and be written with another.
+                let hlc_physical_ms_i64 = i64::try_from(hlc.physical_ms).unwrap_or(i64::MAX);
 
                 let Ok(payload) = encode_inner_op(inner) else {
                     return Ok(Some(Vec::new()));
@@ -1526,8 +1490,9 @@ impl Engine {
                     "INSERT OR IGNORE INTO identity_transitions
                      (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub,
                       meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                      payload, prev_sig, next_sig, roster_digest, shares_digest)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      payload, prev_sig, next_sig, roster_digest, shares_digest, arrived)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                             (SELECT ifnull(max(arrived), 0) + 1 FROM identity_transitions))",
                     params![
                         &p.to_identity_id[..],
                         &p.from_identity_id[..],
@@ -1549,18 +1514,31 @@ impl Engine {
                 // The op is the transition itself, so it replaces both — on
                 // the same signed body only, which the digests and signatures
                 // in the `WHERE` pin.
-                let stored: Option<Vec<u8>> = tx
+                //
+                // So does the op of a device the roster keeps, over one of a
+                // device it does not: whoever makes a replacement keeps itself in
+                // it, and the rules that decide between several read its maker off
+                // the sender (`super::identity_contest`). Else a removed device
+                // could send another's replacement first and stand as its maker.
+                let stored: Option<(Vec<u8>, Vec<u8>)> = tx
                     .query_row(
-                        "SELECT payload FROM identity_transitions WHERE to_identity_id = ?",
+                        "SELECT payload, emitter_device_id FROM identity_transitions
+                         WHERE to_identity_id = ?",
                         params![&p.to_identity_id[..]],
-                        |r| r.get(0),
+                        |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional()?;
-                if !p.roster.is_empty()
-                    && stored
-                        .as_deref()
-                        .is_some_and(super::identity_chain::is_seeded_payload)
-                {
+                let keeps = |device: &[u8]| {
+                    p.roster.iter().any(|e| {
+                        DeviceCert::from_cbor(&e.cert).is_ok_and(|c| c.body.device_id == device)
+                    })
+                };
+                let seeded = !p.roster.is_empty()
+                    && stored.as_ref().is_some_and(|(payload, maker)| {
+                        super::identity_chain::is_seeded_payload(payload)
+                            || (!keeps(maker) && keeps(sender))
+                    });
+                if seeded {
                     tx.execute(
                         "UPDATE identity_transitions
                          SET payload = ?, meta_epoch = ?, hlc_physical_ms = ?,
@@ -1581,37 +1559,16 @@ impl Engine {
                         ],
                     )?;
                 }
-                // This row may have established identities the chain could not
-                // reach a moment ago — the ordinary shape of a replica catching
-                // up, and the one that has to converge: every successor stored
-                // under one of them while it was unknown is now decidable, and
-                // the ones that verify against nothing are deleted rather than
-                // left holding places an honest rotation will need. Bounded by
-                // the links this op newly reached, each swept at most once per
-                // establishment.
-                let reached = self.chain_identities(tx)?;
-                for (id, id_s_pub) in reached.iter().filter(|(id, _)| !established.contains(id)) {
-                    Self::purge_unverifiable_siblings(tx, id, id_s_pub)?;
+                self.follow_the_chain(tx, &chain)?;
+                // The roster of a seeded row that is on the chain already, and then the
+                // revocation register, because the roster says whose rows count.
+                if seeded {
+                    let chain = self.chain_identities(tx)?;
+                    if let Some(at) = chain.iter().position(|(id, _)| *id == p.to_identity_id) {
+                        self.apply_roster_of(tx, &chain, at)?;
+                        self.refold_device_revocations(tx)?;
+                    }
                 }
-                self.recompute_identity_head(tx)?;
-                // The roster is applied only if this transition actually *won*
-                // the fold. A losing branch carries a perfectly valid roster
-                // for a membership the account did not adopt, and writing it
-                // would let the loser decide who is current.
-                let head = self.current_identity(tx)?.identity_id;
-                if head == p.to_identity_id {
-                    Self::apply_roster(tx, &p.roster, &p.to_identity_id)?;
-                } else if !established.contains(&head) {
-                    // This op was the missing link to a later transition that
-                    // came first. Whom that one keeps are the members now.
-                    Self::apply_stored_roster(tx, &head)?;
-                }
-                // A moved head changes which ledger rows are authority rows,
-                // so the revocation register is folded again (ADR-0058 §3).
-                // It is a function of the op set and of the head, and the head
-                // is a function of the op set too. After the roster, which says
-                // whose rows count.
-                self.refold_device_revocations(tx)?;
                 Ok(Some(Vec::new()))
             }
             // Among the rest, `StreamWriterCert` and `StreamShareGrant`: a

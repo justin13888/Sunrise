@@ -50,6 +50,9 @@ final class DeviceListModel {
         let id: String
         /// Lowercase hex, which is what a user sees and what the CLI prints.
         let deviceID: String
+        /// The start of the id. This device's own is shown whole: another device
+        /// compares it, and shows it whole where one here begins like it (ADR-0089).
+        var shownID: String { isThisDevice ? deviceID : String(deviceID.prefix(16)) }
         let nickname: String
         let platform: String
         /// The account **currently** records this device as removed.
@@ -109,22 +112,21 @@ final class DeviceListModel {
         /// by ``revoked``: a removal of this device's that the account gates
         /// is still this device's to withdraw.
         let withdrawable: Bool
+        /// Removing this device ends the account's recovery code (ADR-0089 §5), which the
+        /// confirmation says first.
+        let removalRetiresCode: Bool
+        /// Removing this device from here leaves the account identity as it is, and the
+        /// device may hold its secret, so the removal has to be finished elsewhere.
+        var removalLeavesIdentity = false
+        /// This device was removed and may still speak for the account. Removing it again
+        /// from here finishes that.
+        var removalUnfinished = false
         /// Whether this row is the device the user is holding.
         let isThisDevice: Bool
         /// Where the relay's reinstatement of this device stands, read on
         /// every refresh (ADR-0056 §5). The drain records a refusal after the
         /// withdrawal's report was shown, so this row is where a user sees it.
         var relay: RelayReinstatementKind = .clear
-
-        /// The row's mark for ``relay``: queued for the next sync, or refused,
-        /// which names the remedy. `nil` when there is nothing to ask.
-        func relayMark(device: String) -> String? {
-            switch relay {
-            case .pending: L10n.Devices.markRelayQueued(device: device)
-            case .refused: L10n.Devices.markRelayRefused(device: device)
-            case .clear: nil
-            }
-        }
     }
 
     /// What a finished withdrawal achieved (ADR-0056 §6).
@@ -256,6 +258,12 @@ final class DeviceListModel {
         let unwound: [String]
         /// Which kind of removal this was (ADR-0058 §7).
         let authority: Authority
+        /// `true` when the recovery code the person wrote down stopped working with
+        /// this removal, so they need a new one (ADR-0089 §6).
+        let codeRetired: Bool
+        /// `true` when the removed device may still speak for the account, because this
+        /// device could not replace its identity.
+        let unfinished: Bool
 
         /// Whether a removal carries the account identity's signature, and if
         /// it could have but did not, what stood in the way.
@@ -300,6 +308,8 @@ final class DeviceListModel {
             gated = outcome.revocationGated
             unwound = outcome.revocationUnwound
             authority = Authority(outcome: outcome)
+            codeRetired = outcome.recoveryCodeRetired
+            unfinished = outcome.identityNotReplaced
         }
     }
 
@@ -319,10 +329,14 @@ final class DeviceListModel {
     private(set) var errorMessage: String?
     private(set) var busy = false
 
+    /// The replacements of the account identity to choose between (ADR-0089).
+    let sides: IdentitySidesModel
+
     private let bridge: CoreBridge
 
     init(bridge: CoreBridge) {
         self.bridge = bridge
+        sides = IdentitySidesModel(bridge: bridge)
     }
 
     /// Re-read everything on screen.
@@ -352,6 +366,9 @@ final class DeviceListModel {
                     admittedAfterRevocation: row.admittedAfterRevocation,
                     revokedByAuthority: row.revokedByAuthority,
                     withdrawable: row.withdrawable,
+                    removalRetiresCode: row.removalRetiresCode,
+                    removalLeavesIdentity: row.removalLeavesIdentity,
+                    removalUnfinished: row.removalUnfinished,
                     isThisDevice: row.deviceId == me,
                     relay: relays[row.deviceRef] ?? .clear
                 )
@@ -359,6 +376,7 @@ final class DeviceListModel {
             holdsIdentityKey = await bridge.holdsIdentityKey()
             thisDeviceName = await bridge.deviceNickname()
             canRenameThisDevice = await bridge.canRenameDevice()
+            await sides.refresh()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -397,6 +415,26 @@ final class DeviceListModel {
             guard !batch.isClosed else { return }
             await refresh()
         }
+    }
+
+    /// A removal the person is asked to confirm.
+    struct Removal: Equatable {
+        let row: DeviceRow
+        /// Whether this device has heard what the others did meanwhile.
+        let caughtUp: Bool
+    }
+
+    /// How long a removal waits to hear what the other devices did.
+    private static let removalSyncMs: UInt64 = 2000
+
+    /// `row` as it is once this device has heard the others: what a removal has to say
+    /// depends on what they did.
+    func prepareRemoval(_ row: DeviceRow) async -> Removal {
+        busy = true
+        defer { busy = false }
+        let caughtUp = await bridge.caughtUp(budgetMs: Self.removalSyncMs)
+        await refresh()
+        return Removal(row: rows.first { $0.id == row.id } ?? row, caughtUp: caughtUp)
     }
 
     /// Revoke `row`, and keep what the revocation could **not** do.
@@ -454,60 +492,6 @@ final class DeviceListModel {
             lastWithdrawal = nil
             errorMessage = Self.withdrawalRefusal(error, rows: rows)
         }
-    }
-
-    /// Where the relay's reinstatement stands after `outcome`, as
-    /// ``Withdrawal`` takes it. `read` runs only when the relay may have been
-    /// told: a cancelled telling, or no report, leaves nothing to reverse. A
-    /// failed read falls back to `clear`, the line that claims neither a
-    /// queued request nor a refusal it did not see.
-    static func relayAfterWithdrawal(
-        _ outcome: CommandOutcome,
-        read: () async throws -> RelayReinstatementKind
-    ) async -> RelayReinstatementKind {
-        guard outcome.withdrawal?.relayIntentCancelled == false else { return .clear }
-        return (try? await read()) ?? .clear
-    }
-
-    /// Where the relay's reinstatement of a listed device stands. A failed
-    /// read is `clear`, so the list never marks a queued request or a refusal
-    /// it did not see. The core answers `clear` for a device the account calls
-    /// removed, which already carries its own mark.
-    static func relayOnRow(
-        read: () async throws -> RelayReinstatementKind
-    ) async -> RelayReinstatementKind {
-        (try? await read()) ?? .clear
-    }
-
-    /// The features whose gate can refuse a withdrawal: `core.revoke_withdraw`
-    /// for a device's own removal, `core.revoke_withdraw_authority` for one
-    /// the account identity made, which the identity key's holder may
-    /// withdraw.
-    nonisolated static let withdrawalFeatures: Set<String> = [
-        "core.revoke_withdraw", "core.revoke_withdraw_authority"
-    ]
-
-    /// What to show for a withdrawal the core refused.
-    ///
-    /// The feature gate's refusal (ADR-0056 §7) crosses the seam as
-    /// `BindingError.FeatureUnsupportedByDevices`, and `featureRefusal` reads
-    /// the feature and the devices to update out of its message. The user is
-    /// told how many, then each on its own line by the name `rows` gives it
-    /// beside its id, or by its id alone where the list does not hold it, as
-    /// `sunrise device withdraw` lists them. Anything else falls back to the core's own words: never to a
-    /// claim that the removal was withdrawn.
-    nonisolated static func withdrawalRefusal(_ error: Error, rows: [DeviceRow]) -> String {
-        guard case let .FeatureUnsupportedByDevices(message)? = error as? BindingError,
-              let refusal = featureRefusal(message: message),
-              withdrawalFeatures.contains(refusal.feature)
-        else { return error.localizedDescription }
-        // The id as the row shows it, so the line can be matched to a row.
-        let names = refusal.devices.map { id in
-            let shown = String(id.prefix(16))
-            return rows.first { $0.deviceID == id }.map { "\($0.nickname) (\(shown))" } ?? shown
-        }
-        return ([L10n.Devices.withdrawAwaitsUpdate(count: refusal.devices.count)] + names)
-            .joined(separator: "\n")
     }
 
     func dismissWithdrawal() {

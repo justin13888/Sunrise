@@ -163,6 +163,9 @@ pub(super) async fn list(ctx: &Ctx<'_>) -> CmdResult {
             // The remedy is named because there is one.
             marks.push(strings::devices::mark_read_bounded());
         }
+        if d.revoked && d.removal_unfinished {
+            marks.push(strings::devices::mark_unfinished());
+        }
         if !d.current {
             // Deliberately not "compromised" or "impostor". An honest device
             // that has not yet applied a rotation reads exactly the same way
@@ -389,7 +392,26 @@ fn withdrawal_lines(id: &str, w: Withdrawal, relay: RelayReinstatement) -> Vec<S
     out
 }
 
-/// `device revoke <id-prefix> [--reason …]`.
+/// Refuse a removal until the person says so (ADR-0089), where it retires the recovery
+/// code they wrote down, and where it cannot be finished here.
+async fn confirm_removal(core: &Core, target: &[u8; 16], args: &[String]) -> CmdResult {
+    let QueryResult::Devices(rows) = core.query(Query::DeviceList).await? else {
+        return Err(strings::general::expected_device_list().into());
+    };
+    let Some(row) = rows.iter().find(|d| d.device_id == *target) else {
+        return Ok(());
+    };
+    let said = |flag: &str| args.iter().any(|a| a == flag);
+    if row.removal_retires_code && !said("--retire-code") {
+        return Err(strings::devices::revoke_retires_code(&hex16(target)).into());
+    }
+    if row.removal_leaves_identity && !said("--finish-elsewhere") {
+        return Err(strings::devices::revoke_unfinished(&hex16(target)).into());
+    }
+    Ok(())
+}
+
+/// `device revoke <id-prefix> [--reason …] [--retire-code] [--finish-elsewhere]`.
 async fn revoke(core: &Core, args: &[String]) -> CmdResult {
     let prefix = args
         .iter()
@@ -403,6 +425,9 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
         Some(other) => return Err(strings::devices::unknown_reason(other).into()),
     };
     let target = resolve_device(core, prefix).await?;
+    // What another device did meanwhile decides what this removal has to do.
+    super::identity::sync_first(core).await;
+    confirm_removal(core, &target, args).await?;
     // Not recorded for undo: its inverse is `device withdraw`, which is
     // refused until every device reads one (ADR-0056 §7), so an undo that
     // could fail on the feature gate is not offered as one.
@@ -463,6 +488,16 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
         }
         println!("    {}", strings::devices::unrotated_note());
     }
+    if outcome.recovery_code_retired {
+        println!("  - {}", strings::devices::revoked_code_retired());
+    }
+    if outcome.identity_not_replaced {
+        println!(
+            "  - {}",
+            strings::devices::revoked_unfinished(&hex16(&target))
+        );
+    }
+    println!("  - {}", strings::common::identity_notice::check_devices());
     print_revocation_authority(&outcome);
     println!("  - {}", strings::devices::no_recertify());
     // Said on the effective branch only: a gated revocation revoked nothing,
@@ -479,167 +514,6 @@ async fn revoke(core: &Core, args: &[String]) -> CmdResult {
         println!("  - {}", strings::devices::relay_told());
     }
     Ok(())
-}
-
-/// `identity [status|rotate [--keep-code]|new-code]`.
-pub(super) async fn identity(ctx: &Ctx<'_>, rest: &[String]) -> CmdResult {
-    let core = ctx.core;
-    let verb = rest.first().map_or("status", String::as_str);
-    match verb {
-        "status" => {
-            let QueryResult::Identity(st) = core.query(Query::IdentityStatus).await? else {
-                return Err(strings::general::expected_identity_status().into());
-            };
-            if ctx.json {
-                sunrise_cli::json::print(&serde_json::json!({
-                    "account": hex16(&st.genesis_identity_id),
-                    "current": hex16(&st.current_identity_id),
-                    "rotations": st.transitions,
-                    "this_device_is_current": st.this_device_is_current,
-                    "holds_recovery_key": st.holds_recovery_key,
-                    "can_sponsor": st.can_sponsor,
-                }));
-                return Ok(());
-            }
-            // The genesis first and labelled "account": it is the value that
-            // does not move, and the one two devices compare to decide they
-            // belong together. The identity in force is a key, not a name.
-            println!("account   {}", hex16(&st.genesis_identity_id));
-            println!("current   {}", hex16(&st.current_identity_id));
-            // i18n-exempt: a row label, which a script reads and i18n/en.toml leaves alone
-            println!("rotations {}", st.transitions);
-            println!(
-                "this device {}", // i18n-exempt: a row label, as above
-                if st.this_device_is_current {
-                    strings::identity::speaks()
-                } else {
-                    strings::identity::does_not_speak()
-                }
-            );
-            println!(
-                "recovery  {}",
-                if st.holds_recovery_key {
-                    strings::identity::can_seal()
-                } else {
-                    strings::identity::cannot_seal()
-                }
-            );
-            // The line above and this one look alike and answer different
-            // questions: that one is `ID_D_priv` and what this device can read
-            // back, this is `ID_S_priv` and what it can say. A device added by
-            // pairing is a full member that can admit nobody, and it should
-            // not have to discover that from a failed `pair offer`.
-            println!(
-                "pairing   {}",
-                if st.can_sponsor {
-                    strings::identity::can_sponsor()
-                } else {
-                    strings::identity::cannot_sponsor()
-                }
-            );
-            Ok(())
-        }
-        "rotate" => {
-            // A new code is the default, because both reasons to rotate — the
-            // code may be in someone else's hands, or `ID_S_priv` was taken
-            // from the device that also holds `ID_D_priv` — are reasons the
-            // old code's holder must not follow the account to the successor
-            // (ADR-0070 §1). `--keep-code` is the deliberate exception, and
-            // `--new-recovery-code` is the default's old explicit spelling.
-            let keep = rest.iter().any(|a| a == "--keep-code");
-            if !keep {
-                // Checked before anything moves: a rotation that retires the
-                // code and cannot issue the next one leaves the account with
-                // no code at all.
-                if !core.holds_identity_key() {
-                    return Err(strings::identity::cannot_seal_code().into());
-                }
-                relay_transport(ctx).await?;
-            }
-            core.submit(Command::RotateIdentity {
-                keep_recovery_code: keep,
-            })
-            .await?;
-            let QueryResult::Identity(st) = core.query(Query::IdentityStatus).await? else {
-                return Err(strings::general::expected_identity_status().into());
-            };
-            println!(
-                "{}",
-                strings::identity::rotated(&hex16(&st.genesis_identity_id))
-            );
-            println!(
-                "  {}",
-                strings::identity::current_now(&hex16(&st.current_identity_id))
-            );
-            if keep {
-                println!("  {}", strings::identity::code_kept());
-                if std::env::var(sunrise_cli::livesync::ENV_SYNC_URL).is_ok() {
-                    push_rotation(core).await?;
-                }
-                return Ok(());
-            }
-            // The rotation reaches the relay first, with the chain record and
-            // the key bundle a session publishes before it is `Live`; only
-            // then is the new code's blob worth replacing the old one with.
-            if let Err(e) = push_rotation(core).await {
-                return Err(strings::identity::reissue_failed(&e.to_string()).into());
-            }
-            issue_code(ctx).await
-        }
-        "new-code" => {
-            if !core.holds_identity_key() {
-                return Err(strings::identity::cannot_seal_code().into());
-            }
-            push_rotation(core).await?;
-            issue_code(ctx).await
-        }
-        other => Err(strings::identity::unknown_subcommand(other).into()),
-    }
-}
-
-/// Wait until this vault's outbox is on the relay and the session is `Live`.
-async fn push_rotation(core: &sunrise_core::Core) -> CmdResult {
-    let waited = sunrise_client_core::sync::wait_until_caught_up(
-        core,
-        super::plumbing::DEADLINE_MS,
-        &mut |_| {},
-    )
-    .await?;
-    waited.map_err(|last| super::plumbing::not_caught_up(&last, core.sync_last_refusal()).into())
-}
-
-/// A transport to the relay bound to this device, for one account call
-/// outside the sync driver.
-async fn relay_transport(ctx: &Ctx<'_>) -> CmdResult<sunrise_core::BoxTransport> {
-    let needs = || strings::identity::needs_relay(sunrise_cli::livesync::ENV_SYNC_URL);
-    let url = std::env::var(sunrise_cli::livesync::ENV_SYNC_URL).map_err(|_| needs())?;
-    let url = sunrise_cli::livesync::relay_origin(&url)?;
-    let device = std::env::var(sunrise_cli::livesync::ENV_SYNC_DEVICE_ID)
-        .ok()
-        .or_else(|| sunrise_cli::livesync::load_relay_device_id(ctx.vault_dir))
-        .ok_or_else(needs)?;
-    let signer = ctx.shared.device_signer(device);
-    let factory = sunrise_cli::livesync::sse_factory(&url, Some(signer));
-    Ok(factory(ctx.core.sync_credential().read()).await?)
-}
-
-/// Seal a new recovery code, put its blob on the relay, and show the words.
-async fn issue_code(ctx: &Ctx<'_>) -> CmdResult {
-    let mut transport = relay_transport(ctx).await?;
-    match sunrise_client_core::account::reissue_recovery_code(
-        ctx.core,
-        &sunrise_core::SystemRng,
-        transport.as_mut(),
-    )
-    .await
-    {
-        Ok(code) => {
-            eprintln!("  {}", strings::identity::code_retired());
-            super::account::print_recovery_code(&code);
-            Ok(())
-        }
-        Err(e) => Err(strings::identity::reissue_failed(&e.to_string()).into()),
-    }
 }
 
 #[cfg(test)]

@@ -117,12 +117,13 @@ extension PlannedNotification {
     /// One the core planned. `alert` marks the ones to post now, which wait
     /// only where focus or quiet hours moved them.
     init(_ item: PlannedNotificationItem, alert: Bool = false) {
+        let said = item.notice?.words ?? (item.title, item.body)
         self.init(
             identifier: item.identifier,
             revision: item.revision,
             occurrence: item.occurrence,
-            title: item.title,
-            body: item.body,
+            title: said.0,
+            body: said.1,
             category: ReminderCategory(item.kind, showing: item.actions),
             fireAtMs: item.fireAtMs,
             entity: item.entity ?? "",
@@ -130,6 +131,53 @@ extension PlannedNotification {
             level: item.level,
             postsWhenDue: alert
         )
+    }
+}
+
+extension IdentityNotice {
+    /// The title and the line. The core says what happened to the account identity, and
+    /// the sentence is the catalog's.
+    var words: (String, String) {
+        typealias Words = L10n.Common.IdentityNotice
+        let named = { (name: String?) in name ?? Words.aDevice }
+        return switch self {
+        case let .replaced(by): (Words.replacedTitle, Words.replacedBody(name: named(by)))
+        case let .contested(by, thisDevice, removed):
+            (Words.contestedTitle, Self.removals(removed)
+                + (thisDevice ? Words.contestedOwnBody : Words.contestedBody(name: named(by))))
+        case let .refused(by, remover, here, both):
+            (Words.refusedTitle, Self.refused(named(by), by: remover, here: here, removedToo: both))
+        case let .doubted(by, remover, both):
+            (Words.doubtedTitle(name: named(by)), Self.doubted(named(by), by: remover, removedToo: both))
+        case let .removalUnfinished(device):
+            (Words.unfinishedTitle(name: named(device)), Words.unfinishedBody(name: named(device)))
+        }
+    }
+
+    /// What to say first of the devices that the other list removed.
+    private static func removals(_ devices: [String]) -> String {
+        guard !devices.isEmpty else { return "" }
+        let named = ListFormatter.localizedString(byJoining: devices)
+        return L10n.Common.IdentityNotice.contestedRemovals(devices: named) + " "
+    }
+
+    private static func doubted(_ name: String, by remover: String?, removedToo: Bool) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        guard let remover else { return Words.doubtedBody(name: name) }
+        return removedToo
+            ? Words.doubtedBothBody(name: name, remover: remover)
+            : Words.doubtedByBody(name: name, remover: remover)
+    }
+
+    /// How `name` came to be removed. Where the one that did it was removed too, this
+    /// device cannot tell which of the two is the person's, and says so.
+    private static func refused(_ name: String, by remover: String?, here: Bool, removedToo: Bool) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        if here { return Words.refusedHereBody(name: name) }
+        guard let remover else { return Words.refusedBody(name: name) }
+        return removedToo
+            ? Words.refusedBothBody(remover: remover, name: name)
+            : Words.refusedByBody(remover: remover, name: name)
     }
 }
 

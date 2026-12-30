@@ -15,6 +15,9 @@ struct RestoreFromCodeView: View {
     /// The open vault, once the restore has opened it. The aftercare's device
     /// list reads it.
     let bridge: CoreBridge?
+    /// Starts the ceremony for a new recovery code, after a removal in the aftercare
+    /// ended the one just used.
+    var newCode: (() -> RecoveryCodeModel)?
     let dismiss: () -> Void
 
     @State private var devices: DeviceListModel?
@@ -160,7 +163,7 @@ struct RestoreFromCodeView: View {
     /// The device list at its own height. On iOS the sheet scrolls, and a form
     /// inside it that scrolled too would show a few lines at a time.
     private func deviceForm(_ devices: DeviceListModel) -> some View {
-        Form { DeviceListSection(model: devices) }
+        Form { DeviceListSection(model: devices, newCode: newCode) }
             #if os(iOS)
             .scrollDisabled(true)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in

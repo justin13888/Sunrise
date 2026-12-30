@@ -787,7 +787,8 @@ not matter. This is what stops each op such a device can write:
 | A share, the end of one, a request to seal one again | Stored, and counts for nothing. A share that members had sealed again before is out of force too, since that carries a share on and grants none. |
 | A list of what it can do (`DeviceFeatures`) | Stored. No feature waits for such a device. |
 | A feature the vault is to require | It counts. Whoever writes to the vault-meta stream can require one, and an older build then stops. It reveals nothing. |
-| **Another replacement of the identity** | **Nothing does yet**, where it holds the replaced identity's secret: [#1642](https://github.com/justin13888/Sunrise/issues/1642). |
+| Another replacement of the identity | No device leaves the replacement it follows for it by itself ([ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md)). |
+| A snapshot record | **It is believed**, as any member's, until its writer is revoked, and nobody revokes a device that they have not heard of. One it lies in can keep edits from a device that takes it ([ADR-0084](./0084-any-device-repairs-an-incomplete-snapshot-pin.md) §Limits, [#1648](https://github.com/justin13888/Sunrise/issues/1648)). |
 | Tasks, settings, attachments and the like | Members do not refuse them, as from a removed device. The relay is what refuses its writes. |
 
 A build before this one, `core-v0.2.0` among them, believes such a device as before. It can
@@ -800,7 +801,8 @@ list a removal that the others do not, until it is updated.
   it as a member from that op on, and it takes both once it hears. What it wrote before is
   read, and the keys it made meanwhile are read with and written under as any member's,
   unless the replacement shut a device out: then they are read with only. Its own old
-  certificate, arriving late, takes nothing back.
+  certificate, arriving late, takes nothing back. In an older build it did, and the first
+  open after the update puts that right from the replacement's list.
 - *It was restored from a recovery code that the replacement kept.* It opens the copy for the
   old identity, certifies itself and publishes that.
 - *It was paired meanwhile, by a device that had not heard.* Whoever replaced the identity did

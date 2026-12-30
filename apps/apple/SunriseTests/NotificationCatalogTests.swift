@@ -14,7 +14,8 @@ struct NotificationCatalogTests {
         link: String = "sunrise://morning",
         entity: EntityRef? = nil,
         actions: [NotificationAction]? = nil,
-        fireAtMs: Int64 = 1_700_000_000_000
+        fireAtMs: Int64 = 1_700_000_000_000,
+        notice: IdentityNotice? = nil
     ) -> PlannedNotificationItem {
         PlannedNotificationItem(
             identifier: "sunrise.notify.\(NotificationCatalog.tag(of: kind))",
@@ -23,6 +24,7 @@ struct NotificationCatalogTests {
             occurrence: "2023-11-14",
             title: "Good morning",
             body: "Plan your day",
+            notice: notice,
             entity: entity,
             subject: nil,
             count: nil,
@@ -48,6 +50,45 @@ struct NotificationCatalogTests {
                 #expect(registered.actions.map(\.identifier) == actions.map(\.identifier), "\(info.tag)")
             }
         }
+    }
+
+    /// What happened to the account identity comes in parts, and the words are the
+    /// catalog's: every one has a title, and a line that names the device.
+    @Test(arguments: [
+        IdentityNotice.replaced(by: "Old laptop"),
+        .contested(by: "Old laptop", thisDevice: false, removed: []),
+        .refused(by: "Old laptop", removedBy: nil, removedHere: false, removerRemoved: false),
+        .refused(by: "Old laptop", removedBy: nil, removedHere: true, removerRemoved: false),
+        .doubted(by: "Old laptop", removedBy: nil, removerRemoved: false),
+        .doubted(by: "Old laptop", removedBy: "Phone", removerRemoved: false),
+        .removalUnfinished(device: "Old laptop")
+    ])
+    func aNoticeOfTheIdentityIsSaidInTheCatalogsWords(notice: IdentityNotice) {
+        let shown = PlannedNotification(item(.recoveryCode, notice: notice))
+        #expect(!shown.title.isEmpty && shown.title != "Good morning")
+        #expect(shown.body.contains("Old laptop"))
+    }
+
+    /// Of two devices that removed each other, the notice names both.
+    @Test
+    func aRefusalSaysWhoRemovedTheDeviceAndWhetherThatOneWasRemovedToo() {
+        let words = { (removedToo: Bool) in
+            IdentityNotice.refused(
+                by: "Mac", removedBy: "Phone", removedHere: false, removerRemoved: removedToo
+            ).words.1
+        }
+        #expect(words(false).contains("Phone") && words(false).contains("Mac"))
+        #expect(words(true).contains("Phone was removed as well"))
+        #expect(!words(false).contains("as well"))
+        let doubted = IdentityNotice.doubted(by: "Mac", removedBy: "Phone", removerRemoved: true).words.1
+        #expect(doubted.contains("Phone was removed as well") && doubted.contains("cannot tell"))
+    }
+
+    /// A removal that does not count here is said first, whoever made the other list.
+    @Test(arguments: [false, true])
+    func aRemovalThatDoesNotCountIsInTheNotice(own: Bool) {
+        let notice = IdentityNotice.contested(by: "Mac", thisDevice: own, removed: ["Phone (0102)"])
+        #expect(notice.words.1.contains("Phone (0102)") && notice.words.1.contains("does not count here"))
     }
 
     /// The buttons #1485 found missing.

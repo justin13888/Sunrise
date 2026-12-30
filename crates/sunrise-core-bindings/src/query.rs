@@ -10,9 +10,10 @@ use sunrise_id::EntityRef;
 use crate::conflicts::ConflictItem;
 use crate::dto::{
     hex16, ActionableTaskRow, ActivityRow, AttachmentItem, BlockGridRow, Cascade, ContextItem,
-    ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, MorningReport,
-    ParkedReasonCount, PlanRow, PreferenceItem, RoutineItem, SessionRow, Snapshot, StreamItem,
-    StreamListRow, SyncSnapshot, TaskItem, TrendReport, UnplannedReport, WeeklyReviewReport,
+    ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, IdentitySideRow,
+    MorningReport, ParkedReasonCount, PlanRow, PreferenceItem, RoutineItem, SessionRow, Snapshot,
+    StreamItem, StreamListRow, SyncSnapshot, TaskItem, TrendReport, UnplannedReport,
+    WeeklyReviewReport,
 };
 use crate::search::SearchReport;
 use crate::upcoming::UpcomingReport;
@@ -519,6 +520,14 @@ pub enum CoreQueryResult {
         this_device_is_current: bool,
         /// Whether this device can seal a recovery blob.
         holds_recovery_key: bool,
+        /// The device that made the identity in force, as lowercase hex; `None` where
+        /// it is the account's first.
+        replaced_by: Option<String>,
+        /// The replacements the person has to choose between, each beside the one this
+        /// device follows (ADR-0089). Empty where there is nothing to choose.
+        sides: Vec<IdentitySideRow>,
+        /// How many more there are than `sides` lists.
+        sides_not_shown: u32,
     },
     /// Sync health.
     SyncStatus {
@@ -760,6 +769,9 @@ impl CoreQueryResult {
                 transitions: u32::try_from(i.transitions).unwrap_or(u32::MAX),
                 this_device_is_current: i.this_device_is_current,
                 holds_recovery_key: i.holds_recovery_key,
+                replaced_by: i.replaced_by.as_ref().map(hex16),
+                sides: i.sides.iter().map(IdentitySideRow::from).collect(),
+                sides_not_shown: u32::try_from(i.sides_not_shown).unwrap_or(u32::MAX),
             },
             QueryResult::SyncStatus(s) => Self::SyncStatus {
                 status: SyncSnapshot::from(&s),

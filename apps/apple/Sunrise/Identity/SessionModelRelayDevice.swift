@@ -22,4 +22,24 @@ extension SessionModel {
         let scope = RelayDeviceScope(relayURL: relayURL, bearer: bearer)
         return Result { try RelayDeviceID.resolve(store: relayDeviceStore, scope: scope) }
     }
+
+    /// The recovery-code ceremony for a new code in place of the old one: what
+    /// follows a removal that retired it (ADR-0089 §6). It refuses for the same
+    /// reasons as the ceremony of a new vault, and says which.
+    func newCodeCeremony() -> RecoveryCodeModel {
+        RecoveryCodeModel { [weak self] in
+            guard let self, let bridge = self.bridge else { throw RecoverySetupError.vaultClosed }
+            let settings = self.currentSettings()
+            guard settings.syncIsConfigured else { throw RecoverySetupError.notConfigured }
+            self.account.restoreIfUnread()
+            guard let bearer = self.account.accessToken else { throw RecoverySetupError.signedOut }
+            await self.bindRelayDevice()
+            let id = try self.relayDeviceID(relayURL: settings.relayURL, bearer: bearer).get()
+            guard let id else { throw RecoverySetupError.notConfigured }
+            return try await bridge.reissueRecoveryCode(
+                relayURL: settings.relayURL.trimmed,
+                relayDeviceID: id
+            )
+        }
+    }
 }

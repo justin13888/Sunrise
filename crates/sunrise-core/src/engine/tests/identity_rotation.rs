@@ -29,8 +29,8 @@ use super::*;
 /// `from_identity_id` below is `emitter.keychain.identity_id()`: an emitter
 /// that never adopts emits every later transition from the *same*
 /// predecessor, so what accumulates is a fan of siblings off one identity
-/// rather than a chain — and the fan hits
-/// [`MAX_SIBLINGS_PER_PREDECESSOR`] at ingest on the seventeenth.
+/// rather than a chain — and a fan
+/// moves no head.
 /// A caller building a chain must pass `emitter` in `roster`. A caller
 /// deliberately testing a losing branch, a rejected payload or a single
 /// transition need not, and several below do not.
@@ -669,52 +669,43 @@ fn a_requested_rotation_keeps_every_current_device() {
     );
 }
 
-/// Revoking the device that holds `ID_D_priv` **must not** carry the
-/// recovery code forward.
+/// **A removal carries the recovery code only past a device this one paired itself**
+/// (ADR-0089 §5).
 ///
-/// The carry share is sealed to the outgoing `ID_D_pub`, and the only
-/// holder of the matching private half is the account's creator. Carrying
-/// it while revoking that creator would seal the successor to the very key
-/// the rotation exists to exclude: every check would pass and the excluded
-/// device would hold the new identity. So the request is overridden, the
-/// user's code stops working, and a client has to say so.
-///
-/// The `identity` row is written by hand because `Keychain::for_test*`
-/// builds none; `minted_by_device_id` is the column that names the holder,
-/// and it is the one this branch reads.
+/// The carry share is sealed to the outgoing `ID_D_pub`, so it reaches every device
+/// restored from the code and the one the account was created on. This vault cannot tell
+/// whether a device it did not pair is one of those.
 #[test]
-fn revoking_the_recovery_key_holder_refuses_to_carry_the_code() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dba = db_root(ROOT);
-    let b_id = eb.keychain.device_id();
-    trust(&ea, &mut dba, &eb);
-
-    let id = ea.keychain.identity_id();
-    let pk = ea.keychain.identity_signing_pub();
-    dba.conn()
-        .execute(
-            "INSERT INTO identity
-                 (id, identity_id, id_s_pub, id_d_pub, id_s_priv_wrapped,
-                  id_d_priv_wrapped, created_at_ms, minted_by_device_id,
-                  genesis_identity_id, genesis_id_s_pub)
-                 VALUES (1, ?1, ?2, X'00', X'00', X'00', 0, ?3, ?1, ?2)",
-            params![&id[..], &pk[..], &b_id[..]],
-        )
-        .unwrap();
-
-    // B holds ID_D_priv, and B is the device being revoked.
-    let out = ea.rotate_identity(&mut dba, Some(b_id), true).unwrap();
-    assert!(
-        !out.carried_recovery_code,
-        "carrying it would seal the successor to the key being excluded"
-    );
-
-    // The same rotation excluding somebody else does carry it.
-    let out = ea
-        .rotate_identity(&mut dba, Some([0x77; 16]), true)
-        .unwrap();
-    assert!(out.carried_recovery_code);
+fn a_removal_carries_the_code_only_past_a_device_paired_here() {
+    for paired_here in [true, false] {
+        let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+        let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
+        let mut dba = db_root(ROOT);
+        let b_id = eb.keychain.device_id();
+        trust(&ea, &mut dba, &eb);
+        if paired_here {
+            dba.with_tx(|tx| Engine::note_paired_here(tx, &b_id))
+                .unwrap();
+        }
+        assert_eq!(
+            device_list_row(&ea, &dba, &b_id).removal_retires_code,
+            !paired_here
+        );
+        let device_id = EntityRef::new(EntityKind::Device, b_id);
+        let reason = RevokeReason::Lost;
+        let out = ea
+            .apply(&mut dba, Command::RevokeDevice { device_id, reason })
+            .unwrap();
+        assert_eq!(out.recovery_code_retired, !paired_here);
+        let payload: Vec<u8> = dba
+            .conn()
+            .query_row("SELECT payload FROM identity_transitions", [], |r| r.get(0))
+            .unwrap();
+        let Ok(InnerOp::IdentityTransition(p)) = decode_inner_op(&payload) else {
+            panic!("the removal replaced the identity")
+        };
+        assert_eq!(p.identity_share.is_some(), paired_here);
+    }
 }
 
 /// The same bypass, seen by a **peer** rather than by the device that did

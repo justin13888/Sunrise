@@ -21,7 +21,7 @@ use serde_bytes::ByteBuf;
 use sunrise_crypto::{ChainLink, IdentityChain, IdentityTransitionBody, IdentityTransitionSigs};
 use sunrise_storage::Db;
 
-use super::identity::{RotationOutcome, SiblingRank};
+use super::identity::RotationOutcome;
 use super::oplog::EnvelopeRecipients;
 use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::{hex_short, to16, to32, to64};
@@ -78,17 +78,14 @@ impl Engine {
 
     /// Rotate the identity and **retire the recovery code** (ADR-0070 §2).
     ///
-    /// Three transactions, in an order that is the security argument:
+    /// Three steps in one transaction, in an order that is the security argument:
     ///
     /// 1. A fresh vault-meta epoch, sealed to every current device and not to
     ///    the identity. Its identity copy, sealed to the outgoing `ID_D_pub`,
     ///    would reach exactly the holders of the old code this rotation is
     ///    for.
-    /// 2. The rotation, which [`Self::rotate_identity`] seals under the live
-    ///    vault-meta epoch, now the one just minted. A holder of the outgoing
-    ///    `ID_S_priv` can sign a competing transition from the same
-    ///    predecessor, but not seal it at an epoch it holds no key for, so its
-    ///    row sorts below this one however it dates its HLC (ADR-0037 §4).
+    /// 2. The rotation, which [`Self::rotate_identity_tx`] seals under the live
+    ///    vault-meta epoch, now the one just minted.
     /// 3. With this device now under the successor: the identity copy of the
     ///    new vault-meta epoch, sealed to the successor, and a new epoch for
     ///    every other Stream. The epochs the old code's holder could open stop
@@ -106,61 +103,216 @@ impl Engine {
             // minted.
             return self.rotate_identity(db, None, false);
         }
-        let now_ms = self.clock.now_ms();
         let me = self.keychain.device_id();
-        let minted = db.with_tx(|tx| {
-            let head = self.current_identity(tx)?;
-            if head.identity_id != self.keychain.identity_id() || self.is_revoked(tx, &me)? {
+        let replaced = db.with_tx(|tx| {
+            if !self.holds_the_identity_in_force(tx)? || self.is_revoked(tx, &me)? {
                 return Ok(None);
             }
-            let seal_under = self.control_key(tx, now_ms)?;
-            let (epoch, key) =
-                self.keychain
-                    .mint_epoch(tx, &META_STREAM, self.rng.as_ref(), now_ms)?;
-            self.emit_key_envelopes_to(
-                tx,
-                &META_STREAM,
-                epoch,
-                &key,
-                now_ms,
-                Some(&seal_under),
-                EnvelopeRecipients::DevicesOnly,
-            )?;
-            Ok(Some((seal_under, (epoch, key))))
+            let now_ms = self.clock.now_ms();
+            self.replace_identity_retiring_code(tx, None, now_ms)
+                .map(|(outcome, _)| Some(outcome))
         })?;
-        let Some((before, meta)) = minted else {
-            return Err(EngineError::Invalid(
+        replaced.ok_or_else(|| {
+            EngineError::Invalid(
                 "this device does not hold the account's current identity and cannot rotate it"
                     .into(),
-            ));
+            )
+        })
+    }
+
+    /// The three steps of [`Self::rotate_identity_retiring_code`], in the caller's
+    /// transaction, leaving `exclude` behind. Also returns the rows that name no Stream
+    /// a key could be made for.
+    ///
+    /// # Errors
+    /// As [`Self::rotate_identity_tx`].
+    pub(super) fn replace_identity_retiring_code(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        exclude: Option<[u8; 16]>,
+        now_ms: u64,
+    ) -> rusqlite::Result<(RotationOutcome, Vec<Vec<u8>>)> {
+        let before = self.control_key(tx, now_ms)?;
+        let meta = self
+            .keychain
+            .mint_epoch(tx, &META_STREAM, self.rng.as_ref(), now_ms)?;
+        self.emit_key_envelopes_to(
+            tx,
+            &META_STREAM,
+            meta.0,
+            &meta.1,
+            now_ms,
+            Some(&before),
+            EnvelopeRecipients::DevicesOnly,
+        )?;
+        let outcome = self.rotate_identity_tx(tx, exclude, false)?;
+        self.emit_key_envelopes_to(
+            tx,
+            &META_STREAM,
+            meta.0,
+            &meta.1,
+            now_ms,
+            Some(&before),
+            EnvelopeRecipients::IdentityOnly,
+        )?;
+        let set = self.keychain.rotation_set(tx)?;
+        for stream_id in set.streams.iter().filter(|s| **s != META_STREAM) {
+            let (epoch, key) =
+                self.keychain
+                    .mint_epoch(tx, stream_id, self.rng.as_ref(), now_ms)?;
+            self.emit_key_envelopes(tx, stream_id, epoch, &key, now_ms, Some(&meta))?;
+        }
+        Ok((outcome, set.unrotatable))
+    }
+
+    /// **Whether removing `device` retires the recovery code** (ADR-0089 §5): it, or a
+    /// device that was removed before, may hold the code.
+    ///
+    /// False on a device that cannot replace the identity: its removal leaves the
+    /// identity, and the code, as they are.
+    pub(super) fn removal_retires_code(
+        &self,
+        conn: &rusqlite::Connection,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        Ok(self.can_replace_the_identity(conn)?
+            && (self.may_hold_the_code(conn, device)?
+                || self.a_removed_device_may_hold_the_code(conn)?))
+    }
+
+    /// Whether this device can replace the identity in force.
+    pub(super) fn can_replace_the_identity(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.keychain.can_rotate_identity() && self.holds_the_identity_in_force(conn)?)
+    }
+
+    /// **Whether `device` may hold what the recovery code opens now**, and with it the
+    /// secret of the identity in force.
+    ///
+    /// The device the account was created on does, and so does each vault restored from
+    /// the code. Nothing here says which of the others that is. It is not a device this
+    /// one paired itself, since a pairing hands over no such key. Nor is it one that a
+    /// replacement shut out: one not sealed to the code, made by another device, after
+    /// the identity that `device` was last certified under.
+    pub(super) fn may_hold_the_code(
+        &self,
+        conn: &rusqlite::Connection,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        if Self::was_paired_here(conn, device)? {
+            return Ok(false);
+        }
+        let under: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT identity_id FROM devices WHERE device_id = ?1",
+                [&device[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let chain = self.chain_identities(conn)?;
+        let at = under
+            .as_deref()
+            .and_then(to16)
+            .and_then(|id| chain.iter().position(|(on, _)| *on == id));
+        let Some(at) = at else {
+            return Ok(true);
         };
-        let outcome = self.rotate_identity(db, None, false)?;
-        db.with_tx(|tx| {
-            if self.keychain.identity_id() != outcome.to_identity_id {
-                // The transition lost the fold to a sibling. Sealing to an
-                // identity this device does not hold would be sealing to the
-                // winner's holder, which this device has no reason to trust.
-                return Ok(());
+        let shut_out = self.followed_replacements(conn)?[at..]
+            .iter()
+            .any(|link| link.retired_code && link.maker != *device);
+        Ok(!shut_out)
+    }
+
+    /// Whether any device that was removed [`Self::may_hold_the_code`].
+    pub(super) fn a_removed_device_may_hold_the_code(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<bool> {
+        for device in Self::removed_devices(conn)? {
+            if self.may_hold_the_code(conn, &device)? {
+                return Ok(true);
             }
-            self.emit_key_envelopes_to(
-                tx,
-                &META_STREAM,
-                meta.0,
-                &meta.1,
-                now_ms,
-                Some(&before),
-                EnvelopeRecipients::IdentityOnly,
+        }
+        Ok(false)
+    }
+
+    /// Every device that a removal names which this one ever believed.
+    fn removed_devices(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let ids = conn
+            .prepare(
+                "SELECT device_id FROM device_revocations
+                 UNION SELECT device_id FROM device_read_bounds",
+            )?
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|id| to16(id)).collect())
+    }
+
+    /// **The removals that the identity in force does not carry out**, on a device that
+    /// can finish them by removing the device again. Empty on any other device.
+    ///
+    /// A device that was paired can remove one and cannot replace the identity. So the
+    /// removed device may still hold its secret. And a device that somebody removed can be
+    /// in the replacement this device follows, where the removal no longer counts.
+    ///
+    /// Only a device that the identity in force names. Where a replacement left it out,
+    /// whoever made that one judged whether it holds the code, and may have paired it.
+    pub(super) fn unfinished_removals(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let mut out = Vec::new();
+        if !self.can_replace_the_identity(conn)? {
+            return Ok(out);
+        }
+        let head = self.current_identity(conn)?.identity_id;
+        let me = self.keychain.device_id();
+        for device in Self::removed_devices(conn)?
+            .into_iter()
+            .filter(|d| *d != me)
+        {
+            let named: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM devices
+                                WHERE device_id = ?1 AND identity_id = ?2)",
+                params![&device[..], &head[..]],
+                |r| r.get(0),
             )?;
-            let set = self.keychain.rotation_set(tx)?;
-            for stream_id in set.streams.iter().filter(|s| **s != META_STREAM) {
-                let (epoch, key) =
-                    self.keychain
-                        .mint_epoch(tx, stream_id, self.rng.as_ref(), now_ms)?;
-                self.emit_key_envelopes(tx, stream_id, epoch, &key, now_ms, Some(&meta))?;
+            let unfinished = named
+                && (!self.is_revoked(conn, &device)? || self.may_hold_the_code(conn, &device)?);
+            if unfinished {
+                out.push(device);
             }
-            Ok(())
-        })?;
-        Ok(outcome)
+        }
+        Ok(out)
+    }
+
+    /// Whether this device signs under the identity the account has now.
+    fn holds_the_identity_in_force(&self, conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+        Ok(self.current_identity(conn)?.identity_id == self.keychain.identity_id())
+    }
+
+    /// Whether this device paired `device` itself.
+    fn was_paired_here(conn: &rusqlite::Connection, device: &[u8; 16]) -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM paired_here WHERE device_id = ?1)",
+            params![&device[..]],
+            |r| r.get(0),
+        )
+    }
+
+    /// Record that this device paired `device`.
+    pub(crate) fn note_paired_here(
+        tx: &rusqlite::Transaction<'_>,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT OR IGNORE INTO paired_here (device_id) VALUES (?1)",
+            params![&device[..]],
+        )?;
+        Ok(())
     }
 
     /// The account's identity chain as this replica folds it, encoded for the
@@ -304,18 +456,9 @@ impl Engine {
         record.verify(&genesis).map_err(invalid)?;
         let (head, _) = record.head();
         let stored = db.with_tx(|tx| {
+            let before = self.chain_identities(tx)?;
             let mut stored = 0usize;
             for link in &record.links {
-                let rank = SiblingRank {
-                    meta_epoch: i64::from(link.meta_epoch),
-                    hlc_physical_ms: i64::try_from(link.hlc_physical_ms).unwrap_or(i64::MAX),
-                    hlc_logical: i64::from(link.hlc_logical),
-                    emitter_device_id: link.emitter_device_id.to_vec(),
-                    to_identity_id: link.body.to_identity_id.to_vec(),
-                };
-                if !Self::admit_sibling(tx, &link.body.from_identity_id, &rank)? {
-                    continue;
-                }
                 let stub = InnerOp::IdentityTransition(Box::new(IdentityTransitionPayload {
                     from_identity_id: link.body.from_identity_id,
                     to_identity_id: link.body.to_identity_id,
@@ -333,16 +476,17 @@ impl Engine {
                     "INSERT OR IGNORE INTO identity_transitions
                      (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub,
                       meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                      payload, prev_sig, next_sig, roster_digest, shares_digest)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      payload, prev_sig, next_sig, roster_digest, shares_digest, arrived)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                             (SELECT ifnull(max(arrived), 0) + 1 FROM identity_transitions))",
                     params![
                         &link.body.to_identity_id[..],
                         &link.body.from_identity_id[..],
                         &link.body.to_id_s_pub[..],
                         &link.body.to_id_d_pub[..],
-                        rank.meta_epoch,
-                        rank.hlc_physical_ms,
-                        rank.hlc_logical,
+                        i64::from(link.meta_epoch),
+                        i64::try_from(link.hlc_physical_ms).unwrap_or(i64::MAX),
+                        i64::from(link.hlc_logical),
                         &link.emitter_device_id[..],
                         payload,
                         &link.sigs.prev_sig[..],
@@ -352,10 +496,7 @@ impl Engine {
                     ],
                 )?;
             }
-            self.recompute_identity_head(tx)?;
-            // The seeded links can move the head, and the head decides which
-            // ledger rows are authority rows (ADR-0058 §3).
-            self.refold_device_revocations(tx)?;
+            self.follow_the_chain(tx, &before)?;
             Ok(stored)
         })?;
         let at_head = self.keychain.identity_id() == head;

@@ -61,7 +61,10 @@ struct AccountView: View {
     var body: some View {
         Form {
             if let devices {
-                DeviceListSection(model: devices)
+                DeviceListSection(
+                    model: devices,
+                    newCode: session.map { session in { session.newCodeCeremony() } }
+                )
             }
             vaultSection
             dataSections
