@@ -491,6 +491,24 @@ async fn a_device_that_joined_stops_answering_an_older_compactor() {
     assert_eq!(days, (7..15).collect::<Vec<_>>());
 }
 
+/// A device joins from a record with one side of a fork. The next record has both, and
+/// states the same places as the first, so its frontier says that it adds nothing.
+#[tokio::test]
+async fn a_device_that_joined_gets_the_side_a_later_record_adds() {
+    let steps = [
+        Step::WriteOther,
+        Step::WriteOther,
+        Step::Read(2, 1),
+        Step::WriteOther,
+        Step::Tick(2, u32::MAX),
+        Step::Outage(0),
+        Step::Write(0),
+        Step::Write(2),
+        Step::Pair,
+    ];
+    weathers(Some(1), &steps).await;
+}
+
 /// Orders a change to this code could break first, whatever the generator finds.
 #[tokio::test]
 async fn known_storms_settle() {

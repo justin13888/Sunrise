@@ -152,7 +152,8 @@ same, once it received an op of the other side (`fork_evidence`) or a digest
 A record with both sides has the frontier of one, so what was added to it is not
 stated anywhere in clear. A device that replaces a record by another member
 therefore joins it first, also where its own covers all that it states. So does
-one that only looks at it, where it knows of a fork. Either has fetched the
+one that only looks at it, where it knows of a fork, and one that catches up from
+it, whether it knows of one or not. Each has fetched the
 record to compare it, so this costs a decryption. The exception is a record the
 vault has stored, or that this process pinned: it knows all that is in those. A
 record that this device's id signed is not one for that alone, since a second
@@ -234,7 +235,11 @@ a relay restored from a backup, calls that.
   op at such a place that is not an item of the stream: it is only on the devices
   that received it. A fork below the compaction floor of both sides is not seen,
   nor is one whose longer side is pinned, by a device that holds the shorter and
-  has received no op and no digest of the other. No fork is made any more: a
+  has received no op and no digest of the other. So a device that joined the
+  account from a record with one side lacks the other's edits while nobody writes
+  in the Stream ([#1647](https://github.com/justin13888/Sunrise/issues/1647)). The
+  next op there, by any device, brings a digest that shows it the fork, and it
+  reads the pin the same day. No fork is made any more: a
   restored vault skips the places it had used (ADR-0079).
 
 ## Consequences
