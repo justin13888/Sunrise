@@ -51,7 +51,8 @@
 //!    own chain root there. A snapshot that disagrees is of a different
 //!    history, and is refused. A device that has to replace or catch up from
 //!    such a record joins its state all the same ([`Engine::join_fork`]).
-//! 6. An entry counts no further than the relay had ops of its device
+//! 6. An entry of another device counts no further than the relay had ops of
+//!    that device, and one of this device's own a little further
 //!    ([`RelayReach`]).
 //!
 //! The snapshot's state is attested by its writer's signature and by nothing

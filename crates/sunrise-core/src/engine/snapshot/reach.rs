@@ -12,6 +12,13 @@
 //! counts as far as that. One above it moves no floor and no cursor: the state
 //! and the ops of the record are joined, and the place is noted as one its
 //! writer says is missing here, as from a digest.
+//!
+//! A place of the reader's own is believed without the relay as well, up to
+//! [`UNREADABLE_LEAP`] above its last. A vault and a relay put back from backups
+//! of one moment agree, so nothing here shows that places were used since but a
+//! peer's record, and signing one of those again loses the edit for the peers.
+//! A lie then makes the reader skip places, which its next record closes for the
+//! others.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -33,9 +40,8 @@ pub(super) const MAX_PLACE: u64 = i64::MAX as u64 - (1 << 32);
 pub(crate) enum RelayReach {
     /// The highest `seq` it has had of each device. One left out had none.
     Heads(HashMap<[u8; 16], u64>),
-    /// It has no such route, and said so. A record is believed as before there
-    /// was one, but for this device's own places: those count no further than a
-    /// restore may skip.
+    /// It has no such route, and said so. A record is believed about the other
+    /// devices as before there was one.
     NoRoute,
 }
 
@@ -61,7 +67,8 @@ impl Engine {
     }
 
     /// The devices whose place in `rec` is above what this replica holds and
-    /// above what `reach` vouches for.
+    /// above what `reach` vouches for. This device's own is not, up to as far
+    /// above its last as a restore may skip.
     pub(super) fn beyond(
         &self,
         tx: &Transaction<'_>,
@@ -73,10 +80,14 @@ impl Engine {
         for e in &rec.entries {
             let vouched = match reach {
                 RelayReach::Heads(heads) => heads.get(&e.device).copied().unwrap_or(0),
-                RelayReach::NoRoute if e.device == me => self
-                    .next_seq_tx(tx, &rec.stream_id)?
-                    .saturating_add(UNREADABLE_LEAP),
+                RelayReach::NoRoute if e.device == me => 0,
                 RelayReach::NoRoute => u64::MAX,
+            };
+            let vouched = if e.device == me {
+                let last = self.next_seq_tx(tx, &rec.stream_id)? - 1;
+                vouched.max(last.saturating_add(UNREADABLE_LEAP))
+            } else {
+                vouched
             };
             if e.floor.seq > vouched && e.floor.seq > cursor(tx, &rec.stream_id, &e.device)? {
                 beyond.insert(e.device);

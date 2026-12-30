@@ -1,9 +1,12 @@
 //! How far a record's places are believed (#1648, ADR-0086 §8).
 
 use super::*;
-use crate::engine::RelayReach;
+use crate::engine::{RelayLag, RelayReach};
 use crate::snapshot_sync::{recover, Recovery, Round};
 use std::collections::HashMap;
+
+/// How far above its last place a device believes a record about its own.
+const OWN: u64 = 1 << 20;
 
 /// The end of `whose` prefix in the Inbox, as `core` holds it.
 fn at(core: &Core, whose: &Core) -> u64 {
@@ -96,11 +99,12 @@ impl Three {
         })
     }
 
-    /// Edits of the reader and of the other device reach each other, neither
-    /// skips a place, and a record of either is of use to the other.
-    async fn goes_on(&self, claim: &str) {
+    /// Edits of the reader and of the other device reach each other, and a record of
+    /// either is of use to the other. The reader has `skipped` that many places of its
+    /// own, which the other sees as a gap until it reads a record the reader writes.
+    async fn goes_on(&self, skipped: u64, claim: &str) {
         let (reader, other) = (self.core(self.reader), self.core(self.other));
-        let places = [at(reader, reader), at(other, other)];
+        let places = [at(other, reader), at(other, other)];
         for (from, to, title) in [
             (reader, other, "Of the reader"),
             (other, reader, "Of the other"),
@@ -110,12 +114,20 @@ impl Three {
             read(to, &ops).await;
         }
         let all = ["First", "First", "Of the other", "Of the reader"];
+        assert_eq!(titles(other).await, all, "{claim}");
+        assert_eq!(missing(other).await > 0, skipped > 0, "{claim}");
+        assert_eq!(other.can_seal(INBOX).unwrap().is_some(), skipped > 0);
+        if skipped > 0 {
+            let relay = relay_with(record_of(reader, INBOX), heads(&self.account.devices));
+            assert_eq!(catches_up(other, &relay).await, Recovery::Applied);
+        }
         for core in [reader, other] {
             assert_eq!(titles(core).await, all, "{claim}");
             let held = [at(core, reader), at(core, other)];
-            assert_eq!(held, places.map(|n| n + 1), "{claim}");
+            assert_eq!(held, [places[0] + skipped + 1, places[1] + 1], "{claim}");
             assert!(core.can_seal(INBOX).unwrap().is_none(), "{claim}");
         }
+        assert_eq!(missing(other).await, 0, "{claim}");
         other
             .apply_stream_snapshot(&record_of(reader, INBOX))
             .unwrap();
@@ -124,24 +136,33 @@ impl Three {
 }
 
 /// A record says that it has more ops than there are, of the reader, of another
-/// device or of both. The reader writes on where it was, and takes every later
-/// op of the others. It does not matter how far the lie goes, whether its writer
-/// is a member, or whether the reader hears later that it is not.
+/// device or of both. The reader takes every later op of the others, and writes on
+/// where it was, or at most [`OWN`] places above. Every edit reaches everybody. It
+/// does not matter how far the lie goes, whether its writer is a member, or whether
+/// the reader hears later that it is not.
 #[tokio::test]
-async fn a_lie_about_a_place_moves_none() {
-    for far in [1, 1 << 62] {
+async fn a_lie_moves_no_place_but_the_readers_own_and_that_not_far() {
+    for far in [1, OWN, OWN + 1, 1 << 62] {
         for hears in [false, true] {
             for whose in [&[0][..], &[1], &[0, 1]] {
                 let claim = format!("{whose:?} by {far}, hears {hears}");
+                let skipped = if whose.contains(&0) && far <= OWN {
+                    far
+                } else {
+                    0
+                };
                 let it = Three::new().await;
                 let whose: Vec<_> = whose.iter().map(|w| [it.reader, it.other][*w]).collect();
                 let relay = relay_with(it.lie(&whose, |n| n + far), heads(&it.account.devices));
                 let reader = it.core(it.reader);
-                assert_eq!(
-                    catches_up(reader, &relay).await,
+                let expected = if skipped > 0 {
+                    Recovery::Applied
+                } else {
                     Recovery::Failed("covered")
-                );
-                assert_eq!(missing(reader).await, whose.len() as u64, "{claim}");
+                };
+                assert_eq!(catches_up(reader, &relay).await, expected, "{claim}");
+                let doubted = whose.len() as u64 - u64::from(skipped > 0);
+                assert_eq!(missing(reader).await, doubted, "{claim}");
                 if hears {
                     revoke(it.core(it.account.founder), it.core(it.liar)).await;
                     for from in [it.reader, it.other] {
@@ -151,14 +172,53 @@ async fn a_lie_about_a_place_moves_none() {
                     }
                     assert_eq!(missing(reader).await, 0, "{claim}: it was made up");
                 }
-                it.goes_on(&claim).await;
+                it.goes_on(skipped, &claim).await;
             }
         }
     }
 }
 
+/// One lie after another, each as far as is believed. The reader can still write, no
+/// edit is lost, and one record of the reader's closes every gap.
+#[tokio::test]
+async fn many_lies_about_the_readers_own_places_lose_no_edit() {
+    let it = Three::new().await;
+    let (reader, other) = (it.core(it.reader), it.core(it.other));
+    let mut all = vec!["First".to_owned(), "First".to_owned()];
+    for n in 0..24 {
+        let last = at(reader, reader);
+        let relay = relay_with(
+            it.lie(&[it.reader], |_| last + OWN),
+            heads(&it.account.devices),
+        );
+        assert_eq!(catches_up(reader, &relay).await, Recovery::Applied);
+        assert_eq!(at(reader, reader), last + OWN);
+        // Some lies come one right after another.
+        if n % 3 > 0 {
+            all.push(format!("Lie {n:02}"));
+            read(other, &write(reader, all.last().unwrap()).await).await;
+            assert_eq!(at(reader, reader), last + OWN + 1);
+        }
+    }
+    assert_eq!(titles(other).await, all);
+    assert!(missing(other).await > 0);
+    let relay = relay_with(record_of(reader, INBOX), heads(&it.account.devices));
+    assert_eq!(catches_up(other, &relay).await, Recovery::Applied);
+    assert_eq!(missing(other).await, 0);
+    assert_eq!(at(other, reader), at(reader, reader));
+    assert!(other.can_seal(INBOX).unwrap().is_none());
+    read(other, &write(reader, "Last").await).await;
+    all.push("Last".to_owned());
+    for core in [reader, other] {
+        let mut held = titles(core).await;
+        held.sort();
+        all.sort();
+        assert_eq!(held, all);
+    }
+}
+
 /// The same where the reader finds the record in the way of its own: it replaces
-/// it, and what it pins is true.
+/// it, and what it pins is true of every other device.
 #[tokio::test]
 async fn a_compactor_replaces_a_lie_with_the_truth() {
     let it = Three::new().await;
@@ -170,11 +230,11 @@ async fn a_compactor_replaces_a_lie_with_the_truth() {
     publisher(reader, &relay).tick(MetaRead::Whole).await;
     let pinned = relay.lock().pinned.clone().unwrap();
     assert_ne!(pinned, lie);
-    assert_eq!(
-        crate::engine::snapshot_reach(&pinned, &INBOX),
-        record_reach(other)
-    );
-    it.goes_on("replaced").await;
+    let pinned = crate::engine::snapshot_reach(&pinned, &INBOX).unwrap();
+    let mut honest = record_reach(other).unwrap();
+    *honest.get_mut(&reader.device_id()).unwrap() += 7;
+    assert_eq!(pinned, honest);
+    it.goes_on(7, "replaced").await;
 }
 
 /// A place no op fits above is none, whatever the relay says.
@@ -187,7 +247,7 @@ async fn a_place_without_room_above_it_is_refused() {
                 let lie = it.lie(&[whose], |_| place);
                 assert!(it.core(it.reader).apply_record(&lie, &reach).is_err());
             }
-            it.goes_on("refused").await;
+            it.goes_on(0, "refused").await;
         }
     }
 }
@@ -214,6 +274,52 @@ async fn a_vault_put_back_by_hand_signs_no_place_twice() {
     }
 }
 
+/// The same with a relay put back from a backup as well, as where one machine holds
+/// both. A peer's record states places above the relay's heads, and is right. Where
+/// both backups are of one moment, nothing but that record says that anything was
+/// lost. The vault's can also be the newer one.
+#[tokio::test]
+async fn a_vault_put_back_with_its_relay_signs_no_place_twice() {
+    for vault_is_newer in [false, true] {
+        let mut account = Account::of(2).await;
+        read(
+            &account.devices[1],
+            &write(&account.devices[0], "One").await,
+        )
+        .await;
+        let backup = heads(&account.devices);
+        let mut all = vec!["One"];
+        if vault_is_newer {
+            read(
+                &account.devices[1],
+                &write(&account.devices[0], "Between").await,
+            )
+            .await;
+            all.push("Between");
+        }
+        let (old, _dir) = account.fork(0).await;
+        let [gone, peer] = &account.devices[..] else {
+            unreachable!()
+        };
+        for title in ["Two", "Three"] {
+            read(peer, &write(gone, title).await).await;
+            all.push(title);
+        }
+        let lag = old.relay_lag(INBOX, &backup).unwrap();
+        assert_eq!(lag != RelayLag::default(), vault_is_newer);
+        let relay = relay_with(record_of(peer, INBOX), backup);
+        assert_eq!(catches_up(&old, &relay).await, Recovery::Applied);
+        for title in ["Next one", "Next two", "Next three"] {
+            read(peer, &write(&old, title).await).await;
+            all.push(title);
+        }
+        all.sort_unstable();
+        assert_eq!(titles(peer).await, all);
+        assert_eq!(titles(&old).await, all);
+        assert!(peer.can_seal(INBOX).unwrap().is_none());
+    }
+}
+
 /// A relay too old to be asked is believed about the others, as before. A device
 /// still knows its own log: it skips no more than a restore may.
 #[tokio::test]
@@ -226,7 +332,7 @@ async fn an_older_relay_is_not_believed_about_the_readers_own_places() {
         catches_up(reader, &relay).await,
         Recovery::Failed("covered")
     );
-    it.goes_on("own").await;
+    it.goes_on(0, "own").await;
 }
 
 /// Nothing of a record is applied while the relay does not say how far it
@@ -410,9 +516,10 @@ async fn a_side_that_a_record_adds_moves_no_place() {
     }
 }
 
-/// A record of another history lies too. Its state is joined, and no place moves.
+/// A record of another history lies too. Its state is joined, the place of the other
+/// device stays, and the reader's own moves as far as it was told.
 #[tokio::test]
-async fn a_lie_beside_a_fork_moves_no_place() {
+async fn a_lie_beside_a_fork_moves_the_readers_own_place_alone() {
     let mut account = Account::of(3).await;
     let (copy, _dir) = account.fork(1).await;
     let [reader, forked, liar] = &account.devices[..] else {
@@ -421,19 +528,27 @@ async fn a_lie_beside_a_fork_moves_no_place() {
     read(reader, &write(forked, "One side").await).await;
     read(liar, &write(&copy, "Other side").await).await;
     read(liar, &write(reader, "Its own").await).await;
-    let me = reader.device_id();
+    read(reader, &write(liar, "Of the liar").await).await;
+    let ids = [reader, liar].map(|core| core.device_id());
     let lie = liar.reclaimed_snapshot(&record_of(liar, INBOX), 1, |device, seq, _| {
-        if *device == me {
+        if ids.contains(device) {
             *seq += 5;
         }
     });
-    let place = at(reader, reader);
+    let places = [at(reader, reader), at(reader, liar)];
     let relay = relay_with(lie, heads(&account.devices));
     catches_up(reader, &relay).await;
-    assert_eq!(titles(reader).await, ["Its own", "One side", "Other side"]);
-    assert_eq!(at(reader, reader), place);
+    let all = ["Its own", "Of the liar", "One side", "Other side"];
+    assert_eq!(titles(reader).await, all);
+    assert_eq!(
+        [at(reader, reader), at(reader, liar)],
+        [places[0] + 5, places[1]]
+    );
+    read(reader, &write(liar, "Later").await).await;
+    assert!(titles(reader).await.contains(&"Later".to_owned()));
     read(forked, &write(reader, "Next").await).await;
-    assert_eq!(at(reader, reader), place + 1);
+    assert_eq!(at(reader, reader), places[0] + 6);
+    assert!(titles(forked).await.contains(&"Next".to_owned()));
 }
 
 /// A device that holds ops the relay lost, of a device that is gone, and a
@@ -493,8 +608,9 @@ async fn hit() -> Three {
     it
 }
 
-/// The hole closes for the others with a record of the device that skipped, which
-/// passes no lie on. That device itself is well again once it is removed and
+/// The hole closes for the others with a record of the device that skipped. That
+/// record says of the other what the lie said, so the other skips places too, and
+/// loses nothing by it. That device itself is well again once it is removed and
 /// paired anew, after that.
 #[tokio::test]
 async fn an_account_that_believed_a_lie_before_can_be_put_right() {
@@ -503,9 +619,9 @@ async fn an_account_that_believed_a_lie_before_can_be_put_right() {
     let place = at(other, other);
     let relay = relay_with(record_of(reader, INBOX), heads(&it.account.devices));
     assert_eq!(catches_up(other, &relay).await, Recovery::Applied);
-    assert_eq!(at(other, other), place);
     let next = write(other, "Next").await;
-    assert_eq!(at(other, other), place + 1);
+    let skipped = at(other, other) - place - 1;
+    assert!(0 < skipped && skipped <= OWN, "{skipped}");
     assert!(other.can_seal(INBOX).unwrap().is_none());
 
     revoke(other, reader).await;
