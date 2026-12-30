@@ -230,8 +230,9 @@ fn made_at(ctx: &Ctx<'_>, side: &IdentitySide) -> String {
     super::share::local_time(ctx, side.made_at_ms)
 }
 
-/// The reasons there are to doubt the device behind `side`.
-fn doubts(side: &IdentitySide) -> Vec<String> {
+/// What this device knows of the one behind `side`. When it first heard of it is said of
+/// each, because no other date here is this device's own.
+fn known(ctx: &Ctx<'_>, side: &IdentitySide) -> Vec<String> {
     use strings::identity as words;
     let mut lines = Vec::new();
     if side.maker_removed {
@@ -243,11 +244,15 @@ fn doubts(side: &IdentitySide) -> Vec<String> {
         if let (true, Some(remover)) = (side.remover_removed, &side.maker_removed_by) {
             lines.push(words::side_remover_removed(remover));
         }
-    } else if !side.maker_in_account {
-        lines.push(words::side_not_member());
     }
-    if side.maker_new_after_removal {
-        lines.push(words::side_new_after_removal());
+    if !side.maker_is_this_device {
+        lines.push(match side.maker_first_heard_ms {
+            Some(at) if side.maker_new_after_removal => {
+                words::side_first_heard_after_removal(&super::share::local_time(ctx, at))
+            }
+            Some(at) => words::side_first_heard(&super::share::local_time(ctx, at)),
+            None => words::side_first_heard_unknown(),
+        });
     }
     lines
 }
@@ -259,7 +264,7 @@ fn side_lines(ctx: &Ctx<'_>, side: &IdentitySide) -> Vec<String> {
     if side.followed {
         lines.push(words::side_followed());
     }
-    lines.extend(doubts(side));
+    lines.extend(known(ctx, side));
     if !side.names_this_device {
         lines.push(words::side_leaves_out());
     }
@@ -309,6 +314,28 @@ async fn sides(ctx: &Ctx<'_>) -> CmdResult {
     Ok(())
 }
 
+/// What to say before `side` is followed or kept, where `args` do not say yes to it.
+fn not_confirmed(ctx: &Ctx<'_>, side: &IdentitySide, args: &[String]) -> Option<Vec<String>> {
+    use strings::identity as words;
+    let said = |flag: &str| args.iter().any(|a| a == flag);
+    let (yes, care) = (said("--yes"), side.needs_care());
+    if yes && (said("--i-know-this-device") || !care) {
+        return None;
+    }
+    let (name, made) = (maker(side), made_at(ctx, side));
+    let mut lines = vec![if side.followed {
+        words::choose_confirm_keep(&name, &made)
+    } else {
+        words::choose_confirm(&name, &made)
+    }];
+    lines.push(if care {
+        words::choose_care(&name, &known(ctx, side).join("; "))
+    } else {
+        words::choose_yes()
+    });
+    Some(lines)
+}
+
 /// `identity choose <id> [--yes] [--i-know-this-device]`.
 ///
 /// What it lists at the end is what counts as shown. One that arrived after the person
@@ -319,35 +346,31 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         .find(|a| !a.starts_with("--"))
         .ok_or_else(strings::identity::choose_usage)?;
     let wanted = raw.to_ascii_lowercase();
-    let (sides, more) = read_sides(ctx.core).await?;
-    let mut named = sides
-        .iter()
-        .filter(|s| !wanted.is_empty() && hex16(&s.identity_id).starts_with(&wanted));
-    let (Some(side), None) = (named.next(), named.next()) else {
-        return Err(strings::identity::no_such_side(raw).into());
+    let named = |sides: &[IdentitySide]| {
+        let mut named = sides
+            .iter()
+            .filter(|s| !wanted.is_empty() && hex16(&s.identity_id).starts_with(&wanted));
+        match (named.next(), named.next()) {
+            (Some(side), None) => Ok(side.clone()),
+            _ => Err(strings::identity::no_such_side(raw)),
+        }
     };
-    let said = |flag: &str| args.iter().any(|a| a == flag);
-    let name = maker(side);
-    let refused = if side.needs_care() && !(said("--yes") && said("--i-know-this-device")) {
-        let why = doubts(side).join("; ");
-        Some(strings::identity::choose_doubted(&name, &why))
-    } else if !side.followed && !said("--yes") {
-        Some(strings::identity::choose_confirm(
-            &name,
-            &made_at(ctx, side),
-        ))
-    } else {
-        None
-    };
+    let (mut sides, mut more) = read_sides(ctx.core).await?;
+    let mut side = named(&sides)?;
     let mut unsent = Vec::new();
     if !side.followed && !side.names_this_device {
         unsent.push(strings::identity::choose_unsent());
         if let Some(cause) = not_caught_up(ctx.core).await {
             unsent.push(strings::identity::choose_unsent_now(&cause));
         }
+        // What arrived meanwhile can be a removal of the very device.
+        (sides, more) = read_sides(ctx.core).await?;
+        side = named(&sides)?;
     }
-    if let Some(refused) = refused {
-        unsent.push(refused);
+    let side = &side;
+    let name = maker(side);
+    if let Some(asked) = not_confirmed(ctx, side, args) {
+        unsent.extend(asked);
         return Err(unsent.join("\n").into());
     }
     for line in unsent {

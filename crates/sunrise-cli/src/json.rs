@@ -317,7 +317,7 @@ pub fn identity_side(s: &IdentitySide) -> Value {
         "maker_removed_by": s.maker_removed_by,
         "maker_removed_here": s.maker_removed_here,
         "remover_removed": s.remover_removed,
-        "maker_in_account": s.maker_in_account,
+        "maker_first_heard_ms": s.maker_first_heard_ms,
         "maker_new_after_removal": s.maker_new_after_removal,
         "needs_care": s.needs_care(),
         "made_at_ms": s.made_at_ms,

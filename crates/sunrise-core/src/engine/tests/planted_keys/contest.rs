@@ -89,7 +89,12 @@ pub(super) fn sides(n: &Node) -> Vec<IdentitySide> {
 /// What the person is told that hangs on several replacements.
 pub(super) fn told(n: &Node) -> Vec<K> {
     let events = n.e.security_events(&n.db).unwrap();
-    let of = |k: &K| matches!(k, K::IdentityContested | K::IdentityRefused);
+    let of = |k: &K| {
+        matches!(
+            k,
+            K::IdentityContested | K::IdentityRefused | K::IdentityDoubted
+        )
+    };
     events.into_iter().map(|e| e.kind).filter(of).collect()
 }
 

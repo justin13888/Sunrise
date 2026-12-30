@@ -42,6 +42,9 @@ pub enum SecurityEventKind {
     /// A device that was removed replaced the account identity, and this device did not
     /// take it (ADR-0089).
     IdentityRefused,
+    /// The device whose replacement this one follows was removed after the person chose it,
+    /// so they are asked again (ADR-0089).
+    IdentityDoubted,
     /// A device was removed and may still hold the secret of the account identity. This
     /// device can finish the removal by removing it again (ADR-0089).
     RemovalUnfinished,

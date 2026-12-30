@@ -39,6 +39,11 @@ type Known = (Id, [u8; 32]);
 /// number of them.
 const MAX_SHOWN: usize = 8;
 
+/// The person was shown it, and its maker was not removed by then.
+const ANSWERED: i64 = 1;
+/// The person was shown it and that its maker was removed.
+const ANSWERED_AS_REMOVED: i64 = 2;
+
 /// A replacement that this device could take, in the order they arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Offered {
@@ -140,6 +145,23 @@ fn stored_choice(conn: &Connection, from: &Id) -> rusqlite::Result<Option<Id>> {
         .query_row([&from[..]], |r| r.get(0))
         .optional()?;
     Ok(to.as_deref().and_then(to16))
+}
+
+/// Whether a removal of `device` is stored that its maker has not taken back.
+fn is_named_removed(conn: &Connection, device: &Id) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM device_revoke_ops r
+             WHERE r.kind = 'revoke' AND r.revoked_device_id = ?1 AND r.sender != ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM device_revoke_ops w
+                   WHERE w.kind = 'withdraw' AND w.revoked_device_id = r.revoked_device_id
+                     AND w.sender = r.sender
+                     AND (w.authority_identity_id IS NULL) = (r.authority_identity_id IS NULL)
+                     AND (w.op_hlc_ms, w.op_hlc_logical) > (r.op_hlc_ms, r.op_hlc_logical)))",
+        [&device[..]],
+        |r| r.get(0),
+    )
 }
 
 impl Engine {
@@ -298,10 +320,7 @@ impl Engine {
                     )?;
                 }
                 for id in answered {
-                    tx.execute(
-                        "UPDATE identity_transitions SET answered = 1 WHERE to_identity_id = ?1",
-                        [&id[..]],
-                    )?;
+                    self.answer(tx, &id)?;
                 }
                 tracing::warn!(
                 ev = "core.identity.replacement_chosen",
@@ -326,6 +345,29 @@ impl Engine {
         )
         // A code made while this device followed the other opens nothing now.
         .with_recovery_code_retired(left_one))
+    }
+
+    /// The person was shown the replacement by `to` when they chose.
+    fn answer(&self, tx: &Transaction<'_>, to: &Id) -> rusqlite::Result<()> {
+        let maker: Option<Vec<u8>> = tx
+            .prepare(
+                "SELECT emitter_device_id FROM identity_transitions WHERE to_identity_id = ?1",
+            )?
+            .query_row([&to[..]], |r| r.get(0))
+            .optional()?;
+        let Some(maker) = maker.as_deref().and_then(to16) else {
+            return Ok(());
+        };
+        let answer = if self.somebody_removed(tx, &maker)? {
+            ANSWERED_AS_REMOVED
+        } else {
+            ANSWERED
+        };
+        tx.execute(
+            "UPDATE identity_transitions SET answered = ?2 WHERE to_identity_id = ?1",
+            params![&to[..], answer],
+        )?;
+        Ok(())
     }
 
     /// The replacements this device follows, in order, for a person to read.
@@ -360,22 +402,22 @@ impl Engine {
     /// stored. Of each identity [`MAX_SHOWN`] are listed that the person was not shown
     /// yet, and as many that they were. The first of each maker comes before others, and
     /// then **the maker that this device has known longest**: a removed device can make up
-    /// any number of makers, but not one that is older than an honest one.
+    /// any number of makers, and only one from before an honest one joined comes before it.
     pub(crate) fn identity_sides(
         &self,
         conn: &Connection,
     ) -> rusqlite::Result<(Vec<IdentitySide>, usize)> {
         let mut rivals = conn.prepare(
-            "SELECT to_identity_id, place, answered FROM (
-                 SELECT *, row_number() OVER (PARTITION BY answered
+            "SELECT to_identity_id FROM (
+                 SELECT *, row_number() OVER (PARTITION BY answered > 0
                      ORDER BY nth, known IS NULL, known, arrived, to_identity_id) AS place
                  FROM (SELECT t.to_identity_id, t.answered, t.arrived, d.rowid AS known,
-                              row_number() OVER (PARTITION BY t.answered, t.emitter_device_id
+                              row_number() OVER (PARTITION BY t.answered > 0, t.emitter_device_id
                                   ORDER BY t.arrived, t.to_identity_id) AS nth
                        FROM identity_transitions t
                        LEFT JOIN devices d ON d.device_id = t.emitter_device_id
                        WHERE t.from_identity_id = ?1 AND t.to_identity_id IS NOT ?2))
-             WHERE place <= ?3 ORDER BY answered, place",
+             WHERE place <= ?3 ORDER BY answered > 0, place",
         )?;
         let mut count = conn.prepare(
             "SELECT count(*) FROM identity_transitions
@@ -388,9 +430,7 @@ impl Engine {
             let followed = chain.get(at + 1).map(|(to, _)| *to);
             let but = followed.map(|f| f.to_vec());
             let found = rivals
-                .query_map(params![&from[..], but, limit], |r| {
-                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, bool>(2)?))
-                })?
+                .query_map(params![&from[..], but, limit], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if found.is_empty() {
                 continue;
@@ -398,11 +438,11 @@ impl Engine {
             let all: i64 = count.query_row(params![&from[..], but], |r| r.get(0))?;
             more += usize::try_from(all).unwrap_or(0) - found.len();
             if let Some(to) = followed {
-                out.push(self.identity_side(conn, from, &to, true, true)?);
+                out.push(self.identity_side(conn, from, &to, true)?);
             }
-            for (to, answered) in found {
+            for to in found {
                 let to = to16(&to).unwrap_or_default();
-                out.push(self.identity_side(conn, from, &to, false, answered)?);
+                out.push(self.identity_side(conn, from, &to, false)?);
             }
         }
         Ok((out, more))
@@ -415,13 +455,12 @@ impl Engine {
         from: &Id,
         to: &Id,
         followed: bool,
-        answered: bool,
     ) -> rusqlite::Result<IdentitySide> {
-        let (maker, made_at, payload): (Vec<u8>, i64, Vec<u8>) = conn.query_row(
-            "SELECT emitter_device_id, hlc_physical_ms, payload
+        let (maker, made_at, payload, answer): (Vec<u8>, i64, Vec<u8>, i64) = conn.query_row(
+            "SELECT emitter_device_id, hlc_physical_ms, payload, answered
              FROM identity_transitions WHERE to_identity_id = ?1",
             [&to[..]],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         let maker = to16(&maker).unwrap_or_default();
         let mine = maker == self.keychain.device_id();
@@ -430,18 +469,19 @@ impl Engine {
         // elsewhere is said.
         let mut devices = Vec::new();
         for id in &roster {
-            devices.extend(name_of(conn, id)?);
+            if name_of(conn, id)?.is_some() {
+                devices.push(self.described(conn, id)?);
+            }
         }
-        let head = self.current_identity(conn)?.identity_id;
-        let known: Option<(bool, bool)> = conn
+        let known: Option<(Option<i64>, bool)> = conn
             .query_row(
-                "SELECT identity_id IS ?2, admitted_after_revocation FROM devices
+                "SELECT first_heard_ms, admitted_after_revocation FROM devices
                  WHERE device_id = ?1",
-                params![&maker[..], &head[..]],
+                [&maker[..]],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let removed = !mine && self.is_known_to_be_removed(conn, &maker)?;
+        let removed = self.somebody_removed(conn, &maker)?;
         let removal = if removed {
             self.removal_of(conn, &maker)?
         } else {
@@ -457,15 +497,31 @@ impl Engine {
             maker_removed_by: removal.by,
             maker_removed_here: removal.here,
             remover_removed: removal.remover_removed,
-            maker_in_account: mine || (!removed && known.is_some_and(|(member, _)| member)),
+            maker_is_this_device: mine,
+            maker_first_heard_ms: known
+                .and_then(|(at, _)| u64::try_from(at?).ok())
+                .filter(|at| *at > 0),
             maker_new_after_removal: !mine && known.is_some_and(|(_, late)| late),
             made_at_ms: u64::try_from(made_at).unwrap_or(0),
             names_this_device: roster.contains(&self.keychain.device_id()),
             unknown_devices: roster.len() - devices.len(),
             devices,
             followed,
-            answered,
+            answered: if followed {
+                !(removed && answer == ANSWERED)
+            } else {
+                answer > 0
+            },
         })
+    }
+
+    /// Whether anybody removed `device`, and it is not this one: a removal that this device
+    /// believes, or one that is stored. While it follows another list than the remover it
+    /// does not count that one's removals (ADR-0041 §Decision 4), and the person has to
+    /// know of them.
+    fn somebody_removed(&self, conn: &Connection, device: &Id) -> rusqlite::Result<bool> {
+        Ok(*device != self.keychain.device_id()
+            && (self.is_known_to_be_removed(conn, device)? || is_named_removed(conn, device)?))
     }
 
     /// Who removed `device`, and whether that one was removed as well.
@@ -477,7 +533,8 @@ impl Engine {
         let me = self.keychain.device_id();
         let by: Option<Vec<u8>> = conn
             .query_row(
-                "SELECT sender FROM device_revoke_ops WHERE revoked_device_id = ?1
+                "SELECT sender FROM device_revoke_ops
+                 WHERE revoked_device_id = ?1 AND kind = 'revoke'
                  ORDER BY sender IS NOT ?2, op_hlc_ms, op_hlc_logical, sender LIMIT 1",
                 params![&device[..], &me[..]],
                 |r| r.get(0),
@@ -494,11 +551,7 @@ impl Engine {
                 Some(self.described(conn, &by)?)
             },
             here,
-            remover_removed: conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM device_revoke_ops WHERE revoked_device_id = ?1)",
-                [&by[..]],
-                |r| r.get(0),
-            )?,
+            remover_removed: is_named_removed(conn, &by)?,
         })
     }
 
@@ -553,7 +606,7 @@ impl Engine {
         }
         for (at, (id, _)) in chain.iter().enumerate().skip(1) {
             if !had.contains(id) {
-                Self::apply_roster_of(tx, &chain, at)?;
+                self.apply_roster_of(tx, &chain, at)?;
             }
         }
         // Which rows of the ledger are the account identity's depends on the head
@@ -621,8 +674,64 @@ impl Engine {
         Ok(())
     }
 
+    /// Take back what an older build got wrong: there a certificate of a replaced identity
+    /// that arrived late put its device back under that identity, so the device counts as
+    /// cut off since #1643. Run once an open, after [`Self::recompute_identity_head`].
+    ///
+    /// It moves a row only where the list this device follows has the device, under the
+    /// keys the row has. So a made-up device, and one that a later replacement left out,
+    /// stay as they are. One that was removed without a replacement is on that list, and
+    /// its removal is kept apart from the row and goes on counting.
+    pub(crate) fn restore_the_members(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let head = self.current_identity(tx)?.identity_id;
+        let replaced: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM devices d
+                            JOIN replaced_identities r ON r.identity_id = d.identity_id)",
+            [],
+            |r| r.get(0),
+        )?;
+        let payload: Option<Vec<u8>> = tx
+            .prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?
+            .query_row([&head[..]], |r| r.get(0))
+            .optional()?
+            .filter(|_| replaced);
+        let Some(Ok(InnerOp::IdentityTransition(p))) = payload.map(|p| decode_inner_op(&p)) else {
+            return Ok(());
+        };
+        let mut moved = 0;
+        for entry in &p.roster {
+            let Ok(cert) = DeviceCert::from_cbor(&entry.cert) else {
+                continue;
+            };
+            let device = &cert.body.device_id;
+            let held: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT d.cert_blob FROM devices d
+                     JOIN replaced_identities r ON r.identity_id = d.identity_id
+                     WHERE d.device_id = ?1 AND d.d_d_pub IS ?2",
+                    params![&device[..], &cert.body.d_d_pub[..]],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let same_key = held
+                .and_then(|held| DeviceCert::from_cbor(&held).ok())
+                .is_some_and(|held| held.body.d_s_pub == cert.body.d_s_pub);
+            if same_key {
+                moved += tx.execute(
+                    "UPDATE devices SET cert_blob = ?2, identity_id = ?3 WHERE device_id = ?1",
+                    params![&device[..], &entry.cert, &head[..]],
+                )?;
+            }
+        }
+        if moved > 0 {
+            self.refold_device_revocations(tx)?;
+        }
+        Ok(())
+    }
+
     /// [`Self::apply_roster`] with the roster of `chain[at]`.
     pub(super) fn apply_roster_of(
+        &self,
         tx: &Transaction<'_>,
         chain: &[Known],
         at: usize,
@@ -635,9 +744,19 @@ impl Engine {
         if let Some(Ok(InnerOp::IdentityTransition(p))) = payload.map(|p| decode_inner_op(&p)) {
             let later: BTreeSet<Id> = chain[at + 1..].iter().map(|(id, _)| *id).collect();
             Self::apply_roster(tx, &p.roster, to, &later)?;
+            note_first_heard(tx, self.clock.now_ms())?;
         }
         Ok(())
     }
+}
+
+/// Date each device that this one heard of only now.
+pub(super) fn note_first_heard(tx: &Transaction<'_>, now_ms: u64) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE devices SET first_heard_ms = ?1 WHERE first_heard_ms IS NULL",
+        [i64::try_from(now_ms).unwrap_or(i64::MAX)],
+    )?;
+    Ok(())
 }
 
 /// Whether a stored transition is sealed to whoever holds the recovery code.

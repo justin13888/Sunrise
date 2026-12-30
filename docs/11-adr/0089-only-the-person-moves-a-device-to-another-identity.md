@@ -63,35 +63,45 @@ The rule is `takes` in `crates/sunrise-core/src/engine/identity_contest.rs`.
 
 A device that has a replacement which it does not follow raises a security notice. Since
 nothing but the choice moves a device, a removed device that wants the account back has to
-be chosen. So the question is put as **which of these devices is yours**, and what it is
-answered by has to be true.
+be chosen. So the question is put as **which of these do you still have and trust**, and
+what it is answered by has to be true. It is not "which is yours": a stolen laptop is still
+the person's, and after an honest race both devices are. Then the same one is to be chosen on
+every device.
 
 - **The name is the maker's own word.** It stands in the certificate that the maker holds,
   and a removed device can certify one that it made up under the name of an honest one. So
   the start of the device's id is always beside the name, and the whole id where two that
   are known here begin alike. A device shows its own id whole in its device list, which is
   what the person compares with.
-- **What this device knows of the maker is said:** whether it was removed, by which device,
-  and whether that one was removed as well; whether it is in the account as this device
-  follows it; whether it was first heard of after a device was removed.
-- **A reason to doubt it costs one more step**, to follow it and also to keep it
-  (`IdentitySide::needs_care`): a maker that was removed, or is not a member here, or came
-  after a removal. The last is there because on a device that took a made-up maker's
-  replacement that maker is a member. An honest device that joined after a removal costs
-  the person the same step. No other one is offered as the safe answer, because a device can be
-  wrong about who was removed.
+- **What this device knows of the maker is said:** when it first heard of it, and whether
+  that was after a device was removed; whether anybody removed it, by which device, and
+  whether that one was removed as well. A removal is said also where it does not count here,
+  because its maker is not on the list this device goes by (ADR-0041 §Decision 4).
+- **A list never vouches for its maker, or against another.** On a device that follows a
+  removed one's replacement, the list in force is the removed device's: its maker is on it,
+  and the honest one can be left out. So nobody is said to be in the account or not. What
+  this device heard before the two parted does not settle it either, because the removed
+  device can have made a device up by then.
+- **Each that another device made costs one more step, to follow it and also to keep it**
+  (`IdentitySide::needs_care`). None is offered as the safe answer. Only what this device
+  made itself is without that step.
 - **The list starts with the makers that this device has known longest**, the first
-  replacement of each before others. A removed device can make up any number of makers and
-  none that is older than an honest one. It says how many more there are.
+  replacement of each before others. A removed device can make up any number of makers, and
+  only one that it made up before an honest device joined is older than that one. It says how
+  many more there are.
 - **Only what was on screen is answered.** `FollowIdentity` names what was shown, and the
   person is asked about any other.
 - **A choice can be taken back.** What was answered stays listed and can be chosen, without
   a notice.
+- **The person is asked again** when somebody removes the maker of the one this device goes
+  with after they chose it, once for each choice. The notice names who did it and does not say
+  who is right.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
 on. If not, it has to be paired again, which starts from an empty vault. The client then
-sends first what it has, and says before the choice that anything not sent stays behind. In
+sends first what it has, reads again what is known of the maker, and says before the choice
+that anything not sent stays behind. In
 both cases a recovery code made for the identity that was left is dead, and the client
 leads to a new one.
 
@@ -185,7 +195,12 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   nobody can tell it from a vault that was restored from the code. That holds after a
   complete removal too, if the relay delivers the removal and holds back the replacement
   that came with it. Such a relay could hold back the removal as well. Once N's arrives, the
-  person is told, and both take the extra step or are marked for what they are.
+  person is told, and both take the extra step.
+- **A fooled device does not count the honest removal** until the person chooses. The device
+  that made it is not on the list in force there, so its removals count for nothing
+  (ADR-0041 §Decision 4). It goes on sealing new keys to the removed device. That device
+  decides about the list anyway, and could give itself any other member. The person is told
+  of the removal with the choice.
 - **A removed device whose secret is still in force.** Where a paired device removes the
   founding one and nobody finishes that (§6), the same works with any relay. The notice of
   §6 is there to close it. **Finishing the removal does not remove a device that was made up
@@ -202,6 +217,12 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   removed device that holds it. The next removal, or `sunrise identity rotate`, ends that.
   There is no notice, because this device cannot tell it from a removal that was right to
   keep the code.
+- **Notices without end.** A removed device can make up any number of makers, and each
+  replacement they sign is a notice: eight at a time, and the next eight after an answer. It
+  tires the person and moves no device.
+- **"Cannot tell which" by the removed device's own doing.** It can remove N in return. The
+  notice and the choice then say that both were removed, and that is true. Only the person
+  knows which of the two they lost.
 - **More replacements than are shown.** Eight that were not answered are listed, and eight
   that were. The honest one is hidden only behind devices that were here before it.
 - **Older builds.** core-v0.2.0 still follows the highest rank. In a contest it can move to
@@ -223,7 +244,8 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
 ## Consequences
 
 - `STORAGE_V` 71: `identity_choices`, `paired_here` and the order in which replacements
-  arrived, with whether the person was shown it. All are local and do not sync. The document schema does not change, and
+  arrived, with whether the person was shown it; and when a device was first heard of, which
+  is not known of one from before. All are local and do not sync. The document schema does not change, and
   no floor is raised.
 - Two devices with the same ops can follow different replacements. Before, the ops alone
   decided, and that was what the attack used.

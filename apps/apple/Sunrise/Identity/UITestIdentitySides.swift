@@ -57,8 +57,8 @@ private final class MadeIdentitySides {
         IdentitySideRow(
             identityRef: ref, replacedIdentityId: "00", maker: id, makerName: maker,
             makerShortId: id, makerRemoved: removed, makerRemovedBy: nil,
-            makerRemovedHere: removed, removerRemoved: false, makerInAccount: !removed,
-            makerNewAfterRemoval: false, needsCare: removed, madeAtMs: 1_700_000_000_000,
+            makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_690_000_000_000,
+            makerNewAfterRemoval: false, needsCare: ref != "idn_own", madeAtMs: 1_700_000_000_000,
             devices: ["Phone"], unknownDevices: 0, namesThisDevice: true, followed: followed,
             answered: followed
         )

@@ -109,12 +109,17 @@ final class IdentitySidesModel {
     }
 
     /// What to ask before `side` is followed or kept. Where this device would have to be
-    /// paired again it sends what it has first.
-    func question(of side: IdentitySideRow) async -> Question {
+    /// paired again it sends what it has first, and what is known of `side` is read again
+    /// then. `nil` where that finds it gone.
+    func question(of side: IdentitySideRow) async -> Question? {
         let shown = rows.map(\.identityRef)
-        let leaves = !side.followed && !side.namesThisDevice
-        let caughtUp = leaves ? await source.caughtUp() : true
-        return Question(side: side, shown: shown, caughtUp: caughtUp)
+        guard !side.followed, !side.namesThisDevice else {
+            return Question(side: side, shown: shown, caughtUp: true)
+        }
+        let caughtUp = await source.caughtUp()
+        await refresh()
+        return rows.first { $0.identityRef == side.identityRef }
+            .map { Question(side: $0, shown: shown, caughtUp: caughtUp) }
     }
 
     /// Follow the side on this device, or keep it where this device follows it already.
@@ -147,8 +152,15 @@ final class IdentitySidesModel {
         return "\(name) (\(side.makerShortId))"
     }
 
-    /// The reasons there are to doubt that the device is the person's.
-    nonisolated static func doubts(of side: IdentitySideRow, device: String) -> [String] {
+    /// A date and a time as a person reads them.
+    nonisolated static func date(_ atMs: Int64) -> String {
+        Date(timeIntervalSince1970: Double(atMs) / 1000)
+            .formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// What this device knows of the one behind `side`. When it first heard of it is said
+    /// of each, because no other date is this device's own.
+    nonisolated static func known(of side: IdentitySideRow, device: String) -> [String] {
         typealias Words = L10n.IdentitySides
         var out: [String] = []
         if side.makerRemoved {
@@ -160,10 +172,14 @@ final class IdentitySidesModel {
             } else {
                 out.append(Words.removed)
             }
-        } else if !side.makerInAccount {
-            out.append(Words.notMember(device: device))
         }
-        if side.makerNewAfterRemoval { out.append(Words.newAfterRemoval(device: device)) }
+        guard side.needsCare else { return out }
+        guard let at = side.makerFirstHeardMs.map(date) else {
+            return out + [Words.firstHeardUnknown(device: device)]
+        }
+        out.append(side.makerNewAfterRemoval
+            ? Words.firstHeardAfterRemoval(device: device, date: at)
+            : Words.firstHeard(device: device, date: at))
         return out
     }
 
@@ -171,7 +187,7 @@ final class IdentitySidesModel {
     nonisolated static func lines(of side: IdentitySideRow, device: String) -> [String] {
         typealias Words = L10n.IdentitySides
         var out = side.followed ? [Words.followed(device: device)] : []
-        out += doubts(of: side, device: device)
+        out += known(of: side, device: device)
         if !side.namesThisDevice { out.append(Words.leavesOut(device: device)) }
         if !side.devices.isEmpty {
             out.append(Words.keeps(devices: ListFormatter.localizedString(byJoining: side.devices)))
@@ -180,17 +196,20 @@ final class IdentitySidesModel {
         return out
     }
 
-    /// The confirmation. The reasons to doubt the device come first, and last what is lost
+    /// The confirmation. What is known of the device comes first, and last what is lost
     /// where this one has to be paired again.
-    nonisolated static func confirmation(of question: Question, made: String, device: String) -> String {
+    nonisolated static func confirmation(of question: Question, device: String) -> String {
         typealias Words = L10n.IdentitySides
         let side = question.side
         var parts: [String] = []
         if side.needsCare {
-            parts.append(Words.confirmDoubted(name: name(of: side)))
-            parts.append(doubts(of: side, device: device).joined(separator: " "))
+            parts.append(Words.confirmCare(name: name(of: side)))
+            parts.append(known(of: side, device: device).joined(separator: " "))
         }
-        parts.append(Words.confirmMessage(date: made, device: device, name: name(of: side)))
+        let made = date(side.madeAtMs)
+        parts.append(side.followed
+            ? Words.confirmKeepMessage(date: made, device: device, name: name(of: side))
+            : Words.confirmMessage(date: made, device: device, name: name(of: side)))
         if !side.followed, !side.namesThisDevice {
             parts.append(Words.leavesOut(device: device))
             parts.append(Words.confirmUnsent(device: device))

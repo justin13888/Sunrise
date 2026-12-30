@@ -59,6 +59,8 @@ struct NotificationCatalogTests {
         .contested(by: "Old laptop", thisDevice: false),
         .refused(by: "Old laptop", removedBy: nil, removedHere: false, removerRemoved: false),
         .refused(by: "Old laptop", removedBy: nil, removedHere: true, removerRemoved: false),
+        .doubted(by: "Old laptop", removedBy: nil),
+        .doubted(by: "Old laptop", removedBy: "Phone"),
         .removalUnfinished(device: "Old laptop")
     ])
     func aNoticeOfTheIdentityIsSaidInTheCatalogsWords(notice: IdentityNotice) {

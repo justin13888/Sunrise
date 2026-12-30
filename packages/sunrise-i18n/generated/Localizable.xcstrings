@@ -6854,6 +6854,17 @@
         }
       }
     },
+    "apple.identity_sides.action_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@"
+          }
+        }
+      }
+    },
     "apple.identity_sides.chosen": {
       "extractionState": "manual",
       "localizations": {
@@ -6898,13 +6909,13 @@
         }
       }
     },
-    "apple.identity_sides.confirm_doubted": {
+    "apple.identity_sides.confirm_care": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Be sure that %1$@ is yours. Whoever has it would decide which devices are in your account."
+            "value": "Be sure that you still have %1$@. Whoever has it would decide which devices are in your account."
           }
         }
       }
@@ -6920,13 +6931,35 @@
         }
       }
     },
+    "apple.identity_sides.confirm_keep_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It renewed the list on %1$@. This %2$@ goes on sharing what is new only with the devices on that list, and %3$@ can add and remove devices. If you no longer have %3$@, or do not trust it, do not keep it: go with another one."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_keep_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep %1$@?"
+          }
+        }
+      }
+    },
     "apple.identity_sides.confirm_message": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It renewed the list on %1$@. From then on this %2$@ shares what is new only with the devices on that list, and %3$@ can add and remove devices. If you do not know it, leave things as they are."
+            "value": "It renewed the list on %1$@. From then on this %2$@ shares what is new only with the devices on that list, and %3$@ can add and remove devices. If you no longer have %3$@, or do not trust it, do not go with it."
           }
         }
       }
@@ -6975,13 +7008,35 @@
         }
       }
     },
-    "apple.identity_sides.doubted": {
+    "apple.identity_sides.first_heard": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I Know This Device"
+            "value": "This %1$@ first heard of it on %2$@."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.first_heard_after_removal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ first heard of it on %2$@, after a device was removed."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.first_heard_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ cannot say since when it knows it."
           }
         }
       }
@@ -6992,18 +7047,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This One Is Mine…"
-          }
-        }
-      }
-    },
-    "apple.identity_sides.follow_anyway": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go with It Anyway…"
+            "value": "Go with This One…"
           }
         }
       }
@@ -7019,24 +7063,24 @@
         }
       }
     },
+    "apple.identity_sides.have": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I Still Have It and Trust It"
+          }
+        }
+      }
+    },
     "apple.identity_sides.keep": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep This One"
-          }
-        }
-      }
-    },
-    "apple.identity_sides.keep_anyway": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep It Anyway…"
+            "value": "Keep This One…"
           }
         }
       }
@@ -7129,35 +7173,13 @@
         }
       }
     },
-    "apple.identity_sides.new_after_removal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This %1$@ first heard of it after a device was removed."
-          }
-        }
-      }
-    },
-    "apple.identity_sides.not_member": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It is not in your account, as far as this %1$@ knows."
-          }
-        }
-      }
-    },
     "apple.identity_sides.note": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "More than one device renewed the list of devices in your account. One of them may be a device you removed, or a stranger's under a name you know. This %1$@ stays with the one marked below until you choose. To check, open this list on the other device and compare the id."
+            "value": "More than one device renewed the list of devices in your account. One of them may be a device you lost, or a stranger's under a name you know. If you have and trust both, choose the same one on every device. This %1$@ stays with the one marked below until you choose. To check, open this list on the other device and compare the id."
           }
         }
       }
@@ -7201,7 +7223,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ was removed as well, so this %2$@ cannot tell which of the two is yours."
+            "value": "%1$@ was removed as well, so this %2$@ cannot tell which of the two to believe."
           }
         }
       }
@@ -7245,7 +7267,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Which Device Is Yours?"
+            "value": "Which of These Do You Still Have and Trust?"
           }
         }
       }
@@ -21951,7 +21973,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours."
+            "value": "%1$@ renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
           }
         }
       }
@@ -21962,7 +21984,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours."
+            "value": "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
           }
         }
       }
@@ -21973,7 +21995,40 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Which device is yours?"
+            "value": "Which device do you still have and trust?"
+          }
+        }
+      }
+    },
+    "common.identity_notice.doubted_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device goes with the list of devices that %1$@ renewed, and %1$@ was removed since you chose it. Open Devices and choose again."
+          }
+        }
+      }
+    },
+    "common.identity_notice.doubted_by_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device goes with the list of devices that %1$@ renewed, and %2$@ removed %1$@ since you chose it. Open Devices and choose again."
+          }
+        }
+      }
+    },
+    "common.identity_notice.doubted_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do you still trust %1$@?"
           }
         }
       }
@@ -21984,7 +22039,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether %1$@ is yours."
+            "value": "%1$@ was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust."
           }
         }
       }
@@ -21995,7 +22050,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ removed %2$@, and %1$@ was removed as well. %2$@ then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose."
+            "value": "%1$@ removed %2$@, and %1$@ was removed as well. %2$@ then renewed the list of your devices. This device cannot tell which of them to believe, and changed nothing. Open Devices and choose one that you still have and trust."
           }
         }
       }
@@ -22006,7 +22061,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ removed %2$@, and then %2$@ renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours."
+            "value": "%1$@ removed %2$@, and then %2$@ renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust."
           }
         }
       }
@@ -22039,7 +22094,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ did this, and this device went along. If you do not know %1$@, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again."
+            "value": "%1$@ did this, and this device went along. If you do not know %1$@, or had removed it, open Devices and choose one that you still have and trust, or remove this device and pair it again."
           }
         }
       }

@@ -193,6 +193,13 @@ pub enum IdentityNotice {
         /// Whether `removed_by` was removed as well.
         remover_removed: bool,
     },
+    /// This device follows what `by` made, and `by` was removed since the person chose it.
+    Doubted {
+        /// The device's name, where it is known.
+        by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+    },
     /// `device` was removed and may hold the identity's secret still.
     RemovalUnfinished {
         /// The device's name, where it is known.
@@ -218,6 +225,7 @@ impl From<plan::IdentityNotice> for IdentityNotice {
                 removed_here,
                 remover_removed,
             },
+            plan::IdentityNotice::Doubted { by, removed_by } => Self::Doubted { by, removed_by },
             plan::IdentityNotice::RemovalUnfinished { device } => {
                 Self::RemovalUnfinished { device }
             }

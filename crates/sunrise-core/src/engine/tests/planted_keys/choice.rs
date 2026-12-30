@@ -81,9 +81,13 @@ fn hidden(n: &Node) -> usize {
     n.e.identity_sides(n.db.conn()).unwrap().1
 }
 
-/// **A made-up device under an honest one's name is told apart from it** (D9): it is not a
-/// member here, it came after the removal, and it takes the extra step. Its name is what
-/// it says, and its id is not N's.
+/// Whether both ask for the same, so that neither is offered as the safe one.
+fn are_put_alike(one: &IdentitySide, other: &IdentitySide) -> bool {
+    one.needs_care() && other.needs_care()
+}
+
+/// **A made-up device under an honest one's name is told apart from it** (D9) by its id and
+/// by when this device first heard of it. Its name is what it says.
 #[test]
 fn a_made_up_maker_under_a_members_name_is_told_apart() {
     for removal_heard in [false, true] {
@@ -103,14 +107,86 @@ fn a_made_up_maker_under_a_members_name_is_told_apart() {
         assert_eq!(seen.maker_name, honest.maker_name, "it names itself");
         assert!(!seen.maker_removed && seen.names_this_device);
         assert_ne!(seen.maker_short_id, honest.maker_short_id);
-        assert!(honest.maker_in_account && !honest.needs_care());
-        assert!(!seen.maker_in_account && seen.needs_care());
+        assert!(are_put_alike(&honest, &seen));
+        assert!(!honest.maker_new_after_removal);
         assert_eq!(seen.maker_new_after_removal, removal_heard);
         let by = n[A].e.security_events(&n[A].db).unwrap();
         let by = by.into_iter().find(|e| e.kind == K::IdentityContested);
         let said = by.and_then(|e| e.by).unwrap();
         assert_eq!(said, format!("{named} ({})", seen.maker_short_id));
     }
+}
+
+/// **On a device that was fooled the false side is not the safe one** (D9). Before A hears
+/// of the removal, a device that the laptop made up under N's name replaces the identity
+/// and leaves N out. A follows it, so the list that A goes by is the removed device's, and
+/// N is not on it. Then the removal and N's replacement come.
+#[test]
+fn a_false_list_does_not_vouch_for_its_maker_or_against_the_honest_one() {
+    let mut n = devices(2);
+    let new = n.len() - 1;
+    let (ours, _) = two_sides(&n);
+    let named = name_of(&n[A], ours.by);
+    let false_one = made_up(&mut n, 70, &named);
+    let keeps: Vec<&Engine> = n[..new]
+        .iter()
+        .map(|n| &n.e)
+        .chain([&false_one.node.e])
+        .collect();
+    let (op, to) =
+        super::super::identity_rotation::build_transition(&false_one.node.e, &keeps, false, T0);
+    let theirs = Replaced {
+        op,
+        to,
+        by: false_one.node.id(),
+        at: HIGH,
+    };
+    false_one.is_heard(&mut n[A], &theirs);
+    assert_eq!(head(&n[A]), theirs.to, "A is fooled");
+    // The two were heard of at different times, which is all there is to tell them by.
+    let (seen_at, known_since) = (T0 + 9, T0 - 1_000_000);
+    let heard = "UPDATE devices SET first_heard_ms = ?2 WHERE device_id = ?1";
+    for (device, at) in [(theirs.by, seen_at), (ours.by, known_since)] {
+        let db = n[A].db.conn();
+        db.execute(heard, rusqlite::params![&device[..], at])
+            .unwrap();
+    }
+    all_hear_the_removal(&mut n);
+    hears(&mut n[A], &ours);
+
+    let (honest, seen) = (side(&n[A], ours.to), side(&n[A], theirs.to));
+    assert!(seen.followed && !honest.followed);
+    assert!(are_put_alike(&honest, &seen), "to keep it too");
+    for side in [&honest, &seen] {
+        assert!(!side.maker_removed && !side.maker_new_after_removal);
+    }
+    assert_eq!(
+        (honest.maker_first_heard_ms, seen.maker_first_heard_ms),
+        (Some(known_since), Some(seen_at))
+    );
+    let kept = |id: [u8; 16]| n[A].e.described(n[A].db.conn(), &id).unwrap();
+    assert!(seen.devices.contains(&kept(theirs.by)), "with its id");
+    assert!(!seen.devices.contains(&kept(ours.by)));
+    chooses(&mut n[A], ours.to);
+    assert_eq!(head(&n[A]), ours.to);
+    assert_eq!(n[A].e.keychain.identity_id(), ours.to);
+}
+
+/// The date is the time this device hears of another, by its own clock.
+#[test]
+fn a_device_is_dated_when_it_is_first_heard_of() {
+    let mut n = devices(2);
+    let false_one = made_up(&mut n, 70, "Mac");
+    let theirs = false_one.replaces(&n);
+    false_one.is_heard(&mut n[A], &theirs);
+    let heard = |n: &Node| {
+        let sql = "SELECT first_heard_ms FROM devices WHERE device_id = ?1";
+        let id = false_one.node.id();
+        let at = n.db.conn().query_row(sql, [&id[..]], |r| r.get(0));
+        at.unwrap()
+    };
+    let first: Option<i64> = heard(&n[A]);
+    assert_eq!(first, i64::try_from(T0 + 9).ok(), "when it came");
 }
 
 /// **Two ids that begin alike are written out.** A device chooses its own id.
@@ -137,7 +213,7 @@ fn ids_that_begin_alike_are_shown_whole() {
 }
 
 /// **A choice can be taken back** (D10). What was answered stays listed, without a notice,
-/// and a side whose maker was removed takes the extra step also to keep.
+/// and the person is asked again once when the maker of the one they took is removed.
 #[test]
 fn a_wrong_choice_has_a_way_back() {
     let mut n = devices(3);
@@ -152,7 +228,11 @@ fn a_wrong_choice_has_a_way_back() {
     all_hear_the_removal(&mut n);
     let (followed, other) = (side(&n[A], theirs.to), side(&n[A], ours.to));
     assert!(followed.followed && followed.needs_care());
+    assert!(followed.maker_removed && !followed.answered);
     assert!(other.answered && !other.followed);
+    assert_eq!(told(&n[A]), [K::IdentityDoubted]);
+    chooses(&mut n[A], theirs.to);
+    assert_eq!(told(&n[A]), vec![], "they knew it this time");
 
     chooses(&mut n[A], ours.to);
     assert_eq!((head(&n[A]), told(&n[A])), (ours.to, vec![]));
@@ -256,6 +336,7 @@ fn a_made_up_makers_is_taken_after_the_removal_and_told_of() {
     let (followed, honest) = (side(&n[A], theirs.to), side(&n[A], ours.to));
     assert!(followed.maker_new_after_removal && followed.needs_care());
     assert!(!honest.maker_removed && !honest.maker_new_after_removal);
+    assert!(are_put_alike(&followed, &honest));
     chooses(&mut n[A], ours.to);
     assert_eq!(head(&n[A]), ours.to);
 }

@@ -1160,7 +1160,7 @@ fn a_row_of_the_page_is_read_as_every_command_it_names() {
 #[test]
 fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
     const SIDE: &str = "{id, replaced, maker, maker_name, maker_short_id, maker_removed, \
-         maker_removed_by, maker_removed_here, remover_removed, maker_in_account, \
+         maker_removed_by, maker_removed_here, remover_removed, maker_first_heard_ms, \
          maker_new_after_removal, needs_care, made_at_ms, devices, unknown_devices, \
          names_this_device, followed, answered}";
     assert!(
@@ -1177,7 +1177,8 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         maker_removed_by: None,
         maker_removed_here: true,
         remover_removed: false,
-        maker_in_account: false,
+        maker_is_this_device: false,
+        maker_first_heard_ms: None,
         maker_new_after_removal: false,
         made_at_ms: 4,
         devices: vec!["Phone".into()],

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The choice between several replacements of the account identity (ADR-0089), above the
-/// device list, asked as which device is the person's. Nothing is here where there is only
+/// device list, asked as which device the person still has and trusts. Nothing is here where there is only
 /// one. After the choice a button leads back to it.
 struct IdentitySidesSection: View {
     @Bindable var model: IdentitySidesModel
@@ -12,7 +12,7 @@ struct IdentitySidesSection: View {
     let chosen: () async -> Void
 
     @State private var question: IdentitySidesModel.Question?
-    /// Those there is a reason to doubt that the person says they know.
+    /// Those of other devices that the person says they still have and trust.
     @State private var known: Set<EntityRef> = []
     /// Whether the person asked for the sides they have chosen between.
     @State private var reviewing = false
@@ -38,7 +38,7 @@ struct IdentitySidesSection: View {
                 }
             }
             .confirmationDialog(
-                Words.confirmTitle(name: question.map { IdentitySidesModel.name(of: $0.side) } ?? ""),
+                question.map(title) ?? "",
                 isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
                 titleVisibility: .visible,
                 presenting: question
@@ -53,9 +53,7 @@ struct IdentitySidesSection: View {
                 .accessibilityIdentifier("identitySides.confirm")
                 Button(Words.stay, role: .cancel) {}
             } message: { asked in
-                Text(IdentitySidesModel.confirmation(
-                    of: asked, made: made(asked.side), device: Platform.deviceName
-                ))
+                Text(IdentitySidesModel.confirmation(of: asked, device: Platform.deviceName))
             }
         }
     }
@@ -79,6 +77,11 @@ struct IdentitySidesSection: View {
             .foregroundStyle(.muted)
     }
 
+    private func title(_ question: IdentitySidesModel.Question) -> String {
+        let name = IdentitySidesModel.name(of: question.side)
+        return question.side.followed ? Words.confirmKeepTitle(name: name) : Words.confirmTitle(name: name)
+    }
+
     private func sideRow(_ side: IdentitySideRow) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let name = side.makerName, !name.isEmpty { Text(name) }
@@ -86,7 +89,7 @@ struct IdentitySidesSection: View {
                 .font(.caption2)
                 .monospaced()
                 .foregroundStyle(.muted)
-            caption(Words.date(date: made(side)))
+            caption(Words.date(date: IdentitySidesModel.date(side.madeAtMs)))
             ForEach(IdentitySidesModel.lines(of: side, device: Platform.deviceName), id: \.self) { line in
                 caption(line)
             }
@@ -94,27 +97,29 @@ struct IdentitySidesSection: View {
         }
     }
 
-    /// Where there is a reason to doubt the device the button is behind one more step, also
-    /// to keep it, so that the way to a removed or a made-up one is never the easy one.
+    /// The button is behind one more step on each that another device made, also to keep it.
+    /// This device cannot tell which of them to believe, so none is the easy one.
     @ViewBuilder
     private func action(_ side: IdentitySideRow) -> some View {
-        let settled = side.followed && !model.isOpen
-        if settled {
+        if side.followed, !model.isOpen {
             EmptyView()
         } else if side.needsCare, !known.contains(side.identityRef) {
-            Button(Words.doubted) { known.insert(side.identityRef) }
+            button(Words.have, side, "have") { known.insert(side.identityRef) }
                 .font(.caption)
-                .accessibilityIdentifier("identitySides.doubted")
-        } else if side.needsCare {
-            Button(side.followed ? Words.keepAnyway : Words.followAnyway, role: .destructive) { ask(side) }
-                .accessibilityIdentifier("identitySides.anyway")
         } else if side.followed {
-            Button(Words.keep) { Task { choose(await model.question(of: side)) } }
-                .accessibilityIdentifier("identitySides.keep")
+            button(Words.keep, side, "keep") { ask(side) }
         } else {
-            Button(Words.follow) { ask(side) }
-                .accessibilityIdentifier("identitySides.follow")
+            button(Words.follow, side, "follow") { ask(side) }
         }
+    }
+
+    /// A screen reader says which device it is, since each side has the same buttons.
+    private func button(
+        _ title: String, _ side: IdentitySideRow, _ id: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(title, action: action)
+            .accessibilityLabel(Words.actionLabel(action: title, name: IdentitySidesModel.name(of: side)))
+            .accessibilityIdentifier("identitySides.\(id)")
     }
 
     private func ask(_ side: IdentitySideRow) {
@@ -145,10 +150,5 @@ struct IdentitySidesSection: View {
             reviewing = false
             await chosen()
         }
-    }
-
-    private func made(_ side: IdentitySideRow) -> String {
-        Date(timeIntervalSince1970: Double(side.madeAtMs) / 1000)
-            .formatted(date: .abbreviated, time: .shortened)
     }
 }

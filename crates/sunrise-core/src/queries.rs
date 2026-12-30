@@ -932,7 +932,7 @@ pub struct IdentitySide {
     /// The start of its id: 16 hex digits, or all 32 where another device here begins
     /// with the same 16.
     pub maker_short_id: String,
-    /// Whether this device knows that the maker was removed.
+    /// Whether any device removed the maker, also one whose removals do not count here.
     pub maker_removed: bool,
     /// Which device removed it, by name and short id, where that was another one.
     pub maker_removed_by: Option<String>,
@@ -940,13 +940,16 @@ pub struct IdentitySide {
     pub maker_removed_here: bool,
     /// Whether the device that removed it was removed as well.
     pub remover_removed: bool,
-    /// Whether the maker is in the account as this device follows it.
-    pub maker_in_account: bool,
+    /// Whether this device made it.
+    pub maker_is_this_device: bool,
+    /// When this device first heard of the maker, epoch ms, where it can say. That is the
+    /// one date here which the maker does not choose.
+    pub maker_first_heard_ms: Option<u64>,
     /// Whether this device first heard of the maker after a device was removed.
     pub maker_new_after_removal: bool,
     /// When, by the maker's clock, epoch ms.
     pub made_at_ms: u64,
-    /// The names of the devices it keeps, of those this device knows.
+    /// The devices it keeps, of those this device knows: each by name and short id.
     pub devices: Vec<String>,
     /// How many more devices it keeps, which this device does not know.
     pub unknown_devices: usize,
@@ -955,18 +958,21 @@ pub struct IdentitySide {
     pub names_this_device: bool,
     /// Whether this device follows it now.
     pub followed: bool,
-    /// Whether there is nothing to ask about it: this device follows it, or the person
-    /// was shown it when they chose. It can still be chosen.
+    /// Whether there is nothing to ask about it. The person was shown it when they chose,
+    /// or this device follows it and nobody removed its maker since. It can still be chosen.
     pub answered: bool,
 }
 
 impl IdentitySide {
     /// **Whether a client asks once more before the person takes or keeps this one**, and
-    /// never offers it in a single step: this device knows that the maker was removed, or
-    /// does not count it as a member, or first heard of it after a device was removed.
+    /// never offers it in a single step: each that another device made.
+    ///
+    /// Nothing this device has heard settles which of two is honest. The list it follows
+    /// can be the removed device's own, and so can what it heard before. So none is offered
+    /// as the safe one, and none is called a stranger.
     #[must_use]
     pub const fn needs_care(&self) -> bool {
-        self.maker_removed || !self.maker_in_account || self.maker_new_after_removal
+        !self.maker_is_this_device
     }
 }
 

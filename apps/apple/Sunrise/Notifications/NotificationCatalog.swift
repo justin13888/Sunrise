@@ -146,6 +146,10 @@ extension IdentityNotice {
         case let .contested(by, _): (Words.contestedTitle, Words.contestedBody(name: named(by)))
         case let .refused(by, remover, here, both):
             (Words.refusedTitle, Self.refused(named(by), by: remover, here: here, removedToo: both))
+        case let .doubted(by, remover):
+            (Words.doubtedTitle(name: named(by)), remover.map {
+                Words.doubtedByBody(name: named(by), remover: $0)
+            } ?? Words.doubtedBody(name: named(by)))
         case let .removalUnfinished(device):
             (Words.unfinishedTitle(name: named(device)), Words.unfinishedBody(name: named(device)))
         }

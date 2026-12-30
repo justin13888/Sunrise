@@ -105,6 +105,10 @@ pub fn security_identifier(event: &SecurityEvent) -> String {
             NotificationKind::RecoveryCode,
             format!("{}.refused", crate::ids::hex_id(&event.subject)),
         ),
+        SecurityEventKind::IdentityDoubted => (
+            NotificationKind::RecoveryCode,
+            format!("{}.doubted", crate::ids::hex_id(&event.subject)),
+        ),
         SecurityEventKind::RemovalUnfinished => (
             NotificationKind::RecoveryCode,
             format!("{}.unfinished", crate::ids::hex_id(&event.subject)),
@@ -143,6 +147,10 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
                 remover_removed: how.remover_removed,
             })
         }
+        SecurityEventKind::IdentityDoubted => Some(IdentityNotice::Doubted {
+            by,
+            removed_by: event.removal.clone().and_then(|how| how.by),
+        }),
         SecurityEventKind::RemovalUnfinished => Some(IdentityNotice::RemovalUnfinished {
             device: event.nickname.clone(),
         }),
@@ -192,6 +200,7 @@ fn security_alert(event: &SecurityEvent, now: Timestamp) -> Candidate {
         SecurityEventKind::IdentityReplaced
         | SecurityEventKind::IdentityContested
         | SecurityEventKind::IdentityRefused
+        | SecurityEventKind::IdentityDoubted
         | SecurityEventKind::RemovalUnfinished => {
             (NotificationKind::RecoveryCode, "", String::new())
         }

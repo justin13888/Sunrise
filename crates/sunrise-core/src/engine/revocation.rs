@@ -1177,7 +1177,7 @@ impl Engine {
         // A device certified by an identity that was replaced
         // revokes nobody and is nobody's revoker. Whoever holds that identity's
         // secret can make up any number of them, and no row names those (#1643).
-        let replaced = replaced_devices(tx)?;
+        let replaced = super::revocation_read_bound::replaced_devices(tx)?;
 
         // Who has revoked whom, over the **whole ledger** — every revoker and
         // not only the one currently winning the register, and every row and
@@ -1742,17 +1742,6 @@ pub(crate) fn read_bounds_for_pairing(
         .into_iter()
         .filter_map(|id| <[u8; 16]>::try_from(id.as_slice()).ok())
         .collect())
-}
-
-/// The devices whose certificate is of an identity that was replaced. One that the
-/// replacement kept has a certificate of the next identity.
-fn replaced_devices(conn: &rusqlite::Connection) -> rusqlite::Result<BTreeSet<Vec<u8>>> {
-    let mut stmt = conn.prepare(
-        "SELECT d.device_id FROM devices d
-         JOIN replaced_identities r ON r.identity_id = d.identity_id",
-    )?;
-    let ids = stmt.query_map([], |r| r.get(0))?.collect();
-    ids
 }
 
 /// Adopt a sponsor's read bound into a vault being created by pairing.

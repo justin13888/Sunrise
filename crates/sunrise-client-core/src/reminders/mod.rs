@@ -152,6 +152,13 @@ pub enum IdentityNotice {
         /// Whether `removed_by` was removed as well.
         remover_removed: bool,
     },
+    /// This device follows what `by` made, and `by` was removed since the person chose it.
+    Doubted {
+        /// The device's name, where it is known.
+        by: Option<String>,
+        /// The other device that removed it, where that is known.
+        removed_by: Option<String>,
+    },
     /// `device` was removed and may hold its secret still.
     RemovalUnfinished {
         /// The device's name, where it is known.

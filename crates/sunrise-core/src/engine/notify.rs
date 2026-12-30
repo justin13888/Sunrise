@@ -355,7 +355,9 @@ impl Engine {
                 s.followed && s.replaced_identity_id == side.replaced_identity_id
             };
             out.push(SecurityEvent {
-                kind: if side.maker_removed && !sides.iter().any(chosen) {
+                kind: if side.followed {
+                    K::IdentityDoubted
+                } else if side.maker_removed && !sides.iter().any(chosen) {
                     K::IdentityRefused
                 } else {
                     K::IdentityContested

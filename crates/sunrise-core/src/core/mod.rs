@@ -401,7 +401,10 @@ impl Core {
         // Ordinarily a no-op: it returns immediately when this device already
         // signs under the chain head, which is every open but the first after a
         // rotation it did not itself emit.
-        db.with_tx(|tx| engine.recompute_identity_head(tx))?;
+        db.with_tx(|tx| {
+            engine.recompute_identity_head(tx)?;
+            engine.restore_the_members(tx)
+        })?;
         engine.publish_device_cert(&mut db)?;
         // Tell the account what this build supports, once per change of
         // build (ADR-0045 §7). After `publish_device_cert`, so a peer that

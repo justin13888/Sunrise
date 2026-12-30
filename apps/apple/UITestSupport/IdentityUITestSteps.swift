@@ -10,27 +10,22 @@ extension SunriseUITestCase {
         return text.firstMatch.appears(within: timeout)
     }
 
-    /// The removed laptop is a step further away, its confirmation says why, and leaving
-    /// things as they are changes nothing. The tablet is chosen after a confirmation that
-    /// names it with its id. The choice then stays open to review.
+    /// Each side of another device is a step further away, and none is offered as the safe
+    /// one. The confirmation says what is known of the device, and leaving things as they
+    /// are changes nothing. The tablet is chosen after a confirmation that names it with its
+    /// id. The choice then stays open to review.
     func chooseBetweenIdentities(reveal: (XCUIElement, String) -> Void) {
-        XCTAssertTrue(says("More than one device renewed the list"), "Settings asks which device is yours")
-        let anyway = app.buttons["identitySides.anyway"].firstMatch
-        XCTAssertFalse(anyway.exists, "a removed device is not offered at once")
-        let known = app.buttons["identitySides.doubted"].firstMatch
-        reveal(known, "I Know This Device")
-        activate(known, named: "I Know This Device")
-        reveal(anyway, "Go with It Anyway")
-        activate(anyway, named: "Go with It Anyway")
+        XCTAssertTrue(says("More than one device renewed the list"), "Settings asks")
+        let follow = app.buttons["identitySides.follow"].firstMatch
+        XCTAssertFalse(follow.exists, "no other device is offered at once")
+        takeUp("Old laptop (01d101d101d101d1)", reveal: reveal)
         XCTAssertTrue(
-            says("Be sure that Old laptop (01d101d101d101d1) is yours", "You removed it"),
-            "the confirmation says why to doubt it"
+            says("Be sure that you still have Old laptop (01d101d101d101d1)", "You removed it"),
+            "the confirmation says what is known of it"
         )
         leaveConfirmation()
 
-        let follow = app.buttons["identitySides.follow"].firstMatch
-        reveal(follow, "This One Is Mine")
-        activate(follow, named: "This One Is Mine")
+        takeUp("Tablet (7ab17ab17ab17ab1)", reveal: reveal)
         XCTAssertTrue(says("Tablet (7ab17ab17ab17ab1) can add"), "the confirmation names the device")
         let go = "Go with Tablet (7ab17ab17ab17ab1)"
         activate(answer(go), named: "the confirmation's button")
@@ -43,7 +38,23 @@ extension SunriseUITestCase {
         let review = app.buttons["identitySides.showAll"].firstMatch
         reveal(review, "Review the Choice")
         activate(review, named: "Review the Choice")
-        XCTAssertTrue(follow.appears(within: 10), "the way back is there")
+        let back = side("have", "Old laptop (01d101d101d101d1)")
+        XCTAssertTrue(back.appears(within: 10), "the way back is there")
+    }
+
+    /// The button `id` of the side that `name` made, by what a screen reader says of it.
+    private func side(_ id: String, _ name: String) -> XCUIElement {
+        let named = NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "identitySides.\(id)", name)
+        return app.buttons.matching(named).firstMatch
+    }
+
+    /// Say that the person still has and trusts `name`, and ask to go with it.
+    private func takeUp(_ name: String, reveal: (XCUIElement, String) -> Void) {
+        for id in ["have", "follow"] {
+            let button = side(id, name)
+            reveal(button, "\(id): \(name)")
+            activate(button, named: "\(id): \(name)")
+        }
     }
 
     /// A button of the question on screen. A Mac shows it on the Touch Bar as well, where

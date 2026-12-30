@@ -384,6 +384,13 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             },
         ),
         (
+            K::IdentityDoubted,
+            N::Doubted {
+                by: name(),
+                removed_by: Some("Phone".to_owned()),
+            },
+        ),
+        (
             K::RemovalUnfinished,
             N::RemovalUnfinished { device: name() },
         ),

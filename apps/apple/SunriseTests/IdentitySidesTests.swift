@@ -5,14 +5,18 @@ import Testing
 /// The choice between two replacements of the account identity (ADR-0089).
 struct IdentitySidesTests {
     private func side(
-        doubted: Bool = false, names: Bool = true, followed: Bool = false, answered: Bool = false
+        removed: Bool = false,
+        own: Bool = false,
+        names: Bool = true,
+        followed: Bool = false,
+        answered: Bool = false
     ) -> IdentitySideRow {
         IdentitySideRow(
             identityRef: followed ? "idn_0" : "idn_1", replacedIdentityId: "00",
             maker: "abcdef0123456789ffff", makerName: "Old laptop",
-            makerShortId: "abcdef0123456789", makerRemoved: doubted, makerRemovedBy: nil,
-            makerRemovedHere: doubted, removerRemoved: false, makerInAccount: !doubted,
-            makerNewAfterRemoval: false, needsCare: doubted, madeAtMs: 1,
+            makerShortId: "abcdef0123456789", makerRemoved: removed, makerRemovedBy: nil,
+            makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_600_000_000_000,
+            makerNewAfterRemoval: false, needsCare: !own, madeAtMs: 1,
             devices: ["Phone", "Tablet"], unknownDevices: 2, namesThisDevice: names,
             followed: followed, answered: followed || answered
         )
@@ -24,19 +28,21 @@ struct IdentitySidesTests {
 
     private func confirmation(_ side: IdentitySideRow, caughtUp: Bool = true) -> String {
         IdentitySidesModel.confirmation(
-            of: question(side, caughtUp: caughtUp), made: "today", device: "Mac"
+            of: question(side, caughtUp: caughtUp), device: "Mac"
         )
     }
 
     /// The name is the device's own word, so its id is always beside it.
     @Test
-    func theConfirmationNamesTheDeviceWithItsIDAndSaysWhyToDoubtIt() {
+    func theConfirmationNamesTheDeviceWithItsIDAndSaysWhatIsKnownOfIt() {
         let named = "Old laptop (abcdef0123456789)"
-        let plain = confirmation(side())
-        #expect(plain.contains(named) && plain.contains("today"))
-        let doubted = confirmation(side(doubted: true))
-        #expect(doubted.hasPrefix(L10n.IdentitySides.confirmDoubted(name: named)))
-        #expect(doubted.contains(L10n.IdentitySides.removedHere(device: "Mac")))
+        let own = confirmation(side(own: true))
+        #expect(own.hasPrefix("It renewed the list") && own.contains(named))
+        let other = confirmation(side(removed: true))
+        #expect(other.hasPrefix(L10n.IdentitySides.confirmCare(name: named)))
+        #expect(other.contains(L10n.IdentitySides.removedHere(device: "Mac")))
+        let keep = confirmation(side(followed: true))
+        #expect(keep.contains("do not keep it") && !keep.contains("do not go with it"))
         var unnamed = side()
         unnamed.makerName = ""
         #expect(IdentitySidesModel.name(of: unnamed) == "abcdef0123456789")
@@ -55,21 +61,26 @@ struct IdentitySidesTests {
     }
 
     @Test
-    func everyReasonToDoubtADeviceIsSaid() {
+    func whatIsKnownOfADeviceIsSaid() {
         typealias Words = L10n.IdentitySides
-        let doubts = { IdentitySidesModel.doubts(of: $0, device: "Mac") }
-        #expect(doubts(side()).isEmpty)
-        #expect(doubts(side(doubted: true)) == [Words.removedHere(device: "Mac")])
-        var other = side(doubted: true)
+        let known = { IdentitySidesModel.known(of: $0, device: "Mac") }
+        let since = IdentitySidesModel.date(1_600_000_000_000)
+        let heard = Words.firstHeard(device: "Mac", date: since)
+        #expect(known(side(own: true)).isEmpty)
+        #expect(known(side()) == [heard] && known(side(followed: true)) == [heard])
+        #expect(known(side(removed: true)) == [Words.removedHere(device: "Mac"), heard])
+        var other = side(removed: true)
         other.makerRemovedHere = false
-        #expect(doubts(other) == [Words.removed])
+        #expect(known(other) == [Words.removed, heard])
         other.makerRemovedBy = "Phone"
-        #expect(doubts(other) == [Words.removedBy(remover: "Phone")])
+        #expect(known(other) == [Words.removedBy(remover: "Phone"), heard])
         other.removerRemoved = true
-        #expect(doubts(other).last == Words.removerRemoved(remover: "Phone", device: "Mac"))
+        #expect(known(other)[1] == Words.removerRemoved(remover: "Phone", device: "Mac"))
         other.makerRemoved = false
         other.makerNewAfterRemoval = true
-        #expect(doubts(other) == [Words.notMember(device: "Mac"), Words.newAfterRemoval(device: "Mac")])
+        #expect(known(other) == [Words.firstHeardAfterRemoval(device: "Mac", date: since)])
+        other.makerFirstHeardMs = nil
+        #expect(known(other) == [Words.firstHeardUnknown(device: "Mac")])
     }
 
     @Test
@@ -119,7 +130,7 @@ struct IdentitySidesTests {
     /// device would have to be paired again.
     @Test
     @MainActor
-    func aChoiceIsReportedOnlyWhereItChangedSomething() async {
+    func aChoiceIsReportedOnlyWhereItChangedSomething() async throws {
         let sides = [side(followed: true), side(names: false)]
         var told: [[EntityRef]] = []
         let model = IdentitySidesModel(source: .init(
@@ -129,16 +140,41 @@ struct IdentitySidesTests {
         ))
         await model.refresh()
         #expect(model.rows == sides && model.more == 3 && model.isOpen)
-        let keep = await model.question(of: sides[0])
+        let keep = try #require(await model.question(of: sides[0]))
         #expect(keep.caughtUp)
         await model.choose(keep)
         #expect(model.lastChoice == nil)
-        let follow = await model.question(of: sides[1])
+        let follow = try #require(await model.question(of: sides[1]))
         #expect(!follow.caughtUp)
         await model.choose(follow)
         #expect(told == [["idn_0", "idn_0", "idn_1"], ["idn_1", "idn_0", "idn_1"]])
         let named = "Old laptop (abcdef0123456789)"
         #expect(model.lastChoice == .init(maker: named, pairAgain: true, codeRetired: true))
+    }
+
+    /// The removal of a device can arrive with what this one hears before the question. The
+    /// question then says so. A side that is gone is not asked about.
+    @Test
+    @MainActor
+    func theQuestionIsAskedOfWhatIsKnownAfterTheSync() async throws {
+        var sides = [side(followed: true), side(names: false)]
+        let model = IdentitySidesModel(source: .init(
+            read: { .init(sides: sides, current: true) }, follow: { _, _ in false },
+            caughtUp: {
+                sides[1].makerRemoved = true
+                return true
+            }
+        ))
+        await model.refresh()
+        let asked = model.rows[1]
+        #expect(!asked.makerRemoved)
+        let question = try #require(await model.question(of: asked))
+        #expect(question.side.makerRemoved)
+        sides.removeLast()
+        let gone = IdentitySidesModel(source: .init(
+            read: { .init(sides: sides, current: true) }, follow: { _, _ in false }, caughtUp: { true }
+        ))
+        #expect(await gone.question(of: asked) == nil)
     }
 
     /// What was answered stays, as the way back.

@@ -230,7 +230,10 @@ a relay restored from a backup, calls that.
   its peers have a gap in its log that nothing fills, and edits can stay missing
   from it and from the pin after the revocation has arrived
   ([#1648](https://github.com/justin13888/Sunrise/issues/1648)). A removed device
-  can do this to one that has not heard of the removal.
+  can do this to one that has not heard of the removal. **A device that it made up can do it
+  to all**, with the secret of an account identity that was replaced since: no revocation
+  names that device, and a record is checked against every identity on the chain
+  ([ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4).
 - **A refused pin can still be blocked.** One refused as `revoked_writer` or
   `unverified` waits for the whole vault-meta stream here as it does for the
   compactor. An op of that stream nobody can open keeps it for good

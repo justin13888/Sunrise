@@ -1239,6 +1239,7 @@ impl Engine {
                         is_late,
                     ],
                 )?;
+                super::identity_contest::note_first_heard(tx, now_ms)?;
                 // What a device says of the others counts only while its identity does.
                 self.refold_device_revocations(tx)?;
                 // The device is a member as of this line, so anything this
@@ -1564,7 +1565,7 @@ impl Engine {
                 if seeded {
                     let chain = self.chain_identities(tx)?;
                     if let Some(at) = chain.iter().position(|(id, _)| *id == p.to_identity_id) {
-                        Self::apply_roster_of(tx, &chain, at)?;
+                        self.apply_roster_of(tx, &chain, at)?;
                         self.refold_device_revocations(tx)?;
                     }
                 }

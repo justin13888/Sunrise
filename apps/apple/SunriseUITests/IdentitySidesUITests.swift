@@ -3,7 +3,7 @@ import XCTest
 /// The choice between two account identities, through the Mac's Settings (ADR-0089).
 @MainActor
 final class IdentitySidesUITests: SunriseUITestCase {
-    func testAnAccountIdentityIsChosenAndARemovedDevicesIsAStepFurtherAway() {
+    func testAnAccountIdentityIsChosenAndNoOtherDeviceIsTheSafeAnswer() {
         relaunch(adding: ["-sunrise-ui-test-identity-sides"])
         createVault()
         activate(app.buttons["Settings"].firstMatch, named: "the toolbar's Settings button", timeout: 20)

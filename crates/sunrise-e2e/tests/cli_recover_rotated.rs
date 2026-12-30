@@ -349,7 +349,7 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
         for side in sides {
             assert_eq!(side["followed"], side["id"] == own.as_str(), "{side}");
             assert_eq!(side["names_this_device"], true, "{side}");
-            assert_eq!(side["needs_care"], false, "{side}");
+            assert_eq!(side["needs_care"], side["followed"] == false, "{side}");
             assert_eq!(side["answered"], side["followed"], "{side}");
         }
     }
@@ -359,8 +359,9 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
     let said = String::from_utf8_lossy(&asked.stderr).into_owned();
     assert!(said.contains("--yes"), "{said}");
     assert_eq!(identity(&a).await.1, of_a, "nothing changed");
-    a.ok(&["identity", "choose", &of_b, "--yes"]).await;
-    b.ok(&["identity", "choose", &of_b]).await;
+    let sure = ["--yes", "--i-know-this-device"];
+    a.ok(&["identity", "choose", &of_b, sure[0], sure[1]]).await;
+    b.ok(&["identity", "choose", &of_b, "--yes"]).await;
     for device in [&a, &b] {
         let (_, now, current) = identity(device).await;
         assert_eq!((now, current), (of_b.clone(), true));

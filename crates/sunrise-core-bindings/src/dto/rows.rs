@@ -242,7 +242,7 @@ pub struct IdentitySideRow {
     pub maker_name: Option<String>,
     /// The start of its id, long enough to tell it from any other device here.
     pub maker_short_id: String,
-    /// Whether this device knows that the maker was removed.
+    /// Whether any device removed the maker.
     pub maker_removed: bool,
     /// Which other device removed it, by name and short id.
     pub maker_removed_by: Option<String>,
@@ -250,8 +250,8 @@ pub struct IdentitySideRow {
     pub maker_removed_here: bool,
     /// Whether the device that removed it was removed as well.
     pub remover_removed: bool,
-    /// Whether the maker is in the account as this device follows it.
-    pub maker_in_account: bool,
+    /// When this device first heard of the maker, epoch ms, where it can say.
+    pub maker_first_heard_ms: Option<i64>,
     /// Whether this device first heard of the maker after a device was removed.
     pub maker_new_after_removal: bool,
     /// Whether to ask once more before the person takes or keeps this one. Never offer it
@@ -259,7 +259,7 @@ pub struct IdentitySideRow {
     pub needs_care: bool,
     /// When, by the maker's clock, epoch ms.
     pub made_at_ms: i64,
-    /// The names of the devices it keeps, of those this device knows.
+    /// The devices it keeps, of those this device knows: each by name and short id.
     pub devices: Vec<String>,
     /// How many more it keeps, which this device does not know.
     pub unknown_devices: u32,
@@ -283,7 +283,8 @@ impl From<&IdentitySide> for IdentitySideRow {
             maker_removed_by,
             maker_removed_here,
             remover_removed,
-            maker_in_account,
+            maker_is_this_device: _,
+            maker_first_heard_ms,
             maker_new_after_removal,
             made_at_ms,
             devices,
@@ -302,7 +303,7 @@ impl From<&IdentitySide> for IdentitySideRow {
             maker_removed_by: maker_removed_by.clone(),
             maker_removed_here: *maker_removed_here,
             remover_removed: *remover_removed,
-            maker_in_account: *maker_in_account,
+            maker_first_heard_ms: maker_first_heard_ms.and_then(|at| i64::try_from(at).ok()),
             maker_new_after_removal: *maker_new_after_removal,
             needs_care: s.needs_care(),
             made_at_ms: i64::try_from(*made_at_ms).unwrap_or(i64::MAX),

@@ -6511,11 +6511,11 @@ pub mod identity {
         out
     }
 
-    /// Which of these devices is yours? Each of them renewed the list of devices in your account. One may be a device you removed, or a stranger's under a name you know.
+    /// Which of these devices do you still have and trust? Each of them renewed the list of devices in your account. One may be a device you lost, or a stranger's under a name you know. If you have and trust both, choose the same one on every device.
     #[must_use]
     pub fn sides_question() -> String {
         let mut out = String::new();
-        out.push_str("Which of these devices is yours? Each of them renewed the list of devices in your account. One may be a device you removed, or a stranger's under a name you know.");
+        out.push_str("Which of these devices do you still have and trust? Each of them renewed the list of devices in your account. One may be a device you lost, or a stranger's under a name you know. If you have and trust both, choose the same one on every device.");
         out
     }
 
@@ -6612,28 +6612,39 @@ pub mod identity {
         out
     }
 
-    /// {remover} was removed as well, so this device cannot tell which of the two is yours
+    /// {remover} was removed as well, so this device cannot tell which of the two to believe
     #[must_use]
     pub fn side_remover_removed(remover: &str) -> String {
         let mut out = String::new();
         out.push_str(remover);
-        out.push_str(" was removed as well, so this device cannot tell which of the two is yours");
+        out.push_str(" was removed as well, so this device cannot tell which of the two to believe");
         out
     }
 
-    /// it is not in your account, as far as this device knows
+    /// this device first heard of it on {date}
     #[must_use]
-    pub fn side_not_member() -> String {
+    pub fn side_first_heard(date: &str) -> String {
         let mut out = String::new();
-        out.push_str("it is not in your account, as far as this device knows");
+        out.push_str("this device first heard of it on ");
+        out.push_str(date);
         out
     }
 
-    /// this device first heard of it after a device was removed
+    /// this device first heard of it on {date}, after a device was removed
     #[must_use]
-    pub fn side_new_after_removal() -> String {
+    pub fn side_first_heard_after_removal(date: &str) -> String {
         let mut out = String::new();
-        out.push_str("this device first heard of it after a device was removed");
+        out.push_str("this device first heard of it on ");
+        out.push_str(date);
+        out.push_str(", after a device was removed");
+        out
+    }
+
+    /// this device cannot say since when it knows it
+    #[must_use]
+    pub fn side_first_heard_unknown() -> String {
+        let mut out = String::new();
+        out.push_str("this device cannot say since when it knows it");
         out
     }
 
@@ -6693,7 +6704,7 @@ pub mod identity {
         out
     }
 
-    /// {name} renewed the list on {date}. If you go with it, this device shares what is new only with the devices on that list, and {name} can add and remove devices. If you do not know it, stop here. Run it again with --yes to go ahead
+    /// {name} renewed the list on {date}. If you go with it, this device shares what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have it or do not trust it, stop here.
     #[must_use]
     pub fn choose_confirm(name: &str, date: &str) -> String {
         let mut out = String::new();
@@ -6702,19 +6713,40 @@ pub mod identity {
         out.push_str(date);
         out.push_str(". If you go with it, this device shares what is new only with the devices on that list, and ");
         out.push_str(name);
-        out.push_str(" can add and remove devices. If you do not know it, stop here. Run it again with --yes to go ahead");
+        out.push_str(" can add and remove devices. If you no longer have it or do not trust it, stop here.");
         out
     }
 
-    /// be sure that {name} is yours ({why}). Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device
+    /// {name} renewed the list on {date}. This device goes on sharing what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have it or do not trust it, do not keep it: choose another one.
     #[must_use]
-    pub fn choose_doubted(name: &str, why: &str) -> String {
+    pub fn choose_confirm_keep(name: &str, date: &str) -> String {
         let mut out = String::new();
-        out.push_str("be sure that ");
         out.push_str(name);
-        out.push_str(" is yours (");
+        out.push_str(" renewed the list on ");
+        out.push_str(date);
+        out.push_str(". This device goes on sharing what is new only with the devices on that list, and ");
+        out.push_str(name);
+        out.push_str(" can add and remove devices. If you no longer have it or do not trust it, do not keep it: choose another one.");
+        out
+    }
+
+    /// To go ahead, run it again with --yes
+    #[must_use]
+    pub fn choose_yes() -> String {
+        let mut out = String::new();
+        out.push_str("To go ahead, run it again with --yes");
+        out
+    }
+
+    /// What this device knows of {name}: {why}. Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device
+    #[must_use]
+    pub fn choose_care(name: &str, why: &str) -> String {
+        let mut out = String::new();
+        out.push_str("What this device knows of ");
+        out.push_str(name);
+        out.push_str(": ");
         out.push_str(why);
-        out.push_str("). Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device");
+        out.push_str(". Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device");
         out
     }
 
@@ -7611,39 +7643,39 @@ pub mod common {
             out
         }
 
-        /// {name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again.
+        /// {name} did this, and this device went along. If you do not know {name}, or had removed it, open Devices and choose one that you still have and trust, or remove this device and pair it again.
         #[must_use]
         pub fn replaced_body(name: &str) -> String {
             let mut out = String::new();
             out.push_str(name);
             out.push_str(" did this, and this device went along. If you do not know ");
             out.push_str(name);
-            out.push_str(", or had removed it, open Devices and choose the device that is yours, or remove this device and pair it again.");
+            out.push_str(", or had removed it, open Devices and choose one that you still have and trust, or remove this device and pair it again.");
             out
         }
 
-        /// Which device is yours?
+        /// Which device do you still have and trust?
         #[must_use]
         pub fn contested_title() -> String {
             let mut out = String::new();
-            out.push_str("Which device is yours?");
+            out.push_str("Which device do you still have and trust?");
             out
         }
 
-        /// {name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours.
+        /// {name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
         #[must_use]
         pub fn contested_body(name: &str) -> String {
             let mut out = String::new();
             out.push_str(name);
-            out.push_str(" renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose the one that is yours.");
+            out.push_str(" renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.");
             out
         }
 
-        /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours.
+        /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
         #[must_use]
         pub fn contested_own_body() -> String {
             let mut out = String::new();
-            out.push_str("This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose the one that is yours.");
+            out.push_str("This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.");
             out
         }
 
@@ -7655,14 +7687,12 @@ pub mod common {
             out
         }
 
-        /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether {name} is yours.
+        /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.
         #[must_use]
         pub fn refused_body(name: &str) -> String {
             let mut out = String::new();
             out.push_str(name);
-            out.push_str(" was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and say whether ");
-            out.push_str(name);
-            out.push_str(" is yours.");
+            out.push_str(" was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.");
             out
         }
 
@@ -7678,7 +7708,7 @@ pub mod common {
             out
         }
 
-        /// {remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours.
+        /// {remover} removed {name}, and then {name} renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.
         #[must_use]
         pub fn refused_by_body(remover: &str, name: &str) -> String {
             let mut out = String::new();
@@ -7687,11 +7717,11 @@ pub mod common {
             out.push_str(name);
             out.push_str(", and then ");
             out.push_str(name);
-            out.push_str(" renewed the list of your devices. Nothing changed on this device. Open Devices and choose the one that is yours.");
+            out.push_str(" renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.");
             out
         }
 
-        /// {remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose.
+        /// {remover} removed {name}, and {remover} was removed as well. {name} then renewed the list of your devices. This device cannot tell which of them to believe, and changed nothing. Open Devices and choose one that you still have and trust.
         #[must_use]
         pub fn refused_both_body(remover: &str, name: &str) -> String {
             let mut out = String::new();
@@ -7702,7 +7732,43 @@ pub mod common {
             out.push_str(remover);
             out.push_str(" was removed as well. ");
             out.push_str(name);
-            out.push_str(" then renewed the list of your devices. This device cannot tell which of them is yours, and changed nothing. Open Devices and choose.");
+            out.push_str(" then renewed the list of your devices. This device cannot tell which of them to believe, and changed nothing. Open Devices and choose one that you still have and trust.");
+            out
+        }
+
+        /// Do you still trust {name}?
+        #[must_use]
+        pub fn doubted_title(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("Do you still trust ");
+            out.push_str(name);
+            out.push('?');
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed, and {name} was removed since you chose it. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_body(name: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed, and ");
+            out.push_str(name);
+            out.push_str(" was removed since you chose it. Open Devices and choose again.");
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed, and {remover} removed {name} since you chose it. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_by_body(name: &str, remover: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed, and ");
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(" since you chose it. Open Devices and choose again.");
             out
         }
 

@@ -155,6 +155,14 @@ fn said(n: &PlannedNotification) -> (String, String) {
             };
             (words::refused_title(), body)
         }
+        Some(IdentityNotice::Doubted { by, removed_by }) => {
+            let by = name(by);
+            let body = match removed_by {
+                Some(remover) => words::doubted_by_body(&by, remover),
+                None => words::doubted_body(&by),
+            };
+            (words::doubted_title(&by), body)
+        }
         Some(IdentityNotice::RemovalUnfinished { device }) => {
             let name = name(device);
             (
