@@ -88,7 +88,7 @@ pub(super) struct Followed {
 /// What this device itself says of the replacements it knows.
 pub(super) struct OwnChoices {
     /// The replacement it followed first, by the identity that was replaced.
-    of: BTreeMap<Id, Id>,
+    pub(super) of: BTreeMap<Id, Id>,
     /// Whether the replacements lead from the account's first identity to the one this
     /// device holds.
     ///

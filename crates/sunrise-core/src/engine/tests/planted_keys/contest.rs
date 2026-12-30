@@ -155,6 +155,13 @@ fn a_device_that_followed_the_laptop_first_comes_back_or_is_told() {
             let told = n[i].e.security_events(&n[i].db).unwrap();
             let of = |e: &&crate::alerts::SecurityEvent| e.subject == want.to;
             assert_eq!(told.iter().find(of).unwrap().kind, K::IdentityContested);
+            if i == A {
+                // Its own word is still the first one, wherever it is now.
+                let conn = n[A].db.conn();
+                let first = n[A].e.fold_anchor(conn).unwrap().0;
+                let own = n[A].e.own_choices(conn, &first).unwrap();
+                assert_eq!(own.of.get(&first), Some(&theirs.to));
+            }
         }
     }
 }
@@ -225,8 +232,10 @@ fn a_device_that_was_updated_keeps_what_it_followed() {
         assert_eq!(rows(&n[*i], "identity_follows"), 0);
         n[*i].is_older_build(false);
     }
-    // One reads the laptop's before it has said a word.
+    // One has the laptop's before it has said a word.
     hears(&mut n[A], &theirs);
+    let conn = n[A].db.conn();
+    conn.execute("DELETE FROM identity_follows", []).unwrap();
     assert_eq!(head(&n[A]), ours.to);
     for i in &members {
         let Node { e, db } = &mut n[*i];
@@ -451,22 +460,29 @@ fn a_false_replacement_moves_nobody_in_any_order() {
     }
 }
 
-/// **An older build's rank decides where nobody has said a word**, and a device that
-/// follows by it says so.
+/// **A device with nothing to go by takes the highest replacement that names it**, and
+/// the highest of all where none does.
 #[test]
 fn a_device_with_nothing_to_go_by_follows_the_rank() {
     let n = devices(3);
     let new = n.len() - 1;
-    let ours = replaces(&n, new, &all_but(&n, LAPTOP), HIGH);
-    let older = replaces(&n, LAPTOP, &all_but(&n, new), LOW);
-    // Neither names this one, which starts from the highest.
+    let high = replaces(&n, new, &all_but(&n, LAPTOP), HIGH);
+    let low = replaces(&n, LAPTOP, &all_but(&n, new), LOW);
+    // The laptop made `low` too, so the order between those two is the old one.
+    let at = (LOW.0, LOW.1 + 1);
+    let named = replaces_and(&n, LAPTOP, &all_but(&n, new), &[engine(50)], at, false);
     let mut other = Node::new(engine(50));
-    for op in [&older, &ours] {
+    for op in [&low, &high] {
         hears(&mut other, op);
     }
-    let says_older = rows(&other, "identity_follows");
-    assert_eq!(says_older, 0, "it holds no share of either");
-    assert_eq!(head(&other), ours.to);
+    assert_eq!(head(&other), high.to);
+    assert_eq!(
+        rows(&other, "identity_follows"),
+        0,
+        "it holds a share of neither"
+    );
+    hears(&mut other, &named);
+    assert_eq!(head(&other), named.to);
 }
 
 /// **A snapshot of the vault-meta stream has the replacement its writer follows before

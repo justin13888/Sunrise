@@ -1253,7 +1253,7 @@ pub(super) fn ops_run_end(
 /// dispatched out of `crates/sunrise-core/src/engine/sync.rs:585#apply_remote_all_unchecked`
 /// reaches `crates/sunrise-core/src/engine/oplog.rs#backfill_key_envelopes`,
 /// which returns early on a device
-/// `crates/sunrise-core/src/engine/revocation.rs:792#is_read_bounded` names —
+/// `crates/sunrise-core/src/engine/revocation.rs:799#is_read_bounded` names —
 /// a presence test over `device_read_bounds`, inside the apply transaction, on
 /// remote input. [`Engine::is_revoked`] is consulted nowhere on this path: its
 /// one non-test caller is the local command at
@@ -1330,7 +1330,7 @@ pub(super) fn ops_run_end(
 ///
 /// The first. `crates/sunrise-core/src/engine/sync.rs:912#try_control_op` hands a
 /// `device_revoke` to
-/// `crates/sunrise-core/src/engine/revocation.rs:1542#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1543#apply_device_revoke`,
 /// which refuses one naming its own sender — logging
 /// `core.device.revoke_refused` with `reason = "self"` — and writes no
 /// register row. That event has a second emitter at
@@ -1372,7 +1372,7 @@ pub(super) fn ops_run_end(
 /// at this `(stream, epoch)` opens the envelope,
 /// `crates/sunrise-core/src/engine/sync.rs:488-490#apply_remote_all_unchecked` when the
 /// sender's clock is outside the drift window, and
-/// `crates/sunrise-core/src/engine/sync.rs:803#try_control_op` when a key
+/// `crates/sunrise-core/src/engine/sync.rs:812#try_control_op` when a key
 /// envelope names an epoch below the genesis. The first two return an
 /// error before the transaction opens, so no op row and no cursor; the third
 /// drops a payload with the op row already in, so the op counts toward the
@@ -1406,7 +1406,7 @@ pub(super) fn ops_run_end(
 /// `crates/sunrise-core/src/engine/tests/revocation_cursor.rs:1063#a_refold_that_unwinds_a_revocation_moves_no_cursor`
 /// pins all of it, including the half that does *not* unwind:
 /// `device_read_bounds` keeps the device it bounded, which is the asymmetry
-/// `crates/sunrise-core/src/engine/revocation.rs:792#is_read_bounded` exists
+/// `crates/sunrise-core/src/engine/revocation.rs:799#is_read_bounded` exists
 /// for.
 ///
 /// A high-water mark would be wrong, and used to be what this wrote. Ops do
