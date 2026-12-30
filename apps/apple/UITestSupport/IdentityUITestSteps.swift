@@ -35,7 +35,7 @@ extension SunriseUITestCase {
             "and says that the code is dead"
         )
         XCTAssertFalse(follow.exists, "there is nothing left to answer")
-        let review = app.buttons["identitySides.showAll"].firstMatch
+        let review = app.buttons["identitySides.showAll"]
         reveal(review, "Review the Choice")
         activate(review, named: "Review the Choice")
         let back = side("have", "Old laptop (01d101d101d101d1)")
@@ -45,7 +45,7 @@ extension SunriseUITestCase {
     /// The button `id` of the side that `name` made, by what a screen reader says of it.
     private func side(_ id: String, _ name: String) -> XCUIElement {
         let named = NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "identitySides.\(id)", name)
-        return app.buttons.matching(named).firstMatch
+        return app.buttons.matching(named).element(boundBy: 0)
     }
 
     /// Say that the person still has and trusts `name`, and ask to go with it.
@@ -84,6 +84,7 @@ extension SunriseUITestCase {
             says("Your old recovery code no longer opens this account", within: 30),
             "the report says that the code has ended"
         )
-        reveal(app.buttons["Make a New Recovery Code"].firstMatch, "the report's way to a new code")
+        let newCode = app.buttons.matching(identifier: "Make a New Recovery Code").element(boundBy: 0)
+        reveal(newCode, "the report's way to a new code")
     }
 }

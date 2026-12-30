@@ -31,7 +31,7 @@ final class RestoreFromCodeUITests: SunriseUITestCase {
         activate(app.navigationBars.buttons.firstMatch, named: "the way back to Browse")
         activate(app.buttons["more"], named: "Browse's More menu")
         chooseSettingsInTheMenu()
-        let lost = app.staticTexts["sunrise-device"].firstMatch
+        let lost = app.staticTexts.matching(identifier: "sunrise-device").element(boundBy: 0)
         reveal(lost, named: "the lost device")
         lost.swipeLeft()
         activate(app.buttons["devices.revoke"].firstMatch, named: "the row's Remove button")

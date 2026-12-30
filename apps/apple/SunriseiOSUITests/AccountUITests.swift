@@ -184,6 +184,19 @@ extension SunriseUITestCase {
     /// the tree until it is scrolled to, so waiting for it would wait forever.
     /// A row over the home indicator counts as hittable and loses the tap to
     /// the system, so the form scrolls until the row is above it.
+    ///
+    /// Each step is shorter than what the form shows, so no row is built and
+    /// gone again between two looks. `swipeUp` flings the form by 670 to 700
+    /// points on an iPhone, whose sheet shows 692, and past more than the
+    /// 570 of an iPad's: "Customize Shortcuts" was then never seen (#1655).
+    ///
+    /// Give it an element without `firstMatch`. XCTest answers a `firstMatch`
+    /// query by asking the app for one node after another, and for a row that
+    /// is not built yet it asks for all of them, Browse behind the sheet
+    /// included: about 700 requests at each look. On a loaded runner that
+    /// took 12 s and then ran into XCTest's limit of 30 s (#1655). Any other
+    /// query takes the tree in one request. Where more than one element can
+    /// match, `element(boundBy: 0)` is the first of them.
     func reveal(
         _ element: XCUIElement,
         named name: String,
@@ -191,16 +204,40 @@ extension SunriseUITestCase {
         line: UInt = #line
     ) {
         let homeIndicator: CGFloat = 34
-        for _ in 0..<8 {
-            if element.exists, element.isHittable,
-               element.frame.maxY <= app.frame.maxY - homeIndicator { return }
-            app.swipeUp()
+        let bottom = app.frame.maxY - homeIndicator
+        var form: XCUIElement?
+        // The last rows are nine steps down on an iPhone 17 Pro.
+        for _ in 0..<20 {
+            var below: CGFloat = 0
+            if element.exists {
+                below = element.frame.maxY - bottom
+                if below <= 0, element.isHittable { return }
+            }
+            // The list behind the sheet is covered, so it is not hittable.
+            form = form ?? app.collectionViews.allElementsBoundByIndex.first(where: \.isHittable)
+            guard let form else { break }
+            let step = form.frame.height * 0.8
+            // The first points of a drag only start the scrolling.
+            pull(form, up: below > 0 ? min(below + 30, step) : step)
         }
         XCTAssertTrue(
             element.exists && element.isHittable,
             "\(name) is reachable by scrolling the Settings form",
             file: file,
             line: line
+        )
+    }
+
+    /// Drag `form` up by `distance` and hold, so that it stops there. Along
+    /// its margin: a drag that starts on a control can be the control's.
+    private func pull(_ form: XCUIElement, up distance: CGFloat) {
+        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.92))
+            .withOffset(CGVector(dx: 8, dy: 0))
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.3
         )
     }
 
@@ -211,7 +248,7 @@ extension SunriseUITestCase {
     /// the control itself. The row can be hittable while its switch is still
     /// under the sheet's bottom edge, so the form scrolls until the switch is.
     func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let control = toggle.switches.firstMatch
+        let control = toggle.switches.element(boundBy: 0)
         if control.exists { reveal(control, named: "the toggle's switch", file: file, line: line) }
         activate(
             control.exists ? control : toggle,
