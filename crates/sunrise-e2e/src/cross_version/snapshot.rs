@@ -50,7 +50,7 @@ const BATCH: usize = 5;
 /// side's build applying it, then an edit on each side to a different field of
 /// one task. Returns the baseline's commit, or `None` in the control run.
 ///
-/// With `leaps`, B first skips places of its own ([`leap`]), so that the record
+/// With `leaps`, B first skips places of its own (`leap`), so that the record
 /// goes on past a gap in B's log that A holds an op above (ADR-0086 §9).
 ///
 /// # Panics
