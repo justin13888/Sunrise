@@ -166,6 +166,37 @@ fn a_device_that_followed_the_laptop_first_comes_back_or_is_told() {
     }
 }
 
+/// **A device that comes back reads the certificates it had refused**: another member was
+/// renamed under the honest identity while this one followed the laptop's.
+#[test]
+fn a_device_that_comes_back_has_what_the_others_said_meanwhile() {
+    let mut n = devices(4);
+    let (ours, theirs) = two_sides(&n);
+    let members = all_but(&n, LAPTOP);
+    let new = n.len() - 1;
+    for i in &members {
+        let first = if *i == A { &theirs } else { &ours };
+        hears(&mut n[*i], first);
+    }
+    let Node { e, db } = &mut n[new];
+    e.rename_this_device(db, "Study").unwrap();
+    let renamed = n[new].id();
+    let name = |n: &Node| -> String {
+        let sql = "SELECT nickname FROM devices WHERE device_id = ?";
+        let row = n.db.conn().query_row(sql, [&renamed[..]], |r| r.get(0));
+        row.unwrap()
+    };
+    let (from, to) = two(&mut n, new, A);
+    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+    assert_eq!(head(&n[A]), theirs.to);
+    assert_ne!(name(&n[A]), "Study");
+
+    hears(&mut n[A], &ours);
+    talk(&mut n, &members);
+    assert_eq!(head(&n[A]), ours.to);
+    assert_eq!(name(&n[A]), "Study");
+}
+
 /// **A laptop that names devices it made up keeps whom it fooled**, and nobody else: no
 /// number of words outvotes a roster of any size. Pairing that device again is what
 /// brings it back.
@@ -433,6 +464,49 @@ fn an_honest_race_has_one_head_in_any_order() {
     }
 }
 
+/// **A row that says it replaced something unknown gives way to the proven one.** Whoever
+/// holds the successor's secret can sign such a row and send it first.
+#[test]
+fn a_proven_replacement_takes_the_place_of_an_unproven_one() {
+    let mut n = devices(2);
+    let ours = replaces(&n, LAPTOP, &all_but(&n, n.len()), LOW);
+    let blank = [0u8; 64];
+    let conn = n[B].db.conn();
+    conn.execute(
+        "INSERT INTO identity_transitions
+         (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub, meta_epoch,
+          hlc_physical_ms, hlc_logical, emitter_device_id, payload, prev_sig, next_sig,
+          roster_digest, shares_digest)
+         VALUES (?1, ?2, ?3, ?3, 1, 1, 0, ?2, ?3, ?4, ?4, ?3, ?3)",
+        params![&ours.to[..], &[9u8; 16][..], &blank[..32], &blank[..]],
+    )
+    .unwrap();
+    hears(&mut n[B], &ours);
+    assert_eq!(head(&n[B]), ours.to);
+}
+
+/// **A roster that names only the device it fooled wins nobody else.** Both replacements
+/// are sealed to the code, so nothing calls them contested, and of the devices that both
+/// name, every one followed the laptop's.
+#[test]
+fn a_roster_that_leaves_the_others_out_does_not_win_them() {
+    let mut n = devices(3);
+    let new = n.len() - 1;
+    let members = all_but(&n, LAPTOP);
+    let ours = replaces_and(&n, new, &members, &[], LOW, true);
+    let theirs = replaces_and(&n, LAPTOP, &[LAPTOP, A], &[], HIGH, true);
+    hears(&mut n[A], &theirs);
+    for i in &members {
+        hears(&mut n[*i], &ours);
+        hears(&mut n[*i], &theirs);
+    }
+    talk(&mut n, &members);
+    for i in members {
+        let want = if i == A { &theirs } else { &ours };
+        assert_eq!(head(&n[i]), want.to, "member {i}");
+    }
+}
+
 /// **The replacements a device knows decide with its own first word, and not their
 /// order.** The laptop signs three, with words of the laptop's own.
 #[test]
@@ -503,10 +577,10 @@ fn a_device_that_comes_back_late_reads_the_writers_replacement_first() {
     let theirs = head(&n[LAPTOP]);
     let (from, to) = two(&mut n, LAPTOP, N);
     deliver(&from.e, &from.db, &to.e, &mut to.db, false);
-    let dated = "UPDATE ops SET ts_ms = 1
-                 WHERE target_id = ? AND inner_kind = 'identity.transition'";
+    // Its key too, without which nobody could read the replacement yet.
+    let dated = "UPDATE ops SET ts_ms = 1 WHERE device_id = ?";
     let conn = n[N].db.conn();
-    assert_eq!(conn.execute(dated, [&theirs[..]]).unwrap(), 1);
+    assert!(conn.execute(dated, [&laptop[..]]).unwrap() > 1);
     let Node { e, db } = &mut n[N];
     let record = e.write_stream_snapshot(db, &META_STREAM).unwrap().unwrap();
 

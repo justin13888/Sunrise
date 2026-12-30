@@ -650,7 +650,9 @@ impl Engine {
             let Ok(env) = sunrise_crypto::decode_envelope(&envelope) else {
                 continue;
             };
-            if issued_at.is_some() && issued_at > held_at {
+            // One issued under the identity the device is recorded with is later than the
+            // roster of that identity, which is what recorded it.
+            if issued_at.is_some() && issued_at >= held_at {
                 self.try_control_op(
                     tx,
                     &op,

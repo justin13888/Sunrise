@@ -61,7 +61,9 @@ the recovery code, because then neither shuts out a holder of the code.
 - **Contested:** a device leaves its own for the other only when more than half of the
   devices that its own names followed the other. The maker counts among them.
 - **Not contested:** the one that more of the devices both name followed stands, and the
-  rank breaks a tie. Where nobody has said a word, the rank alone decides, as before.
+  rank breaks a tie. A device never leaves its own where more of the devices that its own
+  names followed that one than the other, so a roster that leaves them out gains nothing.
+  Where nobody has said a word, the rank alone decides, as before.
 
 In both cases **only the devices that one's own replacement names have a say**, less those
 that a later replacement on the same side left out. The other roster gives nobody a say,
