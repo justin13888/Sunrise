@@ -14,7 +14,8 @@ struct NotificationCatalogTests {
         link: String = "sunrise://morning",
         entity: EntityRef? = nil,
         actions: [NotificationAction]? = nil,
-        fireAtMs: Int64 = 1_700_000_000_000
+        fireAtMs: Int64 = 1_700_000_000_000,
+        notice: IdentityNotice? = nil
     ) -> PlannedNotificationItem {
         PlannedNotificationItem(
             identifier: "sunrise.notify.\(NotificationCatalog.tag(of: kind))",
@@ -23,6 +24,7 @@ struct NotificationCatalogTests {
             occurrence: "2023-11-14",
             title: "Good morning",
             body: "Plan your day",
+            notice: notice,
             entity: entity,
             subject: nil,
             count: nil,
@@ -48,6 +50,20 @@ struct NotificationCatalogTests {
                 #expect(registered.actions.map(\.identifier) == actions.map(\.identifier), "\(info.tag)")
             }
         }
+    }
+
+    /// What happened to the account identity comes in parts, and the words are the
+    /// catalog's: every one has a title, and a line that names the device.
+    @Test(arguments: [
+        IdentityNotice.replaced(by: "Old laptop"),
+        .contested(by: "Old laptop", thisDevice: false),
+        .refused(by: "Old laptop"),
+        .removalUnfinished(device: "Old laptop")
+    ])
+    func aNoticeOfTheIdentityIsSaidInTheCatalogsWords(notice: IdentityNotice) {
+        let shown = PlannedNotification(item(.recoveryCode, notice: notice))
+        #expect(!shown.title.isEmpty && shown.title != "Good morning")
+        #expect(shown.body.contains("Old laptop"))
     }
 
     /// The buttons #1485 found missing.

@@ -117,12 +117,13 @@ extension PlannedNotification {
     /// One the core planned. `alert` marks the ones to post now, which wait
     /// only where focus or quiet hours moved them.
     init(_ item: PlannedNotificationItem, alert: Bool = false) {
+        let said = item.notice?.words ?? (item.title, item.body)
         self.init(
             identifier: item.identifier,
             revision: item.revision,
             occurrence: item.occurrence,
-            title: item.title,
-            body: item.body,
+            title: said.0,
+            body: said.1,
             category: ReminderCategory(item.kind, showing: item.actions),
             fireAtMs: item.fireAtMs,
             entity: item.entity ?? "",
@@ -130,6 +131,23 @@ extension PlannedNotification {
             level: item.level,
             postsWhenDue: alert
         )
+    }
+}
+
+extension IdentityNotice {
+    /// The title and the line. The core says what happened to the account identity, and
+    /// the sentence is the catalog's.
+    var words: (String, String) {
+        typealias Words = L10n.Common.IdentityNotice
+        let named = { (name: String?) in name ?? Words.aDevice }
+        return switch self {
+        case let .replaced(by): (Words.replacedTitle, Words.replacedBody(name: named(by)))
+        case .contested(_, thisDevice: true): (Words.contestedTitle, Words.contestedOwnBody)
+        case let .contested(by, _): (Words.contestedTitle, Words.contestedBody(name: named(by)))
+        case let .refused(by): (Words.refusedTitle, Words.refusedBody(name: named(by)))
+        case let .removalUnfinished(device):
+            (Words.unfinishedTitle(name: named(device)), Words.unfinishedBody(name: named(device)))
+        }
     }
 }
 

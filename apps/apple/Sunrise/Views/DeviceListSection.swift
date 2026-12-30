@@ -23,7 +23,7 @@ struct DeviceListSection: View {
 
     @State private var ceremony: RecoveryCodeModel?
     @State private var confirmingNewCode = false
-    @State private var revoking: DeviceListModel.DeviceRow?
+    @State private var revoking: DeviceListModel.Removal?
     @State private var withdrawing: DeviceListModel.DeviceRow?
     /// The name field's text, seeded from the certificate and committed on
     /// Return or when the field loses focus.
@@ -31,6 +31,11 @@ struct DeviceListSection: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
+        IdentitySidesSection(
+            model: model.sides,
+            newCode: model.holdsIdentityKey ? newCode.map { make in { ceremony = make() } } : nil,
+            chosen: { await model.refresh() }
+        )
         Section(L10n.Devices.title) {
             thisDeviceName
             ForEach(model.rows) { row in
@@ -54,7 +59,7 @@ struct DeviceListSection: View {
         .task { await model.refresh() }
         .task { await model.follow() }
         .confirmationDialog(
-            Self.removeConfirmTitle(nickname: revoking?.nickname),
+            Self.removeConfirmTitle(nickname: revoking?.row.nickname),
             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
             titleVisibility: .visible
         ) {
@@ -64,13 +69,13 @@ struct DeviceListSection: View {
             // whoever reads the register later.
             ForEach(RevokeReasonChoice.allCases) { choice in
                 Button(choice.title) {
-                    if let row = revoking { Task { await model.revoke(row, reason: choice.reason) } }
+                    if let row = revoking?.row { Task { await model.revoke(row, reason: choice.reason) } }
                     revoking = nil
                 }
             }
             Button(L10n.Devices.cancel, role: .cancel) { revoking = nil }
         } message: {
-            Text(Self.removeConfirmMessage(retiresCode: revoking?.removalRetiresCode ?? false))
+            Text(Self.removeConfirmMessage(revoking, device: Platform.deviceName))
         }
         .confirmationDialog(
             L10n.Devices.newCodeConfirmTitle,
@@ -112,12 +117,31 @@ struct DeviceListSection: View {
         return L10n.Devices.removeConfirmTitle(name: nickname)
     }
 
-    /// The removal's confirmation. Where it retires the recovery code that comes
-    /// first, because it is the one thing the person has to do something about
-    /// (ADR-0089 §6).
-    nonisolated static func removeConfirmMessage(retiresCode: Bool) -> String {
-        let message = L10n.Devices.removeConfirmMessage
-        return retiresCode ? "\(L10n.Devices.removeRetiresCode)\n\n\(message)" : message
+    /// The removal's confirmation. What the person has to do something about comes first:
+    /// the recovery code ends with it, or it has to be finished on another device
+    /// (ADR-0089 §6). Then that it is better done online, where this device is not.
+    nonisolated static func removeConfirmMessage(
+        _ removal: DeviceListModel.Removal?,
+        device: String
+    ) -> String {
+        var parts: [String] = []
+        if removal?.row.removalRetiresCode == true { parts.append(L10n.Devices.removeRetiresCode) }
+        if removal?.row.removalLeavesIdentity == true {
+            parts.append(L10n.Devices.removeUnfinished(device: device))
+        }
+        parts.append(L10n.Devices.removeConfirmMessage)
+        if removal?.caughtUp == false { parts.append(L10n.Devices.removeOffline) }
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// Whether a row can be removed: one that is not, or whose removal this device can
+    /// finish.
+    nonisolated static func canRemove(_ row: DeviceListModel.DeviceRow) -> Bool {
+        !row.isThisDevice && (!row.revoked || row.removalUnfinished)
+    }
+
+    private func askToRemove(_ row: DeviceListModel.DeviceRow) {
+        Task { revoking = await model.prepareRemoval(row) }
     }
 
     /// The withdrawal confirmation's title, unnamed on the same terms as
@@ -162,8 +186,8 @@ struct DeviceListSection: View {
         }
         .accessibilityIdentifier("devices.row")
         .swipeActions(edge: .trailing) {
-            if !row.isThisDevice && !row.revoked {
-                Button(L10n.Devices.remove, role: .destructive) { revoking = row }
+            if Self.canRemove(row) {
+                Button(L10n.Devices.remove, role: .destructive) { askToRemove(row) }
                     .accessibilityIdentifier("devices.revoke")
             }
             // Only where the core says this device may withdraw: a removal
@@ -175,8 +199,8 @@ struct DeviceListSection: View {
             }
         }
         .contextMenu {
-            if !row.isThisDevice && !row.revoked {
-                Button(L10n.Devices.removeEllipsis, role: .destructive) { revoking = row }
+            if Self.canRemove(row) {
+                Button(L10n.Devices.removeEllipsis, role: .destructive) { askToRemove(row) }
             }
             if row.withdrawable {
                 Button(L10n.Devices.withdrawEllipsis) { withdrawing = row }
@@ -244,6 +268,7 @@ struct DeviceListSection: View {
                 row.revokedByAuthority ? L10n.Devices.markRemovedByAuthority : L10n.Devices.markRemoved
             )
         }
+        if row.revoked, row.removalUnfinished { out.append(L10n.Devices.markUnfinished) }
         if !row.revoked, row.readBounded {
             // The two removal facts have come apart. Since ADR-0041 the
             // register is a fold, so a removal stops being recorded once the
@@ -329,6 +354,11 @@ struct DeviceListSection: View {
                         Button(L10n.Devices.newCodeNow) { ceremony = newCode?() }
                             .accessibilityIdentifier("devices.newCodeNow")
                     }
+                }
+                if done.unfinished {
+                    Text(L10n.Devices.removedUnfinished(name: done.nickname))
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier("devices.removalUnfinished")
                 }
                 authorityNotice(done)
                 Text(done.relayPending ? L10n.Devices.relayPending : L10n.Devices.relayTold)
