@@ -135,7 +135,8 @@ struct RowKeyboardTests {
 
     /// The list on screen holds the keyboard itself, and not one of another tab,
     /// there and back again: iOS ignores a focus that is only set while a
-    /// hardware keyboard is attached (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
+    /// hardware keyboard is attached (#1599). `FocusState` is not asked, for iOS
+    /// 26 keeps none in this window.
     /// That a key then reaches the rows is `PadKeyboardUITests` to show, in the
     /// app: `testRowKeysWorkAfterSwitchingToAnotherList`, on the iPad's list.
     @Test
@@ -145,8 +146,14 @@ struct RowKeyboardTests {
         window.rootViewController = UIHostingController(rootView: TwoTabs(state: state, keyboard: keyboard))
         try await Task.sleep(for: .milliseconds(500))
         for tab in [2, 1, 2] {
+            let before = TestWindow.firstResponder(in: window)
             state.tab = tab
-            let isHeld = await TestWindow.until { TestWindow.firstResponder(in: window) is RowHolder }
+            // The other list, once the hand-off is over: that has the keyboard
+            // let go of first, which on a slow machine comes late.
+            let isHeld = await TestWindow.until {
+                let now = TestWindow.firstResponder(in: window)
+                return now is RowHolder && now !== before && !keyboard.isHandingOff
+            }
             #expect(isHeld, "tab \(tab)")
             try await Task.sleep(for: .milliseconds(500)) // the other list has gone by then
             #expect(TestWindow.firstResponder(in: window) is RowHolder, "tab \(tab)")
