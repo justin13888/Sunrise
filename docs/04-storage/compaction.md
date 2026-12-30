@@ -297,7 +297,8 @@ snapshot first. Then `doc_state` is **joined** into
 the local merge state, every entity it names is re-projected, and each frontier
 device's floor rises to its entry. An entry above the relay's head of its device
 moves nothing: its place is noted as missing, and the state is joined all the same
-([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §8). The driver
+([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §8, which also
+says what is believed where a relay has no heads to give). The driver
 asks for the heads after it fetched the record.
 
 The join folds each row in through the write an op carrying it would have

@@ -291,37 +291,25 @@ writing a record. The writer's signature does not rule that out: a removed devic
 too, where the reader has not heard of the removal, and so does a member that lies. A
 place one too high does the same harm as one that is 2^62 too high.
 
-**A place of another device counts only up to the relay's head of that device**, as `POST
-/api/v1/sync/heads` gives it (§1). Every op a record can honestly state came through the relay, evicted ones
+**A place counts only up to the relay's head of that device**, as `POST /api/v1/sync/heads`
+gives it (§1). Every op a record can honestly state came through the relay, evicted ones
 are in the head, and by §6 the relay takes a device's ops from that device alone. For a
 place above the head, the reader joins the record's state and its ops, leaves its floor
 and its cursor, and notes the place as one that is missing here, as it does for a digest
-that reaches further.
-
-**A place of the reader's own counts up to 2^20 above its last, whatever the relay says**,
-and further only where the relay's head goes further. That is as far as a restore skips
-that cannot read what it replaced (ADR-0079 §5). A vault put back by hand, with no note of
-it, learns only from a record which places it has used. One machine can hold the vault and
-the relay, and both can be put back from backups of one moment. They agree then: the
-session finds nothing lost (§1), and the record of a peer is all that says otherwise.
-Doubted, it would let the device sign places it had used, and the peers would drop those
-edits without a word.
-
-This has a price. A removed device or a member that lies can make a device skip up to 2^20
-of its own places with each record, at any time, and do it again. No edit is lost by that,
-and the device can still write. The others show its log as having a gap, and cannot write a
-record of the stream, until they read a record that device writes. If it is removed or
-gone before that, the gap stays
-([#1654](https://github.com/justin13888/Sunrise/issues/1654)). A gap that is shown and
-closes is better than an edit that is lost silently.
+that reaches further. Its own places are treated like any other's, so a device skips none
+on the word of a record alone. A vault put back by hand still learns from a record which
+places it has used, as long as the relay had those ops.
 
 - **The heads are read after the record**, since the record can state an op that came just
   before it. The relay is asked only where a record states a place the vault does not
-  reach or believe by itself, and once in a sync round for each stream. A record read later in the round that
+  reach, and once in a sync round for each stream. A record read later in the round that
   goes past the answer waits for the next one.
 - **No answer means that nothing of the record is applied.** It is read again later.
-- **Where a relay answers that it has no such route** (404 or 405), a record is believed
-  about the other devices as before. A relay that lies can answer that.
+- **A relay that answers that it has no such route** (404 or 405) is believed as before,
+  except that a place of the reader's own counts at most 2^20 above its last. A relay that
+  lies can answer that. There a lie still hides later edits, and two devices that each
+  skip a place of their own still stop each other from writing records of the stream, until
+  a record can be written past a gap ([#1650](https://github.com/justin13888/Sunrise/issues/1650)).
 - **A place above 2^63 − 2^32 makes a record malformed**, whatever the relay says. No op
   would fit above it, and a device that believed one of its own could not write again.
 - **What a removed device said of another's ops** no longer counts as missing.
@@ -341,6 +329,11 @@ What this does not close:
   that edit. A reader that is behind raises its floor to the place, drops the op when it
   comes, and shows nothing as missing. The heads say how far a log goes and not what is
   in it ([#1653](https://github.com/justin13888/Sunrise/issues/1653)).
+- **A vault file put back by hand beside a relay put back from the same backup** signs
+  places it had used, and the peers drop those edits without a word. The two agree, so §1
+  finds nothing lost, and the relay does not vouch for the record of a peer that says
+  otherwise. ADR-0079 covers a restore through Sunrise, which is the remedy, and not a file
+  that was replaced behind its back ([#1656](https://github.com/justin13888/Sunrise/issues/1656)).
 - **A member can still lie in the state of a record**, and its pin is still taken for
   complete by the others (ADR-0084).
 - **A stream shared by another account** has no such check. The relay answers for the
@@ -350,17 +343,19 @@ What this does not close:
 
 Rejected: ignoring a place above the reader's own last. A vault put back by hand would
 sign its places twice, and nothing would be won for the other devices' places. Rejected:
-believing the reader's own place only up to the relay's head, or above it only while the
-session knows that the relay lost ops. With both put back from one moment it does not
-know. Rejected: only a bound on how far another device's place may be ahead, since a
-small lie hides that device's next edits.
+only a bound on how far a place may be ahead, since a small lie does the same harm.
+Rejected: believing a record about the reader's own places above the relay's head, up to
+the 2^20 a restore skips. It would tell the vault of the case above which places it had
+used. But one record can lie to two devices, each about its own log and by as little as
+one. Once each has written again, each holds an op above the gap in the other's log, and
+neither can write the record that would close it. No record of the stream is written again,
+also after the liar is removed.
 Rejected: a proof in the record, such as the device's signature over its head. It needs a
 new format, and the op at the head may be folded away.
 
 **A vault that believed one before this rule** is not repaired by itself, since the floor
 it had is overwritten. The hole in its log closes for the others once they read a record
-it writes, which they do by themselves. That record can make them skip places of their
-own, as above, and the lie goes no further than that. After that, remove
+it writes, which they do by themselves, and the lie goes no further. After that, remove
 that device and pair it again: a new vault has none of the false floors. In the other
 order the hole stays.
 
