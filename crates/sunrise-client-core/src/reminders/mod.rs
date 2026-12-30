@@ -140,8 +140,10 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// Whether this device made the one it does not follow.
         this_device: bool,
-        /// The devices that its list removed, which does not count on this device.
-        removed: Vec<String>,
+        /// What its list removed, by who did it. That does not count on this device.
+        removed: Vec<sunrise_core::alerts::RemovedBy>,
+        /// How `by` was removed itself, where it was.
+        removal: Option<sunrise_core::alerts::Removal>,
     },
     /// `by` was removed and replaced it, and this device did not take that.
     Refused {

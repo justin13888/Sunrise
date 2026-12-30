@@ -794,9 +794,9 @@ pub const CRYPTO_SUITE_V: u16 = 5;
 /// §Decision 4): `stream_key_holders`, one row per statement that a device
 /// holds a Stream key, with who made it. It is filled from
 /// `stream_key_senders` and `key_envelope_recipients`, which stay and are no
-/// longer read. No projection moves, nor with `69` (#1600), `70` (#1622) and
-/// `71` (#1642, `0071_identity_choices.sql`), which only add tables.
-pub const STORAGE_V: u16 = 71;
+/// longer read. No projection moves, nor with `69` (#1600), `70` (#1622), `71`
+/// (#1642) and `72` (#1652, `identity_removals_shown`), which only add tables.
+pub const STORAGE_V: u16 = 72;
 
 #[cfg(test)]
 mod tests;

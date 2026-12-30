@@ -12,6 +12,8 @@ use sunrise_domain::{
 };
 use sunrise_id::EntityRef;
 
+use crate::alerts::RemovedBy;
+
 /// Read query.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Query {
@@ -954,12 +956,18 @@ pub struct IdentitySide {
     pub devices: Vec<String>,
     /// How many more devices it keeps, which this device does not know.
     pub unknown_devices: usize,
-    /// The devices that the maker or a device on its list removed, where that does not count
-    /// here, by name and short id: this device goes by another list, and may still give them
-    /// its keys.
-    pub removals: Vec<String>,
-    /// How many more of those there are.
+    /// What the maker or a device on its list removed, where that does not count here, by
+    /// who did it: this device goes by another list, and may still give those its keys.
+    /// What the person has not been shown yet comes first.
+    pub removals: Vec<RemovedBy>,
+    /// How many more removals there are.
     pub removals_not_shown: usize,
+    /// How many of them the person was shown when they chose. It grows with each answer.
+    pub removals_answered: usize,
+    /// What is told here, in short: two reads with the same mark tell the person the same.
+    /// It is over ids and facts. A device writes its own name, so one that renames itself
+    /// does not change it, and neither does how many removals are not listed.
+    pub mark: String,
     /// Whether it keeps this device. Where it does not, this device has to be paired
     /// again after it is chosen.
     pub names_this_device: bool,

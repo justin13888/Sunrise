@@ -1163,6 +1163,7 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
          maker_removed_by, maker_removed_here, remover_removed, maker_first_heard_ms, \
          maker_new_after_removal, needs_care, made_at_ms, devices, unknown_devices, \
          removals, removals_not_shown, names_this_device, followed, answered}";
+    const REMOVED: &str = "{by, by_maker, devices}";
     assert!(
         json_contract().contains(SIDE),
         "the page does not document {SIDE}"
@@ -1183,8 +1184,14 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         made_at_ms: 4,
         devices: vec!["Phone".into()],
         unknown_devices: 1,
-        removals: Vec::new(),
+        removals: vec![sunrise_core::alerts::RemovedBy {
+            by: "Phone (0404040404040404)".into(),
+            by_maker: false,
+            devices: vec!["Laptop (0505050505050505)".into()],
+        }],
         removals_not_shown: 0,
+        removals_answered: 0,
+        mark: "00112233445566aa".into(),
         names_this_device: true,
         followed: false,
         answered: false,
@@ -1196,6 +1203,14 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         .cloned()
         .collect();
     assert_eq!(printed, documented_keys(SIDE));
+
+    assert!(
+        json_contract().contains(&format!("`removals` holds `{REMOVED}`")),
+        "the page does not document {REMOVED}"
+    );
+    let removed = row["removals"][0].as_object().expect("an object");
+    let printed: BTreeSet<String> = removed.keys().cloned().collect();
+    assert_eq!(printed, documented_keys(REMOVED));
 }
 
 /// §JSON output is a contract: a name is added, never renamed or removed, and

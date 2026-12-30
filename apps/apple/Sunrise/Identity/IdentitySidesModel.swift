@@ -49,9 +49,12 @@ final class IdentitySidesModel {
     /// A side the person is asked to confirm, and what was on screen then.
     struct Question {
         let side: IdentitySideRow
-        let shown: [EntityRef]
+        /// Every side as it was on screen.
+        let shown: [IdentitySideRow]
         /// Whether this device was up to date, where it would have to be paired again.
         let caughtUp: Bool
+        /// Whether this is put again, since `side` changed while the person read the last one.
+        var again = false
     }
 
     private(set) var rows: [IdentitySideRow] = []
@@ -60,6 +63,11 @@ final class IdentitySidesModel {
     /// The last choice that changed something, until the person dismisses it.
     private(set) var lastChoice: Choice?
     private(set) var errorMessage: String?
+    /// The side that was confirmed, where it had changed since the question. Nothing was
+    /// done, and the person is to choose again.
+    private(set) var changed: EntityRef?
+    /// What to say of the side that was last asked about, where it is not there any more.
+    private(set) var gone: String?
 
     private let source: Source
 
@@ -108,29 +116,50 @@ final class IdentitySidesModel {
         errorMessage = nil
     }
 
-    /// What to ask before `side` is followed or kept. Where this device would have to be
-    /// paired again it sends what it has first, and what is known of `side` is read again
-    /// then. `nil` where that finds it gone.
+    /// What to ask before `side` is followed or kept, as it is known now. Where this device
+    /// would have to be paired again it sends what it has first. `nil` where that finds the
+    /// side gone, which `gone` then says.
     func question(of side: IdentitySideRow) async -> Question? {
-        let shown = rows.map(\.identityRef)
-        guard !side.followed, !side.namesThisDevice else {
-            return Question(side: side, shown: shown, caughtUp: true)
-        }
-        let caughtUp = await source.caughtUp()
+        let shown = rows
+        let staysPaired = side.followed || side.namesThisDevice
+        let caughtUp = staysPaired ? true : await source.caughtUp()
         await refresh()
-        return rows.first { $0.identityRef == side.identityRef }
-            .map { Question(side: $0, shown: shown, caughtUp: caughtUp) }
+        gone = nil
+        guard let now = rows.first(where: { $0.identityRef == side.identityRef }) else {
+            gone = L10n.IdentitySides.gone(name: Self.name(of: side))
+            return nil
+        }
+        return Question(
+            side: now,
+            shown: shown.map { $0.identityRef == now.identityRef ? now : $0 },
+            caughtUp: caughtUp,
+            again: changed == now.identityRef
+        )
     }
 
     /// Follow the side on this device, or keep it where this device follows it already.
-    /// The person is asked again only about one that was not on screen.
-    func choose(_ question: Question) async {
+    /// `false` where nothing was done, and the side is in `changed`.
+    ///
+    /// What arrived while the person read does not count as shown. Where it changed the side
+    /// itself, the question is put again, and once: a removed device could go on changing it,
+    /// and no choice could be made. Any side that changed and is not asked about here is left
+    /// out of what was shown, so the person is told of it later.
+    func choose(_ question: Question) async -> Bool {
         let side = question.side
         do {
-            let codeRetired = try await source.follow(side.identityRef, question.shown)
+            let now = try await source.read()
+            let marks = Dictionary(now.sides.map { ($0.identityRef, $0.mark) }) { first, _ in first }
+            if !question.again, let mark = marks[side.identityRef], mark != side.mark {
+                take(now)
+                changed = side.identityRef
+                return false
+            }
+            let asShown = question.shown.filter { marks[$0.identityRef] == $0.mark }
+            let codeRetired = try await source.follow(side.identityRef, asShown.map(\.identityRef))
+            changed = nil
             let standing = try await source.read()
             take(standing)
-            guard !side.followed else { return }
+            guard !side.followed else { return true }
             lastChoice = Choice(
                 maker: Self.name(of: side),
                 pairAgain: !standing.current,
@@ -139,6 +168,7 @@ final class IdentitySidesModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+        return true
     }
 
     func dismissChoice() {
@@ -186,15 +216,20 @@ final class IdentitySidesModel {
         return out
     }
 
-    /// The removals its list made that do not count here.
+    /// The removals its list made that do not count here, and who made each.
     nonisolated static func removals(of side: IdentitySideRow, device: String) -> [String] {
+        typealias Words = L10n.IdentitySides
         guard !side.removals.isEmpty else { return [] }
-        let named = ListFormatter.localizedString(byJoining: side.removals)
-        var out = [L10n.IdentitySides.removals(devices: named, device: device)]
-        if side.removalsNotShown > 0 {
-            out.append(L10n.IdentitySides.removalsMore(count: Int(side.removalsNotShown)))
+        var out = side.removals.map { removed in
+            let named = ListFormatter.localizedString(byJoining: removed.devices)
+            return removed.byMaker
+                ? Words.removalsByMaker(devices: named)
+                : Words.removalsBy(remover: removed.by, devices: named)
         }
-        return out
+        if side.removalsNotShown > 0 {
+            out.append(Words.removalsMore(count: Int(side.removalsNotShown)))
+        }
+        return out + [Words.removalsNotCounted(device: device)]
     }
 
     /// What a person compares two sides by, one line each.
@@ -217,6 +252,7 @@ final class IdentitySidesModel {
         typealias Words = L10n.IdentitySides
         let side = question.side
         var parts: [String] = []
+        if question.again { parts.append(Words.confirmChanged(device: device, name: name(of: side))) }
         if side.needsCare {
             parts.append(Words.confirmCare(name: name(of: side)))
             let reasons = known(of: side, device: device) + removals(of: side, device: device)

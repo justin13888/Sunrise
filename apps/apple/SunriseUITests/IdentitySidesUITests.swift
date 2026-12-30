@@ -9,6 +9,13 @@ final class IdentitySidesUITests: SunriseUITestCase {
         activate(app.buttons["Settings"].firstMatch, named: "the toolbar's Settings button", timeout: 20)
         chooseBetweenIdentities(reveal: reveal)
     }
+
+    func testASideThatChangesBeforeTheAnswerIsAskedAboutOnceMore() {
+        relaunch(adding: ["-sunrise-ui-test-identity-sides", "-sunrise-ui-test-identity-side-changes"])
+        createVault()
+        activate(app.buttons["Settings"].firstMatch, named: "the toolbar's Settings button", timeout: 20)
+        chooseASideThatChanges(reveal: reveal)
+    }
 }
 
 extension SunriseUITestCase {

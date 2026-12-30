@@ -95,9 +95,30 @@ every device.
   a notice.
 - **The person is asked again** when somebody removes the maker of the one this device goes
   with after they chose it, once for each choice. The notice names who did it and does not say
-  who is right. They are also asked again when a device on another list removes one, and that
-  does not count here, but only where they answered with no such removal of that list in view.
-  After an answer with one in view, later ones are listed with the choice and raise no question.
+  who is right.
+- **They are asked again about a removal by a device on another list**, which does not count
+  here, for each that they were not shown before. Each is named with the device that made it,
+  and it is said whether that device made the list. A list is its maker's word, so a removed
+  device can put an honest one on its own.
+  - What was shown is kept as one device *by* another (`identity_removals_shown`). A removed
+    device that names the phone first does not use up the question about the honest removal.
+  - They are asked about eight by one device on one list, and the rest is only listed. The
+    limit is each device's own, so a removed one cannot use up an honest one's.
+  - About a list whose maker counts as removed here they are asked once more, and the notice
+    says who removed that device. It is most likely the removed one, which must not go on
+    asking. But on a device that was fooled the false list can have removed the honest one.
+    What comes after that question is only listed.
+- **What arrives while they read does not count as shown.** The clients read the lists again
+  before they submit. If the chosen one is not as it was shown, they say so and ask again.
+  - They compare a mark that the core makes of ids and facts. A device writes its own name,
+    so one that renames itself changes nothing.
+  - They ask again once. A removed device could go on sending removals, and no choice could
+    be made. If the list changed once more, the choice is made, and what is new about that
+    list does not count as shown.
+
+  In the apps any other that changed is left out of what was shown, so it is asked about
+  later. The command line takes back a mark that it printed with the question, and lists the
+  others as they are after the choice.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
@@ -261,6 +282,7 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   arrived, with whether the person was shown it; and when a device was first heard of, which
   is not known of one from before. All are local and do not sync. The document schema does not change, and
   no floor is raised.
+- `STORAGE_V` 72: `identity_removals_shown`, which is local too and starts empty.
 - Two devices with the same ops can follow different replacements. Before, the ops alone
   decided, and that was what the attack used.
 - Removing a device that another device paired costs the person a new recovery code.

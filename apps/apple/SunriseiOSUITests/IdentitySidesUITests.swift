@@ -9,4 +9,11 @@ final class IdentitySidesUITests: SunriseUITestCase {
         openSettings()
         chooseBetweenIdentities { self.reveal($0, named: $1) }
     }
+
+    func testASideThatChangesBeforeTheAnswerIsAskedAboutOnceMore() {
+        relaunch(adding: ["-sunrise-ui-test-identity-sides", "-sunrise-ui-test-identity-side-changes"])
+        createVault()
+        openSettings()
+        chooseASideThatChanges { self.reveal($0, named: $1) }
+    }
 }

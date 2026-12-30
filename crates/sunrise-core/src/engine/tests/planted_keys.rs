@@ -29,6 +29,7 @@ mod older_build;
 mod passed_gap;
 mod passed_on;
 mod pinned;
+mod removals;
 mod resting;
 mod retired;
 mod unheard;
