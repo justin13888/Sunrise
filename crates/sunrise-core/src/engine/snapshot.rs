@@ -102,7 +102,7 @@ const SIG_CONTEXT: &[u8] = b"sunrise.snapshot.sig.v1";
 /// A stream and its snapshot record, verbatim.
 pub type StreamRecord = ([u8; 16], Vec<u8>);
 
-/// What [`Engine::apply_snapshot_into`] did with a record.
+/// What [`Engine::apply_snapshot`] did with a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotApplied {
     /// The state was joined in and the stream's floors rose to the frontier.
@@ -114,7 +114,7 @@ pub enum SnapshotApplied {
     },
     /// This replica's own prefix already reaches every frontier entry, so the
     /// record holds nothing it lacks. Nothing was written. Or it does so but for
-    /// entries that are not believed ([`RelayReach`]): then the record's state
+    /// entries that are not believed (`RelayReach`): then the record's state
     /// was joined, and no floor rose.
     Covered,
     /// No key this replica holds at the record's epoch. Nothing was written;
@@ -129,7 +129,7 @@ pub enum SnapshotApplied {
     },
 }
 
-/// Which check [`Engine::apply_snapshot_into`] refused a record at. Each says
+/// Which check [`Engine::apply_snapshot`] refused a record at. Each says
 /// whether this replica's refusal of the same bytes can ever become untrue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotRefusal {
@@ -892,12 +892,12 @@ impl Engine {
         Ok(true)
     }
 
-    /// [`Self::apply_snapshot_into`], from a relay that cannot say how far it
+    /// `apply_snapshot_into`, from a relay that cannot say how far it
     /// reaches. Returns the events too. For the fuzzer and tests: a session asks
-    /// the relay ([`RelayReach`]).
+    /// the relay (`RelayReach`).
     ///
     /// # Errors
-    /// Those of [`Self::apply_snapshot_into`].
+    /// Those of `apply_snapshot_into`.
     pub fn apply_snapshot(
         &self,
         db: &mut Db,
