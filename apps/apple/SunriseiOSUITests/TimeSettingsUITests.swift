@@ -18,7 +18,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
     func testAHomeZoneIsSearchedForAndShownOnTheCalendar() throws {
         createVault()
         openSettingsOnAnyDevice()
-        let zone = app.buttons["time.home-zone"].firstMatch
+        let zone = app.buttons["time.home-zone"]
         reveal(zone, named: "the home time zone row")
         activate(zone, named: "the home time zone row")
 
@@ -47,7 +47,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
     func testTheWeekStartIsChosen() throws {
         createVault()
         openSettingsOnAnyDevice()
-        let start = app.buttons["time.week-start"].firstMatch
+        let start = app.buttons["time.week-start"]
         reveal(start, named: "the week start picker")
         activate(start, named: "the week start picker")
         activate(app.buttons["Monday"].firstMatch, named: "Monday in the picker")
@@ -63,7 +63,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
     func testAWeekdaysHoursAreSwitchedOnInSettings() throws {
         createVault()
         openSettingsOnAnyDevice()
-        let monday = app.switches["day-schedule.2"].firstMatch
+        let monday = app.switches["day-schedule.2"]
         reveal(monday, named: "Monday's switch")
         activate(monday.switches.firstMatch, named: "Monday's switch")
         XCTAssertTrue(waitUntil(timeout: 10) { monday.value as? String == "1" }, "switched on")
@@ -97,7 +97,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
     func testADateIsAddedInSettings() throws {
         createVault()
         openSettingsOnAnyDevice()
-        let add = app.buttons["day-schedule.add-date"].firstMatch
+        let add = app.buttons["day-schedule.add-date"]
         reveal(add, named: "Add a date")
         activate(add, named: "Add a date")
         XCTAssertTrue(app.datePickers.firstMatch.appears(within: 10), "the sheet asks which date")
@@ -113,7 +113,7 @@ final class TimeSettingsUITests: SunriseUITestCase {
     func testAddingADateThatHasAnEntryShowsIt() throws {
         createVault()
         openSettingsOnAnyDevice()
-        let add = app.buttons["day-schedule.add-date"].firstMatch
+        let add = app.buttons["day-schedule.add-date"]
         reveal(add, named: "Add a date")
         activate(add, named: "Add a date")
         let now = app.descendants(matching: .any)["day-schedule.date-now"].firstMatch

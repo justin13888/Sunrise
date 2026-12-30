@@ -55,11 +55,14 @@ The list is `ipad_tests` in the `ios-app` task:
 - the accessibility audits of Calendar, Browse, the calendar's task tray, Upcoming's three grids, and the
   palette and the `?` sheet at the largest text size. An iPad lays the first two out differently, and only an
   iPad has the others;
-- seven of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
-  a task placed from the tray, the tray's row after the `?` sheet closes, the palette's Return, `?` on the
-  calendar, and ⌘. out of the capture field;
+- nine of `PadCommandUITests`, which an iPhone skips: a key changed in Settings, a planning key on a block,
+  a task placed from the tray, Down past the tray's foot, `?` with Place set to `/`, the tray's row after the
+  `?` sheet closes, the palette's Return, `?` on the calendar, and ⌘. out of the capture field;
 - four of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, ⌘K on Search,
   and `?` and a row's keys after a switch to a list.
+
+The pass gives its simulator the US region and keyboard, as another region's keys can type other characters. They
+stay set afterwards, on a laptop's simulator too, which restarts once for them.
 
 It also runs one unit suite, `HeldFocusTests`: tests there attach a hardware keyboard, which changes nothing
 on an iPhone. CI has only an iPadOS 26 simulator until it has Xcode 27 (#1458), and there blocks and tray rows take
@@ -76,7 +79,7 @@ for the build. The task prints what each pass took. To keep that job short these
 - The span chips of Upcoming's grids. The grids' audit presses the same chips.
 - The audits of the palette and the `?` sheet at the default text size, of the shortcuts, and of the task
   tray at the largest, for their time.
-- The other seven of `PadCommandUITests`, for their time. Vim's keys, a drag from the tray and a symbol as a
+- The other six of `PadCommandUITests`, for their time. Vim's keys, a drag from the tray and a symbol as a
   planning key are among them.
 - The other five of `PadKeyboardUITests`, `PadCoveredRowsUITests` and `PadLongListUITests`, for their time.
 

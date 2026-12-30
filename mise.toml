@@ -1321,6 +1321,7 @@ ipad_tests=(
   PadCommandUITests/testATaskIsPlacedFromTheTrayByKeyboard
   PadCommandUITests/testCommandPeriodLeavesTheCaptureField
   PadCommandUITests/testDownWalksTheTrayPastItsFoot
+  PadCommandUITests/testPlaceSetToSlashLeavesTheQuestionMark
   PadCommandUITests/testReturnRunsThePalettesCommand
   PadCommandUITests/testTheCalendarAnswersAQuestionMarkAndThePaletteTypesIt
   PadCommandUITests/testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet
@@ -1339,6 +1340,18 @@ if [ "$pass" = both ]; then
   start_boot "$ipad_udid"
   finish_boot "$ipad_sim ($ipad_udid)"
   echo "$ipad_sim booted in $((SECONDS - ipad_started))s"
+fi
+# The US region and keyboard: a simulator takes the Mac's, and where a region has
+# several layouts iPadOS can change between them during a test, so that a key
+# types another character (#1657). iPadOS 27.0 goes by the region, and only
+# after a restart. Both stay set, so only the first pass on a simulator restarts it.
+region="$(xcrun simctl spawn "$ipad_udid" defaults read -g AppleLocale 2>/dev/null || true)"
+xcrun simctl spawn "$ipad_udid" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=US"
+if [ "$region" != en_US ]; then
+  xcrun simctl spawn "$ipad_udid" defaults write -g AppleLocale en_US
+  xcrun simctl shutdown "$ipad_udid"
+  start_boot "$ipad_udid"
+  finish_boot "$ipad_sim ($ipad_udid)"
 fi
 ipad_status=0
 xcodebuild test-without-building \\
