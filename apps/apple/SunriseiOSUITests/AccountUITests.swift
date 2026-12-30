@@ -256,9 +256,9 @@ extension SunriseUITestCase {
     /// `orOfTheOnlyList` takes a list that is alone whatever it says.
     private func shownPartOfTheForm(orOfTheOnlyList takesAny: Bool = false) -> CGRect? {
         let lists = app.collectionViews.allElementsBoundByIndex
-        let inFront = lists.first { list in
-            list.isHittable || list.cells.allElementsBoundByIndex.contains(where: \.isHittable)
-        }
+        // Every list first, as the cells of a long one behind take a while to ask.
+        let inFront = lists.first(where: \.isHittable)
+            ?? lists.first { $0.cells.allElementsBoundByIndex.contains(where: \.isHittable) }
         guard let frame = (inFront ?? (takesAny && lists.count == 1 ? lists.first : nil))?.frame
         else { return nil }
         let above = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY)
