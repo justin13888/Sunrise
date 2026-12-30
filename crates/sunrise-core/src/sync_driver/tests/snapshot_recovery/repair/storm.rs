@@ -139,6 +139,11 @@ impl Storm {
             copy,
             account,
         };
+        {
+            let mut relay = it.relay.lock();
+            relay.heads = Some(Ok(std::collections::HashMap::new()));
+            relay.counts = super::super::relay::Counts::Everything;
+        }
         // Something of the revoked device's own is in the account.
         it.write(revoked).await;
         for d in 0..4 {
@@ -196,8 +201,19 @@ impl Storm {
                     unread.push(self.ops.len());
                 }
             }
-            self.ops.push(op);
+            self.take(op);
         }
+    }
+
+    /// The relay has `op`, and says so when it is asked how far it reaches.
+    fn take(&mut self, op: Vec<u8>) {
+        let env = sunrise_crypto::decode_envelope(&op).unwrap();
+        if let Some(Ok(heads)) = &mut self.relay.lock().heads {
+            let head = heads.entry(INBOX).or_default().entry(env.device_id);
+            let head = head.or_default();
+            *head = env.seq.max(*head);
+        }
+        self.ops.push(op);
     }
 
     /// What `d`'s log keeping wrote reaches the relay.
@@ -249,7 +265,7 @@ impl Storm {
                 // The relay sends a device what is signed as its own, too.
                 for op in ops {
                     self.unread[self.copied].push(self.ops.len());
-                    self.ops.push(op);
+                    self.take(op);
                 }
             }
             Step::Read(d, n) => self.read(self.member(d), n).await,
@@ -268,13 +284,8 @@ impl Storm {
             Step::Forge(how) => {
                 let writer = self.core(self.revoked);
                 let record = record_of(writer, INBOX);
-                // A member that has not heard believes the revoked device, for good where
-                // the lie is about its own place (#1648).
-                let believed = self.deaf.as_ref().is_some_and(deaf::Deaf::trusts);
                 let mut forged = match how % 4 {
-                    1 if !believed => {
-                        writer.reclaimed_snapshot(&record, 1, |_, seq, _| *seq = u64::MAX >> 2)
-                    }
+                    1 => writer.reclaimed_snapshot(&record, 1, |_, seq, _| *seq = u64::MAX >> 2),
                     2 => writer.reclaimed_snapshot(&record, 1, |_, _, root| root[0] ^= 1),
                     _ => record,
                 };

@@ -104,6 +104,10 @@ What this slice delivers is the **key hierarchy that makes any of it expressible
 
 [ADR-0086 §6](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md#6-any-device-tells-it-again-which-devices-are-revoked) decides how the relay is told, and what can hold that up.
 
+**Residual: a removed device or a lying member can still say false things of a Stream in a snapshot record.** How far each device's ops go in it is believed only as far as the relay had ops of that device, so a lie no longer hides later edits above the relay's head or makes a device skip places ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §8). A record that states no more than that and leaves an edit out still hides it from a device that is behind ([#1653](https://github.com/justin13888/Sunrise/issues/1653)). A lie can do all of it with a relay that works with the liar or that does not require signed requests, which is how a single-tenant self-hosted one runs, with one too old to be asked, and in a Stream another account shares. What the record says of the tasks themselves is believed from any member.
+
+**Residual: a vault file put back by hand beside a relay put back from the same backup loses later edits.** The two agree with each other, so the device signs places it had used, and the other devices drop those edits without a word. A restore through Sunrise does not have this ([ADR-0079](../11-adr/0079-a-restore-never-reuses-a-sequence-number.md)); a file that was replaced behind its back does ([#1656](https://github.com/justin13888/Sunrise/issues/1656)).
+
 - Optional periodic re-auth (passphrase / biometric) before plaintext is decrypted on disk.
 - OS keystore (Keychain / Keystore / TPM) for at-rest protection of device keys; unlocked only with user presence on platforms that support it. The web client has none ([A7](#a7-lost--stolen-device-with-weak-unlock)).
 

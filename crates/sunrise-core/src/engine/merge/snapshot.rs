@@ -313,8 +313,10 @@ fn register_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
 enum Scope<'a> {
     /// The rows a stream's ops wrote: a snapshot's `doc_state`.
     Stream(&'a [u8; 16]),
-    /// The rows written by ops a compaction floor covers, in every stream:
-    /// the base [`dump_compacted_base`] hands a projection rebuild.
+    /// The rows no op in the log makes again, in every stream: those of ops a
+    /// compaction floor covers, and those a record brought whose ops no floor
+    /// covers (ADR-0086 §8, or a fork's other side). It is the base
+    /// [`dump_compacted_base`] hands a projection rebuild.
     Compacted,
 }
 
@@ -325,9 +327,13 @@ impl Scope<'_> {
         match self {
             Scope::Stream(_) => format!("m.{stream} = ?1"),
             Scope::Compacted => format!(
-                "EXISTS (SELECT 1 FROM compaction_floor f
-                         WHERE f.stream_id = m.{stream} AND f.device_id = m.{device}
-                           AND m.{seq} <= f.seq)"
+                "(EXISTS (SELECT 1 FROM compaction_floor f
+                          WHERE f.stream_id = m.{stream} AND f.device_id = m.{device}
+                            AND m.{seq} <= f.seq)
+                  OR (m.{device} IS NOT NULL AND NOT EXISTS (
+                          SELECT 1 FROM ops o
+                          WHERE o.stream_id = m.{stream} AND o.device_id = m.{device}
+                            AND o.seq = m.{seq})))"
             ),
         }
     }
@@ -372,8 +378,8 @@ pub(in crate::engine) fn dump_stream_state(
 }
 
 /// The state a projection rebuild cannot re-derive from `ops`, as one
-/// `doc_state`: every row an op at or below a `compaction_floor` wrote, in
-/// every stream, every OR-set remove, and the whole bookkeeping of each entity
+/// `doc_state`: every row an op at or below a `compaction_floor` wrote, and
+/// every row whose op is not in the log, in every stream, every OR-set remove, and the whole bookkeeping of each entity
 /// those rows, or a covered create, legacy or head stamp, belong to.
 ///
 /// Compaction deleted those ops after folding them (ADR-0059), and a replica

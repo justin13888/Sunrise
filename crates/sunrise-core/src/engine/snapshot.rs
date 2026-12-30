@@ -51,6 +51,8 @@
 //!    own chain root there. A snapshot that disagrees is of a different
 //!    history, and is refused. A device that has to replace or catch up from
 //!    such a record joins its state all the same ([`Engine::join_fork`]).
+//! 6. An entry counts no further than the relay had ops of its device
+//!    ([`RelayReach`]).
 //!
 //! The snapshot's state is attested by its writer's signature and by nothing
 //! finer: the ops it folded are gone, so no single write in it can be
@@ -58,9 +60,13 @@
 //! the reason only a current member's snapshot is accepted.
 
 mod pin;
+mod reach;
 
 use self::pin::{cursor, disagreeing, holds_above_prefix};
 pub(crate) use self::pin::{ForkJoined, PinClaim, PinMemory};
+pub(crate) use self::reach::RelayReach;
+
+use std::collections::BTreeSet;
 
 use ciborium::value::Value;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -74,7 +80,7 @@ use sunrise_crypto::{
 };
 use sunrise_storage::{Db, DbError};
 
-use super::chain::{frontier, held_op_hash, settle_below_floor};
+use super::chain::{claim_missing, frontier, held_op_hash, settle_below_floor};
 use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Floor, Reach};
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
@@ -107,7 +113,9 @@ pub enum SnapshotApplied {
         retained: usize,
     },
     /// This replica's own prefix already reaches every frontier entry, so the
-    /// record holds nothing it lacks. Nothing was written.
+    /// record holds nothing it lacks. Nothing was written. Or it does so but for
+    /// entries that are not believed (`RelayReach`): then the record's state
+    /// was joined, and no floor rose.
     Covered,
     /// No key this replica holds at the record's epoch. Nothing was written;
     /// apply it again once the key has arrived.
@@ -342,6 +350,9 @@ fn parse(record: &[u8]) -> Result<Record, EngineError> {
         .map(Entry::from_value)
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| malformed("frontier entry"))?;
+    if entries.iter().any(|e| e.floor.seq > reach::MAX_PLACE) {
+        return Err(malformed("a place no op fits above"));
+    }
     Ok(Record {
         stream_id: fixed(field(1)?).ok_or_else(|| malformed("stream_id"))?,
         epoch: as_u64(field(2)?)
@@ -366,6 +377,12 @@ fn parse(record: &[u8]) -> Result<Record, EngineError> {
 }
 
 impl Record {
+    /// The entries, but for those of the devices in `beyond`.
+    fn believed(&self, beyond: &BTreeSet<[u8; 16]>) -> Vec<Entry> {
+        let known = |e: &&Entry| !beyond.contains(&e.device);
+        self.entries.iter().filter(known).copied().collect()
+    }
+
     /// Fields `1..=n`, in key order, for the AAD (`n = 8`) and the signature
     /// (`n = 9`).
     fn through(&self, n: u64) -> Vec<(Value, Value)> {
@@ -886,11 +903,28 @@ impl Engine {
         Ok(true)
     }
 
+    /// `apply_snapshot_into`, from a relay that cannot say how far it
+    /// reaches. Returns the events too. For the fuzzer and tests: a session asks
+    /// the relay (`RelayReach`).
+    ///
+    /// # Errors
+    /// Those of `apply_snapshot_into`.
+    pub fn apply_snapshot(
+        &self,
+        db: &mut Db,
+        record: &[u8],
+    ) -> Result<(SnapshotApplied, Vec<DomainEvent>), EngineError> {
+        let mut events = Vec::new();
+        let outcome = self.apply_snapshot_into(db, record, &RelayReach::NoRoute, &mut events)?;
+        Ok((outcome, events))
+    }
+
     /// Apply a snapshot record: check it (see the module docs), apply the
     /// retained ops it carries through the ordinary receive path, then join
     /// its state into this replica's and raise each frontier device's floor
-    /// to its entry. Returns what happened and the events the caller would
-    /// broadcast.
+    /// to its entry, or not at all where `reach` does not vouch for that. Returns
+    /// what happened. The events the caller would broadcast are appended to
+    /// `events`, with those of the ops a refused record carried.
     ///
     /// Applying a record twice, or one older than what this replica holds, is
     /// harmless: the join is idempotent and a floor never falls.
@@ -911,25 +945,11 @@ impl Engine {
     /// [`EngineError::UnknownDevice`] when a carried op's writer has no cert
     /// here yet, in which case no floor rose and the record can be applied
     /// again; storage failures.
-    pub fn apply_snapshot(
-        &self,
-        db: &mut Db,
-        record: &[u8],
-    ) -> Result<(SnapshotApplied, Vec<DomainEvent>), EngineError> {
-        let mut events = Vec::new();
-        let outcome = self.apply_snapshot_into(db, record, &mut events)?;
-        Ok((outcome, events))
-    }
-
-    /// [`Self::apply_snapshot`], appending the events to `events`, which has
-    /// those of the ops a refused record carried as well.
-    ///
-    /// # Errors
-    /// Those of [`Self::apply_snapshot`].
     pub(crate) fn apply_snapshot_into(
         &self,
         db: &mut Db,
         record: &[u8],
+        reach: &RelayReach,
         events: &mut Vec<DomainEvent>,
     ) -> Result<SnapshotApplied, EngineError> {
         let rec = parse(record)?;
@@ -989,10 +1009,27 @@ impl Engine {
             return Ok(SnapshotApplied::Pending { missing });
         }
 
-        let joined = in_tx(db, |tx| {
-            self.join_record(tx, LogKeys::Account, &rec, &doc_state, record, now_ms)
+        let (joined, raised) = in_tx(db, |tx| {
+            let beyond = self.beyond(tx, &rec, reach)?;
+            if beyond.is_empty() {
+                let keys = LogKeys::Account;
+                let joined = self.join_record(tx, keys, &rec, &doc_state, record, now_ms)?;
+                return Ok((joined, true));
+            }
+            // Not kept as the stream's latest: it says more than is believed.
+            let kept = rec.believed(&beyond);
+            let mut raised = false;
+            for e in &kept {
+                raised |= cursor(tx, &rec.stream_id, &e.device)? < e.floor.seq;
+            }
+            let joined = self.join_state(tx, LogKeys::Account, &rec, &kept, &doc_state, now_ms)?;
+            note_beyond(tx, &rec, &beyond)?;
+            Ok((joined, raised))
         })?;
         events.extend(joined.1);
+        if !raised {
+            return Ok(SnapshotApplied::Covered);
+        }
         tracing::info!(
             ev = "core.snapshot.applied",
             stream_h = hex_short(&rec.stream_id),
@@ -1100,7 +1137,7 @@ impl Engine {
     }
 
     /// Join `snap`, read from `record` by [`Self::open_shared_snapshot`],
-    /// into a share's `replica`, as [`Self::apply_snapshot`] joins one into
+    /// into a share's `replica`, as [`Self::apply_snapshot_into`] joins one into
     /// the vault: the signature is checked under the writer `keys` believe,
     /// the frontier against the replica's own chain, and the replica's floors
     /// and cursors rise to it. Its held groups are completed under `keys`.
@@ -1212,6 +1249,27 @@ pub(crate) fn covers(own: &[u8], pinned: &[u8]) -> bool {
                 .iter()
                 .any(|o| o.device == p.device && o.floor.seq >= p.floor.seq)
         })
+}
+
+/// Note each place of `beyond` in `rec` as one its writer says is missing here,
+/// as a digest does that reaches further than this replica.
+fn note_beyond(
+    tx: &Transaction<'_>,
+    rec: &Record,
+    beyond: &BTreeSet<[u8; 16]>,
+) -> rusqlite::Result<()> {
+    for e in rec.entries.iter().filter(|e| beyond.contains(&e.device)) {
+        tracing::warn!(
+            ev = "core.snapshot.place_not_believed",
+            stream_h = hex_short(&rec.stream_id),
+            sender_h = hex_short(&rec.generated_by),
+            subject_h = hex_short(&e.device),
+            seq = e.floor.seq,
+            "a snapshot record says it has ops of a device that the relay never had"
+        );
+        claim_missing(tx, &rec.stream_id, &rec.generated_by, &e.frontier_entry())?;
+    }
+    Ok(())
 }
 
 /// How far `record` says it reaches, or `None` where it is no record of

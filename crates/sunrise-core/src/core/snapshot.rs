@@ -4,7 +4,9 @@
 use super::{Core, CoreError};
 #[cfg(doc)]
 use crate::engine::Engine;
-use crate::engine::{EngineError, ForkJoined, RevisedBy, SnapshotApplied, SnapshotRefusal};
+use crate::engine::{
+    EngineError, ForkJoined, RelayReach, RevisedBy, SnapshotApplied, SnapshotRefusal,
+};
 use crate::snapshot_sync::Publishable;
 
 /// What reading a snapshot record the relay pins came to, for a device that
@@ -51,23 +53,25 @@ impl Core {
     }
 
     /// Apply a snapshot record another device wrote, and broadcast what it
-    /// changed on `changes()`. See [`Engine::apply_snapshot`] for the checks
-    /// and for what each outcome means.
+    /// changed on `changes()`. See [`Engine::apply_snapshot_into`] for the checks
+    /// and for what each outcome means. `reach` is what the relay answered after
+    /// the record was fetched.
     ///
     /// # Errors
     /// [`CoreError::Closed`] after close; [`EngineError::SnapshotRefused`] for
     /// a record that is malformed, forged or of another history; storage
     /// failures.
-    pub fn apply_stream_snapshot(
+    pub(crate) fn apply_record(
         &self,
         record: &[u8],
-    ) -> Result<crate::engine::SnapshotApplied, CoreError> {
+        reach: &RelayReach,
+    ) -> Result<SnapshotApplied, CoreError> {
         self.ensure_open()?;
         let mut events = Vec::new();
         let outcome = {
             let mut db = self.db.lock();
             self.engine
-                .apply_snapshot_into(&mut db, record, &mut events)
+                .apply_snapshot_into(&mut db, record, reach, &mut events)
         };
         // A refused record can have carried ops that were applied.
         for ev in events {
@@ -81,15 +85,32 @@ impl Core {
     ///
     /// # Errors
     /// Those of [`Engine::join_fork`].
-    pub(crate) fn join_fork(&self, record: &[u8]) -> Result<ForkJoined, CoreError> {
+    pub(crate) fn join_other_history(
+        &self,
+        record: &[u8],
+        reach: &RelayReach,
+    ) -> Result<ForkJoined, CoreError> {
         let mut events = Vec::new();
         let joined = self
             .engine
-            .join_fork(&mut self.db.lock(), record, &mut events);
+            .join_fork(&mut self.db.lock(), record, reach, &mut events);
         for ev in events {
             let _ = self.changes_tx.send(ev);
         }
         Ok(joined?)
+    }
+
+    /// [`Engine::states_beyond`].
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn states_beyond(
+        &self,
+        record: &[u8],
+        reach: Option<&RelayReach>,
+    ) -> Result<bool, CoreError> {
+        let mut db = self.db.lock();
+        Ok(self.engine.states_beyond(&mut db, record, reach)?)
     }
 
     /// The snapshot records this replica should publish now (ADR-0068): each
@@ -128,19 +149,23 @@ impl Core {
     }
 
     /// Read `record`, which the relay pins: apply it through
-    /// [`Core::apply_stream_snapshot`]'s checks, and say what that leaves of
+    /// [`Core::apply_record`]'s checks, and say what that leaves of
     /// the pin. Every way a record can be refused is named here, so that a new
     /// one has to be placed on one side or the other.
     ///
     /// # Errors
     /// A failure of this vault's own, such as storage, which says nothing about
     /// the record.
-    pub(crate) fn read_pinned_snapshot(&self, record: &[u8]) -> Result<PinRead, CoreError> {
-        let read = match self.apply_stream_snapshot(record) {
+    pub(crate) fn read_pinned_snapshot(
+        &self,
+        record: &[u8],
+        reach: &RelayReach,
+    ) -> Result<PinRead, CoreError> {
+        let read = match self.apply_record(record, reach) {
             Err(CoreError::Engine(EngineError::SnapshotRefused {
                 kind: SnapshotRefusal::OtherHistory,
                 ..
-            })) => match self.join_fork(record) {
+            })) => match self.join_other_history(record, reach) {
                 Ok(fork) if fork.missing == 0 => return Ok(PinRead::Joined(fork)),
                 Ok(fork) => Ok(SnapshotApplied::Pending {
                     missing: fork.missing,
@@ -202,6 +227,26 @@ impl Core {
 
 #[cfg(test)]
 impl Core {
+    /// [`Self::apply_record`], from a relay that cannot say how far it reaches.
+    pub(crate) fn apply_stream_snapshot(
+        &self,
+        record: &[u8],
+    ) -> Result<SnapshotApplied, CoreError> {
+        self.apply_record(record, &RelayReach::NoRoute)
+    }
+
+    /// [`Self::read_pinned_snapshot`], from a relay as in
+    /// [`Self::apply_stream_snapshot`].
+    pub(crate) fn read_pin_unasked(&self, record: &[u8]) -> Result<PinRead, CoreError> {
+        self.read_pinned_snapshot(record, &RelayReach::NoRoute)
+    }
+
+    /// [`Self::join_other_history`], from a relay as in
+    /// [`Self::apply_stream_snapshot`].
+    pub(crate) fn join_fork(&self, record: &[u8]) -> Result<ForkJoined, CoreError> {
+        self.join_other_history(record, &RelayReach::NoRoute)
+    }
+
     /// [`Engine::resealed_snapshot`] of this vault's engine.
     pub(crate) fn resealed_snapshot(
         &self,

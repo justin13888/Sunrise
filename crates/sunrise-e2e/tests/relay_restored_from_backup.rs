@@ -148,9 +148,11 @@ async fn a_relay_restored_from_a_backup_gets_acknowledged_ops_back() {
     close(b).await;
 }
 
-/// The writer never comes back. Another device holds what it wrote, and gives
-/// the relay a snapshot record with it. A device that was away then learns from
-/// that one's next edit that something is missing, and finds the record.
+/// The writer does not come back at first. Another device holds what it wrote, and
+/// gives the relay a snapshot record with it. A device that was away then learns from
+/// that one's next edit that something is missing, and finds the record. The relay
+/// does not have the ops the record states, so the device has the edits and says that
+/// the ops are missing, until the writer is back and the relay has them again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_gives_back_what_another_wrote_and_the_relay_lost() {
     let (data, backup) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -206,7 +208,16 @@ async fn a_device_gives_back_what_another_wrote_and_the_relay_lost() {
     let c = open_synced_core(dir_c.path(), ROOT, addr, clock.clone()).await;
     wait_tasks_converge(&b, &c, 5, TIMEOUT).await;
     assert_eq!(canonical_tasks(&b).await, canonical_tasks(&c).await);
-    assert_eq!(status(&c).await.missing_ops, 0, "and knows of nothing else");
+    assert_ne!(status(&c).await.missing_ops, 0, "it shows the gap");
+
+    let a = open_synced_core(dir_a.path(), ROOT, addr, clock.clone()).await;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while status(&c).await.missing_ops > 0 {
+        assert!(tokio::time::Instant::now() < deadline, "the gap stays");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(canonical_tasks(&b).await, canonical_tasks(&c).await);
+    close(a).await;
     close(b).await;
     close(c).await;
 }

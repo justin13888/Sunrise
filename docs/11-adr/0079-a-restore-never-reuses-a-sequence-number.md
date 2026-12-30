@@ -75,7 +75,8 @@ file that cannot be read would have shown it.
   [ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §4 the gap is
   shown as skipped and peers no longer re-fetch its later ops on every catch-up.
   Compaction still waits for it, and no snapshot record of the stream can be
-  written. Removing and pairing the device again clears that. A vault that truly never synced pays the same for
+  written by a device that holds an op above the gap. Removing the device does not
+  clear that, and neither does pairing it again. A vault that truly never synced pays the same for
   an unreadable or missing file, because nothing can tell the two apart.
 - After an unreadable replacement, a Stream key this device minted after the
   copy and never sent is gone, and so is what was written under it.

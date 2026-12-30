@@ -31,10 +31,6 @@ impl Deaf {
         }
     }
 
-    pub(super) const fn trusts(&self) -> bool {
-        self.trusts
-    }
-
     pub(super) const fn hears(&self) -> bool {
         self.hears
     }

@@ -35,6 +35,10 @@ pub(super) struct EvictingRelay {
     /// How far its log reaches: `None` where it is too old to be asked, and an
     /// error where it does not answer.
     pub(super) heads: Option<Result<sunrise_sync::RelayHeads, ()>>,
+    /// Whether that request is among the calls `fails_after` counts.
+    pub(super) counts: Counts,
+    /// How often it was asked that.
+    pub(super) head_asks: u32,
     /// When it ends the connection.
     pub(super) drops: Option<Drops>,
     /// The envelopes it was sent.
@@ -54,6 +58,16 @@ fn rate_limited(wait: Duration) -> TransportError {
         message: "the device's budget is spent".into(),
         retry_after: Some(wait),
     }
+}
+
+/// What [`EvictingRelay::fails_after`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Counts {
+    /// The calls of the snapshot and blob routes.
+    #[default]
+    Records,
+    /// Those, and the requests for its heads.
+    Everything,
 }
 
 /// When [`EvictingRelay`] ends the connection.
@@ -179,7 +193,12 @@ impl Transport for EvictingTransport {
         &mut self,
         _: &[[u8; 16]],
     ) -> Result<sunrise_sync::RelayHeads, TransportError> {
-        match self.0.lock().heads.clone() {
+        let mut relay = self.0.lock();
+        relay.head_asks += 1;
+        if relay.counts == Counts::Everything {
+            relay.reached()?;
+        }
+        match relay.heads.clone() {
             None => Err(TransportError::Unsupported),
             Some(Err(())) => Err(TransportError::Unavailable("down".into())),
             Some(Ok(heads)) => Ok(heads),

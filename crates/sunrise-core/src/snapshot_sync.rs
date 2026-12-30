@@ -34,9 +34,11 @@
 mod holes;
 mod pins;
 pub(crate) mod rollback;
+mod round;
 
 pub(crate) use self::holes::fill_holes;
 pub(crate) use self::pins::{publish, Withheld};
+pub(crate) use self::round::Round;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -44,11 +46,13 @@ use std::time::Duration;
 use sunrise_error::ErrorCode;
 use sunrise_sync::{SnapshotPin, SyncState, Transport, TransportError};
 
-use crate::blob_transfer::{read_record, read_record_within, RATE_LIMIT_WAIT_TOTAL};
+use crate::blob_transfer::{read_record, read_record_within};
 use crate::blob_upload::put_chunk_within_budget;
 use crate::bytes::hex_short;
 use crate::core::{Core, CoreError, MetaRead};
-use crate::engine::{EngineError, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM};
+use crate::engine::{
+    EngineError, RelayReach, RevisedBy, SnapshotApplied, SnapshotRefusal, META_STREAM,
+};
 use crate::sync_driver::{encode_subscribe_all, note_shared_gap as note_gap, Outgoing, SyncShared};
 
 /// The largest chunk a record is uploaded in: the relay's per-chunk ceiling
@@ -151,26 +155,26 @@ fn already_tried<E>(
     })
 }
 
-/// Fetch, check and apply `stream`'s pinned snapshot record, unless `tried`
-/// holds it, and record the pin there. A caller forgets the pin of a deferred
-/// record, since that same record may apply later.
+/// [`recover_within`] a round of its own.
+#[cfg(test)]
 pub(crate) async fn recover<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     stream: [u8; 16],
     tried: &mut TriedPins,
 ) -> Recovery {
-    let mut patience = RATE_LIMIT_WAIT_TOTAL;
-    recover_within(core, transport, stream, tried, &mut patience).await
+    recover_within(core, transport, stream, tried, &mut Round::default()).await
 }
 
-/// [`recover`], waiting out the relay's rate limit while `patience` lasts.
+/// Fetch, check and apply `stream`'s pinned snapshot record, unless `tried`
+/// holds it, and record the pin there. A caller forgets the pin of a deferred
+/// record, since that same record may apply later.
 async fn recover_within<T: Transport + ?Sized>(
     core: &Core,
     transport: &mut T,
     stream: [u8; 16],
     tried: &mut TriedPins,
-    patience: &mut Duration,
+    round: &mut Round,
 ) -> Recovery {
     let latest = transport.snapshot_latest(&stream).await;
     if already_tried(tried, &stream, &latest) {
@@ -188,7 +192,8 @@ async fn recover_within<T: Transport + ?Sized>(
         }
         Err(_) => return Recovery::Deferred("transport"),
     };
-    let record = match read_record_within(transport, &pin.blob_id, None, patience).await {
+    let record = match read_record_within(transport, &pin.blob_id, None, &mut round.patience).await
+    {
         Ok(Some(bytes)) => bytes,
         // Replaced by a newer pin between the two reads; the next gap asks
         // again and finds that one.
@@ -200,9 +205,13 @@ async fn recover_within<T: Transport + ?Sized>(
     if blob_id_of(&record) != pin.blob_id {
         return Recovery::Failed("rejected");
     }
-    let outcome = match core.apply_stream_snapshot(&record) {
+    let reach = match round.reach(core, transport, stream, &record).await {
+        Ok(Some(reach)) => reach,
+        Ok(None) | Err(_) => return Recovery::Deferred("heads"),
+    };
+    let outcome = match core.apply_record(&record, &reach) {
         Ok(SnapshotApplied::Applied { .. }) => Recovery::Applied,
-        Ok(SnapshotApplied::Covered) => join_unstated(core, stream, &record),
+        Ok(SnapshotApplied::Covered) => join_unstated(core, stream, &record, &reach),
         Ok(SnapshotApplied::NoKey) => Recovery::Deferred("no_key"),
         Ok(SnapshotApplied::Pending { .. }) => Recovery::Deferred("pending"),
         Err(CoreError::Engine(EngineError::UnknownDevice)) => Recovery::Deferred("unknown_device"),
@@ -210,7 +219,7 @@ async fn recover_within<T: Transport + ?Sized>(
         Err(CoreError::Engine(EngineError::SnapshotRefused {
             kind: SnapshotRefusal::OtherHistory,
             ..
-        })) => join_other_history(core, stream, &record),
+        })) => join_other_history(core, stream, &record, &reach),
         Err(CoreError::Engine(EngineError::SnapshotRefused { kind, .. }))
             if kind.revised_by() != RevisedBy::Nothing =>
         {
@@ -240,8 +249,8 @@ async fn recover_within<T: Transport + ?Sized>(
 /// Take from `record` what its frontier, which this vault reaches, does not state:
 /// the other side of a fork that was added to it (ADR-0084 §3). A device that joined
 /// from a record without that side knows of no fork, and gets it nowhere else.
-fn join_unstated(core: &Core, stream: [u8; 16], record: &[u8]) -> Recovery {
-    match core.join_pinned(stream, record) {
+fn join_unstated(core: &Core, stream: [u8; 16], record: &[u8], reach: &RelayReach) -> Recovery {
+    match core.join_pinned(stream, record, reach) {
         Ok(Some(joined)) if joined.missing > 0 => Recovery::Deferred("pending"),
         Ok(_) => Recovery::Failed("covered"),
         Err(_) => Recovery::Failed("rejected"),
@@ -251,8 +260,13 @@ fn join_unstated(core: &Core, stream: [u8; 16], record: &[u8]) -> Recovery {
 /// Catch up from `record`, whose frontier disagrees with this vault's chain of
 /// some device (`crate::engine::ForkJoined`): what it states of every other
 /// device closes a gap as any record does.
-fn join_other_history(core: &Core, stream: [u8; 16], record: &[u8]) -> Recovery {
-    match core.join_fork(record) {
+fn join_other_history(
+    core: &Core,
+    stream: [u8; 16],
+    record: &[u8],
+    reach: &RelayReach,
+) -> Recovery {
+    match core.join_other_history(record, reach) {
         Ok(fork) if fork.missing > 0 => Recovery::Deferred("pending"),
         Ok(fork) => {
             core.note_pin_forked(stream, &fork.forks);
@@ -510,6 +524,7 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
     recovery.gapped.extend(gaps.iter());
     let mut own_applied = false;
     let mut resubscribe = false;
+    let mut round = Round::default();
     while let Some(stream) = gaps.pop() {
         // A Stream the session reads through a share: the replica's gap,
         // caught up from the owner's record into the replica, and never one
@@ -519,7 +534,8 @@ pub(crate) async fn recover_gaps<T: Transport + ?Sized>(
                 recover_share_gap(core, shared, transport, granter, stream, recovery).await;
             continue;
         }
-        let mut outcome = recover(core, transport, stream, &mut recovery.tried).await;
+        let mut outcome =
+            recover_within(core, transport, stream, &mut recovery.tried, &mut round).await;
         if outcome == Recovery::Unchanged {
             if !recovery.applied.remove(&stream) {
                 // Already reported and latched, and the relay pins nothing
