@@ -739,7 +739,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # As in `ci.yml`'s two Apple jobs, and for the reason spelled out there:
+      # As in `ci.yml`'s `apple-xcframework` job, and for the reason spelled out there:
       # this job compiles `tools/uniffi-bindgen`, whose third-party dependency
       # tree is not ours to keep warning-free.
       RUSTFLAGS: ""

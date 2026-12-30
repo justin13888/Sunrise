@@ -21,24 +21,25 @@
 //! A `ShareGrant` op counts only where its `person` is a Person ref, its grant
 //! decodes as a `viewer` grant, the grant's signature verifies under an
 //! identity on the account's chain for the op's `recipient_id_d_pub`, and its
-//! sender's reads are not bounded. The chain rather than the head alone, so a
-//! share outlives an identity rotation.
+//! sender is a member: the identity in force certified it, and its reads are
+//! not bounded. The signature is checked against the chain rather than the head
+//! alone, so a share outlives an identity rotation, which certifies each device
+//! it keeps again.
 //!
 //! The signature covers the `ID_D_pub` the grant is sealed to, which the op
 //! carries beside it: a device that re-files a grant the account signed,
 //! naming its own key, files one that verifies under nobody, so no re-seal,
 //! the account's own included, ever copies that key forward.
 //!
-//! The bound on the sender holds whoever signed the grant: an evicted device
-//! may hold a retired identity's `ID_S_priv`, and can replay an older grant of
-//! the head's under a later stamp. A share whose latest grant a now-bounded
-//! device filed therefore falls back to an earlier grant of the same
+//! That holds whoever signed the grant: an evicted device may hold a retired
+//! identity's `ID_S_priv`, can certify devices no revocation names, and can
+//! replay an older grant of the head's under a later stamp. A share whose latest
+//! grant came from a device that is no member now falls back to an earlier grant of the same
 //! recipient, or lapses until the owner shares it again.
 //!
 //! A `ShareRevoke` or `ShareDecline` op ends a recipient's share
 //! ([`Engine::revoke_share`], [`Engine::record_share_decline`]). It counts
-//! where its sender's reads are not bounded; it carries no identity
-//! signature, because only the account's own devices write the vault-meta
+//! where its sender is a member; it carries no identity signature, because only the account's own devices write the vault-meta
 //! stream, and ending a share hands nobody a key.
 //!
 //! Each recipient's events are ordered by envelope stamp (HLC, then device,
@@ -48,8 +49,9 @@
 //! share it did not know had ended, and the next rotation must still leave
 //! the recipient out. Otherwise the share is the latest grant stamped at or
 //! after the cut, fresh or re-sealed, so it moves to the newest epoch with
-//! each re-seal. Where a recipient has no believed fresh grant and no end,
-//! its latest re-seal is its share.
+//! each re-seal. Where a recipient has no believed fresh grant and no end, it
+//! has no share: a member's re-seal of a grant that counts for nothing would
+//! otherwise keep that grant's share going.
 //!
 //! # Re-sealing
 //!
@@ -75,14 +77,14 @@
 use super::merge::to_sql;
 use super::stream::read_stream;
 use super::{Engine, EngineError, META_STREAM};
-use crate::bytes::hex_short;
+use crate::bytes::{hex_short, to16};
 use crate::control_op::{
     ResealRecipient, ShareDeclinePayload, ShareGrantOpPayload, ShareResealRequestPayload,
     ShareRevokePayload,
 };
 use crate::inner_op::{decode_inner_op, InnerOp};
 use crate::keychain::{Keychain, KeychainError};
-use rusqlite::{params, params_from_iter, Connection, Transaction};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_cbor::hlc::Hlc;
 use sunrise_crypto::op_envelope::open_envelope;
@@ -150,6 +152,8 @@ pub struct EndedShare {
 struct ShareFold {
     shares: Vec<StreamShare>,
     ended: Vec<EndedShare>,
+    /// Who ended each of `ended`.
+    ended_by: Vec<[u8; 16]>,
 }
 
 impl ShareFold {
@@ -169,23 +173,24 @@ struct RecipientEvents {
 
 impl RecipientEvents {
     /// The share in force, or how it ended. See the [module docs](self).
-    fn resolve(self) -> Option<Result<StreamShare, EndedShare>> {
+    fn resolve(self) -> Option<Result<StreamShare, ([u8; 16], EndedShare)>> {
         let fresh = self
             .grants
             .iter()
             .filter(|(_, r, _)| !r)
             .map(|(s, _, _)| *s);
         let last_fresh = fresh.max();
+        // A re-seal carries on a share that a member granted, and grants none.
         let last_end = self.ends.into_iter().max_by_key(|(s, _)| *s);
         let cut = match (last_fresh, last_end) {
             (_, Some((end_at, end))) if last_fresh.is_none_or(|f| f < end_at) => {
-                return Some(Err(end));
+                return Some(Err((end_at.1, end)));
             }
-            (cut, _) => cut,
+            (cut, _) => cut?,
         };
         self.grants
             .into_iter()
-            .filter(|(s, _, _)| cut.is_none_or(|c| *s >= c))
+            .filter(|(s, _, _)| *s >= cut)
             .max_by_key(|(s, _, _)| *s)
             .map(|(_, _, share)| Ok(share))
     }
@@ -200,8 +205,8 @@ enum Refusal {
     Undecodable,
     /// The grant verifies under no identity on the account's chain.
     Signature,
-    /// The sender's reads are bounded.
-    BoundedSender,
+    /// The sender's reads are bounded, or the identity in force did not certify it.
+    NotAMember,
 }
 
 impl Refusal {
@@ -210,7 +215,7 @@ impl Refusal {
             Self::NotAPerson => "not_a_person",
             Self::Undecodable => "undecodable",
             Self::Signature => "signature",
-            Self::BoundedSender => "bounded_sender",
+            Self::NotAMember => "not_a_member",
         }
     }
 }
@@ -698,7 +703,7 @@ impl Engine {
                 ),
                 _ => continue,
             };
-            if self.is_read_bounded(conn, &sender)? {
+            if !self.counts_for_shares(conn, &sender)? {
                 continue;
             }
             events.entry(recipient).or_default().ends.push((
@@ -714,11 +719,34 @@ impl Engine {
         for recipient in events.into_values() {
             match recipient.resolve() {
                 Some(Ok(share)) => fold.shares.push(share),
-                Some(Err(ended)) => fold.ended.push(ended),
+                Some(Err((by, ended))) => {
+                    fold.ended.push(ended);
+                    fold.ended_by.push(by);
+                }
                 None => {}
             }
         }
         Ok(fold)
+    }
+
+    /// Whether what `device` says of a share counts: the identity in force certified it,
+    /// and its reads are not bounded. A device made up under a retired identity has no
+    /// bound, so that alone does not do (#1643).
+    fn counts_for_shares(&self, conn: &Connection, device: &[u8; 16]) -> rusqlite::Result<bool> {
+        let head = self.current_identity(conn)?.identity_id;
+        let certified_by: Option<Vec<u8>> = if *device == self.keychain.device_id() {
+            Some(self.keychain.identity_id().to_vec())
+        } else {
+            conn.query_row(
+                "SELECT identity_id FROM devices WHERE device_id = ?",
+                params![&device[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten()
+        };
+        Ok(certified_by.is_some_and(|id| id[..] == head[..])
+            && !self.is_read_bounded(conn, device)?)
     }
 
     /// Whether the fold believes `p` from `sender`, and the grant it carries
@@ -746,13 +774,12 @@ impl Engine {
         {
             return Ok(Err(Refusal::Signature));
         }
-        // A sender whose reads are bounded is refused whoever signed the
-        // grant, the head included: it may still hold a retired identity's
-        // `ID_S_priv` and sign grants under it, and it could replay an older
-        // grant of the head's with a later stamp to restore an expiry the
-        // owner has since changed.
-        if self.is_read_bounded(conn, sender)? {
-            return Ok(Err(Refusal::BoundedSender));
+        // A sender that is no member is refused whoever signed the grant, the
+        // head included: it may still hold a retired identity's `ID_S_priv` and
+        // sign grants under it, and it could replay an older grant of the head's
+        // with a later stamp to restore an expiry the owner has since changed.
+        if !self.counts_for_shares(conn, sender)? {
+            return Ok(Err(Refusal::NotAMember));
         }
         Ok(Ok(grant))
     }
@@ -796,18 +823,58 @@ impl Engine {
         }
     }
 
+    /// Say again that each share `device` ended has ended, before a revocation of it stops
+    /// its word from counting. A share another device granted would be in force again
+    /// otherwise, and the rotation that comes with the revocation would seal to it.
+    pub(super) fn repeat_share_ends_of(
+        &self,
+        tx: &Transaction<'_>,
+        device: &[u8; 16],
+        now_ms: u64,
+    ) -> rusqlite::Result<()> {
+        let streams: Vec<Vec<u8>> = tx
+            .prepare("SELECT stream_id FROM share_named_streams ORDER BY stream_id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for stream_id in streams.iter().filter_map(|id| to16(id)) {
+            let fold = self.share_fold(tx, &stream_id).map_err(to_sql)?;
+            for (by, ended) in fold.ended_by.iter().zip(fold.ended) {
+                if by != device {
+                    continue;
+                }
+                let recipient_identity_id = ended.recipient_identity_id;
+                let unknown = sunrise_domain::Unknowns::new();
+                let op = match ended.end {
+                    ShareEnd::Revoked => InnerOp::ShareRevoke(ShareRevokePayload {
+                        stream_id,
+                        recipient_identity_id,
+                        effective_at_ms: ended.at_ms,
+                        unknown,
+                    }),
+                    ShareEnd::Declined => InnerOp::ShareDecline(ShareDeclinePayload {
+                        stream_id,
+                        recipient_identity_id,
+                        declined_at_ms: ended.at_ms,
+                        unknown,
+                    }),
+                };
+                self.emit_control_op(tx, &op, now_ms, None)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Apply a `ShareRevoke` or `ShareDecline` op: as for a grant, nothing is
-    /// stored beside it, and one from a sender whose reads are bounded is
-    /// logged, because the fold will not count it.
+    /// stored beside it, and one from a sender that is no member is logged, because the fold will not count it.
     pub(super) fn apply_share_end(
         &self,
         tx: &Transaction<'_>,
         sender: &[u8; 16],
     ) -> rusqlite::Result<()> {
-        if self.is_read_bounded(tx, sender)? {
+        if !self.counts_for_shares(tx, sender)? {
             tracing::warn!(
                 ev = "core.share.end_refused",
-                reason = Refusal::BoundedSender.as_str(),
+                reason = Refusal::NotAMember.as_str(),
                 sender_h = hex_short(sender),
                 "a share revocation or decline is not believed; it is kept and ends no share"
             );
@@ -816,7 +883,7 @@ impl Engine {
     }
 
     /// Apply a `ShareResealRequest` op: nothing is stored beside it. One from
-    /// a sender whose reads are bounded is logged and asks for nothing; any
+    /// a sender that is no member is logged and asks for nothing; any
     /// other is backfilled at once where this device can
     /// ([`Self::backfill_share_grants`]).
     pub(super) fn apply_share_reseal_request(
@@ -826,10 +893,10 @@ impl Engine {
         sender: &[u8; 16],
         now_ms: u64,
     ) -> rusqlite::Result<()> {
-        if self.is_read_bounded(tx, sender)? {
+        if !self.counts_for_shares(tx, sender)? {
             tracing::warn!(
                 ev = "core.share.reseal_request_refused",
-                reason = Refusal::BoundedSender.as_str(),
+                reason = Refusal::NotAMember.as_str(),
                 sender_h = hex_short(sender),
                 "a share re-seal request is not believed; it is kept and asks for nothing"
             );
@@ -906,8 +973,7 @@ impl Engine {
         )
     }
 
-    /// Every `ShareResealRequest` for `stream_id` from a sender whose reads
-    /// are not bounded, by epoch and then by stamp.
+    /// Every `ShareResealRequest` for `stream_id` from a member, by epoch and then by stamp.
     fn reseal_requests(
         &self,
         conn: &Connection,
@@ -918,7 +984,7 @@ impl Engine {
             let InnerOp::ShareResealRequest(p) = op else {
                 continue;
             };
-            if p.stream_id == *stream_id && !self.is_read_bounded(conn, &stamp.1)? {
+            if p.stream_id == *stream_id && self.counts_for_shares(conn, &stamp.1)? {
                 requests.push((p.epoch, stamp, p));
             }
         }

@@ -91,6 +91,10 @@ The split is the decision. Everything else follows from it.
    epoch is a key you either hold or do not. The HLC components break ties
    between honest concurrent rotations, which is all they are asked to do.
 
+   **This does not hold.** A revoked device can make an epoch above the others'
+   and seal it to them. They store it, so its transition opens and sorts first
+   ([ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md) replaces the rank).
+
    Two things this rests on that are not stated in the sentence, and that an
    adversarial reading finds first:
 

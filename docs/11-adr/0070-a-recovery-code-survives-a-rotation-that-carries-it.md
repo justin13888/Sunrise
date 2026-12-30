@@ -177,7 +177,8 @@ gains nothing after.** It holds the old identity's keys: it reads every epoch
 sealed to that identity before the rotation (backward exposure was never
 bounded), and it can sign as that identity. A competing transition it signs
 moves no device that followed the honest one (ADR-0089); a cert it signs under the old
-identity is under a retired link and confers no membership; it cannot open the
+identity is under a retired link and confers no membership, and what such a device says
+of keys, shares and revocations counts for nothing (ADR-0041 §Decision 4); it cannot open the
 key bundle, sealed to the successor. This holds from the moment the rotation is
 on the relay, which is why the CLI pushes it before showing the new code.
 

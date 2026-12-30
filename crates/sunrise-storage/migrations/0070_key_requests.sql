@@ -14,3 +14,21 @@ CREATE TABLE key_requests (
     last_ms   INTEGER NOT NULL,
     PRIMARY KEY (device_id, stream_id, epoch)
 ) WITHOUT ROWID;
+
+-- The account identities that were replaced: every link of the chain before the last, and
+-- every sibling that lost to one. Derived as `shut_out_identities` is (migration 0069),
+-- and wider: that one leaves out an identity whose holder was handed the next.
+CREATE TABLE replaced_identities (
+    identity_id BLOB PRIMARY KEY NOT NULL
+) WITHOUT ROWID;
+
+-- The devices whose word on a Stream key counts for nothing, and which nobody writes for
+-- (ADR-0041 section "Decision 4", issue #1643): one whose reads are bounded, and one
+-- whose certificate is of an identity that was replaced. A replacement certifies every
+-- device it keeps. Whoever holds the old identity's secret can certify as many as it
+-- likes, and no revocation names those.
+CREATE VIEW cut_off_devices (device_id) AS
+    SELECT device_id FROM device_read_bounds
+    UNION
+    SELECT d.device_id FROM devices d
+    JOIN replaced_identities r ON r.identity_id = d.identity_id;

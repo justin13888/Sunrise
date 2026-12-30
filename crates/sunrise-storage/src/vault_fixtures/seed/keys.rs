@@ -355,6 +355,11 @@ pub(super) const ROWS: &[SeedRow] = &[
         values: &[("id", I(1))],
     },
     SeedRow {
+        // 0070: and is replaced, which this table says of every such identity.
+        table: "replaced_identities",
+        values: &[("identity_id", B(&[0x1d; 16]))],
+    },
+    SeedRow {
         // 0070: the laptop asked for a key once.
         table: "key_requests",
         values: &[

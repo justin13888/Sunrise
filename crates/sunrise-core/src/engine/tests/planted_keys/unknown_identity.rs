@@ -36,7 +36,7 @@ fn replaced_unheard(n: &mut [Node], by: usize) -> (u32, StreamKey) {
 }
 
 /// A device the laptop makes up, certified with the identity secret it still has.
-fn made_up(bundle: &[u8]) -> Node {
+pub(super) fn made_up(bundle: &[u8]) -> Node {
     let clock = Arc::new(FakeClock(PLMutex::new(T0)));
     let mut new = Node::new(engine_random_keys(ROOT, [77; 32], clock));
     new.e.apply_key_bundle(&mut new.db, bundle).unwrap();

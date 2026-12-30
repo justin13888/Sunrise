@@ -567,7 +567,6 @@ impl Engine {
         conn: &rusqlite::Connection,
         chain: &[([u8; 16], [u8; 32])],
     ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
-        let mut out = BTreeSet::new();
         let mut payload_of =
             conn.prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?;
         let mut last = None;
@@ -582,17 +581,28 @@ impl Engine {
                 last = Some(at);
             }
         }
+        Self::identities_before(conn, chain, last.unwrap_or(0))
+    }
+
+    /// The first `at` links of `chain`, and every sibling that lost to a link from one of
+    /// those.
+    fn identities_before(
+        conn: &rusqlite::Connection,
+        chain: &[([u8; 16], [u8; 32])],
+        at: usize,
+    ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+        let mut out = BTreeSet::new();
         let mut siblings_of = conn.prepare(
             "SELECT to_identity_id FROM identity_transitions WHERE from_identity_id = ?1",
         )?;
-        for (id, _) in chain.iter().take(last.unwrap_or(0)) {
+        for (id, _) in &chain[..at] {
             out.insert(*id);
             let rows = siblings_of
                 .query_map([&id[..]], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             out.extend(rows.iter().filter_map(|id| to16(id)));
         }
-        for (id, _) in &chain[last.unwrap_or(0)..] {
+        for (id, _) in &chain[at..] {
             out.remove(id);
         }
         Ok(out)
@@ -915,6 +925,8 @@ impl Engine {
             .last()
             .expect("chain_identities always returns at least the genesis link");
         Keychain::set_shut_out_identities_tx(tx, &Self::shut_out_identities(tx, &chain)?)?;
+        let replaced = Self::identities_before(tx, &chain, chain.len() - 1)?;
+        Keychain::set_replaced_identities_tx(tx, &replaced)?;
         if head.0 == self.keychain.identity_id() {
             return Ok(());
         }

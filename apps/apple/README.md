@@ -61,9 +61,14 @@ The list is `ipad_tests` in the `ios-app` task:
 - four of `PadKeyboardUITests`, which an iPhone skips too: a view key right after a capture, ⌘K on Search,
   and `?` and a row's keys after a switch to a list.
 
-CI's job has 90 minutes. All but the iPad's pass takes 36 to 52 of them. The iPad's pass adds about seventeen: near
-five for the boot and the start of the first test, the rest for the tests. The task prints what it took. To leave
-the job room these are left out:
+It also runs one unit suite, `HeldFocusTests`: tests there attach a hardware keyboard, which changes nothing
+on an iPhone. CI has only an iPadOS 26 simulator until it has Xcode 27 (#1458), and there blocks and tray rows take
+the keyboard another way than on iPadOS 27 (`HeldFocus`). So run the suite on an iPadOS 27 one too after a change to
+that: `mise run ios-app` with Xcode 27 does.
+
+CI runs the two passes in a job each, with a build each: `SUNRISE_IOS_PASS=iphone` or `=ipad` narrows the task to one.
+Together they took about 80 of one job's 90 minutes. The iPad's job takes about half an hour, eleven minutes of it
+for the build. The task prints what each pass took. To keep that job short these are left out:
 
 - `TimeSettingsUITests`. It passes on an iPad, but takes three and a half minutes there on a laptop,
   and the iPhone's pass runs it.

@@ -551,14 +551,14 @@ impl Engine {
         for (id, id_s_pub) in chain.iter().filter(|(id, _)| !had.contains(id)) {
             Self::purge_unverifiable_siblings(tx, id, id_s_pub)?;
         }
-        // Which rows of the ledger are the account identity's depends on the head
-        // (ADR-0058 §3).
-        self.refold_device_revocations(tx)?;
         for (at, (id, _)) in chain.iter().enumerate().skip(1) {
             if !had.contains(id) {
                 Self::apply_roster_of(tx, &chain, at)?;
             }
         }
+        // Which rows of the ledger are the account identity's depends on the head
+        // (ADR-0058 §3), and whose rows count on the rosters.
+        self.refold_device_revocations(tx)?;
         let left = |(id, _): &Known| !chain.iter().any(|(on, _)| on == id);
         if before.iter().any(left) {
             self.read_certs_again(tx, &chain, &had)?;

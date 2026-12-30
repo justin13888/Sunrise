@@ -94,6 +94,7 @@ pub(super) fn bound_from_claims(
     tx: &Transaction<'_>,
     ordinary: &OrdinaryPairs,
     revokers: &Revokers,
+    replaced: &BTreeSet<Vec<u8>>,
 ) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare(
         "SELECT sender, device_id, basis, recorded_at_ms FROM device_read_bound_claims
@@ -110,6 +111,7 @@ pub(super) fn bound_from_claims(
     )?;
     for (sender, device, basis, recorded_at_ms) in claims {
         let believed = sender != device
+            && !replaced.contains(&sender)
             && ungated(revokers, &sender)
             && ordinary.pairs.contains(&(basis, device.clone()));
         if believed && bound.execute(params![&device, recorded_at_ms])? > 0 {

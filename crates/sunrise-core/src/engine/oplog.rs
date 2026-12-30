@@ -1235,13 +1235,13 @@ pub(super) fn ops_run_end(
 /// The argument that removed the old behaviour — that advancing made a
 /// reversible decision irreversible — is now settled rather than hedged, and
 /// settled in its favour. The register really is reversible:
-/// `crates/sunrise-core/src/engine/revocation.rs:1460#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1466#refold_device_revocations`
 /// empties `device_revocations` and rebuilds it on every applied revocation,
 /// and what it rebuilds is last-writer-wins rather than `MIN` — the ledger is
 /// folded in ascending order at
 /// `crates/sunrise-core/src/engine/revocation.rs:1266-1267#refold_device_revocations`
 /// so a later row simply overwrites an earlier one, written at
-/// `crates/sunrise-core/src/engine/revocation.rs:1334#refold_device_revocations`
+/// `crates/sunrise-core/src/engine/revocation.rs:1339#refold_device_revocations`
 /// — precisely so a cut from a slow clock is corrected by revoking again from
 /// a healthy device. The rationale for choosing LWW over `MIN` is recorded at
 /// `crates/sunrise-core/src/engine/revocation.rs:1555-1561#apply_device_revoke`.
@@ -1257,7 +1257,7 @@ pub(super) fn ops_run_end(
 /// a presence test over `device_read_bounds`, inside the apply transaction, on
 /// remote input. [`Engine::is_revoked`] is consulted nowhere on this path: its
 /// one non-test caller is the local command at
-/// `crates/sunrise-core/src/engine/revocation.rs:357#revoke_device`. ADR-0041
+/// `crates/sunrise-core/src/engine/revocation.rs:358#revoke_device`. ADR-0041
 /// (`docs/11-adr/0041-peer-side-revocation-is-a-fold.md`) is where the two
 /// tables were split, and the split is why the distinction earns a sentence:
 /// the register is a fold and shrinks, `device_read_bounds` never releases a
@@ -1301,7 +1301,7 @@ pub(super) fn ops_run_end(
 ///
 /// This function decides nothing and refuses nothing: it writes the end of the
 /// run already in the log, and all three of its call sites reach it having put
-/// the op row in first — `crates/sunrise-core/src/engine/sync.rs:628#apply_remote_all_unchecked`
+/// the op row in first — `crates/sunrise-core/src/engine/sync.rs:630#apply_remote_all_unchecked`
 /// at its step g, past an idempotence gate that returns early when the insert
 /// changed no row and released no parked op;
 /// `crates/sunrise-core/src/engine/oplog.rs:159#ops_insert_at` at the tail of
@@ -1328,9 +1328,9 @@ pub(super) fn ops_run_end(
 ///
 /// Two of them belong to revocation, and neither is an op's.
 ///
-/// The first. `crates/sunrise-core/src/engine/sync.rs:912#try_control_op` hands a
+/// The first. `crates/sunrise-core/src/engine/sync.rs:914#try_control_op` hands a
 /// `device_revoke` to
-/// `crates/sunrise-core/src/engine/revocation.rs:1546#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1554#apply_device_revoke`,
 /// which refuses one naming its own sender — logging
 /// `core.device.revoke_refused` with `reason = "self"` — and writes no
 /// register row. That event has a second emitter at
@@ -1350,7 +1350,7 @@ pub(super) fn ops_run_end(
 ///
 /// The second, and it is the one keyed on the *sender's* standing that the
 /// premise at the top of this comment turns on.
-/// `crates/sunrise-core/src/engine/sync.rs:844#try_control_op` does not believe
+/// `crates/sunrise-core/src/engine/sync.rs:846#try_control_op` does not believe
 /// a read-bounded sender's claim that some third device holds a key, logging
 /// `core.key.recipient_claim_refused`. The claim is stored with its author, and
 /// whoever reads it asks whether the author is bounded: the op row went in at

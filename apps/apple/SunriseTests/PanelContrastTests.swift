@@ -14,7 +14,9 @@ struct PanelContrastTests {
         let model: CalendarModel
         @FocusState private var focus: String?
 
-        var body: some View { CalendarTaskTray(model: model, focus: $focus) }
+        var body: some View {
+            CalendarTaskTray(model: model, held: HeldFocus(focus: $focus, holders: KeyboardHolders()))
+        }
     }
 
     @Test(arguments: [(ColorScheme.light, UInt32(0xE6E9ED)), (.dark, 0x1C1E21)])

@@ -14,23 +14,23 @@ use rusqlite::{params, Transaction};
 use sunrise_crypto::{decode_envelope, open_envelope_unverified, stream_key_id, StreamKey};
 
 use super::oplog::EnvelopeRecipients;
-use super::revocation::read_bounds_for_pairing;
 use super::{Engine, META_STREAM};
+use crate::bytes::to16;
 use crate::keychain::{Keychain, KeysByStream};
 
 impl Engine {
-    /// The devices whose reads this replica bounds: read before an op is
+    /// The devices this replica has cut off: read before an op is
     /// applied, for [`Self::share_what_was_written_under`]. None while this
     /// device is itself revoked, because it shares nothing then, and has all of
     /// it to share once it is taken back.
-    pub(super) fn bounded_devices(
+    pub(super) fn devices_cut_off(
         &self,
         tx: &Transaction<'_>,
     ) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
         if self.is_revoked(tx, &self.keychain.device_id())? {
             return Ok(BTreeSet::new());
         }
-        read_bounds_for_pairing(tx)
+        cut_off_devices(tx)
     }
 
     /// Seal each key this device wrote under that a device not in `bounded` and
@@ -54,7 +54,7 @@ impl Engine {
         bounded: &BTreeSet<[u8; 16]>,
         now_ms: u64,
     ) {
-        let shared = read_bounds_for_pairing(tx).and_then(|mut cut| {
+        let shared = cut_off_devices(tx).and_then(|mut cut| {
             // Its own cut says nothing of any key.
             let me = self.keychain.device_id();
             cut.retain(|device| !bounded.contains(device) && *device != me);
@@ -77,7 +77,7 @@ impl Engine {
     /// cannot have an epoch minted. It costs none where every member has the key.
     /// The new device itself leaves this to whoever gave it the grant.
     pub(super) fn share_what_a_newcomer_wrote_under(&self, tx: &Transaction<'_>, now_ms: u64) {
-        let shared = read_bounds_for_pairing(tx).and_then(|cut| {
+        let shared = cut_off_devices(tx).and_then(|cut| {
             let mut touched = self.touched_by(tx, &cut, false)?;
             touched.retain(|stream, _| *stream == META_STREAM);
             self.share_what_members_lack(tx, touched, Author::NotCutOff, now_ms)
@@ -209,6 +209,15 @@ pub(super) enum Author {
     Anybody,
 }
 
+/// Every device this replica has cut off: a row of the view `cut_off_devices` (migration 0070).
+fn cut_off_devices(tx: &Transaction<'_>) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+    let mut stmt = tx.prepare("SELECT device_id FROM cut_off_devices")?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids.iter().filter_map(|id| to16(id)).collect())
+}
+
 /// Those of `keys` that an op of `by` this device holds in `stream_id` is sealed
 /// under.
 ///
@@ -222,7 +231,7 @@ pub(super) fn written_under(
 ) -> rusqlite::Result<Vec<(u32, StreamKey)>> {
     let author = match by {
         Author::Device(_) => "device_id = ?2",
-        Author::NotCutOff => "device_id NOT IN (SELECT device_id FROM device_read_bounds)",
+        Author::NotCutOff => "device_id NOT IN (SELECT device_id FROM cut_off_devices)",
         Author::Anybody => "1",
     };
     let mut stmt = tx.prepare(&format!(

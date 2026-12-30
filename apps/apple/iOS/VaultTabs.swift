@@ -387,7 +387,7 @@ extension VaultTabs {
         case .searchInView, .searchGlobal:
             if action == .searchGlobal { models.search.clear() } else { models.search.open(from: showing) }
             tab = .search
-            pane = .search
+            $pane.giveToField(.search, by: keyboard)
         case .importCalendar: importingIcal = true
         case .toggleInspector: sheets.toggleInspector()
         default:
@@ -482,7 +482,7 @@ extension VaultTabs {
     /// ambiguous to a UI test and to VoiceOver.
     private func openCapture() {
         if screen == .list(capture: true) {
-            pane = .capture
+            $pane.giveToField(.capture, by: keyboard)
         } else {
             surfaces.openQuickCapture()
         }

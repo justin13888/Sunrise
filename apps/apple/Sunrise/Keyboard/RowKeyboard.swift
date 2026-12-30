@@ -66,8 +66,14 @@ final class RowKeyboard: NSObject {
         window?.rootViewController.flatMap(Self.presented)
     }
 
-    private static func presented(by controller: UIViewController) -> UIViewController? {
-        controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
+    static func presented(by controller: UIViewController) -> UIViewController? {
+        if let cover = controller.presentedViewController { return cover }
+        // Not `lazy.compactMap.first`, which works each answer out twice, and
+        // so twice as often again at every level.
+        for child in controller.children {
+            if let cover = presented(by: child) { return cover }
+        }
+        return nil
     }
 
     /// Whether something is over the rows. A sheet on its way out is not.
@@ -150,6 +156,27 @@ final class RowKeyboard: NSObject {
             if !Task.isCancelled { self?.handOff = nil }
         }
     }
+    /// Ask for a field until it has the keyboard, by the rules of
+    /// ``keepAsking(_:)``. iPadOS 26 ignores a request made while the screen the
+    /// field is on is still coming, and what was typed next went nowhere. A
+    /// hand-off to the rows is off, and this ends as one does: at the next
+    /// command, or once something else has the focus.
+    func askForField(
+        _ field: PaneFocus, read: @escaping () -> PaneFocus?, write: @escaping (PaneFocus?) -> Void
+    ) {
+        stop()
+        handOff = Task { [weak self] in
+            var last = read()
+            await self?.keepAsking {
+                let now = read()
+                if now == field || last == nil && now != nil { return true }
+                last = now
+                write(field)
+                return false
+            }
+            if !Task.isCancelled { self?.handOff = nil }
+        }
+    }
     #else
     @ObservationIgnored fileprivate(set) weak var window: NSWindow?
 
@@ -189,14 +216,9 @@ final class RowKeyboard: NSObject {
 /// What holds the keyboard for the rows of one list, as ``PaneFocus/rows``.
 ///
 /// UIKit makes it the first responder, and SwiftUI then finds the rows focused.
-/// Asked the other way round, by setting the `FocusState`, iOS 27 often does
-/// nothing, and no key reaches the rows (#1599).
-///
-/// Traced on the simulator of iOS 27.0 (24A434), after a switch of list: the
-/// hand-off set the `FocusState` to `.rows` every 50 ms or so, and each time it
-/// read `nil` again, with no first responder in the key window and nothing over
-/// the rows. The hand-off did not end early. On iOS 26.0 (23A343) the same set
-/// took. Why SwiftUI drops it is not known; it is inside the framework.
+/// Asked the other way round, by setting the `FocusState`, iOS does nothing
+/// while a hardware keyboard is attached, and no key reaches the rows (#1599).
+/// ``HeldFocus`` says why.
 final class RowHolder: UIView {
     fileprivate weak var keyboard: RowKeyboard?
     /// Which to come on screen this was.
@@ -232,8 +254,8 @@ extension FocusState<PaneFocus?>.Binding {
         #if os(iOS)
         if let keyboard {
             keyboard.handOff(read: { wrappedValue }, write: { pane in
-                // Both: the first is enough on iOS 26, and iOS 27 often
-                // ignores it.
+                // Both: the first alone does nothing while a hardware keyboard
+                // is attached (``HeldFocus``).
                 wrappedValue = pane
                 if pane == .rows { keyboard.holdRows() }
             })
@@ -241,6 +263,17 @@ extension FocusState<PaneFocus?>.Binding {
         }
         #endif
         wrappedValue = .rows
+    }
+
+    /// Move the keyboard to a field on screen, or on one that is coming: on an
+    /// iPad by asking until it has it (``RowKeyboard/askForField(_:read:write:)``).
+    @MainActor
+    func giveToField(_ field: PaneFocus, by keyboard: RowKeyboard?) {
+        wrappedValue = field
+        #if os(iOS)
+        guard KeyboardClass.isDesktopClass else { return }
+        keyboard?.askForField(field, read: { wrappedValue }, write: { wrappedValue = $0 })
+        #endif
     }
 }
 

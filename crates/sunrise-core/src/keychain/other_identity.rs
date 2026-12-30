@@ -152,7 +152,7 @@ impl Keychain {
                 "SELECT i.identity_id FROM stream_key_identities i
                  JOIN shut_out_identities s ON s.identity_id = i.identity_id
                  WHERE i.stream_id = ?1 AND i.epoch = ?2 AND i.key_id = ?3
-                   AND i.named_by NOT IN (SELECT device_id FROM device_read_bounds)
+                   AND i.named_by NOT IN (SELECT device_id FROM cut_off_devices)
                  ORDER BY i.identity_id LIMIT 1",
                 rusqlite::params![&stream[..], epoch, &key_id[..]],
                 |r| r.get(0),
@@ -171,13 +171,23 @@ impl Keychain {
         ids: &BTreeSet<[u8; 16]>,
     ) -> rusqlite::Result<()> {
         tx.execute("DELETE FROM shut_out_identities", [])?;
-        for id in ids {
-            tx.execute(
-                "INSERT INTO shut_out_identities (identity_id) VALUES (?1)",
-                [&id[..]],
-            )?;
-        }
-        Ok(())
+        let mut insert = tx.prepare("INSERT INTO shut_out_identities (identity_id) VALUES (?1)")?;
+        ids.iter()
+            .try_for_each(|id| insert.execute([&id[..]]).map(drop))
+    }
+
+    /// Make `replaced_identities` these, for the view `cut_off_devices` to read.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(crate) fn set_replaced_identities_tx(
+        tx: &Transaction<'_>,
+        ids: &BTreeSet<[u8; 16]>,
+    ) -> rusqlite::Result<()> {
+        tx.execute("DELETE FROM replaced_identities", [])?;
+        let mut insert = tx.prepare("INSERT INTO replaced_identities (identity_id) VALUES (?1)")?;
+        ids.iter()
+            .try_for_each(|id| insert.execute([&id[..]]).map(drop))
     }
 
     /// Record that this device sealed the key to its own account identity.

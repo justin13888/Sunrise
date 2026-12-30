@@ -67,41 +67,44 @@ struct RowKeyboardTests {
         }
     }
 
-    private func window() throws -> UIWindow {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = try #require(scenes.first)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIViewController()
-        window.makeKeyAndVisible()
-        return window
-    }
-
-    private func until(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(20)) }
-        return condition()
-    }
-
     /// The field lets go first, and the rows get the keyboard once they can
     /// take it. Then the hand-off is over.
     @Test
     func theRowsAreAskedForUntilTheyTakeTheKeyboard() async throws {
-        let (keyboard, focus) = (RowKeyboard(window: try window()), Focus())
+        let (keyboard, focus) = (RowKeyboard(window: try TestWindow.make()), Focus())
         focus.value = .capture
         focus.handOff(by: keyboard)
 
-        #expect(await until { focus.value == nil })
+        #expect(await TestWindow.until { focus.value == nil })
         #expect(keyboard.isHandingOff)
         focus.accepts = true
-        #expect(await until { focus.value == .rows })
-        #expect(await until { !keyboard.isHandingOff })
+        #expect(await TestWindow.until { focus.value == .rows })
+        #expect(await TestWindow.until { !keyboard.isHandingOff })
     }
 
-    private static func firstResponder(in view: UIView) -> UIView? {
-        if view.isFirstResponder { return view }
-        for child in view.subviews {
-            if let found = firstResponder(in: child) { return found }
+    /// A field that cannot take the keyboard yet is asked for until it does,
+    /// and no more once the rows have it.
+    @Test
+    func aFieldIsAskedForUntilItTakesTheKeyboard() async throws {
+        let keyboard = RowKeyboard(window: try TestWindow.make())
+        var (value, isThere, asked) = (PaneFocus?.none, false, 0)
+        func ask() {
+            keyboard.askForField(.search, read: { value }, write: { new in
+                asked += 1
+                if isThere { value = new }
+            })
         }
-        return nil
+        ask()
+        #expect(await TestWindow.until { asked > 2 })
+        isThere = true
+        #expect(await TestWindow.until { value == .search && !keyboard.isHandingOff })
+
+        (value, isThere, asked) = (nil, false, 0)
+        ask()
+        #expect(await TestWindow.until { asked > 2 })
+        value = .rows
+        #expect(await TestWindow.until { !keyboard.isHandingOff })
+        #expect(value == .rows)
     }
 
     @Observable @MainActor
@@ -131,57 +134,30 @@ struct RowKeyboardTests {
     }
 
     /// The list on screen holds the keyboard itself, and not one of another tab,
-    /// there and back again: iOS 27 often ignores a focus that is only set
-    /// (#1599). `FocusState` is not asked, for iOS 26 keeps none in this window.
+    /// there and back again: iOS ignores a focus that is only set while a
+    /// hardware keyboard is attached (#1599). `FocusState` is not asked, for iOS
+    /// 26 keeps none in this window.
     /// That a key then reaches the rows is `PadKeyboardUITests` to show, in the
     /// app: `testRowKeysWorkAfterSwitchingToAnotherList`, on the iPad's list.
     @Test
     func theRowsOnScreenTakeTheKeyboardFromThoseOfAnotherTab() async throws {
-        let window = try window()
+        let window = try TestWindow.make()
         let (keyboard, state) = (RowKeyboard(window: window), ShownTab())
         window.rootViewController = UIHostingController(rootView: TwoTabs(state: state, keyboard: keyboard))
         try await Task.sleep(for: .milliseconds(500))
         for tab in [2, 1, 2] {
+            let before = TestWindow.firstResponder(in: window)
             state.tab = tab
-            #expect(await until { Self.firstResponder(in: window) is RowHolder }, "tab \(tab)")
-            try await Task.sleep(for: .milliseconds(500)) // the other list has gone by then
-            #expect(Self.firstResponder(in: window) is RowHolder, "tab \(tab)")
-        }
-        window.isHidden = true
-    }
-
-    /// Rows of the tray, as the calendar has them.
-    private struct TrayRows: View {
-        let holders: TrayRowHolders
-        @FocusState private var focus: String?
-
-        var body: some View {
-            VStack {
-                ForEach(["tray.a", "tray.b"], id: \.self) { row in
-                    Text(verbatim: row)
-                        .heldInTray(as: row, by: holders)
-                        .modifier(PlanningKeys(focus: $focus, id: row) { _ in false })
-                }
+            // The other list, once the hand-off is over: that has the keyboard
+            // let go of first, which on a slow machine comes late.
+            let isHeld = await TestWindow.until {
+                let now = TestWindow.firstResponder(in: window)
+                return now is RowHolder && now !== before && !keyboard.isHandingOff
             }
+            #expect(isHeld, "tab \(tab)")
+            try await Task.sleep(for: .milliseconds(500)) // the other list has gone by then
+            #expect(TestWindow.firstResponder(in: window) is RowHolder, "tab \(tab)")
         }
-    }
-
-    /// A row of the tray takes the keyboard from UIKit, whatever SwiftUI makes
-    /// of the focus it is asked to set, which iOS 27 can put off for good
-    /// (#1636). That a key then reaches the row is `PadCommandUITests` to show.
-    @Test
-    func aTrayRowTakesTheKeyboardByItself() async throws {
-        let (window, holders) = (try window(), TrayRowHolders())
-        window.rootViewController = UIHostingController(rootView: TrayRows(holders: holders))
-        try await Task.sleep(for: .milliseconds(500))
-        var held: [UIView] = []
-        for row in ["tray.a", "tray.b", "tray.a"] {
-            #expect(holders.hold(row))
-            held.append(try #require(Self.firstResponder(in: window), "\(row)"))
-        }
-        #expect(held[0] !== held[1] && held[0] === held[2], "each row has its own")
-        #expect(!holders.hold("tray.gone"))
-        #expect(Self.firstResponder(in: window) === held[2], "a row that is not there takes nothing")
         window.isHidden = true
     }
 
@@ -189,7 +165,7 @@ struct RowKeyboardTests {
     /// hand-off. One in another window does not.
     @Test
     func anyFieldInTheWindowEndsTheHandOff() async throws {
-        let (mine, other) = (try window(), try window())
+        let (mine, other) = (try TestWindow.make(), try TestWindow.make())
         let (keyboard, focus) = (RowKeyboard(window: mine), Focus())
         focus.handOff(by: keyboard)
 
@@ -214,7 +190,7 @@ struct RowKeyboardTests {
     /// a command that needs the screen does not run.
     @Test
     func nothingIsHandedOverUnderASheet() async throws {
-        let window = try window()
+        let window = try TestWindow.make()
         let (keyboard, focus) = (RowKeyboard(window: window), Focus())
         focus.accepts = true
         // Presented by a child, as a screen inside a tab does.
@@ -224,7 +200,7 @@ struct RowKeyboardTests {
         #expect(!keyboard.isCovered)
         #expect(keyboard.runs(.today))
         child.present(UIViewController(), animated: false)
-        #expect(await until { keyboard.isCovered })
+        #expect(await TestWindow.until { keyboard.isCovered })
         #expect(!keyboard.runs(.today))
         #expect(keyboard.runs(.undo))
 
@@ -233,7 +209,7 @@ struct RowKeyboardTests {
         #expect(focus.value == nil)
         #expect(keyboard.isHandingOff)
         child.dismiss(animated: false)
-        #expect(await until { focus.value == .rows })
+        #expect(await TestWindow.until { focus.value == .rows })
     }
 
     /// What the tray asks with keeps the same rule: it waits under a sheet, and
@@ -241,23 +217,23 @@ struct RowKeyboardTests {
     /// not take the keyboard from someone who types.
     @Test
     func askingForARowWaitsUnderASheetAndEndsAtAField() async throws {
-        let window = try window()
+        let window = try TestWindow.make()
         let keyboard = RowKeyboard(window: window)
         let root = try #require(window.rootViewController)
         var (asked, isOver) = (0, false)
 
         root.present(UIViewController(), animated: false)
-        #expect(await until { keyboard.isCovered })
+        #expect(await TestWindow.until { keyboard.isCovered })
         let waiting = Task { await keyboard.keepAsking { asked += 1; return asked == 3 }; isOver = true }
         try await Task.sleep(for: .milliseconds(300))
         #expect(asked == 0 && !isOver)
         root.dismiss(animated: false)
         await waiting.value
         #expect(asked == 3, "and no more once it worked")
-        #expect(await until { root.presentedViewController == nil })
+        #expect(await TestWindow.until { root.presentedViewController == nil })
 
         let refused = Task { await keyboard.keepAsking { asked += 1; return false } }
-        #expect(await until { asked > 4 })
+        #expect(await TestWindow.until { asked > 4 })
         let field = UITextField()
         root.view.addSubview(field)
         NotificationCenter.default.post(name: RowKeyboard.fieldBegan[0], object: field)

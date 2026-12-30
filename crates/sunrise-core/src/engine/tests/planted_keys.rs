@@ -29,6 +29,7 @@ mod older_build;
 mod passed_on;
 mod pinned;
 mod resting;
+mod retired;
 mod unheard;
 mod unknown_identity;
 

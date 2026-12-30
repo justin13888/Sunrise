@@ -15,7 +15,11 @@ struct TriageView: View {
     @Environment(\.editGate) private var gate
     /// Whether the queue has the keyboard. It is given it as the sheet opens
     /// and again after a question, so the first key pressed is an answer.
-    @FocusState private var hasKeyboard: Bool
+    @FocusState private var focused: String?
+    @State private var holders = KeyboardHolders()
+
+    private var held: HeldFocus { HeldFocus(focus: $focused, holders: holders) }
+    private static let place = "triage.queue"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,8 +81,8 @@ struct TriageView: View {
         .task(id: model.prompt == nil && !model.showsKeys) {
             guard model.prompt == nil, !model.showsKeys else { return }
             // Refused until the sheet has settled, and nothing says when.
-            for _ in 0..<20 where !hasKeyboard {
-                hasKeyboard = true
+            var asks = 0
+            for _ in 0..<20 where !Task.isCancelled && !held.ask(for: Self.place, &asks) {
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
@@ -96,13 +100,7 @@ struct TriageView: View {
             }
         }
         .listStyle(.inset)
-        #if os(iOS)
-        // An iOS list takes the keyboard only once it is made focusable
-        // (`holdsRowFocus`).
-        .focusable(interactions: .edit)
-        .focusEffectDisabled()
-        #endif
-        .focused($hasKeyboard)
+        .canHold(held, as: Self.place)
         .onKeyChord(scopes: [.triage, .window], in: keymap, perform: run)
         #if os(iOS)
         // A phone shows a list's selection only while editing, and the

@@ -143,7 +143,7 @@ jobs:
     # satisfied on every pull request. The cost of that is honest and worth
     # writing down — this required check can now only go red after a merge.
     #
-    # The three Apple jobs below carry this same condition, for the same queue.
+    # The four Apple jobs below carry this same condition, for the same queue.
     # Every macOS job in this file therefore runs on a push to master, nightly,
     # and on a manual dispatch — `gh workflow run ci.yml --ref <branch>` runs
     # them against a branch head, and their results appear on that branch's
@@ -295,7 +295,7 @@ jobs:
 
   apple-xcframework:
     name: Apple xcframework (3 slices + Swift bindings)
-    # `macos-26` for the same reason the two app jobs pin it: the slices are
+    # `macos-26` for the same reason the three app jobs pin it: the slices are
     # compiled with `MACOSX_DEPLOYMENT_TARGET` / `IPHONEOS_DEPLOYMENT_TARGET`
     # of 26.0 — mise.toml's `macos_target` / `ios_target`, which must equal
     # project.yml's `deploymentTarget` — and `xcodebuild -create-xcframework`
@@ -555,10 +555,11 @@ jobs:
     # not hide a green macOS one, nor cost the macOS build its result when the
     # simulator is the thing that broke.
     runs-on: macos-26
-    # The build and the iPhone's tests take up to 52 minutes, and the iPad's
-    # about seventeen more; at 60 a slow runner was cancelled in the middle of them
-    # (run 52198841674). The limit is a guard against a hang, so it is well
-    # clear of that: a green job cut off costs another whole one.
+    # The build and the iPhone's tests take up to 65 minutes; at 60 a slow
+    # runner was cancelled in the middle of them (run 52198841674). The limit is
+    # a guard against a hang, so it is well clear of that: a green job cut off
+    # costs another whole one. The iPad's tests are `ipad-app`'s, below: with
+    # them this job took about 80 minutes.
     timeout-minutes: 90
     needs: apple-xcframework
     # The event condition is repeated here, not inherited: `!cancelled()`
@@ -573,6 +574,8 @@ jobs:
       # Relative to the repository root, where the script resolves it. Unset,
       # the script would build one with cargo, which this job has no cache for.
       SUNRISE_UI_TEST_RELAY_BIN: out/ui-test-relay/sunrise-server
+      # The iPhone's pass alone; unset, the task runs the iPad's after it.
+      SUNRISE_IOS_PASS: iphone
     steps:
       # First, and before the runner does anything else. `!cancelled()` in the
       # `if:` above replaces the implicit `success()` that `needs:` would
@@ -629,16 +632,11 @@ jobs:
       # `SunriseTests` bundle and, unlike the macOS job, the UI tests: a
       # simulator runner needs no change to the machine's security posture,
       # so there is nothing to opt into.
-      #
-      # The same task then runs a chosen set of the UI tests on an iPad, from
-      # the same build (#1546). A step of this job and not a job of its own:
-      # GitHub runs about five macOS jobs at once for this repository, and a
-      # second one would repeat the ten-minute build.
       - name: mise run ios-app
         run: mise run ios-app
       # The bundle `mise run ios-app` leaves at `out/test-results/ios.xcresult`,
-      # and the iPad pass's `ipad.xcresult` beside it, is the one thing a red
-      # run of this job produces that is worth anything, and until now it died
+      # is the one thing a red run of this job
+      # produces that is worth anything, and until now it died
       # with the runner. The task writes it (`mise.toml:942-974`) and then
       # hands it to
       # `.github/scripts/xcresult-failures.py`, which is why a failure here
@@ -733,6 +731,64 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ios-xcresult-${{ github.run_attempt }}
+          path: out/test-results
+          if-no-files-found: ignore
+          compression-level: 1
+          retention-days: 7
+
+  ipad-app:
+    name: iPad app (xcframework + XCUITest)
+    # A chosen set of the UI tests, on an iPad (#1546): `ipad_tests` in the same
+    # task as `ios-app`'s, which `SUNRISE_IOS_PASS` narrows to this pass. It
+    # repeats that job's eleven-minute build, on a second macOS runner, because
+    # the two passes in one job took about 80 of its 90 minutes. Its simulator
+    # also boots during the build here. After the iPhone's pass it was tested as
+    # soon as it had booted, on a runner still so busy that an accessibility
+    # audit ran out of time twice (run 52589081352). Not a required
+    # check: the ruleset names `ios-app`, which had this pass before.
+    runs-on: macos-26
+    # About 30 minutes: the build is eleven and the tests are fifteen.
+    timeout-minutes: 60
+    needs: apple-xcframework
+    # As in `ios-app`: the event condition is repeated, not inherited.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
+    env:
+      # As in `macos-app`, and for the reason spelled out there.
+      SUNRISE_FFI_PREBUILT: "1"
+      SUNRISE_IOS_PASS: ipad
+    steps:
+      # As in `ios-app`: a failed framework job is named here, not by a missing
+      # artefact minutes later.
+      - name: The framework job must have succeeded
+        if: needs.apple-xcframework.result != 'success'
+        run: |
+          echo "::error::apple-xcframework did not succeed (result: ${{ needs.apple-xcframework.result }}); there is no framework to download."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Download the framework and the bindings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: apple-xcframework
+          path: out
+      - name: Install mise and XcodeGen
+        run: brew install --quiet mise xcodegen
+      - name: Trust mise config
+        run: mise trust --yes
+      - name: Install the pinned SwiftLint
+        run: mise install swiftlint
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -i ipad
+          du -sh out/SunriseCore.xcframework out/swift
+      - name: mise run ios-app
+        run: mise run ios-app
+      # `ipad.xcresult`, kept as `ios-app` keeps its own.
+      - name: Keep the result bundle a failed or cancelled run leaves behind
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ipad-xcresult-${{ github.run_attempt }}
           path: out/test-results
           if-no-files-found: ignore
           compression-level: 1
@@ -1509,7 +1565,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Xcode warning contract
         run: python3 .github/scripts/test_apple_preflight.py
-      # `ios-app` relies on it to fail the iPad's pass when a test on its list
+      # `ipad-app` relies on it to fail the iPad's pass when a test on its list
       # did not pass, and no job of that task would notice it had stopped.
       - name: Result bundle contract
         run: python3 .github/scripts/test_xcresult_failures.py

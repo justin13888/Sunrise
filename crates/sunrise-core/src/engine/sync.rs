@@ -586,7 +586,7 @@ impl Engine {
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
                 let awaited = self.withdrawn_and_bounded(tx)?;
-                let bounded = self.bounded_devices(tx)?;
+                let bounded = self.devices_cut_off(tx)?;
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
                     Some(learned) => {
                         absorbed = learned;
@@ -619,6 +619,8 @@ impl Engine {
                                 | InnerOp::DeviceRevokeWithdraw(_)
                                 | InnerOp::DeviceRevokeWithdrawByIdentity(_)
                                 | InnerOp::DeviceReadBound(_)
+                                | InnerOp::IdentityTransition(_)
+                                | InnerOp::DeviceCertPublish(_)
                         ) {
                             self.backfill_requested_shares(tx, now_ms)?;
                         }
@@ -1192,16 +1194,32 @@ impl Engine {
                 // way: the check above refuses a different key, and the
                 // `COALESCE` keeps the column set-once even if that check is
                 // ever moved.
+                //
+                // A cert of an earlier identity than the stored one is an old
+                // one that arrives late: the relay held it back, or the device
+                // had not heard of the replacement. The roster made it a
+                // member, and it stays one. Only its labels are taken over.
+                let stored: Option<Vec<u8>> = tx
+                    .query_row(
+                        "SELECT identity_id FROM devices WHERE device_id = ?",
+                        params![&cert.body.device_id[..]],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                let at = |id: &[u8]| chain.iter().position(|(link, _)| link[..] == *id);
+                let is_late = stored.is_some_and(|id| at(&id) > at(&issuer));
                 tx.execute(
                     "INSERT INTO devices
                      (device_id, cert_blob, nickname, platform, created_at_ms,
                       identity_id, d_d_pub, admitted_after_revocation)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(device_id) DO UPDATE SET
-                        cert_blob = excluded.cert_blob,
+                        cert_blob = CASE WHEN ?9 THEN cert_blob ELSE excluded.cert_blob END,
                         nickname = excluded.nickname,
                         platform = excluded.platform,
-                        identity_id = excluded.identity_id,
+                        identity_id = CASE WHEN ?9 THEN identity_id
+                                           ELSE excluded.identity_id END,
                         d_d_pub = COALESCE(devices.d_d_pub, excluded.d_d_pub)",
                     params![
                         &cert.body.device_id[..],
@@ -1218,8 +1236,11 @@ impl Engine {
                         &issuer[..],
                         &cert.body.d_d_pub[..],
                         i64::from(readmission),
+                        is_late,
                     ],
                 )?;
+                // What a device says of the others counts only while its identity does.
+                self.refold_device_revocations(tx)?;
                 // The device is a member as of this line, so anything this
                 // vault holds and it does not is now a gap it cannot close by
                 // itself: `ID_D_priv` used to be its way out and is gone.
@@ -1538,11 +1559,13 @@ impl Engine {
                     )?;
                 }
                 self.follow_the_chain(tx, &chain)?;
-                // The roster of a seeded row that is on the chain already.
+                // The roster of a seeded row that is on the chain already, and then the
+                // revocation register, because the roster says whose rows count.
                 if seeded {
                     let chain = self.chain_identities(tx)?;
                     if let Some(at) = chain.iter().position(|(id, _)| *id == p.to_identity_id) {
                         Self::apply_roster_of(tx, &chain, at)?;
+                        self.refold_device_revocations(tx)?;
                     }
                 }
                 Ok(Some(Vec::new()))
