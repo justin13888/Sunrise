@@ -84,8 +84,9 @@ struct BlockChip: View {
         // The bottom few points resize instead of moving — the same edge every
         // calendar on this platform puts a resize on.
         .overlay(alignment: .bottom) { resizeHandle }
-        .offset(x: lane.x, y: top + offset)
         .opacity(offset == 0 && stretch == 0 && !isMoving ? 1 : DropHighlight.ghostOpacity)
+        .keyboardMark()
+        .offset(x: lane.x, y: top + offset)
         .onTapGesture(perform: open)
         .gesture(moveGesture)
         .accessibilityElement(children: Self.childrenBehavior)
@@ -413,10 +414,13 @@ struct PlanDecisionBanner: View {
 /// previews through `plan_preview` exactly as the key does, and nothing is
 /// written until Apply plan (`docs/08-features/planner.md` §Client contract).
 struct PlanningKeys: ViewModifier {
-    var focus: FocusState<String?>.Binding
+    let held: HeldFocus
     let id: String
     /// Which of the keys mean something here.
     var keys = PlanKey.allCases
+    /// What else the place does with a key its stand-in is sent
+    /// (``HeldFocus/standing(as:)``).
+    var others: (KeyChord) -> Bool = { _ in false }
     let handle: (PlanKey) -> Bool
     @Environment(\.keymap) private var keymap
 
@@ -440,15 +444,16 @@ struct PlanningKeys: ViewModifier {
         #if os(macOS)
         content
             .focusable()
-            .focused(focus, equals: id)
+            .canHold(held, as: id)
             .onKeyPress(phases: .down, action: press)
         #else
         if KeyboardClass.isDesktopClass {
             content
-                .focusable(interactions: .edit)
-                .focused(focus, equals: id)
+                .canHold(held, as: id) { key in
+                    press(key) == .handled || !key.isMisreportedSymbol && others(KeyChord(key))
+                }
                 .onKeyPress(phases: .down, action: press)
-                .modifier(SymbolKeyCommands(scopes: [.block], isLive: focus.wrappedValue == id) { action in
+                .modifier(SymbolKeyCommands(scopes: [.block], isLive: held.place == id) { action in
                     if let key = PlanKey(action), keys.contains(key) { _ = handle(key) }
                 })
         } else {

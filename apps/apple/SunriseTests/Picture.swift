@@ -9,11 +9,12 @@ struct Picture {
     private static let scale: CGFloat = 3
 
     #if os(iOS)
+    /// `window`, or only what is in `part` of it: a whole iPad takes seconds.
     @MainActor
-    init?(of window: UIWindow) {
+    init?(of window: UIWindow, in part: CGRect? = nil) {
         let format = UIGraphicsImageRendererFormat()
         (format.scale, format.preferredRange) = (Self.scale, .standard)
-        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+        let image = UIGraphicsImageRenderer(bounds: part ?? window.bounds, format: format).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         guard let drawn = image.cgImage else { return nil }
@@ -94,6 +95,12 @@ struct Picture {
             if !isCut, size > 30 { found.append(strongest) }
         }
         return (ground, found)
+    }
+
+    /// How far what is drawn at one point stands out from what is at another.
+    func contrast(at point: CGPoint, with other: CGPoint) -> Double {
+        let light = [point, other].map { luminance(x: Int($0.x * Self.scale), y: Int($0.y * Self.scale)) }
+        return ((light.max() ?? 0) + 0.05) / ((light.min() ?? 0) + 0.05)
     }
 
     private func luminance(x: Int, y: Int) -> Double {
