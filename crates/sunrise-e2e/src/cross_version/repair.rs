@@ -185,7 +185,11 @@ async fn pin_unread(client: &mut SseTransport, record: &[u8]) {
 }
 
 /// Poll the relay until its Inbox pin satisfies `done`.
-async fn wait_pin(client: &mut SseTransport, what: &str, done: impl Fn(Option<[u8; 16]>) -> bool) {
+pub(super) async fn wait_pin(
+    client: &mut SseTransport,
+    what: &str,
+    done: impl Fn(Option<[u8; 16]>) -> bool,
+) {
     let until = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let pin = client.snapshot_latest(&INBOX_STREAM_BYTES).await;

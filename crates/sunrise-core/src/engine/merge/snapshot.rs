@@ -707,6 +707,75 @@ fn dump(tx: &Transaction<'_>, scope: Scope<'_>) -> rusqlite::Result<Value> {
     Ok(Value::Map(top))
 }
 
+/// One write that stands in a `doc_state`: its entity, the list it is in, the
+/// field, the map key or set element, and its stamp.
+type Standing = ([u8; 16], &'static str, Value, Value, Stamp);
+
+/// The writes that stand in `doc`: each register's winner, each map entry and
+/// counter delta, and each add that nothing removed. Whatever does not read is
+/// left out: [`join_stream_state`] calls it malformed.
+fn standing(doc: &Value) -> Vec<Standing> {
+    let mut out = Vec::new();
+    let entities = doc.as_map().and_then(|top| get(top, "entities"));
+    for entity in entities.and_then(Value::as_array).into_iter().flatten() {
+        let Ok(e) = read_entity(entity) else {
+            continue;
+        };
+        let rows = |name| list(e.entries, name).unwrap_or_default().iter();
+        let text = |v: &[Value]| {
+            sunrise_cbor::encode_canonical(&Value::Array(v.to_vec())).unwrap_or_default()
+        };
+        let removed: BTreeSet<Vec<u8>> = rows("removes")
+            .filter_map(|r| Some(text(r.as_array()?)))
+            .collect();
+        for name in ["registers", "maps", "adds", "deltas"] {
+            for row in rows(name).filter_map(Value::as_array) {
+                let Ok(at) = stamp_at(&e.stamps, row.last(), name) else {
+                    continue;
+                };
+                let field = row.first().cloned().unwrap_or(Value::Null);
+                let within = match name {
+                    "maps" | "adds" => row.get(1).cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                };
+                let gone = name == "adds" && {
+                    let tag = [bytes(&at.stream), bytes(&at.device), int(at.seq)];
+                    removed.contains(&text(
+                        &[&[field.clone(), within.clone()], &tag[..]].concat(),
+                    ))
+                };
+                if !gone {
+                    out.push((*e.target.bytes(), name, field, within, at));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The devices of `claimed` with a write of `stream` that stands in this vault, at
+/// or below the place claimed for it, and is not in `doc`. `doc` was joined
+/// already, so what it has and this vault had not is no difference.
+pub(in crate::engine) fn unstated_writers(
+    tx: &Transaction<'_>,
+    stream: &[u8; 16],
+    doc: &Value,
+    claimed: &BTreeMap<[u8; 16], u64>,
+) -> rusqlite::Result<BTreeSet<[u8; 16]>> {
+    let key = |(id, list, field, within, at): &Standing| {
+        let text = |v: &Value| sunrise_cbor::encode_canonical(v).unwrap_or_default();
+        (*id, *list, text(field), text(within), *at)
+    };
+    let theirs: BTreeSet<_> = standing(doc).iter().map(key).collect();
+    let held = dump_stream_state(tx, stream)?;
+    Ok(standing(&held)
+        .iter()
+        .filter(|w| claimed.get(&w.4.device).is_some_and(|seq| w.4.seq <= *seq))
+        .filter(|w| !theirs.contains(&key(w)))
+        .map(|w| w.4.device)
+        .collect())
+}
+
 fn read_meta_with_kind(
     tx: &Transaction<'_>,
     id: &[u8; 16],

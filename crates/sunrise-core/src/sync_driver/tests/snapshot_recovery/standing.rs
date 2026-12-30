@@ -5,7 +5,9 @@ use super::*;
 use crate::relay_intents::{ReinstatementPass, RelayReinstatement};
 use crate::relay_standing::Standing;
 use std::collections::HashMap;
-use sunrise_sync::{DeviceStanding, DeviceStandings, ReinstateOutcome, ToldRevocation};
+use sunrise_sync::{
+    DeviceStanding, DeviceStandings, ReinstateOutcome, RevokeOutcome, ToldRevocation,
+};
 
 /// A relay's `devices` table, and how far its log of each device reaches.
 #[derive(Default)]
@@ -59,6 +61,13 @@ impl Transport for Devices {
         }
         self.revoked.insert(told.device_id);
         Ok(true)
+    }
+    async fn revoke_device(
+        &mut self,
+        device_id: [u8; 16],
+    ) -> Result<RevokeOutcome, TransportError> {
+        self.revoked.insert(device_id);
+        Ok(RevokeOutcome::Revoked)
     }
     async fn reinstate_device(
         &mut self,
@@ -136,8 +145,8 @@ async fn a_device_that_is_behind_undoes_no_withdrawal() {
 }
 
 /// The revoker's later ops arrived and its withdrawal did not. What lies above a
-/// gap is not read as far as the relay is told, and neither is an op this build
-/// keeps and cannot apply.
+/// gap is not read as far as the relay is told, also once the gap was passed, and
+/// neither is an op this build keeps and cannot apply.
 #[tokio::test]
 async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
     let it = revoked(Undone::Withdrawn).await;
@@ -161,6 +170,23 @@ async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
     };
     let read = seen(&it.core);
     assert!(read > 0 && read < withdrawal, "{read} of {withdrawal}");
+    // The log goes on past the gap after a time, and the withdrawal is still missing.
+    it.core.set_compaction_policy(crate::CompactionPolicy {
+        pass_gap_after_ms: 0,
+        ..crate::CompactionPolicy::default()
+    });
+    it.core.compact_op_log().unwrap();
+    acknowledged(&it.core);
+    assert_eq!(it.core.can_seal(META_STREAM).unwrap(), None);
+    assert_eq!(seen(&it.core), read, "past a gap");
+    let mut relay = Devices::default();
+    relay
+        .heads
+        .insert(it.revoker.device_id(), meta_head(&it.revoker));
+    Standing::default()
+        .see_to(&it.core, &mut relay, true, false)
+        .await;
+    assert_eq!((relay.told.len(), relay.revoked.len()), (1, 0));
 
     let parked = it.core.db().conn().execute(
         "INSERT INTO parked_ops SELECT op_id, 'unknown_kind', 'future.kind', 0, 1, 0
@@ -169,6 +195,11 @@ async fn an_op_that_is_missing_or_parked_is_not_counted_as_read() {
     );
     assert_eq!(parked.unwrap(), 1);
     assert_eq!(seen(&it.core), read - 2);
+
+    // Somebody removes it once more here. That is this device's own word.
+    revoke(&it.core, &it.writer).await;
+    crate::relay_intents::drain(&it.core, &mut relay).await;
+    assert_eq!(relay.revoked, HashSet::from([it.writer.device_id()]));
 }
 
 /// The relay forgot the withdrawal. The device that made it asks for the

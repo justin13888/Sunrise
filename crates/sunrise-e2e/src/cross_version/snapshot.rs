@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use super::baseline::BaselineReplica;
 use super::events::{take_head_events, LoggedEvent};
+use super::leap::leap;
 use super::projection::{project, Field};
 use super::replica::{Closed, HeadReplica, Replica};
 use super::step::{Mode, Side};
@@ -49,10 +50,13 @@ const BATCH: usize = 5;
 /// side's build applying it, then an edit on each side to a different field of
 /// one task. Returns the baseline's commit, or `None` in the control run.
 ///
+/// With `leaps`, B first skips places of its own (`leap`), so that the record
+/// goes on past a gap in B's log that A holds an op above (ADR-0086 §9).
+///
 /// # Panics
 /// When either side cannot catch up, loses a task or a field, logs an op as
 /// corruption, or did not need the snapshot after all.
-pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
+pub async fn snapshot_crossing(mode: &Mode, compactor: Side, leaps: bool) -> Option<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let (addr, relay, metrics, store) = forgetful_relay().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -96,6 +100,10 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
         pair.equal().await && pair.drained().await
     })
     .await;
+
+    if leaps {
+        leap(&mut pair, mode, dir.path(), root, addr, &clock).await;
+    }
 
     // The other side goes away, and the compactor works past what the relay
     // keeps, folds its log and publishes the record.
@@ -144,6 +152,10 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
     })
     .await;
 
+    if leaps {
+        let record = pair.a.compact().await;
+        record.expect("A is past the gap, and writes a record too");
+    }
     pair.assert_nothing_corrupt().await;
     pair.a.close().await;
     pair.b.close().await;

@@ -175,13 +175,8 @@ async fn weathers_replaced(place: usize, first: bool, steps: &[Step]) {
     let mut storm = Storm::unrevoked(Some(place)).await;
     storm.replace_unheard(first).await;
     // Who knows the old identity alone cannot tell a device that joins now for a member.
-    let steps: Vec<Step> = steps
-        .iter()
-        .map(|step| match step {
-            Step::Pair => Step::Day,
-            step => *step,
-        })
-        .collect();
+    let mut steps = steps.to_vec();
+    steps.retain(|step| !matches!(step, Step::Pair));
     weathers_in(storm, &steps).await;
 }
 

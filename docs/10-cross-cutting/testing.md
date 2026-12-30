@@ -231,7 +231,7 @@ stays at production strength.
 The one place two builds of `sunrise-core` meet: `crates/sunrise-e2e/tests/cross_version_convergence.rs`, designed in [ADR-0057](../11-adr/0057-cross-version-merge-harness.md). What it asserts is [`../02-domain/schema-versioning.md`](../02-domain/schema-versioning.md) §Compatibility testing.
 
 - **The control** (`head_and_head_merge_without_loss_or_break`, `every_fixed_scenario_runs_clean_between_head_devices`, `a_snapshot_and_a_compaction_cross_head_devices`) runs `HEAD` against `HEAD` and needs nothing built. It is part of `cargo test --workspace`, so it runs on every push to `master`, nightly and on dispatch (not on a pull request), and in `mise run rust-test`.
-- **The baseline run** (`baseline_and_head_merge_without_loss_or_break`, `baseline_regressions_run_clean`, `a_snapshot_and_a_compaction_cross_the_two_builds`, `baseline_known_gaps_still_reproduce`) is `#[ignore]`d, because it needs the baseline driver, which is built from another tree:
+- **The baseline run** (`baseline_and_head_merge_without_loss_or_break`, `baseline_regressions_run_clean`, `a_snapshot_and_a_compaction_cross_the_two_builds`, `an_op_the_baseline_dropped_is_there_after_an_update`, `baseline_known_gaps_still_reproduce`) is `#[ignore]`d, because it needs the baseline driver, which is built from another tree:
 
     ```sh
     SUNRISE_BASELINE_DRIVER=$(crates/sunrise-e2e/baseline-driver/build-baseline.sh 9b89787c39245e858aeb018a80ed92c88171f7e9 | tail -n1) \

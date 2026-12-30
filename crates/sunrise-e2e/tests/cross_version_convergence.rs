@@ -41,6 +41,8 @@ use sunrise_e2e::cross_version::{
     Planted, Report, Side, Step,
 };
 
+#[path = "cross_version_convergence/late_op.rs"]
+mod late_op;
 #[path = "cross_version_convergence/snooze.rs"]
 mod snooze;
 
@@ -303,14 +305,14 @@ fn assert_regressions_run_clean(mode: &Mode) {
 }
 
 /// Run the snapshot leg both ways: each build compacts and publishes once, and
-/// the other catches up from its record.
+/// the other catches up from its record. The last goes on past a gap in a log.
 fn assert_snapshots_cross(mode: &Mode) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(install_event_capture(), "another subscriber owns the log");
-    for compactor in [Side::A, Side::B] {
-        let baseline = runtime().block_on(snapshot_crossing(mode, compactor));
+    for (compactor, leaps) in [(Side::A, false), (Side::B, false), (Side::B, true)] {
+        let baseline = runtime().block_on(snapshot_crossing(mode, compactor, leaps));
         assert_eq!(baseline.is_some(), matches!(mode, Mode::Baseline(_)));
     }
 }

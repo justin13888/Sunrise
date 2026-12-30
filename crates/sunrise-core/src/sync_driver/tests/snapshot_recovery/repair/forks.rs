@@ -175,9 +175,10 @@ async fn a_pin_a_copy_of_this_vault_wrote_is_joined_before_it_is_replaced() {
 
 /// #1538: a compactor of an older build refuses the other history and puts its
 /// own record back every day. What that takes out is added again, and since the
-/// two would go on for good, the device that repairs stops after eight times.
+/// two would go on every day, the device that repairs does it eight times and then once
+/// a week.
 #[tokio::test]
-async fn a_repair_stops_answering_a_build_that_drops_the_other_side() {
+async fn a_repair_answers_a_build_that_drops_the_other_side_once_a_week() {
     let mut account = Account::of(3).await;
     let (twin, _dir) = account.fork(1).await;
     let [compactor, forked, holder] = &account.devices[..] else {
@@ -189,14 +190,15 @@ async fn a_repair_stops_answering_a_build_that_drops_the_other_side() {
     let relay = relay_pinning(None);
     let mut it = publisher(holder, &relay);
     let mut uploads = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..22 {
         account.pass(DAY);
         relay.lock().pinned = Some(record_of(compactor, INBOX));
         it.tick(MetaRead::Whole).await;
         it.tick(MetaRead::Whole).await;
         uploads.push(it.asked().2);
     }
-    assert_eq!(uploads, [[1; 8], [0; 8]].concat());
+    let days: Vec<_> = (0..22).filter(|d| uploads[*d] > 0).collect();
+    assert_eq!(days, [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 21]);
     let status = holder.query(Query::SyncStatus).await.unwrap();
     let QueryResult::SyncStatus(status) = status else {
         panic!("not a status")

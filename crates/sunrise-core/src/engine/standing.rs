@@ -107,15 +107,19 @@ impl Engine {
 }
 
 fn seen_seq(conn: &Connection, device: &[u8; 16]) -> Result<u64, EngineError> {
-    // The cursor ends at the first gap, and counts a parked op, which this build
-    // keeps without having applied it.
+    // The cursor ends at the first gap that was not passed, and counts a parked op,
+    // which this build keeps without having applied it. An op may be missing from one
+    // that was.
     let applied: Option<i64> = conn.query_row(
         "SELECT MIN(seq) FROM (
             SELECT last_applied_seq AS seq FROM sync_cursors
              WHERE stream_id = ?1 AND device_id = ?2
             UNION ALL
             SELECT o.seq - 1 FROM ops o JOIN parked_ops p ON p.op_id = o.op_id
-             WHERE o.stream_id = ?1 AND o.device_id = ?2)",
+             WHERE o.stream_id = ?1 AND o.device_id = ?2
+            UNION ALL
+            SELECT seq FROM chain_expected
+             WHERE stream_id = ?1 AND device_id = ?2 AND op_hash = zeroblob(32))",
         params![&META_STREAM[..], &device[..]],
         |r| r.get(0),
     )?;

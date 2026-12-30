@@ -82,11 +82,6 @@ const FIRST_RETRY_MS: u64 = 5 * 60_000;
 /// not followed in the session: the next session starts both over.
 const DOUBT_MS: u64 = 60 * 60_000;
 
-/// How many records this device pins to repair one stream with a fork in it. A
-/// build that cannot join the other side replaces each, and one of the two has
-/// to stop.
-const MAX_ADDS: u32 = 8;
-
 /// Whether `at_ms` is still to come. One further off than `most_ms` was set by a
 /// clock that has since been put back, and counts as past.
 const fn is_ahead(at_ms: u64, now_ms: u64, most_ms: u64) -> bool {
@@ -157,7 +152,7 @@ impl Core {
         let mut looks = self.pin_looks.lock();
         let mut out = Vec::new();
         for stream in Engine::held_streams(&db)? {
-            let memory = PinMemory::of(&db, &stream)?;
+            let memory = PinMemory::of(db.conn(), &stream)?;
             let ahead = |at_ms| is_ahead(at_ms, now_ms, policy.repair_every_ms);
             if ahead(memory.retry_at_ms) {
                 continue;
@@ -189,12 +184,12 @@ impl Core {
         stream: &[u8; 16],
     ) -> Result<bool, CoreError> {
         let most_ms = self.compaction_policy.lock().repair_every_ms;
-        let at_ms = PinMemory::of(db, stream)?.retry_at_ms;
+        let at_ms = PinMemory::of(db.conn(), stream)?.retry_at_ms;
         Ok(is_ahead(at_ms, self.now_ms(), most_ms))
     }
 
     fn remember_pin(&self, stream: &[u8; 16], change: impl FnOnce(&mut PinMemory)) {
-        if let Err(e) = PinMemory::change(&self.db.lock(), stream, change) {
+        if let Err(e) = PinMemory::change(self.db.lock().conn(), stream, change) {
             tracing::warn!(
                 ev = "sync.snapshot.memory_failed",
                 stream_h = crate::bytes::hex_short(stream),
@@ -254,12 +249,15 @@ impl Core {
         repairs: bool,
     ) {
         let known = Engine::known_forks(&self.db.lock(), &stream).unwrap_or_default();
+        let now_ms = self.now_ms();
         self.remember_pin(&stream, |it| {
             it.forked.extend(forks.union(&known));
             // The record has this vault's side of every fork there is, one a
             // join told of included (#1588).
             it.added.extend(it.forked.iter());
-            it.adds += u32::from(repairs && !it.forked.is_empty());
+            if repairs && !it.forked.is_empty() {
+                it.note_add(now_ms);
+            }
         });
     }
 
@@ -295,7 +293,8 @@ impl Core {
     /// that states no other history, where this vault knows of a fork by other
     /// means ([`Engine::known_forks`]). A later pin can have lost that side
     /// again, by a build that replaces what it does not read, so it is added
-    /// again where an entity of it is missing, [`MAX_ADDS`] times.
+    /// again where an entity of it is missing. It is complete for the time being
+    /// where this device added as often as it may ([`PinMemory::may_add`]).
     ///
     /// # Errors
     /// Storage failures.
@@ -320,14 +319,15 @@ impl Core {
             return Ok(Some(false));
         }
         let forks = self.engine.forks(&mut db, &stream, &claim)?;
-        let memory = PinMemory::of(&db, &stream)?;
-        if !forks.is_subset(&memory.added) {
-            return Ok(Some(false));
+        let memory = PinMemory::of(db.conn(), &stream)?;
+        if !memory.may_add(self.now_ms()) {
+            return Ok(Some(true));
         }
-        let lacks = self
-            .engine
-            .claim_lacks_entity(&db, &stream, &policy, &claim)?;
-        Ok(Some(!lacks || memory.adds >= MAX_ADDS))
+        let lacks = !forks.is_subset(&memory.added)
+            || self
+                .engine
+                .claim_lacks_entity(&db, &stream, &policy, &claim)?;
+        Ok(Some(!lacks))
     }
 
     /// Remember what `record`, which the relay pins for `stream` as `blob_id`,

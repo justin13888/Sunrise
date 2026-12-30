@@ -169,8 +169,11 @@ again, by a build that replaces what it does not read or by a revoked device. So
 in a stream with a fork it also compares which entities the record names with
 those it has held for `repair_after_ms`, counted from when they arrived as in §1
 and from the stamp once the op that made one is folded away, and adds its side
-again where one is missing. It does so eight times at most (`pin_repairs.adds`):
-a `core-v0.2.0` compactor on the other side would answer each.
+again where one is missing. A `core-v0.2.0` compactor on the other side would
+answer each, so it does that eight times at once and then once a week. The rate is
+bounded and not the number: an edit that comes later still gets there, a week late
+at most. `pin_repairs.adds` has the day by which all eight are given back, and a
+count from before is a day long over.
 
 A record can also hold an op at a forked place that is not in its state, such as
 a focus record. This device has another op there and could only drop it, so a
@@ -206,8 +209,9 @@ a relay restored from a backup, calls that.
 - **A device with a gap repairs nothing.** One that holds any op of the stream
   above a gap can write no record, since no frontier states what it holds. So it
   leaves the pin as it is, also where it holds ops the pin lacks, until its gap
-  has closed. Where every device that holds a missing op has a gap of its own,
-  none repairs the pin.
+  has closed or has been passed after 37 days
+  ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §9). Where every
+  device that holds a missing op has a gap of its own, none repairs the pin before that.
 - **An older build goes on overwriting.** `core-v0.2.0` replaces the repaired pin
   with its own daily record until it has caught up, and it catches up from the
   pin only at the start of a session. Whichever record is pinned then decides, so

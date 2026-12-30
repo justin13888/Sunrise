@@ -946,6 +946,60 @@ async fn a_replica_is_caught_up_from_the_owners_snapshot() {
     assert_eq!(rows(&recipient, "tasks"), tasks);
 }
 
+/// `core` signs its next op 2^20 places up, as after a restore that could not read what
+/// it replaced.
+fn leaps(core: &Core) {
+    let sql = "INSERT INTO own_seq_floor (stream_id, seq)
+               SELECT x'', MAX(seq) + 1048576 FROM ops WHERE true
+               ON CONFLICT(stream_id) DO UPDATE SET seq = excluded.seq";
+    core.db.lock().conn().execute(sql, []).unwrap();
+}
+
+/// `core` goes on past every gap, as after the wait.
+fn passes_gaps(core: &Core) {
+    core.set_compaction_policy(crate::CompactionPolicy {
+        pass_gap_after_ms: 0,
+        ..crate::CompactionPolicy::default()
+    });
+    core.compact_op_log().unwrap();
+}
+
+/// The owner skipped places of its own, and later goes on past them (ADR-0086 §9).
+/// A replica that read the op above the gap takes the record that states a place
+/// above it, and the ops after that.
+#[tokio::test]
+async fn a_replica_follows_its_owner_past_a_gap() {
+    use crate::engine::SnapshotApplied;
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (owner, recipient) = (account(da.path()).await, account(db.path()).await);
+    let s = stream(&owner, "Garden").await;
+    share_and_accept(&owner, s, &recipient, None);
+    task(&owner, s, "below the gap").await;
+    let below = envelopes(&owner, s).len();
+    leaps(&owner);
+    task(&owner, s, "above the gap").await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    assert!(owner.can_seal(*s.bytes()).unwrap().is_some());
+    passes_gaps(&owner);
+    let record = owner_record(&owner, s);
+    let applied = recipient
+        .apply_shared_snapshot(owner.identity_id(), *s.bytes(), &record)
+        .unwrap();
+    assert!(
+        matches!(applied, SnapshotApplied::Applied { .. }),
+        "{applied:?}"
+    );
+    let subs = recipient.sync_shared_subscriptions().unwrap();
+    let at = subs[0].entry.cursors[0].last_applied_seq;
+    assert!(at > u64::try_from(below).unwrap() + 1_000_000, "{at}");
+    task(&owner, s, "later").await;
+    apply_all(&recipient, &owner, s, &envelopes(&owner, s));
+    assert_eq!(
+        titles(&recipient, &owner, s),
+        ["above the gap", "below the gap", "later"]
+    );
+}
+
 /// A record is applied only as the share it names: one of another Stream is
 /// refused, and one of a share the relay ended is not read.
 #[tokio::test]

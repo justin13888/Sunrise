@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_crypto::{decode_envelope, op_hash, FrontierEntry};
 use sunrise_storage::Db;
 
@@ -29,6 +29,7 @@ use crate::engine::joined_fork::{is_peer, note_joined};
 use crate::engine::merge::{
     dump_stream_state, entities_of, long_held_entities, refuse_newer_doc_state,
 };
+use crate::engine::passed::Body;
 use crate::engine::{Engine, EngineError, LogKeys};
 use crate::events::DomainEvent;
 
@@ -104,7 +105,7 @@ pub(super) fn disagreeing(
 }
 
 /// The end of the contiguous prefix of `device` held in `stream_id`.
-pub(super) fn cursor(
+pub(in crate::engine) fn cursor(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
     device: &[u8; 16],
@@ -202,7 +203,7 @@ impl Engine {
     ) -> Result<BTreeSet<[u8; 16]>, EngineError> {
         let mut forks = self.claim_forks(db, stream_id, claim)?;
         forks.extend(Self::known_forks(db, stream_id)?);
-        forks.extend(PinMemory::of(db, stream_id)?.forked);
+        forks.extend(PinMemory::of(db.conn(), stream_id)?.forked);
         Ok(forks)
     }
 
@@ -349,8 +350,11 @@ impl Engine {
             }
             note_beyond(tx, &rec, &beyond)?;
             let before = dump_stream_state(tx, &rec.stream_id)?;
-            let (_, changed) =
-                self.join_state(tx, LogKeys::Account, &rec, &kept, &doc_state, now_ms)?;
+            let body = Body {
+                doc_state: &doc_state,
+                retained: &retained,
+            };
+            let (_, changed) = self.join_state(tx, LogKeys::Account, &rec, &kept, body, now_ms)?;
             for own in held_entries(tx, &rec.stream_id, now_ms)?.unwrap_or_default() {
                 if forked.iter().any(|f| f.device == own.device) {
                     raise_floor(tx, &rec.stream_id, &own.device, &own.floor)?;
@@ -413,9 +417,11 @@ impl Engine {
     }
 }
 
-/// Whether an op of `stream_id` is held above its device's contiguous prefix.
+/// Whether an op of `stream_id` is held above its device's contiguous prefix. One
+/// at a place no record may state ([`super::MAX_PLACE`]) does not count: its
+/// device could otherwise stop every record of the stream for good.
 pub(super) fn holds_above_prefix(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     stream_id: &[u8; 16],
 ) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -423,8 +429,9 @@ pub(super) fn holds_above_prefix(
             SELECT 1 FROM ops o
              LEFT JOIN sync_cursors c
                ON c.stream_id = o.stream_id AND c.device_id = o.device_id
-             WHERE o.stream_id = ?1 AND o.seq > COALESCE(c.last_applied_seq, 0))",
-        params![&stream_id[..]],
+             WHERE o.stream_id = ?1 AND o.seq > COALESCE(c.last_applied_seq, 0)
+               AND o.seq <= ?2)",
+        params![&stream_id[..], i64_of(super::MAX_PLACE)],
         |r| r.get(0),
     )
 }
@@ -448,9 +455,14 @@ pub(crate) struct PinMemory {
     pub(crate) forked: BTreeSet<[u8; 16]>,
     /// Those of them whose side held here is in a record this device pinned.
     pub(crate) added: BTreeSet<[u8; 16]>,
-    /// How many records this device pinned to repair the stream with a fork in
-    /// it.
-    pub(crate) adds: u32,
+    /// The day since 1970 by which every repair of the stream with a fork in it
+    /// is given back ([`Self::may_add`]). A vault from before that has a count of
+    /// at most [`Self::MAX_ADDS`] here, which is a day long over.
+    spent_until: u32,
+}
+
+fn day_of(ms: u64) -> u32 {
+    u32::try_from(ms / (24 * 60 * 60 * 1000)).unwrap_or(u32::MAX)
 }
 
 fn ids(blob: &[u8]) -> BTreeSet<[u8; 16]> {
@@ -462,6 +474,39 @@ fn blob(ids: &BTreeSet<[u8; 16]>) -> Vec<u8> {
 }
 
 impl PinMemory {
+    /// How many records this device pins in a row to repair one stream with a fork
+    /// in it. A build that cannot join the other side replaces each, and the two
+    /// would take turns every day.
+    const MAX_ADDS: u32 = 8;
+    /// After so many days one of them is given back. What this device still has to
+    /// add then gets there, however often it was replaced before.
+    const ADD_BACK_DAYS: u32 = 7;
+
+    /// The days until every repair is given back. No more than there can be, unless
+    /// the clock was ahead when one was made: then nothing counts.
+    fn days_spent(&self, now_ms: u64) -> u32 {
+        let days = self.spent_until.saturating_sub(day_of(now_ms));
+        if days > Self::MAX_ADDS * Self::ADD_BACK_DAYS {
+            0
+        } else {
+            days
+        }
+    }
+
+    /// Whether this device may pin one more record to repair the stream with a fork
+    /// in it: [`Self::MAX_ADDS`] at once, and then one each
+    /// [`Self::ADD_BACK_DAYS`].
+    pub(crate) fn may_add(&self, now_ms: u64) -> bool {
+        self.days_spent(now_ms) <= (Self::MAX_ADDS - 1) * Self::ADD_BACK_DAYS
+    }
+
+    /// Remember that it pinned one.
+    pub(crate) fn note_add(&mut self, now_ms: u64) {
+        let most = Self::MAX_ADDS * Self::ADD_BACK_DAYS;
+        let days = (self.days_spent(now_ms) + Self::ADD_BACK_DAYS).min(most);
+        self.spent_until = day_of(now_ms).saturating_add(days);
+    }
+
     /// Remember a look, and that the next one is due at `next_look_ms`, which
     /// `doubted` says is owed because this one settled nothing.
     pub(crate) fn note_look(&mut self, next_look_ms: u64, doubted: bool) {
@@ -498,9 +543,8 @@ impl PinMemory {
     ///
     /// # Errors
     /// Storage failures.
-    pub(crate) fn of(db: &Db, stream_id: &[u8; 16]) -> rusqlite::Result<Self> {
-        let row = db
-            .conn()
+    pub(crate) fn of(conn: &Connection, stream_id: &[u8; 16]) -> rusqlite::Result<Self> {
+        let row = conn
             .query_row(
                 "SELECT next_look_ms, failures, retry_at_ms, forked, added, adds
                  FROM pin_repairs WHERE stream_id = ?1",
@@ -515,7 +559,7 @@ impl PinMemory {
                         retry_at_ms: ms(2)?,
                         forked: ids(&r.get::<_, Vec<u8>>(3)?),
                         added: ids(&r.get::<_, Vec<u8>>(4)?),
-                        adds: r.get(5)?,
+                        spent_until: r.get(5)?,
                     })
                 },
             )
@@ -528,15 +572,15 @@ impl PinMemory {
     /// # Errors
     /// Storage failures.
     pub(crate) fn change(
-        db: &Db,
+        conn: &Connection,
         stream_id: &[u8; 16],
         change: impl FnOnce(&mut Self),
     ) -> rusqlite::Result<()> {
-        let before = Self::of(db, stream_id)?;
+        let before = Self::of(conn, stream_id)?;
         let mut it = before.clone();
         change(&mut it);
         if it != before {
-            db.conn().execute(
+            conn.execute(
                 "INSERT OR REPLACE INTO pin_repairs
                    (stream_id, next_look_ms, failures, retry_at_ms, forked, added, adds)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -547,7 +591,7 @@ impl PinMemory {
                     i64_of(it.retry_at_ms),
                     blob(&it.forked),
                     blob(&it.added),
-                    it.adds,
+                    it.spent_until,
                 ],
             )?;
         }
@@ -573,5 +617,34 @@ impl PinMemory {
                 .transpose()
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PinMemory;
+
+    /// A count a vault has from before the days counts for nothing, and neither does a
+    /// repair that was made while the clock was years ahead.
+    #[test]
+    fn repairs_are_spent_for_a_time_only() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now_ms = 20_000 * DAY;
+        let mut it = PinMemory {
+            spent_until: PinMemory::MAX_ADDS,
+            ..PinMemory::default()
+        };
+        assert!(it.may_add(now_ms));
+        for _ in 0..20 {
+            it.note_add(now_ms);
+        }
+        assert!(!it.may_add(now_ms + 6 * DAY));
+        assert!(it.may_add(now_ms + 7 * DAY));
+        for _ in 0..20 {
+            it.note_add(now_ms + 1000 * DAY);
+        }
+        assert!(it.may_add(now_ms));
+        it.note_add(now_ms);
+        assert_eq!(it.days_spent(now_ms), PinMemory::ADD_BACK_DAYS);
     }
 }

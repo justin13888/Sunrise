@@ -185,6 +185,38 @@ async fn a_replica_that_may_be_behind_erases_nothing() {
     assert!(!it.is_here());
 }
 
+/// The owner's device skipped places of its own, and its record goes on past them. Nothing
+/// is missing there, so the copy goes when its time is over. It stays where an op of the
+/// gap may be missing.
+#[tokio::test]
+async fn a_passed_gap_keeps_a_viewers_copy_only_where_an_op_may_be_missing() {
+    for missing in [false, true] {
+        let mut it = Shared::new().await;
+        it.owner_does(Command::DeleteTask(it.task)).await;
+        it.catch_up();
+        leaps(&it.owner);
+        task(&it.owner, it.stream, "above the gap").await;
+        it.catch_up();
+        passes_gaps(&it.owner);
+        let record = owner_record(&it.owner, it.stream);
+        let (owner, stream) = (it.owner.identity_id(), *it.stream.bytes());
+        it.recipient
+            .apply_shared_snapshot(owner, stream, &record)
+            .unwrap();
+        if missing {
+            on_replica(
+                &it.recipient,
+                &it.owner,
+                it.stream,
+                "UPDATE chain_expected SET op_hash = zeroblob(32)",
+            );
+        }
+        it.pass_after(0).await;
+        it.pass_after(31 * DAY).await;
+        assert_eq!(it.is_here(), missing);
+    }
+}
+
 /// The owner's device has a second history, and this replica holds one. The
 /// restore may be in the other, for as long as ops of the share arrive.
 #[tokio::test]
