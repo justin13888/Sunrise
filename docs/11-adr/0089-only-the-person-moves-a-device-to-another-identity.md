@@ -104,9 +104,15 @@ every device.
     device that names the phone first does not use up the question about the honest removal.
   - They are asked about eight by one device on one list, and the rest is only listed. The
     limit is each device's own, so a removed one cannot use up an honest one's.
-  - Nothing is asked about a list again whose maker counts as removed here. On a device that
-    was fooled the honest one can be the one that counts as removed. Its removals are still
-    listed then, and raise no question.
+  - About a list whose maker counts as removed here they are asked once more, and the notice
+    says who removed that device. It is most likely the removed one, which must not go on
+    asking. But on a device that was fooled the false list can have removed the honest one.
+    What comes after that question is only listed.
+- **What arrives while they read does not count as shown.** The clients read the lists again
+  before they submit. If the chosen one is not as it was shown, they ask again and say so.
+  In the apps any other that changed is left out of what was shown, so it is asked about
+  later. The command line takes back a mark that it printed with the question, and lists the
+  others as they are after the choice.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes

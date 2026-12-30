@@ -145,7 +145,10 @@ struct IdentitySidesSection: View {
 
     private func choose(_ asked: IdentitySidesModel.Question) {
         Task {
-            await model.choose(asked)
+            if let again = await model.choose(asked) {
+                question = again
+                return
+            }
             known = []
             reviewing = false
             await chosen()

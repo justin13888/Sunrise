@@ -6920,6 +6920,17 @@
         }
       }
     },
+    "apple.identity_sides.confirm_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What this %1$@ knows of %2$@ changed while you were reading. This is how it is now."
+          }
+        }
+      }
+    },
     "apple.identity_sides.confirm_keep": {
       "extractionState": "manual",
       "localizations": {
@@ -22051,6 +22062,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ was removed from your account."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@, and %1$@ was removed as well. This device cannot tell which of them to believe."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You removed %1$@ on this device."
           }
         }
       }

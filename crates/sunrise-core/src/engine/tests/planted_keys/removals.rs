@@ -1,7 +1,7 @@
 //! Who made a removal that does not count here, and when the person is asked about one
 //! again after they chose (ADR-0089, #1652).
 
-use super::choice::{counts_as_removed, event, made_up, removed_by, side, MadeUp};
+use super::choice::{counts_as_removed, described, event, made_up, removed_by, side, MadeUp};
 use super::contest::{all_but, chooses, devices, head, hears, replaces, told, HIGH, LAPTOP, LOW};
 use super::*;
 use crate::alerts::{RemovedBy, SecurityEventKind as K};
@@ -207,22 +207,50 @@ fn what_was_not_shown_yet_is_listed_first() {
     );
 }
 
-/// **What a list does whose maker counts as removed here is not asked about again.** It is
-/// listed.
+/// **A list whose maker counts as removed here is asked about once more, and no oftener.**
+/// The maker can be the removed laptop. On a device that goes with a removed device's list it
+/// can be N, which that list removed, and the question says who did it.
 #[test]
-fn a_list_by_a_removed_device_asks_nothing_more() {
-    for removed in [false, true] {
+fn a_list_by_a_removed_device_is_asked_about_once_more() {
+    for (by_n, removed) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut a = Answered::with(|n| all_but(n, LAPTOP));
-        let laptop = a.n[LAPTOP].id();
+        let new = a.n.len() - 1;
+        let (maker, list) = if by_n {
+            (new, a.sides[1])
+        } else {
+            (LAPTOP, a.sides[2])
+        };
+        let (maker_id, vault) = (a.n[maker].id(), a.vault.node.id());
         if removed {
             let Node { e, db } = &mut a.n[A];
-            revoke(e, db, &a.vault.node.e, laptop, T0 + 4);
+            revoke(e, db, &a.vault.node.e, maker_id, T0 + 4);
         }
-        assert_eq!(counts_as_removed(&a.n[A], laptop), removed);
-        let phone = a.n[B].id();
-        a.removes(LAPTOP, phone, 5);
-        assert_eq!(a.is_asked(), !removed);
-        let listed = side(&a.n[A], a.sides[2]).removals;
-        assert_eq!(listed, [removed_by(&a.n[A], laptop, true, &[phone])]);
+        assert_eq!(counts_as_removed(&a.n[A], maker_id), removed);
+        // N is on the laptop's list too, which asks for itself.
+        let asked = |a: &Answered| !side(&a.n[A], list).answered;
+        assert!(!asked(&a), "the removal alone is no question");
+
+        let phones = [a.n[B].id(), a.n[C].id()];
+        a.removes(maker, phones[0], 5);
+        assert!(asked(&a), "by N: {by_n}, removed: {removed}");
+        let events = a.n[A].e.security_events(&a.n[A].db).unwrap();
+        let told = events.into_iter().find(|e| e.subject == list);
+        let removal = told.expect("it is told").removal;
+        let by = removed.then(|| described(&a.n[A], vault));
+        assert_eq!(removal.and_then(|r| r.by), by);
+        a.answers();
+        // Once more, with nothing new: that does not start it over.
+        a.answers();
+
+        a.removes(maker, phones[1], 6);
+        assert_eq!(asked(&a), !removed);
+        a.answers();
+        a.removes(maker, [120; 16], 7);
+        assert_eq!(asked(&a), !removed, "and not after another answer");
+        let listed = side(&a.n[A], list).removals;
+        assert_eq!(
+            listed[0].devices.len() + listed.get(1).map_or(0, |r| r.devices.len()),
+            3
+        );
     }
 }

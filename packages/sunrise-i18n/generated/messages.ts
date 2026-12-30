@@ -25,6 +25,10 @@ const catalog: Catalog = {
         "common.identity_notice.contested_own_body": [{ kind: "text", value: "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device." }],
         "common.identity_notice.contested_removed_by": [{ kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "devices" }, { kind: "text", value: "." }],
         "common.identity_notice.contested_not_counted": [{ kind: "text", value: "That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed." }],
+        "common.identity_notice.contested_maker_removed": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed from your account." }],
+        "common.identity_notice.contested_maker_removed_here": [{ kind: "text", value: "You removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " on this device." }],
+        "common.identity_notice.contested_maker_removed_by": [{ kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: "." }],
+        "common.identity_notice.contested_maker_removed_both": [{ kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: ", and " }, { kind: "arg", name: "remover" }, { kind: "text", value: " was removed as well. This device cannot tell which of them to believe." }],
         "common.identity_notice.refused_title": [{ kind: "text", value: "A removed device renewed your list of devices" }],
         "common.identity_notice.refused_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust." }],
         "common.identity_notice.refused_here_body": [{ kind: "text", value: "You removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose " }, { kind: "arg", name: "name" }, { kind: "text", value: " under Devices only if removing it was a mistake." }],
@@ -149,6 +153,18 @@ export function messagesOver(
                     f("common.identity_notice.contested_removed_by", args),
                 /** That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed. */
                 contestedNotCounted: (): string => f("common.identity_notice.contested_not_counted"),
+                /** {name} was removed from your account. */
+                contestedMakerRemoved: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.contested_maker_removed", args),
+                /** You removed {name} on this device. */
+                contestedMakerRemovedHere: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.contested_maker_removed_here", args),
+                /** {remover} removed {name}. */
+                contestedMakerRemovedBy: (args: { readonly remover: string; readonly name: string }): string =>
+                    f("common.identity_notice.contested_maker_removed_by", args),
+                /** {remover} removed {name}, and {remover} was removed as well. This device cannot tell which of them to believe. */
+                contestedMakerRemovedBoth: (args: { readonly remover: string; readonly name: string }): string =>
+                    f("common.identity_notice.contested_maker_removed_both", args),
                 /** A removed device renewed your list of devices */
                 refusedTitle: (): string => f("common.identity_notice.refused_title"),
                 /** {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust. */

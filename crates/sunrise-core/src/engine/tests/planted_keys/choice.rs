@@ -90,7 +90,7 @@ pub(super) fn event(n: &Node, kind: K) -> SecurityEvent {
 }
 
 /// `device` as a person on `n` reads it.
-fn described(n: &Node, device: [u8; 16]) -> String {
+pub(super) fn described(n: &Node, device: [u8; 16]) -> String {
     n.e.described(n.db.conn(), &device).unwrap()
 }
 

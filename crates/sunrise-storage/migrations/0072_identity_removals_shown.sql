@@ -7,7 +7,9 @@
 -- this device's own and does not sync.
 --
 -- The value 4 of `identity_transitions.answered` (0071) said that there was one, and is
--- read by nothing now. So a person who chose before this is asked once more.
+-- read by nothing now. So a person who chose before this is asked once more. Its value 8 says
+-- that they were asked again while the maker of that list counted as removed here, which is
+-- done once.
 CREATE TABLE identity_removals_shown (
     to_identity_id BLOB NOT NULL,
     removed_by     BLOB NOT NULL,

@@ -127,18 +127,24 @@ async fn wind_down_json(
 /// The title and the line of a notification. What happened to the account identity comes
 /// in parts, and the sentence is the catalog's.
 fn said(n: &PlannedNotification) -> (String, String) {
+    n.notice
+        .as_ref()
+        .map_or_else(|| (n.title.clone(), n.body.clone()), said_of_the_identity)
+}
+
+fn said_of_the_identity(notice: &IdentityNotice) -> (String, String) {
     use strings::common::identity_notice as words;
     let name = |n: &Option<String>| n.clone().unwrap_or_else(words::a_device);
-    match &n.notice {
-        None => (n.title.clone(), n.body.clone()),
-        Some(IdentityNotice::Replaced { by }) => {
+    match notice {
+        IdentityNotice::Replaced { by } => {
             (words::replaced_title(), words::replaced_body(&name(by)))
         }
-        Some(IdentityNotice::Contested {
+        IdentityNotice::Contested {
             by,
             this_device,
             removed,
-        }) => {
+            removal,
+        } => {
             let mut body = if *this_device {
                 words::contested_own_body()
             } else {
@@ -152,28 +158,40 @@ fn said(n: &PlannedNotification) -> (String, String) {
                 said.extend([words::contested_not_counted(), body]);
                 body = said.join(" ");
             }
+            if let Some(removal) = removal {
+                let name = name(by);
+                let how = match &removal.by {
+                    _ if removal.here => words::contested_maker_removed_here(&name),
+                    Some(by) if removal.remover_removed => {
+                        words::contested_maker_removed_both(by, &name)
+                    }
+                    Some(by) => words::contested_maker_removed_by(by, &name),
+                    None => words::contested_maker_removed(&name),
+                };
+                body = format!("{how} {body}");
+            }
             (words::contested_title(), body)
         }
-        Some(IdentityNotice::Refused {
+        IdentityNotice::Refused {
             by,
             removed_by,
             removed_here,
             remover_removed,
-        }) => {
+        } => {
             let by = name(by);
             let body = match removed_by {
                 _ if *removed_here => words::refused_here_body(&by),
-                Some(remover) if *remover_removed => words::refused_both_body(&by, remover),
-                Some(remover) => words::refused_by_body(&by, remover),
+                Some(remover) if *remover_removed => words::refused_both_body(remover, &by),
+                Some(remover) => words::refused_by_body(remover, &by),
                 None => words::refused_body(&by),
             };
             (words::refused_title(), body)
         }
-        Some(IdentityNotice::Doubted {
+        IdentityNotice::Doubted {
             by,
             removed_by,
             remover_removed,
-        }) => {
+        } => {
             let by = name(by);
             let body = match removed_by {
                 Some(remover) if *remover_removed => words::doubted_both_body(&by, remover),
@@ -182,7 +200,7 @@ fn said(n: &PlannedNotification) -> (String, String) {
             };
             (words::doubted_title(&by), body)
         }
-        Some(IdentityNotice::RemovalUnfinished { device }) => {
+        IdentityNotice::RemovalUnfinished { device } => {
             let name = name(device);
             (
                 words::unfinished_title(&name),
@@ -373,6 +391,46 @@ async fn print_plan(ctx: &Ctx<'_>) -> CmdResult {
 mod tests {
     use super::*;
     use crate::cmd::test_support::keys;
+
+    /// A notice says who removed whom, and a question about a list says it first.
+    #[test]
+    fn a_notice_names_who_removed_the_maker() {
+        use sunrise_core::alerts::{Removal, RemovedBy};
+        let laptop = || Some("Laptop".to_owned());
+        let phone = || Some("Phone".to_owned());
+        let refused = |both| {
+            said_of_the_identity(&IdentityNotice::Refused {
+                by: laptop(),
+                removed_by: phone(),
+                removed_here: false,
+                remover_removed: both,
+            })
+        };
+        assert!(refused(false).1.contains("Phone removed Laptop"));
+        assert!(refused(true).1.contains("Phone removed Laptop"));
+        let contested = |by, here, remover_removed| {
+            let notice = IdentityNotice::Contested {
+                by: laptop(),
+                this_device: false,
+                removed: vec![RemovedBy {
+                    by: "Laptop".to_owned(),
+                    by_maker: true,
+                    devices: vec!["Tablet".to_owned()],
+                }],
+                removal: Some(Removal {
+                    by,
+                    here,
+                    remover_removed,
+                }),
+            };
+            said_of_the_identity(&notice).1
+        };
+        let by_phone = contested(phone(), false, false);
+        assert!(by_phone.starts_with("Phone removed Laptop. Laptop removed Tablet. "));
+        assert!(contested(phone(), false, true).contains("Phone was removed as well"));
+        assert!(contested(None, true, false).starts_with("You removed Laptop"));
+        assert!(contested(None, false, false).starts_with("Laptop was removed"));
+    }
 
     /// `docs/07-clients/overview.md` §JSON output: an `unscheduled` entry of
     /// `reminders plan` is `{entity, kind, reason}`. Only a reminder whose

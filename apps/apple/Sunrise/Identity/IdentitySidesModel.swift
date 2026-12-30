@@ -49,9 +49,12 @@ final class IdentitySidesModel {
     /// A side the person is asked to confirm, and what was on screen then.
     struct Question {
         let side: IdentitySideRow
-        let shown: [EntityRef]
+        /// Every side as it was on screen.
+        let shown: [IdentitySideRow]
         /// Whether this device was up to date, where it would have to be paired again.
         let caughtUp: Bool
+        /// Whether `side` changed while the person read the question before this one.
+        var changed = false
     }
 
     private(set) var rows: [IdentitySideRow] = []
@@ -112,7 +115,7 @@ final class IdentitySidesModel {
     /// paired again it sends what it has first, and what is known of `side` is read again
     /// then. `nil` where that finds it gone.
     func question(of side: IdentitySideRow) async -> Question? {
-        let shown = rows.map(\.identityRef)
+        let shown = rows
         guard !side.followed, !side.namesThisDevice else {
             return Question(side: side, shown: shown, caughtUp: true)
         }
@@ -122,15 +125,35 @@ final class IdentitySidesModel {
             .map { Question(side: $0, shown: shown, caughtUp: caughtUp) }
     }
 
+    /// Whether a person who was shown `side` was shown `now`. How many removals are not
+    /// listed is left out: a removed device could change that without end, and no choice
+    /// could be confirmed.
+    nonisolated static func isAsShown(_ side: IdentitySideRow, _ now: IdentitySideRow) -> Bool {
+        var side = side
+        side.removalsNotShown = now.removalsNotShown
+        side.answered = now.answered
+        return side == now
+    }
+
     /// Follow the side on this device, or keep it where this device follows it already.
-    /// The person is asked again only about one that was not on screen.
-    func choose(_ question: Question) async {
+    ///
+    /// What arrived while the person read does not count as shown. Where it changed the side
+    /// itself nothing is done, and the question to put instead comes back. Any other side
+    /// that changed is not answered by this choice, so the person is asked about it later.
+    func choose(_ question: Question) async -> Question? {
         let side = question.side
         do {
-            let codeRetired = try await source.follow(side.identityRef, question.shown)
+            let now = try await source.read()
+            let asShown = question.shown.filter { row in now.sides.contains { Self.isAsShown(row, $0) } }
+            if let current = now.sides.first(where: { $0.identityRef == side.identityRef }),
+               !Self.isAsShown(side, current) {
+                take(now)
+                return Question(side: current, shown: asShown, caughtUp: question.caughtUp, changed: true)
+            }
+            let codeRetired = try await source.follow(side.identityRef, asShown.map(\.identityRef))
             let standing = try await source.read()
             take(standing)
-            guard !side.followed else { return }
+            guard !side.followed else { return nil }
             lastChoice = Choice(
                 maker: Self.name(of: side),
                 pairAgain: !standing.current,
@@ -139,6 +162,7 @@ final class IdentitySidesModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+        return nil
     }
 
     func dismissChoice() {
@@ -222,6 +246,7 @@ final class IdentitySidesModel {
         typealias Words = L10n.IdentitySides
         let side = question.side
         var parts: [String] = []
+        if question.changed { parts.append(Words.confirmChanged(device: device, name: name(of: side))) }
         if side.needsCare {
             parts.append(Words.confirmCare(name: name(of: side)))
             let reasons = known(of: side, device: device) + removals(of: side, device: device)

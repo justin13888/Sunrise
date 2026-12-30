@@ -339,29 +339,53 @@ async fn sides(ctx: &Ctx<'_>) -> CmdResult {
     Ok(())
 }
 
+/// Says that the person was shown what is known of the device, with [`mark_of`] it.
+const KNOWN: &str = "--i-know-this-device";
+
+/// What the person was shown of `side`, in short. Showing and confirming are two runs, and
+/// what a removed device sends between them must not count as shown.
+///
+/// How many removals are not listed is left out: a removed device could change that without
+/// end, and no choice could be confirmed.
+fn mark_of(side: &IdentitySide) -> String {
+    let mut shown = sunrise_cli::json::identity_side(side);
+    for not_shown in ["removals_not_shown", "answered"] {
+        shown[not_shown].take();
+    }
+    blake3::hash(shown.to_string().as_bytes()).to_hex()[..16].to_owned()
+}
+
 /// What to say before `side` is followed or kept, where `args` do not say yes to it.
 fn not_confirmed(ctx: &Ctx<'_>, side: &IdentitySide, args: &[String]) -> Option<Vec<String>> {
     use strings::identity as words;
-    let said = |flag: &str| args.iter().any(|a| a == flag);
-    let (yes, care) = (said("--yes"), side.needs_care());
-    if yes && (said("--i-know-this-device") || !care) {
+    let yes = args.iter().any(|a| a == "--yes");
+    let mark = |a: &String| {
+        a.strip_prefix(KNOWN)
+            .map(|m| m.trim_start_matches('=').to_owned())
+    };
+    let (seen, care) = (args.iter().find_map(mark), side.needs_care());
+    if yes && (!care || seen.as_deref() == Some(&mark_of(side))) {
         return None;
     }
     let (name, made) = (maker(side), made_at(ctx, side));
-    let mut lines = vec![if side.followed {
+    let mut lines = Vec::new();
+    if care && seen.is_some_and(|seen| !seen.is_empty() && seen != mark_of(side)) {
+        lines.push(words::choose_changed(&name));
+    }
+    lines.push(if side.followed {
         words::choose_confirm_keep(&name, &made)
     } else {
         words::choose_confirm(&name, &made)
-    }];
+    });
     lines.push(if care {
-        words::choose_care(&name, &known(ctx, side).join("; "))
+        words::choose_care(&name, &known(ctx, side).join("; "), &mark_of(side))
     } else {
         words::choose_yes()
     });
     Some(lines)
 }
 
-/// `identity choose <id> [--yes] [--i-know-this-device]`.
+/// `identity choose <id> [--yes] [--i-know-this-device=<mark>]`.
 ///
 /// What it lists at the end is what counts as shown. One that arrived after the person
 /// ran `identity sides` is listed there too, or asked about.
@@ -434,6 +458,50 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mark is of what was shown: a removal that arrived between showing and confirming
+    /// makes it another one. How many are not listed does not, since a removed device could
+    /// change that without end.
+    #[test]
+    fn a_mark_is_of_what_was_shown() {
+        let shown = IdentitySide {
+            replaced_identity_id: [1; 16],
+            identity_id: [2; 16],
+            maker: [3; 16],
+            maker_name: None,
+            maker_short_id: "0303030303030303".into(),
+            maker_removed: false,
+            maker_removed_by: None,
+            maker_removed_here: false,
+            remover_removed: false,
+            maker_is_this_device: false,
+            maker_first_heard_ms: None,
+            maker_new_after_removal: false,
+            made_at_ms: 4,
+            devices: vec!["Phone".into()],
+            unknown_devices: 1,
+            removals: Vec::new(),
+            removals_not_shown: 0,
+            removals_answered: 0,
+            names_this_device: true,
+            followed: false,
+            answered: false,
+        };
+        let mark = mark_of(&shown);
+        assert_eq!(mark.len(), 16);
+        let mut now = shown.clone();
+        (now.removals_not_shown, now.answered) = (9, true);
+        assert_eq!(mark_of(&now), mark);
+        now.maker_removed = true;
+        assert_ne!(mark_of(&now), mark);
+        let mut now = shown;
+        now.removals = vec![RemovedBy {
+            by: "Phone (0102)".into(),
+            by_maker: false,
+            devices: vec!["Laptop (0304)".into()],
+        }];
+        assert_ne!(mark_of(&now), mark);
+    }
 
     /// A list that a removed device made up can name an honest one, so what the maker did
     /// and what another device on its list did are said in different words.

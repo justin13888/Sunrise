@@ -133,6 +133,10 @@ enum L10n {
         static func confirmCare(name: String) -> String {
             L10n.tr("apple.identity_sides.confirm_care", name)
         }
+        /// What this {device} knows of {name} changed while you were reading. This is how it is now.
+        static func confirmChanged(device: String, name: String) -> String {
+            L10n.tr("apple.identity_sides.confirm_changed", device, name)
+        }
         /// Pairing again starts with an empty vault. Anything this {device} has not sent to your other devices by then stays behind.
         static func confirmUnsent(device: String) -> String {
             L10n.tr("apple.identity_sides.confirm_unsent", device)
@@ -5035,6 +5039,22 @@ enum L10n {
             }
             /// That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed.
             static var contestedNotCounted: String { L10n.tr("common.identity_notice.contested_not_counted") }
+            /// {name} was removed from your account.
+            static func contestedMakerRemoved(name: String) -> String {
+                L10n.tr("common.identity_notice.contested_maker_removed", name)
+            }
+            /// You removed {name} on this device.
+            static func contestedMakerRemovedHere(name: String) -> String {
+                L10n.tr("common.identity_notice.contested_maker_removed_here", name)
+            }
+            /// {remover} removed {name}.
+            static func contestedMakerRemovedBy(remover: String, name: String) -> String {
+                L10n.tr("common.identity_notice.contested_maker_removed_by", remover, name)
+            }
+            /// {remover} removed {name}, and {remover} was removed as well. This device cannot tell which of them to believe.
+            static func contestedMakerRemovedBoth(remover: String, name: String) -> String {
+                L10n.tr("common.identity_notice.contested_maker_removed_both", remover, name)
+            }
             /// A removed device renewed your list of devices
             static var refusedTitle: String { L10n.tr("common.identity_notice.refused_title") }
             /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.

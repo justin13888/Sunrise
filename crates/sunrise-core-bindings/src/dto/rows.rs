@@ -1,6 +1,6 @@
 //! List rows and status: the read models the lists and status views render.
 
-use sunrise_core::alerts::RemovedBy;
+use sunrise_core::alerts::{Removal, RemovedBy};
 use sunrise_core::{
     queries::{ContextRow, DeviceRow, IdentitySide, StreamRow},
     CommandResult,
@@ -221,6 +221,32 @@ pub struct DeviceListRow {
     /// from here finishes the removal.
     #[uniffi(default = false)]
     pub removal_unfinished: bool,
+}
+
+/// See [`sunrise_core::alerts::Removal`]: who removed a device, as far as this one knows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovalRow {
+    /// The device that did it, by name and short id, where that is another one.
+    pub by: Option<String>,
+    /// Whether the person did it on this device.
+    pub here: bool,
+    /// Whether the device that did it was removed as well.
+    pub remover_removed: bool,
+}
+
+impl From<Removal> for RemovalRow {
+    fn from(r: Removal) -> Self {
+        let Removal {
+            by,
+            here,
+            remover_removed,
+        } = r;
+        Self {
+            by,
+            here,
+            remover_removed,
+        }
+    }
 }
 
 /// See [`sunrise_core::alerts::RemovedBy`]: what one device removed, where that does not

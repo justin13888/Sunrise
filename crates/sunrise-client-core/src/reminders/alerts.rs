@@ -148,6 +148,7 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
             by,
             this_device: event.this_device,
             removed: event.removed.clone(),
+            removal: event.removal.clone(),
         }),
         SecurityEventKind::IdentityRefused => {
             let how = event.removal.clone().unwrap_or_default();

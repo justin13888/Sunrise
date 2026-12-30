@@ -23,7 +23,7 @@ struct IdentitySidesTests {
     }
 
     private func question(_ side: IdentitySideRow, caughtUp: Bool = true) -> IdentitySidesModel.Question {
-        .init(side: side, shown: [side.identityRef], caughtUp: caughtUp)
+        .init(side: side, shown: [side], caughtUp: caughtUp)
     }
 
     private func confirmation(_ side: IdentitySideRow, caughtUp: Bool = true) -> String {
@@ -148,7 +148,7 @@ struct IdentitySidesTests {
         let model = IdentitySidesModel(bridge: vault.bridge)
         await model.refresh()
         #expect(model.rows.isEmpty && model.errorMessage == nil)
-        await model.choose(question(side()))
+        #expect(await model.choose(question(side())) == nil)
         #expect(model.errorMessage != nil && model.lastChoice == nil)
     }
 
@@ -169,11 +169,11 @@ struct IdentitySidesTests {
         #expect(model.rows == sides && model.more == 3 && model.isOpen)
         let keep = try #require(await model.question(of: sides[0]))
         #expect(keep.caughtUp)
-        await model.choose(keep)
+        #expect(await model.choose(keep) == nil)
         #expect(model.lastChoice == nil)
         let follow = try #require(await model.question(of: sides[1]))
         #expect(!follow.caughtUp)
-        await model.choose(follow)
+        #expect(await model.choose(follow) == nil)
         #expect(told == [["idn_0", "idn_0", "idn_1"], ["idn_1", "idn_0", "idn_1"]])
         let named = "Old laptop (abcdef0123456789)"
         #expect(model.lastChoice == .init(maker: named, pairAgain: true, codeRetired: true))
@@ -202,6 +202,38 @@ struct IdentitySidesTests {
             read: { .init(sides: sides, current: true) }, follow: { _, _ in false }, caughtUp: { true }
         ))
         #expect(await gone.question(of: asked) == nil)
+    }
+
+    /// What arrives while the dialog is open does not count as shown. A change of the side
+    /// itself is put to the person first, and another side that changed is not answered.
+    @Test
+    @MainActor
+    func whatChangesWhileTheDialogIsOpenIsNotTakenAsShown() async throws {
+        var other = side()
+        other.identityRef = "idn_2"
+        var sides = [side(followed: true), side(), other]
+        var told: [[EntityRef]] = []
+        let model = IdentitySidesModel(source: .init(
+            read: { .init(sides: sides, current: true) },
+            follow: { told.append([$0] + $1); return false },
+            caughtUp: { true }
+        ))
+        await model.refresh()
+        let first = try #require(await model.question(of: sides[1]))
+        sides[1].makerRemoved = true
+        let again = try #require(await model.choose(first))
+        #expect(told.isEmpty && again.side.makerRemoved)
+        let changed = L10n.IdentitySides.confirmChanged(
+            device: "Mac", name: IdentitySidesModel.name(of: again.side)
+        )
+        #expect(IdentitySidesModel.confirmation(of: again, device: "Mac").hasPrefix(changed))
+        #expect(!IdentitySidesModel.confirmation(of: first, device: "Mac").contains(changed))
+
+        sides[1].removalsNotShown = 4
+        sides[2].removals = [RemovedByRow(by: "Tablet", byMaker: false, devices: ["Phone"])]
+        #expect(await model.choose(again) == nil)
+        #expect(told == [["idn_1", "idn_0"]], "the side was asked about anew, and the other changed")
+        #expect(model.lastChoice != nil)
     }
 
     /// What was answered stays, as the way back.

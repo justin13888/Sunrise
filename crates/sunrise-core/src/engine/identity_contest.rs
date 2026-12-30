@@ -43,6 +43,9 @@ const MAX_SHOWN: usize = 8;
 const ANSWERED: i64 = 1;
 /// They were told then that its maker was removed.
 const SAW_IT_REMOVED: i64 = 2;
+/// They were asked again about a removal by its list, while its maker counted as removed
+/// here. That is done once.
+const ASKED_THOUGH_REMOVED: i64 = 8;
 
 /// How many removals by one device on the list of a side the person is asked about once
 /// they chose. The limit is each device's own, so a removed device cannot use up the
@@ -378,22 +381,28 @@ impl Engine {
 
     /// The person was shown the replacement by `to` when they chose.
     fn answer(&self, tx: &Transaction<'_>, to: &Id, followed: bool) -> rusqlite::Result<()> {
-        let stored: Option<(Vec<u8>, Vec<u8>)> = tx
+        let stored: Option<(Vec<u8>, Vec<u8>, i64)> = tx
             .prepare(
-                "SELECT emitter_device_id, payload FROM identity_transitions
+                "SELECT emitter_device_id, payload, answered FROM identity_transitions
                  WHERE to_identity_id = ?1",
             )?
-            .query_row([&to[..]], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([&to[..]], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
-        let Some((Some(maker), payload)) = stored.map(|(m, p)| (to16(&m), p)) else {
+        let Some((Some(maker), payload, before)) = stored.map(|(m, p, a)| (to16(&m), p, a)) else {
             return Ok(());
         };
-        let mut answer = ANSWERED;
+        let mut answer = ANSWERED | (before & ASKED_THOUGH_REMOVED);
         if self.somebody_removed(tx, &maker)? {
             answer |= SAW_IT_REMOVED;
         }
         if !followed {
             let shown = self.not_counted_here(tx, to, &maker, &payload)?;
+            if before > 0
+                && shown.iter().any(|r| r.asks)
+                && self.is_known_to_be_removed(tx, &maker)?
+            {
+                answer |= ASKED_THOUGH_REMOVED;
+            }
             for removal in shown.iter().take(MAX_SHOWN) {
                 tx.execute(
                     "INSERT OR IGNORE INTO identity_removals_shown
@@ -533,10 +542,12 @@ impl Engine {
             [&to[..]],
             |r| r.get(0),
         )?;
-        // Where the maker counts as removed here, that has been told, and what its list goes on
-        // to do is only listed.
-        let asks =
-            not_counted.iter().any(|r| r.asks) && !self.is_known_to_be_removed(conn, &maker)?;
+        // Of a maker that counts as removed here one more question is allowed. It is most
+        // likely the removed device. But a removed device can also remove an honest one, and
+        // where this device follows its list that counts.
+        let asks = not_counted.iter().any(|r| r.asks)
+            && (answer & ASKED_THOUGH_REMOVED == 0
+                || !self.is_known_to_be_removed(conn, &maker)?);
         let removal = if removed {
             self.removal_of(conn, &maker)?
         } else {

@@ -378,6 +378,11 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
         devices: vec!["Tablet".to_owned()],
     }];
     let now = Timestamp::from_millisecond(1_000).unwrap();
+    let removal = sunrise_core::alerts::Removal {
+        by: Some("Phone".to_owned()),
+        here: false,
+        remover_removed: true,
+    };
     let cases = [
         (K::IdentityReplaced, N::Replaced { by: name() }),
         (
@@ -386,6 +391,7 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
                 by: name(),
                 this_device: false,
                 removed: removed.clone(),
+                removal: Some(removal.clone()),
             },
         ),
         (
@@ -410,11 +416,6 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             N::RemovalUnfinished { device: name() },
         ),
     ];
-    let removal = sunrise_core::alerts::Removal {
-        by: Some("Phone".to_owned()),
-        here: false,
-        remover_removed: true,
-    };
     let mut identifiers = std::collections::BTreeSet::new();
     for (kind, notice) in cases {
         let event = SecurityEvent {

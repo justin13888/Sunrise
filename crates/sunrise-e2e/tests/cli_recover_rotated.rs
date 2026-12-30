@@ -359,8 +359,19 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
     let said = String::from_utf8_lossy(&asked.stderr).into_owned();
     assert!(said.contains("--yes"), "{said}");
     assert_eq!(identity(&a).await.1, of_a, "nothing changed");
-    let sure = ["--yes", "--i-know-this-device"];
-    a.ok(&["identity", "choose", &of_b, sure[0], sure[1]]).await;
+    // The mark is of what was shown. Without it, or with another, the question comes again.
+    let known = "--i-know-this-device";
+    let sure = said
+        .split_whitespace()
+        .find(|word| word.starts_with(known))
+        .expect("the question has the mark");
+    for old in [known.to_owned(), format!("{known}=0123456789abcdef")] {
+        let again = a.run(&["identity", "choose", &of_b, "--yes", &old]).await;
+        assert!(!again.status.success());
+        assert!(String::from_utf8_lossy(&again.stderr).contains(sure));
+        assert_eq!(identity(&a).await.1, of_a, "nothing changed");
+    }
+    a.ok(&["identity", "choose", &of_b, "--yes", sure]).await;
     b.ok(&["identity", "choose", &of_b, "--yes"]).await;
     for device in [&a, &b] {
         let (_, now, current) = identity(device).await;
