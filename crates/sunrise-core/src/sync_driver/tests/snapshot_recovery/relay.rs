@@ -27,7 +27,7 @@ pub(super) struct EvictingRelay {
     /// How often a pin was read, and how many of `uploads` a test has counted.
     pub(super) asks: u32,
     pub(super) counted: usize,
-    /// How many calls of the snapshot, blob and heads routes are still answered, where
+    /// How many calls of the snapshot and blob routes are still answered, where
     /// they are to fail after that, and whether every upload is refused once it
     /// is whole.
     pub(super) fails_after: Option<u32>,
@@ -35,6 +35,8 @@ pub(super) struct EvictingRelay {
     /// How far its log reaches: `None` where it is too old to be asked, and an
     /// error where it does not answer.
     pub(super) heads: Option<Result<sunrise_sync::RelayHeads, ()>>,
+    /// Whether that request is among the calls `fails_after` counts.
+    pub(super) counts: Counts,
     /// How often it was asked that.
     pub(super) head_asks: u32,
     /// When it ends the connection.
@@ -58,6 +60,16 @@ fn rate_limited(wait: Duration) -> TransportError {
     }
 }
 
+/// What [`EvictingRelay::fails_after`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Counts {
+    /// The calls of the snapshot and blob routes.
+    #[default]
+    Records,
+    /// Those, and the requests for its heads.
+    Everything,
+}
+
 /// When [`EvictingRelay`] ends the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Drops {
@@ -72,7 +84,7 @@ impl EvictingRelay {
         *stream == self.pins.unwrap_or(sunrise_domain::INBOX_STREAM_BYTES)
     }
 
-    /// One call of the snapshot, blob and heads routes.
+    /// One call of the snapshot and blob routes.
     fn reached(&mut self) -> Result<(), TransportError> {
         match &mut self.fails_after {
             Some(0) => Err(TransportError::Unavailable("down".into())),
@@ -183,7 +195,9 @@ impl Transport for EvictingTransport {
     ) -> Result<sunrise_sync::RelayHeads, TransportError> {
         let mut relay = self.0.lock();
         relay.head_asks += 1;
-        relay.reached()?;
+        if relay.counts == Counts::Everything {
+            relay.reached()?;
+        }
         match relay.heads.clone() {
             None => Err(TransportError::Unsupported),
             Some(Err(())) => Err(TransportError::Unavailable("down".into())),

@@ -139,7 +139,11 @@ impl Storm {
             copy,
             account,
         };
-        it.relay.lock().heads = Some(Ok(std::collections::HashMap::new()));
+        {
+            let mut relay = it.relay.lock();
+            relay.heads = Some(Ok(std::collections::HashMap::new()));
+            relay.counts = super::super::relay::Counts::Everything;
+        }
         // Something of the revoked device's own is in the account.
         it.write(revoked).await;
         for d in 0..4 {
