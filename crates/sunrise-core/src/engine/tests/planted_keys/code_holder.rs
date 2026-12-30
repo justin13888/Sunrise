@@ -114,8 +114,6 @@ fn a_removal_retires_the_code_for_a_device_removed_before() {
     settle_with(&mut n, false);
 
     assert!(listed(&n, N, A).removal_retires_code);
-    assert!(listed(&n, N, LAPTOP).removal_unfinished);
-    assert!(is_told_of_an_unfinished_removal(&n[N]));
     let Node { e, db } = &mut n[N];
     let keep_recovery_code = true;
     let kept = e.apply(db, Command::RotateIdentity { keep_recovery_code });
@@ -128,7 +126,27 @@ fn a_removal_retires_the_code_for_a_device_removed_before() {
 
     // And it is done with: the code of now is not the laptop's.
     assert!(!listed(&n, N, B).removal_retires_code);
-    assert!(!listed(&n, N, LAPTOP).removal_unfinished);
+}
+
+/// **A removal that another device finished is not told of**, though this one cannot know
+/// that the removed device was paired there and holds no secret.
+#[test]
+fn a_removal_that_another_device_finished_is_not_told_of() {
+    let mut n = with_a_restored_vault();
+    paired_here(&mut n, LAPTOP, A);
+    let device_id = EntityRef::new(EntityKind::Device, n[A].id());
+    let reason = RevokeReason::Lost;
+    let Node { e, db } = &mut n[LAPTOP];
+    let said = e
+        .apply(db, Command::RevokeDevice { device_id, reason })
+        .unwrap();
+    assert!(!said.recovery_code_retired);
+    settle_with(&mut n, false);
+    assert!(n[N]
+        .e
+        .is_revoked(n[N].db.conn(), device_id.bytes())
+        .unwrap());
+    assert!(!listed(&n, N, A).removal_unfinished);
     assert!(!is_told_of_an_unfinished_removal(&n[N]));
 }
 
@@ -150,6 +168,7 @@ fn a_removal_by_a_phone_is_finished_by_a_device_that_can() {
     settle_with(&mut n, false);
 
     assert!(is_told_of_an_unfinished_removal(&n[N]));
+    assert!(listed(&n, N, LAPTOP).removal_unfinished);
     assert!(
         !is_told_of_an_unfinished_removal(&n[A]),
         "it cannot finish it"

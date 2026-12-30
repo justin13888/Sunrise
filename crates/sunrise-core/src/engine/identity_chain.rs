@@ -257,6 +257,9 @@ impl Engine {
     /// A device that was paired can remove one and cannot replace the identity. So the
     /// removed device may still hold its secret. And a device that somebody removed can be
     /// in the replacement this device follows, where the removal no longer counts.
+    ///
+    /// Only a device that the identity in force names. Where a replacement left it out,
+    /// whoever made that one judged whether it holds the code, and may have paired it.
     pub(super) fn unfinished_removals(
         &self,
         conn: &rusqlite::Connection,
@@ -271,16 +274,14 @@ impl Engine {
             .into_iter()
             .filter(|d| *d != me)
         {
-            let unfinished = if self.is_revoked(conn, &device)? {
-                self.may_hold_the_code(conn, &device)?
-            } else {
-                conn.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM devices
-                                    WHERE device_id = ?1 AND identity_id = ?2)",
-                    params![&device[..], &head[..]],
-                    |r| r.get(0),
-                )?
-            };
+            let named: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM devices
+                                WHERE device_id = ?1 AND identity_id = ?2)",
+                params![&device[..], &head[..]],
+                |r| r.get(0),
+            )?;
+            let unfinished = named
+                && (!self.is_revoked(conn, &device)? || self.may_hold_the_code(conn, &device)?);
             if unfinished {
                 out.push(device);
             }

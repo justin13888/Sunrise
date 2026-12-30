@@ -174,8 +174,16 @@ async fn recovery_from_the_code_reads_every_task_after_the_relay_trimmed_the_key
         Some(HISTORY),
         "C caught up on A's history before revoking it"
     );
-    c.ok(&["device", "revoke", &a_id[..12], "--reason", "lost"])
-        .await;
+    // C was paired and cannot replace the identity, so A keeps its secret. The person is
+    // told so first and after it (ADR-0089 §6).
+    let mut revoke = vec!["device", "revoke", &a_id[..12], "--reason", "lost"];
+    let refused = c.run(&revoke).await;
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("--finish-elsewhere"), "{said}");
+    revoke.push("--finish-elsewhere");
+    let done = c.ok(&revoke).await;
+    assert!(done.contains("recovery code"), "{done}");
     c.ok(&["capture", "after the revocation"]).await;
     c.sync().await;
 

@@ -19,6 +19,8 @@
 //! - **`device revoke` of the founding device from a recovered one**, which has the
 //!   code's key too (#1645). It says that the code goes, and goes ahead only with
 //!   `--retire-code`.
+//! - **Two devices that replaced the identity offline.** Each keeps its own, and the
+//!   person brings them together with `identity choose`.
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -307,5 +309,72 @@ async fn a_removal_that_retires_the_code_asks_first_and_leads_to_a_new_one() {
     c.sync().await;
     let inbox = c.json(&["inbox"]).await;
     assert_eq!(inbox.as_array().map(Vec::len), Some(2), "{inbox}");
+    relay.abort();
+}
+
+/// **Two devices that each replaced the identity offline stay apart until the person
+/// chooses** (ADR-0089): each says that there are two, a choice asks first, and after it
+/// both read what the other writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_offline_replacements_wait_for_the_persons_choice() {
+    let (addr, relay) = spawn_relay_with(ServerConfig::default(), |s| s).await;
+    let url = format!("http://{addr}");
+    let dir = tempfile::tempdir().unwrap();
+    let a = Device::new(&dir.path().join("a"), &url);
+    sign_in(&a.vault);
+    let words = recovery_words(&a.ok(&["bootstrap", "a@example.com"]).await);
+    a.sync().await;
+    let b = recovering(dir.path(), "b", &url);
+    let out = recover(&b, &words).await;
+    assert!(out.status.success(), "{}", sync_log(&b));
+    b.sync().await;
+    a.sync().await;
+
+    for device in [&a, &b] {
+        let mut offline = device.clone();
+        offline.relay = None;
+        offline.ok(&["identity", "rotate", "--keep-code"]).await;
+    }
+    let (_, of_a, _) = identity(&a).await;
+    let (_, of_b, _) = identity(&b).await;
+    assert_ne!(of_a, of_b);
+    for device in [&a, &b, &a] {
+        device.sync().await;
+    }
+    for (device, own) in [(&a, &of_a), (&b, &of_b)] {
+        assert_eq!(&identity(device).await.1, own, "neither moves by itself");
+        let sides = device.json(&["identity", "sides"]).await;
+        let sides = sides.as_array().expect("rows");
+        assert_eq!(sides.len(), 2, "{sides:?}");
+        for side in sides {
+            assert_eq!(side["followed"], side["id"] == own.as_str(), "{side}");
+            assert_eq!(side["names_this_device"], true, "{side}");
+            assert_eq!(side["maker_removed"], false, "{side}");
+        }
+    }
+
+    let asked = a.run(&["identity", "choose", &of_b]).await;
+    assert!(!asked.status.success());
+    let said = String::from_utf8_lossy(&asked.stderr).into_owned();
+    assert!(said.contains("--yes"), "{said}");
+    assert_eq!(identity(&a).await.1, of_a, "nothing changed");
+    a.ok(&["identity", "choose", &of_b, "--yes"]).await;
+    b.ok(&["identity", "choose", &of_b]).await;
+    for device in [&a, &b] {
+        let (_, now, current) = identity(device).await;
+        assert_eq!((now, current), (of_b.clone(), true));
+        let sides = device.json(&["identity", "sides"]).await;
+        assert_eq!(sides, serde_json::json!([]), "asked no more");
+    }
+
+    a.ok(&["capture", "from a"]).await;
+    a.sync().await;
+    b.ok(&["capture", "from b"]).await;
+    b.sync().await;
+    a.sync().await;
+    for device in [&a, &b] {
+        let inbox = device.json(&["inbox"]).await;
+        assert_eq!(inbox.as_array().map(Vec::len), Some(2), "{inbox}");
+    }
     relay.abort();
 }

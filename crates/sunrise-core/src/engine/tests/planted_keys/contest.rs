@@ -290,6 +290,27 @@ fn a_replacement_that_arrived_early_is_judged_when_it_would_be_taken() {
     }
 }
 
+/// **Of several that arrived early the first to arrive is taken**, though the laptop's
+/// ranks above it.
+#[test]
+fn the_first_of_several_that_arrived_early_is_taken() {
+    let mut n = devices(2);
+    let new = n.len() - 1;
+    let ours = replaces(&n, new, &(0..=new).collect::<Vec<_>>(), LOW);
+    hears(&mut n[new], &ours);
+    let next = |n: &mut Vec<Node>, by: usize, at| Replaced {
+        by: n[by].id(),
+        at,
+        ..replaces_the_next(n, new, &ours).expect("N holds the secret of what it made")
+    };
+    let first = next(&mut n, new, LOW);
+    let theirs = next(&mut n, LAPTOP, HIGH);
+    for op in [&first, &theirs, &ours] {
+        hears(&mut n[A], op);
+    }
+    assert_eq!(head(&n[A]), first.to);
+}
+
 /// `by` replaces the identity it has now, keeping A, the laptop and itself.
 fn replaces_the_next(n: &mut [Node], by: usize, now: &Replaced) -> Option<Replaced> {
     if !n[by].e.keychain.can_rotate_identity() || head(&n[by]) != now.to {

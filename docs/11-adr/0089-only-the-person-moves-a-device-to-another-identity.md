@@ -112,7 +112,8 @@ founding device, which then still holds the secret in force. That was only in th
   has to be finished on the device the account was created on, or on one restored with the
   recovery code.
 - **On every device that can replace the identity:** a notice, and a mark on the removed
-  device, as long as this is undone. Removing the device again there finishes it.
+  device, as long as the identity in force still names it and it may hold the secret.
+  Removing the device again there finishes it.
 
 The same notice comes where the identity in force still names a device that somebody
 removed. No device replaces the identity for that by itself.
@@ -163,6 +164,10 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   of an older identity, it can certify itself under that one and look shut out (§5).
 - **A device that was paired here and on which somebody typed in the code.** Its removal
   keeps the code.
+- **A removal by an older build.** It may have sealed the next identity to the code of a
+  removed device that holds it. The next removal, or `sunrise identity rotate`, ends that.
+  There is no notice, because this device cannot tell it from a removal that was right to
+  keep the code.
 - **More replacements than are shown.** Eight of each identity are listed, the first of
   each maker before others. A removed device that made up eight makers can fill the list.
 - **Older builds.** core-v0.2.0 still follows the highest rank. In a contest it can move to

@@ -572,12 +572,6 @@ mod tests {
             params![&[0x40u8; 16][..], at - 1],
         )
         .unwrap();
-        // Neither removal has to be finished.
-        conn.execute(
-            "INSERT INTO paired_here SELECT device_id FROM device_revocations",
-            [],
-        )
-        .unwrap();
         conn.execute(
             "INSERT INTO identity_transitions
              (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub, meta_epoch,

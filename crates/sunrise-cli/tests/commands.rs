@@ -1184,12 +1184,6 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         .cloned()
         .collect();
     assert_eq!(printed, documented_keys(SIDE));
-
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        json_of(dir.path(), &["identity", "sides"]),
-        serde_json::json!([])
-    );
 }
 
 /// §JSON output is a contract: a name is added, never renamed or removed, and
@@ -1240,7 +1234,13 @@ fn every_json_object_has_exactly_the_documented_keys() {
     }
     // Nothing here can lapse: the binary reads the real clock, and an
     // occurrence lapses a day after it was due.
-    for empty in [&["conflicts"][..], &["routines", "lapsed"]] {
+    // One device alone has no replacement of its identity to choose between; the keys are
+    // pinned in `a_replacement_to_choose_from_has_exactly_the_documented_keys`.
+    for empty in [
+        &["conflicts"][..],
+        &["routines", "lapsed"],
+        &["identity", "sides"],
+    ] {
         assert_eq!(json_of(v, empty), serde_json::json!([]));
     }
 
@@ -1264,7 +1264,8 @@ fn every_json_object_has_exactly_the_documented_keys() {
         .iter()
         .filter(|path| {
             !pinned.contains(path)
-                && !["conflicts", "routines lapsed"].contains(&path.join(" ").as_str())
+                && !["conflicts", "routines lapsed", "identity sides"]
+                    .contains(&path.join(" ").as_str())
         })
         .map(|path| path.join(" "))
         .collect();
