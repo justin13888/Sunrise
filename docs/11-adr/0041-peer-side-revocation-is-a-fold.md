@@ -1069,8 +1069,10 @@ an epoch more than 64 above its highest.
 
 - *A device that has not heard* writes where a revoked device can read. That is
   the propagation half of the read bound, and it ends when the revocation
-  arrives. What it wrote under a planted key in that time reaches the others
-  then.
+  arrives. The revoked device can also give the key to another one, at any time and
+  without a word of it, so what is written there in that time can be read by a
+  device the writer knows is cut off. What it wrote under a planted key in that time
+  reaches the others then.
 - *A relay that holds a revocation back, or the replacement of the account identity.*
   The device it keeps it from goes on writing where the revoked one reads, for as long
   as it does. It does not pass on what the others made after the cut, by "What a key

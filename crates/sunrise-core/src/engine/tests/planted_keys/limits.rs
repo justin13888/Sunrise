@@ -128,3 +128,74 @@ fn only_the_epochs_of(n: &mut [Node], minter: usize, to: usize, stream: [u8; 16]
         let _ = to.e.apply_remote_all(&mut to.db, env);
     }
 }
+
+/// **A removed device can hand a key on that it never said another one has**, to a
+/// device that has not heard that it is removed. A removed R, and C, which had not heard,
+/// removed Q. R makes a key, gives it to Q, and names itself alone as its holder to C.
+/// C knows that Q is cut off and writes under it.
+///
+/// Nobody but R can say that Q has the key. Where R does say so, C does not write under
+/// it. Nor does C once it hears that R is cut off.
+#[test]
+fn a_removed_device_hands_on_a_key_and_does_not_say_so() {
+    let (c, q) = (4, 5);
+    for says_so in [false, true] {
+        let mut n = account(6);
+        let (r_id, q_id) = (n[R].id(), n[q].id());
+        let key = StreamKey::from_bytes([7; 32]);
+        let planted = (3, key.clone());
+        let (r, to) = two(&mut n, R, q);
+        plant(r, to, PRIVATE_DOMAIN_BYTES, 3, &key);
+        n[A].revoke(r_id);
+        n[c].revoke(q_id);
+        let held_by = [R, q].map(|who| KeyHolder {
+            device_id: n[who].id(),
+        });
+        let held_by = held_by[..=usize::from(says_so)].to_vec();
+        let (r, to) = two(&mut n, R, c);
+        plant_naming(r, to, (PRIVATE_DOMAIN_BYTES, 3), &key, held_by);
+        assert!(!n[c].e.is_read_bounded(n[c].db.conn(), &r_id).unwrap());
+        let live = writes_under(&mut n[c], PRIVATE_DOMAIN_BYTES);
+        let task = n[c].write("a task");
+        assert_eq!(live == planted, !says_so);
+
+        settle_with(&mut n, false);
+        assert_eq!(n[q].reads(task), !says_so);
+        assert!(n[c].e.is_read_bounded(n[c].db.conn(), &r_id).unwrap());
+        let task = n[c].write("once it has heard");
+        settle_with(&mut n, false);
+        assert!(!n[q].reads(task) && !n[R].reads(task) && n[A].reads(task));
+    }
+}
+
+/// **It can do so after the write as well.** The founder writes under R's key, which
+/// nobody else has. Q, which the founder knows is cut off, publishes its certificate
+/// again. It reaches R, which has not heard that Q is cut off and seals the key to it.
+#[test]
+fn a_removed_device_hands_on_a_key_after_it_was_written_under() {
+    let (c, q) = (4, 5);
+    let mut n = account(6);
+    let (r_id, q_id) = (n[R].id(), n[q].id());
+    let key = StreamKey::from_bytes([7; 32]);
+    n[A].revoke(r_id);
+    let held_by = vec![KeyHolder { device_id: r_id }];
+    let (r, to) = two(&mut n, R, FOUNDER);
+    plant_naming(r, to, (PRIVATE_DOMAIN_BYTES, 3), &key, held_by);
+    n[c].revoke(q_id);
+    pass(&mut n, c, FOUNDER);
+    let planted = (3, key);
+    assert_eq!(writes_under(&mut n[FOUNDER], PRIVATE_DOMAIN_BYTES), planted);
+    let task = n[FOUNDER].write("a task");
+    assert!(!holds(&n[q], PRIVATE_DOMAIN_BYTES, &planted));
+
+    n[q].publish_cert();
+    pass(&mut n, q, R);
+    pass(&mut n, R, q);
+    assert!(holds(&n[q], PRIVATE_DOMAIN_BYTES, &planted));
+
+    settle_with(&mut n, false);
+    assert!(n[q].reads(task));
+    let task = n[FOUNDER].write("once it has heard");
+    settle_with(&mut n, false);
+    assert!(!n[q].reads(task) && !n[R].reads(task) && n[A].reads(task));
+}

@@ -149,6 +149,8 @@ struct Aware {
     keys: Vec<([u8; 16], u32, StreamKey)>,
     /// The devices it knew to be cut off, B among them while it was.
     cut: Vec<usize>,
+    /// Which of `cut` R may have given a key of `keys` without a word to the writer.
+    unsaid: Vec<([u8; 8], usize)>,
 }
 
 struct Run {
@@ -319,7 +321,7 @@ impl Run {
             return;
         }
         let mut keys = keys.to_vec();
-        // Narrowed (1 of 4): what a device that knows it is cut off itself writes
+        // Narrowed (1 of 5): what a device that knows it is cut off itself writes
         // *to the vault-meta stream* is not held to be closed to the others it
         // knows are. It may not mint, and stays there on the epoch the others
         // share. On any other Stream it mints like everybody, and that is held.
@@ -330,22 +332,65 @@ impl Run {
         }
         let mut cut = self.knows_are_cut(who);
         cut.retain(|&target| target != who);
-        self.aware.push(Aware { task, keys, cut });
+        let unsaid = self.unsaid(who, &keys, &cut);
+        self.aware.push(Aware {
+            task,
+            keys,
+            cut,
+            unsaid,
+        });
+    }
+
+    /// The keys of `keys` that R planted and `who` was told the maker of, each with every
+    /// device of `cut` that nobody has told `who` holds it. None where `who` knows that R
+    /// is cut off. A key nobody named the maker of is not written under at all.
+    fn unsaid(
+        &self,
+        who: usize,
+        keys: &[([u8; 16], u32, StreamKey)],
+        cut: &[usize],
+    ) -> Vec<([u8; 8], usize)> {
+        if self.knows_is_cut(who, R) {
+            return Vec::new();
+        }
+        let has_no_word_of = |key: [u8; 8], target: usize| -> bool {
+            let sql = "SELECT EXISTS (SELECT 1 FROM stream_key_origins WHERE key_id = ?1)
+                          AND NOT EXISTS (SELECT 1 FROM stream_key_holders
+                                          WHERE key_id = ?1 AND holder_device_id = ?2)";
+            let about = params![&key[..], &self.n[target].id()[..]];
+            let conn = self.n[who].db.conn();
+            conn.query_row(sql, about, |r| r.get(0)).unwrap()
+        };
+        let planted = keys.iter().map(|(.., key)| stream_key_id(key));
+        planted
+            .filter(|key| self.planted.contains(key))
+            .flat_map(|key| cut.iter().map(move |&target| (key, target)))
+            .filter(|&(key, target)| has_no_word_of(key, target))
+            .collect()
     }
 
     /// Every write so far whose writer knew `target` was cut off is closed to
     /// it.
     ///
-    /// Narrowed (4 of 4): but, beside an older B, for a write under a key that
+    /// Narrowed (4 of 5): but, beside an older B, for a write under a key that
     /// reached B before the revocation it was minted for did, or that B made or
     /// passed on without a word of that. Such a key can be sealed to `target`. An
     /// honest relay does not bring that about, and another one can. Shown by
     /// `limits::an_older_build_passes_an_epoch_on_without_its_revocation`.
     /// Everything else is asserted of such a run too, and without an older B
-    /// nothing is left out: `early` shows why (#1600).
+    /// nothing is left out for this: `early` shows why (#1600).
+    ///
+    /// Narrowed (5 of 5): but for a write under a key R planted, by a device that has
+    /// not heard that R is cut off, and was told who made the key and not that `target`
+    /// has it. R can give a key to anybody, at any time, and say nothing. ADR-0041
+    /// §Decision 4, "What is left open". Shown by
+    /// `limits::a_removed_device_hands_on_a_key_and_does_not_say_so`.
     fn assert_closed_to(&self, target: usize) {
-        let early = |key| self.early.contains(&(stream_key_id(key), target));
         for w in self.aware.iter().filter(|w| w.cut.contains(&target)) {
+            let early = |key| {
+                let named = (stream_key_id(key), target);
+                self.early.contains(&named) || w.unsaid.contains(&named)
+            };
             for (stream, epoch, key) in w.keys.iter().filter(|(.., key)| !early(key)) {
                 assert!(
                     !self.n[target]
@@ -744,7 +789,7 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
     for (before, settled) in before.iter().zip(&settled) {
         prop_assert!(*settled <= before + 2, "one mint for each Stream at most");
     }
-    // Narrowed (3 of 4): beside an older B that lost touch, each device that
+    // Narrowed (3 of 5): beside an older B that lost touch, each device that
     // stayed writes once more before the account has to be settled. Only those B
     // passed R's key to can follow B's log. The epoch B has just minted is one
     // the others may not write under, and the first of them to write mints one
@@ -836,7 +881,7 @@ fn check_what_is_read(run: &mut Run, apart: bool) -> Result<(), TestCaseError> {
                 "B lacks a task A reads"
             );
         }
-        // Narrowed (2 of 4): B is not owed a key a cut-off device made and only
+        // Narrowed (2 of 5): B is not owed a key a cut-off device made and only
         // such a device wrote under. R and Q mint too, until they hear that they
         // are cut off, and such a key is kept back like a planted one. ADR-0041
         // §Decision 4, "What a backfill sends". Shown by
