@@ -284,3 +284,67 @@ async fn a_replaced_vault_damaged_part_way_gives_what_it_can() {
     assert!(count(&core, &top) > used);
     core.close().await.unwrap();
 }
+
+/// **An upgrade takes back what an old certificate did** (#1643). An older build let a
+/// certificate of the replaced identity that came late put a member back under it. The open
+/// moves that member to the identity in force again. It moves nobody else: not a device that
+/// was removed since, and not one that is certified by the old identity alone.
+#[tokio::test]
+async fn an_open_returns_a_member_that_an_old_certificate_moved_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = reopen(dir.path(), 5).await;
+    let under = |core: &Core, device: u8| -> Vec<u8> {
+        let sql = "SELECT identity_id FROM devices WHERE device_id = ?1";
+        let db = core.db.lock();
+        let row = db.conn().query_row(sql, [&[device; 16][..]], |r| r.get(0));
+        row.unwrap()
+    };
+    let (member, removed, made_up) = (0x51, 0x52, 0x53);
+    let old = core.engine.keychain().identity_id();
+    let cert = |core: &Core, device: u8| {
+        let keys = core.engine.keychain();
+        let (sign, dh) = ([device; 32], [device ^ 0xff; 32]);
+        keys.issue_cert_for([device; 16], sign, dh, "Phone", "ios", 1)
+            .unwrap()
+    };
+    let put = |core: &Core, device: u8, cert: &[u8]| {
+        let sql = "INSERT OR REPLACE INTO devices (device_id, cert_blob, nickname, platform,
+                       created_at_ms, identity_id, d_d_pub)
+                   VALUES (?1, ?2, 'Renamed', 'ios', 1, ?3, ?4)";
+        let dh = [device ^ 0xff; 32];
+        let row = rusqlite::params![&[device; 16][..], cert, &old[..], &dh[..]];
+        core.db.lock().conn().execute(sql, row).unwrap();
+    };
+    let certs = [member, removed, made_up].map(|d| (d, cert(&core, d)));
+    for (device, cert) in &certs[..2] {
+        put(&core, *device, cert);
+    }
+    core.submit(Command::RevokeDevice {
+        device_id: EntityRef::new(EntityKind::Device, [removed; 16]),
+        reason: crate::RevokeReason::Lost,
+    })
+    .await
+    .unwrap();
+    let head = core.engine.keychain().identity_id();
+    assert_ne!(head, old, "the removal replaced the identity");
+    assert_eq!(under(&core, member), head);
+    for (device, cert) in &certs {
+        put(&core, *device, cert);
+    }
+    drop(core);
+
+    let core = reopen(dir.path(), 5).await;
+    assert_eq!(under(&core, member), head);
+    assert_eq!(under(&core, removed), old);
+    assert_eq!(under(&core, made_up), old);
+    let cut = |device: u8| {
+        let sql = format!(
+            "SELECT count(*) FROM cut_off_devices WHERE device_id = x'{}'",
+            format!("{device:02x}").repeat(16)
+        );
+        count(&core, &sql) == 1
+    };
+    assert_eq!([member, removed, made_up].map(cut), [false, true, true]);
+    let named = "SELECT count(*) FROM devices WHERE nickname = 'Renamed'";
+    assert_eq!(count(&core, named), 3, "a rename is kept");
+}

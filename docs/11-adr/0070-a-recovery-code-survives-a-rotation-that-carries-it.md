@@ -9,7 +9,10 @@ recipient class reaches after an identity rotation),
 §Consequences and §Revisit if, and
 [`../03-crypto/recovery.md`](../03-crypto/recovery.md) §Recovery code rotation
 and §Versioning and previous-blob retention.
-**Built by** [#583](https://github.com/justin13888/Sunrise/issues/583).
+**Amended by:** [ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md)
+— a removal carries the code only where no removed device may hold it (§1), and between
+two successors of one identity a device keeps the one it follows, whatever the vault-meta
+epoch (§Security).
 
 ## Context
 
@@ -53,9 +56,9 @@ What was true before this ADR, read off the code rather than the docs:
   also holds `ID_D_priv` — are reasons the old code's holder must not follow the
   account.
 
-Revocation-driven rotations are unchanged: they ask to carry, and
-`rotate_identity` refuses the carry when the device being revoked is the one
-recorded as holding `ID_D_priv`.
+A revocation carries only where the revoking device paired the revoked one
+itself, and no device revoked before may hold the recovery key. Any other revocation
+retires the code (ADR-0089 §5).
 
 ### 2. Retiring the code is three transactions and a new blob
 
@@ -173,9 +176,7 @@ vault.
 gains nothing after.** It holds the old identity's keys: it reads every epoch
 sealed to that identity before the rotation (backward exposure was never
 bounded), and it can sign as that identity. A competing transition it signs
-sorts below the honest one by vault-meta epoch, unless it makes a higher epoch
-and seals it to the members, which is open
-([#1642](https://github.com/justin13888/Sunrise/issues/1642)); a cert it signs under the old
+moves no device that followed the honest one (ADR-0089); a cert it signs under the old
 identity is under a retired link and confers no membership, and what such a device says
 of keys, shares and revocations counts for nothing (ADR-0041 §Decision 4); it cannot open the
 key bundle, sealed to the successor. This holds from the moment the rotation is
@@ -199,12 +200,9 @@ chain record or none, which leaves a restored vault under the identity its code
 opened and not current, which the client reports as such.
 
 **What a carry does is unchanged and now stated.** A carried rotation hands the
-successor to every holder of the outgoing `ID_D_priv`. A revocation of a device
-restored from the code, run from the creator, still carries, because the
-creator's replica records itself as the holder; such a device can open the carry
-and follow the account. That gap predates this ADR and is not closed by it. It is the
-same the other way round, where a restored vault removes the creator
-([#1646](https://github.com/justin13888/Sunrise/issues/1646)).
+successor to every holder of the outgoing `ID_D_priv`. This ADR left a gap: a
+revocation between the creator and a vault restored from the code carried, since
+neither knew of the other as a holder. ADR-0089 §5 closes it.
 
 ## Consequences
 

@@ -949,14 +949,15 @@ const JSON_OBJECTS: &[JsonObject] = &[
         &["devices"],
         "/0",
         "{id, nickname, platform, this_device, revoked, read_bounded, current, \
-             admitted_after_revocation, revoked_by_authority, withdrawable}",
+             admitted_after_revocation, revoked_by_authority, withdrawable, \
+             removal_retires_code, removal_leaves_identity, removal_unfinished}",
         PLAIN,
     ),
     (
         &["identity"],
         "",
         "{account, current, rotations, this_device_is_current, holds_recovery_key, \
-             can_sponsor}",
+             can_sponsor, replaced_by, sides, sides_not_shown}",
         PLAIN,
     ),
     (
@@ -1154,6 +1155,49 @@ fn a_row_of_the_page_is_read_as_every_command_it_names() {
     assert_eq!(of(&["stream", "Home"]), None);
 }
 
+/// `identity sides` prints what the page documents. One device alone has nothing to choose
+/// between, so the row is made here.
+#[test]
+fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
+    const SIDE: &str = "{id, replaced, maker, maker_name, maker_short_id, maker_removed, \
+         maker_removed_by, maker_removed_here, remover_removed, maker_first_heard_ms, \
+         maker_new_after_removal, needs_care, made_at_ms, devices, unknown_devices, \
+         removals, removals_not_shown, names_this_device, followed, answered}";
+    assert!(
+        json_contract().contains(SIDE),
+        "the page does not document {SIDE}"
+    );
+    let row = sunrise_cli::json::identity_side(&sunrise_core::queries::IdentitySide {
+        replaced_identity_id: [1; 16],
+        identity_id: [2; 16],
+        maker: [3; 16],
+        maker_name: None,
+        maker_short_id: "0303030303030303".into(),
+        maker_removed: true,
+        maker_removed_by: None,
+        maker_removed_here: true,
+        remover_removed: false,
+        maker_is_this_device: false,
+        maker_first_heard_ms: None,
+        maker_new_after_removal: false,
+        made_at_ms: 4,
+        devices: vec!["Phone".into()],
+        unknown_devices: 1,
+        removals: Vec::new(),
+        removals_not_shown: 0,
+        names_this_device: true,
+        followed: false,
+        answered: false,
+    });
+    let printed: BTreeSet<String> = row
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(printed, documented_keys(SIDE));
+}
+
 /// §JSON output is a contract: a name is added, never renamed or removed, and
 /// every name is documented. So each object a query prints has exactly the
 /// keys the page gives it, and each group the table holds is quoted from the
@@ -1202,7 +1246,13 @@ fn every_json_object_has_exactly_the_documented_keys() {
     }
     // Nothing here can lapse: the binary reads the real clock, and an
     // occurrence lapses a day after it was due.
-    for empty in [&["conflicts"][..], &["routines", "lapsed"]] {
+    // One device alone has no replacement of its identity to choose between; the keys are
+    // pinned in `a_replacement_to_choose_from_has_exactly_the_documented_keys`.
+    for empty in [
+        &["conflicts"][..],
+        &["routines", "lapsed"],
+        &["identity", "sides"],
+    ] {
         assert_eq!(json_of(v, empty), serde_json::json!([]));
     }
 
@@ -1226,7 +1276,8 @@ fn every_json_object_has_exactly_the_documented_keys() {
         .iter()
         .filter(|path| {
             !pinned.contains(path)
-                && !["conflicts", "routines lapsed"].contains(&path.join(" ").as_str())
+                && !["conflicts", "routines lapsed", "identity sides"]
+                    .contains(&path.join(" ").as_str())
         })
         .map(|path| path.join(" "))
         .collect();

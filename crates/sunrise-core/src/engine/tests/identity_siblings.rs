@@ -220,227 +220,6 @@ fn a_transition_naming_more_devices_than_the_cap_is_refused() {
     assert_eq!(ea.current_identity(dba.conn()).unwrap().identity_id, to);
 }
 
-/// The fold is willing to look at every row ingest will store.
-///
-/// `apply_control_op` is the only writer of `identity_transitions`, and its
-/// sibling cap lets a predecessor reach exactly
-/// [`MAX_SIBLINGS_PER_PREDECESSOR`] rows. If the fold's `LIMIT` were smaller
-/// than that, the rows past it would be ones the walk could never reach on a
-/// replica that had already stored them — no rotation recorded there could
-/// ever take effect, which is `MAX_TRANSITION_CHAIN = 64` all over again, one
-/// level down.
-///
-/// So the load-bearing property of [`MAX_SIBLING_CANDIDATES`] is not its value
-/// but this inequality, and this is the test that makes the constant causal:
-/// lowering it below the ingest cap turns this red. Its *behaviour* — scanning
-/// past a row that does not verify — is not exercised anywhere, because every
-/// row stored under an established predecessor had `prev_sig` checked at
-/// ingest and therefore verifies here too. See `MAX_SIBLING_CANDIDATES` for
-/// the measurement and the one path that could store a row the fold must skip.
-#[test]
-fn the_fold_looks_at_every_row_ingest_will_store() {
-    let ingest_cap = usize::try_from(MAX_SIBLINGS_PER_PREDECESSOR)
-        .expect("the sibling cap is a small positive number");
-    assert!(
-        MAX_SIBLING_CANDIDATES >= ingest_cap,
-        "the fold verifies at most {MAX_SIBLING_CANDIDATES} candidates per link but ingest \
-         will store {ingest_cap} rows under one predecessor, so {} of them are rows the walk \
-         can never reach and the transitions they carry can never take effect",
-        ingest_cap - MAX_SIBLING_CANDIDATES
-    );
-}
-
-/// One predecessor may accumulate only so many successors, and a re-delivery
-/// of a row already held is never what the cap turns away.
-///
-/// The fold verifies at most `MAX_SIBLING_CANDIDATES` rows per link, so a
-/// seventeenth row under one predecessor would be one the walk could never
-/// reach -- the same shape the chain cap had, one level down. Ingest holds the
-/// two numbers equal so that cannot arise.
-#[test]
-fn a_predecessor_accumulates_only_as_many_successors_as_the_fold_will_verify() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dba = db_root(ROOT);
-    trust(&ea, &mut dba, &eb);
-    let a_id = ea.keychain.device_id();
-
-    // Every one of these succeeds the *same* predecessor: `build_transition`
-    // reads `emitter.keychain.identity_id()`, and that only moves when this
-    // device *adopts*, which since #105 needs a cert for itself in the
-    // transition's roster. The roster here is B alone, so A never adopts and
-    // every call forks from genesis -- which is exactly the fan this test
-    // wants, and is why the roster deliberately does not name A the way
-    // `a_chain_past_the_old_cap_still_folds_and_can_still_be_extended` does.
-    let mut built = Vec::new();
-    for i in 0..MAX_SIBLINGS_PER_PREDECESSOR + 4 {
-        let (inner, to) = build_transition(&ea, &[&eb], true, T0);
-        built.push((inner, to, i));
-    }
-    // A fresh replica, so the emitter's own adoption does not move the
-    // predecessor between deliveries.
-    let ec = engine_random_keys(ROOT, [3u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dbc = db_root(ROOT);
-    trust(&ec, &mut dbc, &ea);
-    trust(&ec, &mut dbc, &eb);
-    for (inner, _, i) in &built {
-        apply_control_at(
-            &ec,
-            &mut dbc,
-            inner,
-            &a_id,
-            Hlc::at(T0 + u64::try_from(*i).unwrap() + 1),
-            1,
-        );
-    }
-
-    let rows: i64 = dbc
-        .conn()
-        .query_row("SELECT count(*) FROM identity_transitions", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(
-        rows, MAX_SIBLINGS_PER_PREDECESSOR,
-        "a predecessor accumulated {rows} successors; the fold verifies at most {MAX_SIBLINGS_PER_PREDECESSOR}"
-    );
-
-    // Re-delivering a row already held is not a new sibling and must not be
-    // turned away, or evict anything, at a full register -- the insert is OR
-    // IGNORE and the row occupies no fresh place. The *last* one, because these
-    // were delivered by ascending HLC and a full register now keeps the
-    // greatest sixteen by the fold's order rather than the first sixteen to
-    // arrive (#232): `built[0]` is the one the cap dropped, so re-delivering it
-    // would assert nothing about re-delivery.
-    let (last, last_to, last_i) = built.last().expect("twenty transitions were built");
-    let held_before: i64 = dbc
-        .conn()
-        .query_row(
-            "SELECT count(*) FROM identity_transitions WHERE to_identity_id = ?",
-            params![&last_to[..]],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        held_before, 1,
-        "the row about to be re-delivered is not held"
-    );
-    apply_control_at(
-        &ec,
-        &mut dbc,
-        last,
-        &a_id,
-        Hlc::at(T0 + u64::try_from(*last_i).unwrap() + 1),
-        1,
-    );
-    let after: i64 = dbc
-        .conn()
-        .query_row("SELECT count(*) FROM identity_transitions", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(after, rows, "a re-delivery changed the row count");
-    let held_after: i64 = dbc
-        .conn()
-        .query_row(
-            "SELECT count(*) FROM identity_transitions WHERE to_identity_id = ?",
-            params![&last_to[..]],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        held_after, 1,
-        "a re-delivery evicted the row it re-delivered"
-    );
-}
-
-/// **[`SiblingRank`] and [`SIBLING_ORDER_DESC`] are the same order.**
-///
-/// Ingest decides in Rust, over a `derive(Ord)` whose field order is the
-/// comparison; the fold decides in SQL, over a string. The whole safety
-/// argument for [`MAX_SIBLING_CANDIDATES`] is that the row ingest discards is
-/// one the fold would never have reached, and that argument is only true while
-/// the two agree — a reordered field or a reworded `ORDER BY` would break it
-/// with no other symptom than a stored row the walk cannot see.
-///
-/// Six rows off a predecessor this replica will never establish, differing in
-/// one rank component each, sorted by SQLite and by `Ord` and compared. The
-/// emitter and the HLC are free parameters of `apply_control_op`, so every
-/// component but `to_identity_id` — which is minted inside the fixture — is
-/// varied deliberately rather than incidentally.
-#[test]
-fn the_rank_type_and_the_sql_order_agree() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dba = db_root(ROOT);
-    // Never a link on this replica, so `prev_sig` is not checked and no row is
-    // ever swept: the table keeps exactly what is put in it.
-    let absent = [0x7Eu8; 16];
-
-    let variants: [(u32, u64, u32, [u8; 16]); 6] = [
-        (1, T0, 0, [0x11; 16]),
-        (1, T0, 0, [0x22; 16]),
-        (1, T0, 1, [0x11; 16]),
-        (1, T0 + 1, 0, [0x11; 16]),
-        (2, T0 - 5, 0, [0x00; 16]),
-        (2, T0, 0, [0xFF; 16]),
-    ];
-    for (i, (meta_epoch, physical_ms, logical, emitter)) in variants.iter().enumerate() {
-        let (inner, _) = forge_sibling(absent, 0x5A47 + u64::try_from(i).unwrap());
-        apply_control_at(
-            &ea,
-            &mut dba,
-            &inner,
-            emitter,
-            Hlc {
-                physical_ms: *physical_ms,
-                logical: *logical,
-            },
-            *meta_epoch,
-        );
-    }
-
-    let by_sqlite: Vec<SiblingRank> = {
-        let conn = dba.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                        to_identity_id
-                 FROM identity_transitions
-                 WHERE from_identity_id = ?1
-                 ORDER BY {SIBLING_ORDER_DESC}"
-            ))
-            .unwrap();
-        let rows = stmt
-            .query_map(params![&absent[..]], |r| {
-                Ok(SiblingRank {
-                    meta_epoch: r.get(0)?,
-                    hlc_physical_ms: r.get(1)?,
-                    hlc_logical: r.get(2)?,
-                    emitter_device_id: r.get(3)?,
-                    to_identity_id: r.get(4)?,
-                })
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        rows
-    };
-    assert_eq!(
-        by_sqlite.len(),
-        variants.len(),
-        "the fixture did not store one row per variant"
-    );
-
-    let mut by_ord = by_sqlite.clone();
-    by_ord.sort();
-    by_ord.reverse();
-    assert_eq!(
-        by_sqlite, by_ord,
-        "SQLite's `ORDER BY {SIBLING_ORDER_DESC}` and `SiblingRank`'s derived `Ord` \
-         disagree, so ingest can discard a row the fold would have read"
-    );
-}
-
 /// A sibling of `from_identity_id` whose `prev_sig` is **arbitrary** — the row
 /// a peer implementing the published wire format can write for a predecessor it
 /// holds no key for.
@@ -501,7 +280,10 @@ fn forge_sibling(from_identity_id: [u8; 16], seed: u64) -> (InnerOp, [u8; 16]) {
     )
 }
 
-/// A replica two links behind, its predecessor's places filled with forgeries,
+/// More rows than [`Engine::first_choice`] reads the roster of.
+const FORGED: u64 = 40;
+
+/// A replica two links behind, its predecessor's successors mostly forgeries,
 /// and the honest successor that must still land.
 ///
 /// Returns `(replica, db, forged_ids, honest_transition, honest_id, establishing
@@ -574,17 +356,10 @@ fn suppression_fixture() -> SuppressionFixture {
         "the receiving replica already knows the predecessor"
     );
 
-    let forged = (0..MAX_SIBLINGS_PER_PREDECESSOR)
+    let forged = (0..FORGED)
         .map(|i| {
-            let (inner, to) = forge_sibling(predecessor, 0x5EED + u64::try_from(i).unwrap());
-            apply_control_at(
-                &ec,
-                &mut dbc,
-                &inner,
-                &a_id,
-                Hlc::at(T0 + 100 + u64::try_from(i).unwrap()),
-                1,
-            );
+            let (inner, to) = forge_sibling(predecessor, 0x5EED + i);
+            apply_control_at(&ec, &mut dbc, &inner, &a_id, Hlc::at(T0 + 100 + i), 1);
             to
         })
         .collect::<Vec<_>>();
@@ -597,7 +372,8 @@ fn suppression_fixture() -> SuppressionFixture {
         )
         .unwrap();
     assert_eq!(
-        stored, MAX_SIBLINGS_PER_PREDECESSOR,
+        u64::try_from(stored).unwrap(),
+        FORGED,
         "the forged siblings did not reach the table, so this fixture is not \
          reproducing the suppression at all"
     );
@@ -614,24 +390,16 @@ fn suppression_fixture() -> SuppressionFixture {
     }
 }
 
-/// **Sixteen forged siblings of a predecessor this replica has not established
-/// cannot turn the honest successor away.**
+/// **Forged siblings of a predecessor this replica has not established cannot turn the
+/// honest successor away.**
 ///
 /// The `prev_sig` check at ingest runs only when the predecessor is already on
-/// this replica's chain — it has to, because a replica must accept a chain out
-/// of order and has no key to check against until it catches up. The sibling
-/// cap below it counted *rows*, so every row admitted in that window, verified
-/// or not, spent one of a predecessor's sixteen places. Sixteen of the cheapest
-/// possible forgeries filled them, and the real successor was refused; the
-/// refusal was permanent, because the op is recorded in `ops` and never
-/// re-offered, and the account could then never adopt a successor — which, since
-/// a revocation *is* a rotation, means it could never cut a device again either.
-///
-/// What replaces the count is a *rank*: the places are held by the sixteen
-/// greatest rows in the fold's own order, and a seventeenth is admitted by
-/// displacing the weakest. The honest successor is sealed at the meta epoch its
-/// rotation minted, which the forger provably does not hold, so it outranks all
-/// sixteen and takes a place whatever order the rows arrive in.
+/// this replica's chain: it has to, because a replica must accept a chain out
+/// of order and has no key to check against until it catches up. So a peer can store as
+/// many rows there as it likes. While a predecessor kept sixteen, they held the places
+/// ([#232](https://github.com/justin13888/Sunrise/issues/232)). Now none is refused or
+/// dropped for the number of them, and one that does not verify takes no place among
+/// those the fold reads.
 #[test]
 fn forged_siblings_cannot_suppress_the_successor_of_an_unestablished_predecessor() {
     let mut f = suppression_fixture();
@@ -655,7 +423,7 @@ fn forged_siblings_cannot_suppress_the_successor_of_an_unestablished_predecessor
             .unwrap();
     assert_eq!(
         admitted, 1,
-        "the honest successor was refused by a register full of rows nothing had verified; \
+        "the honest successor was refused for the rows nothing had verified; \
          this replica can never adopt it, and never cut a device again"
     );
 
@@ -747,85 +515,48 @@ fn establishing_a_predecessor_clears_the_siblings_that_verify_against_nothing() 
     );
 }
 
-/// **What ingest keeps is what the fold reads, and neither depends on arrival
-/// order.**
+/// **However many replacements one identity has, none is dropped for the others**, and a
+/// device takes the one that arrives first.
 ///
-/// The replacement for a count. `MAX_SIBLING_CANDIDATES >= MAX_SIBLINGS_PER_PREDECESSOR`
-/// says the fold is *willing* to look at every row ingest will store, which is
-/// necessary and was never sufficient: while ingest kept the first sixteen rows
-/// to arrive and the fold read the sixteen greatest, two replicas holding the
-/// same ops could hold different rows and fold to different heads. They now use
-/// one order, so the set ingest retains is exactly the set the fold reads, and
-/// it is a function of the op set rather than of the delivery order.
-///
-/// Twenty valid transitions off one predecessor, delivered worst-rank-first and
-/// then best-rank-first, must leave the same sixteen rows both times — the four
-/// weakest gone in both.
+/// Whoever holds the identity's secret signs as many as it likes, and gives each any rank.
+/// While the sixteen greatest were kept, that dropped the one the account followed.
 #[test]
-fn what_ingest_keeps_is_what_the_fold_reads_whatever_order_it_arrives_in() {
+fn every_replacement_of_an_identity_is_kept() {
     let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
     let mut dba = db_root(ROOT);
     trust(&ea, &mut dba, &eb);
     let a_id = ea.keychain.device_id();
 
-    // A fan off genesis: the roster names B alone, so A never adopts and every
-    // call succeeds the same predecessor. Ranked by HLC, which is the component
-    // an emitter chooses.
-    let offered = usize::try_from(MAX_SIBLINGS_PER_PREDECESSOR).unwrap() + 4;
-    let built: Vec<(InnerOp, [u8; 16])> = (0..offered)
+    // The roster names B alone, so A never adopts one and each replaces the first.
+    let built: Vec<(InnerOp, [u8; 16])> = (0..20)
         .map(|_| build_transition(&ea, &[&eb], true, T0))
         .collect();
-
-    let retained = |order: Vec<usize>| -> BTreeSet<Vec<u8>> {
+    let after = |order: Vec<usize>| -> (BTreeSet<Vec<u8>>, [u8; 16]) {
         let ec = engine_random_keys(ROOT, [3u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
         let mut dbc = db_root(ROOT);
         trust(&ec, &mut dbc, &ea);
         trust(&ec, &mut dbc, &eb);
         for i in order {
-            apply_control_at(
-                &ec,
-                &mut dbc,
-                &built[i].0,
-                &a_id,
-                Hlc::at(T0 + 1 + u64::try_from(i).unwrap()),
-                1,
-            );
+            let at = Hlc::at(T0 + 1 + u64::try_from(i).unwrap());
+            apply_control_at(&ec, &mut dbc, &built[i].0, &a_id, at, 1);
         }
         let conn = dbc.conn();
         let mut stmt = conn
             .prepare("SELECT to_identity_id FROM identity_transitions")
             .unwrap();
-        let rows = stmt
-            .query_map([], |r| r.get::<_, Vec<u8>>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<BTreeSet<_>>>()
-            .unwrap();
-        rows
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0)).unwrap();
+        (
+            rows.map(Result::unwrap).collect(),
+            ec.current_identity(conn).unwrap().identity_id,
+        )
     };
-
-    let ascending = retained((0..offered).collect());
-    let descending = retained((0..offered).rev().collect());
-    assert_eq!(
-        ascending.len(),
-        usize::try_from(MAX_SIBLINGS_PER_PREDECESSOR).unwrap(),
-        "the predecessor kept a number of rows the fold's LIMIT does not match"
-    );
-    assert_eq!(
-        ascending, descending,
-        "two replicas holding the same twenty transitions kept different sixteen of \
-         them, so which identity the account folds to depends on delivery order"
-    );
-    // The four the cap turned away are the four weakest, in both orders.
-    let expected: BTreeSet<Vec<u8>> = built
-        [offered - usize::try_from(MAX_SIBLINGS_PER_PREDECESSOR).unwrap()..]
-        .iter()
-        .map(|(_, to)| to.to_vec())
-        .collect();
-    assert_eq!(
-        ascending, expected,
-        "the rows kept are not the greatest sixteen in the order the fold reads them"
-    );
+    let ascending = after((0..built.len()).collect());
+    let descending = after((0..built.len()).rev().collect());
+    assert_eq!(ascending.0.len(), built.len());
+    assert_eq!(ascending.0, descending.0);
+    assert_eq!(ascending.1, built[0].1);
+    assert_eq!(descending.1, built[built.len() - 1].1);
 }
 
 /// A transition carrying another transition's signature pair occupies no row.
@@ -836,8 +567,7 @@ fn what_ingest_keeps_is_what_the_fold_reads_whatever_order_it_arrives_in() {
 /// is internally consistent and still fits no other body. Without the check the
 /// row is occupiable by anyone — `INSERT OR IGNORE` is keyed on
 /// `to_identity_id`, so a forged copy published first would discard the honest
-/// one for good — and with the sibling cap it would also consume one of the
-/// predecessor's sixteen places.
+/// one for good.
 #[test]
 fn a_transition_carrying_another_transitions_signatures_is_not_stored() {
     let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));

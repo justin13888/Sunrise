@@ -28,6 +28,9 @@ fn joined(n: u8, at: &str) -> SecurityEvent {
         subject: [n; 16],
         at_ms: u64::try_from(ts(at).as_millisecond()).unwrap(),
         nickname: Some(format!("phone {n}")),
+        by: None,
+        removal: None,
+        removed: Vec::new(),
         this_device: false,
     }
 }
@@ -111,6 +114,9 @@ fn a_fresh_ledger_adopts_what_is_there_and_then_each_event_posts_once() {
         subject: [3; 16],
         at_ms: 3,
         nickname: Some("phone 3".into()),
+        by: None,
+        removal: None,
+        removed: Vec::new(),
         this_device: false,
     });
     let revoked = c.raise(&mut ledger);
@@ -153,6 +159,9 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         subject: [1; 16],
         at_ms: 1,
         nickname: Some("this mac".into()),
+        by: None,
+        removal: None,
+        removed: Vec::new(),
         this_device: true,
     };
     let retired = SecurityEvent {
@@ -160,6 +169,9 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         subject: [0xab; 16],
         at_ms: 2,
         nickname: None,
+        by: None,
+        removal: None,
+        removed: Vec::new(),
         this_device: false,
     };
     c.events = vec![revoked, retired];
@@ -347,4 +359,77 @@ fn a_shared_streams_changes_are_told_once_and_together() {
     )];
     assert!(c.raise(&mut ledger).is_empty());
     assert_eq!(ledger.shared_seen_ms, Some(now_ms + 9), "seen, not owed");
+}
+
+/// What happened to the account identity goes to the client in parts, and each is told
+/// once and hides no other (ADR-0089 §6).
+#[test]
+fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
+    use IdentityNotice as N;
+    use SecurityEventKind as K;
+    let name = || Some("Old laptop".to_owned());
+    let now = Timestamp::from_millisecond(1_000).unwrap();
+    let cases = [
+        (K::IdentityReplaced, N::Replaced { by: name() }),
+        (
+            K::IdentityContested,
+            N::Contested {
+                by: name(),
+                this_device: false,
+                removed: vec!["Tablet".to_owned()],
+            },
+        ),
+        (
+            K::IdentityRefused,
+            N::Refused {
+                by: name(),
+                removed_by: Some("Phone".to_owned()),
+                removed_here: false,
+                remover_removed: true,
+            },
+        ),
+        (
+            K::IdentityDoubted,
+            N::Doubted {
+                by: name(),
+                removed_by: Some("Phone".to_owned()),
+                remover_removed: true,
+            },
+        ),
+        (
+            K::RemovalUnfinished,
+            N::RemovalUnfinished { device: name() },
+        ),
+    ];
+    let removal = sunrise_core::alerts::Removal {
+        by: Some("Phone".to_owned()),
+        here: false,
+        remover_removed: true,
+    };
+    let mut identifiers = std::collections::BTreeSet::new();
+    for (kind, notice) in cases {
+        let event = SecurityEvent {
+            kind,
+            subject: [0xcd; 16],
+            at_ms: 1,
+            nickname: name(),
+            by: name(),
+            removal: Some(removal.clone()),
+            removed: vec!["Tablet".to_owned()],
+            this_device: false,
+        };
+        let said = security_alert(&event, now);
+        assert_eq!((said.title.as_str(), said.body.as_str()), ("", ""));
+        assert_eq!(said.notice, Some(notice));
+        assert_eq!(said.kind, NotificationKind::RecoveryCode);
+        assert_eq!(said.link, "sunrise://devices");
+        // The client writes the name into the text, so another name is another text.
+        let mut renamed = event;
+        (renamed.nickname, renamed.by) = (None, None);
+        let renamed = security_alert(&renamed, now);
+        let revision = |c: &Candidate| PlannedNotification::of(c.clone(), "", now).revision;
+        assert_ne!(revision(&said), revision(&renamed));
+        identifiers.insert(said.identifier);
+    }
+    assert_eq!(identifiers.len(), 5);
 }

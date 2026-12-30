@@ -327,6 +327,7 @@ struct DeviceListModelTests {
             admittedAfterRevocation: false,
             revokedByAuthority: false,
             withdrawable: true,
+            removalRetiresCode: false,
             isThisDevice: false
         )
 

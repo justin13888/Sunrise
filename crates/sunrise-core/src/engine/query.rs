@@ -503,13 +503,27 @@ impl Engine {
                 current: row.get(5)?,
                 admitted_after_revocation: row.get(6)?,
                 revoked_by_authority: row.get(7)?,
+                removal_retires_code: false,
+                removal_leaves_identity: false,
+                removal_unfinished: false,
                 withdrawable: own.ordinary.contains(&blob)
                     || (signs && own.authority.contains(&blob)),
             })
         })?;
+        let conn = db.conn();
+        let can_replace = self.can_replace_the_identity(conn)?;
+        let left_open = can_replace && self.a_removed_device_may_hold_the_code(conn)?;
+        let unfinished = self.unfinished_removals(conn)?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(r?);
+            let mut row = r?;
+            if row.device_id != me {
+                let holds = self.may_hold_the_code(conn, &row.device_id)?;
+                row.removal_retires_code = can_replace && (holds || left_open);
+                row.removal_leaves_identity = !can_replace && holds;
+                row.removal_unfinished = unfinished.contains(&row.device_id);
+            }
+            out.push(row);
         }
         Ok(QueryResult::Devices(out))
     }
@@ -524,10 +538,15 @@ impl Engine {
             .expect("chain_identities always returns at least the genesis link")
             .0;
         let current = self.current_identity(db.conn())?.identity_id;
+        let followed = self.followed_replacements(db.conn())?;
+        let (sides, sides_not_shown) = self.identity_sides(db.conn())?;
         Ok(QueryResult::Identity(Box::new(IdentityStatus {
             genesis_identity_id: genesis,
             current_identity_id: current,
             transitions: chain.len() - 1,
+            replaced_by: followed.last().map(|f| f.maker),
+            sides,
+            sides_not_shown,
             this_device_is_current: self.keychain.identity_id() == current,
             holds_recovery_key: self.keychain.holds_only_copy_of_identity_key(),
             can_sponsor: self.keychain.can_rotate_identity(),

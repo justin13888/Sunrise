@@ -69,6 +69,7 @@ struct DeviceListRelayMarkTests {
             admittedAfterRevocation: false,
             revokedByAuthority: false,
             withdrawable: false,
+            removalRetiresCode: false,
             isThisDevice: false,
             relay: relay
         )

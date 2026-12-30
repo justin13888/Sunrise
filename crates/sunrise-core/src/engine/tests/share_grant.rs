@@ -213,9 +213,6 @@ fn a_device_revocation_reseals_every_shared_stream() {
     ea.share_stream(&mut dba, stream, &ada.person(), ada.dh.public_bytes(), None)
         .unwrap();
     let before = shares(&ea, &dba, stream)[0].epoch;
-    // The Streams rotate before the identity does, so the re-seal is signed
-    // by the identity the recipient already knows.
-    let granter = ea.keychain.identity_signing_pub();
 
     ea.apply(
         &mut dba,
@@ -226,6 +223,9 @@ fn a_device_revocation_reseals_every_shared_stream() {
     )
     .unwrap();
 
+    // B was not paired by A, so the identity rotates before the Streams do and its
+    // successor signs the re-seal. The copy in the Stream carries the chain to it.
+    let granter = ea.keychain.identity_signing_pub();
     let (epoch, key) = live_epoch(&ea, &mut dba, stream);
     assert!(epoch > before);
     let listed = shares(&ea, &dba, stream);
@@ -653,8 +653,8 @@ fn a_refiled_grant_naming_another_key_is_never_resealed_to_it() {
     rotate(&ea, &mut dba, stream);
     reaches_only_ada(&ea, &mut dba, stream, &granter, parties);
 
-    // B is bounded, and its revocation rotates every Stream again, before the
-    // identity, so the re-seal is signed by the identity Ada already knows.
+    // B is bounded, and its revocation rotates the identity and then every Stream
+    // again, so the successor signs the re-seal.
     bound(&mut dba, &eb);
     reaches_only_ada(&ea, &mut dba, stream, &granter, parties);
     ea.apply(
@@ -665,6 +665,7 @@ fn a_refiled_grant_naming_another_key_is_never_resealed_to_it() {
         },
     )
     .unwrap();
+    let granter = ea.keychain.identity_signing_pub();
     reaches_only_ada(&ea, &mut dba, stream, &granter, parties);
 }
 

@@ -250,6 +250,8 @@ impl Engine {
         // reason as `unrotatable`: it is read inside the transaction and has
         // to reach the caller, on `CommandResult::revocation_gated`.
         let mut effective = true;
+        // Whether the removal retired the recovery code.
+        let mut retires_code = false;
         // Whether the op carries the account's authority, and if it does
         // not, which devices stand between this device and signing. Hoisted
         // for the same reason as `unrotatable`; see
@@ -495,7 +497,16 @@ impl Engine {
             // chain one stream at a time, and is gated on this device's own
             // standing in `rotate_stream_key` — there as a plain refusal,
             // because it has no recovery path to keep open.
-            if effective {
+            //
+            // Where the target may hold the recovery key, nothing below may be sealed
+            // to the identity it can open. The identity is then replaced first, in
+            // this transaction, and the Streams' keys are made under the new one.
+            retires_code = effective && self.removal_retires_code(tx, &revoked)?;
+            if retires_code {
+                unrotatable = self
+                    .replace_identity_retiring_code(tx, Some(revoked), now_ms)?
+                    .1;
+            } else if effective {
                 let set = self.keychain.rotation_set(tx)?;
                 unrotatable = set.unrotatable;
                 for stream_id in set.streams {
@@ -560,10 +571,8 @@ impl Engine {
         //    roster depends on uncommitted state it cannot re-read after a
         //    rollback.
         //
-        //    `keep_recovery_code: true` is the request; `rotate_identity`
-        //    overrides it when the device being revoked is the one holding
-        //    `ID_D_priv`, because a carry share sealed to that key would hand
-        //    the successor straight to the device being excluded.
+        //    The recovery code is carried over: a removal that must retire it has
+        //    replaced the identity above, before any key was sealed to it.
         //
         //    # Why this is best-effort now
         //
@@ -603,24 +612,25 @@ impl Engine {
         //    could not move the identity", and on this path there was no
         //    revocation to cut anything; the fact a caller needs is
         //    `CommandResult::revocation_gated`, which says it exactly.
+        let mut left_identity = false;
         if !effective {
             // Nothing to rotate away from, and nothing to say about it.
-        } else if self.keychain.can_rotate_identity() {
-            let rotation = self.rotate_identity(db, Some(revoked), true)?;
-            if !rotation.carried_recovery_code {
-                tracing::warn!(
-                    ev = "core.identity.recovery_code_invalidated",
-                    subject_h = hex_short(&revoked),
-                    head_h = hex_short(&rotation.to_identity_id),
-                    "the revoked device held the account's recovery key, so the successor \
-                     could not be carried forward under it; the user needs a new recovery code"
-                );
-            }
+        } else if retires_code {
+            tracing::warn!(
+                ev = "core.identity.recovery_code_invalidated",
+                subject_h = hex_short(&revoked),
+                head_h = hex_short(&self.keychain.identity_id()),
+                "this device did not pair the revoked one, which may hold the account's \
+                 recovery key, so the recovery code was retired; the user needs a new one"
+            );
+        } else if self.can_replace_the_identity(db.conn())? {
+            self.rotate_identity(db, Some(revoked), true)?;
         } else {
+            left_identity = self.may_hold_the_code(db.conn(), &revoked)?;
             tracing::warn!(
                 ev = "core.identity.rotation_unavailable",
                 subject_h = hex_short(&revoked),
-                "this device was admitted by pairing and holds no account signing key, so the \
+                "this device holds no signing key of the identity in force, so the \
                  revocation cut every future key without rotating the identity; a revoked \
                  device that was itself paired cannot certify itself back in either way, but \
                  revoking the device that created the account needs to be done from that device"
@@ -667,6 +677,8 @@ impl Engine {
         Ok(CommandResult::new(device_id, None, op_id, seq)
             .with_unrotated_streams(unrotated_streams)
             .with_revocation_gated(!effective)
+            .with_recovery_code_retired(retires_code)
+            .with_identity_not_replaced(left_identity)
             .with_revocation_unwound(revocation_unwound)
             .with_revocation_authority(signed, authority_awaits))
     }
@@ -1165,7 +1177,7 @@ impl Engine {
         // A device certified by an identity that was replaced
         // revokes nobody and is nobody's revoker. Whoever holds that identity's
         // secret can make up any number of them, and no row names those (#1643).
-        let replaced = replaced_devices(tx)?;
+        let replaced = super::revocation_read_bound::replaced_devices(tx)?;
 
         // Who has revoked whom, over the **whole ledger** — every revoker and
         // not only the one currently winning the register, and every row and
@@ -1730,17 +1742,6 @@ pub(crate) fn read_bounds_for_pairing(
         .into_iter()
         .filter_map(|id| <[u8; 16]>::try_from(id.as_slice()).ok())
         .collect())
-}
-
-/// The devices whose certificate is of an identity that was replaced. One that the
-/// replacement kept has a certificate of the next identity.
-fn replaced_devices(conn: &rusqlite::Connection) -> rusqlite::Result<BTreeSet<Vec<u8>>> {
-    let mut stmt = conn.prepare(
-        "SELECT d.device_id FROM devices d
-         JOIN replaced_identities r ON r.identity_id = d.identity_id",
-    )?;
-    let ids = stmt.query_map([], |r| r.get(0))?.collect();
-    ids
 }
 
 /// Adopt a sponsor's read bound into a vault being created by pairing.

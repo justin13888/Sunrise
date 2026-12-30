@@ -904,12 +904,96 @@ pub struct ContextRow {
     pub task_count: u64,
 }
 
+/// One of several replacements of one account identity (ADR-0089).
+///
+/// Whoever holds the secret of the replaced identity can make one, a device that was
+/// removed included. [`crate::Command::FollowIdentity`] is how the person chooses.
+///
+/// Its maker writes the name and the date, so neither says who it is. The rest is what this
+/// device knows of the maker.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one device, not positions of one state"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentitySide {
+    /// The identity that was replaced.
+    #[serde(with = "serde_bytes")]
+    pub replaced_identity_id: [u8; 16],
+    /// The one it was replaced by.
+    #[serde(with = "serde_bytes")]
+    pub identity_id: [u8; 16],
+    /// The device that made this replacement.
+    #[serde(with = "serde_bytes")]
+    pub maker: [u8; 16],
+    /// The name that device gives itself, where this one has its certificate. Another
+    /// device can have the same one: show [`Self::maker_short_id`] beside it.
+    pub maker_name: Option<String>,
+    /// The start of its id: 16 hex digits, or all 32 where another device here begins
+    /// with the same 16.
+    pub maker_short_id: String,
+    /// Whether any device removed the maker, also one whose removals do not count here.
+    pub maker_removed: bool,
+    /// Which device removed it, by name and short id, where that was another one.
+    pub maker_removed_by: Option<String>,
+    /// Whether the person removed it on this device.
+    pub maker_removed_here: bool,
+    /// Whether the device that removed it was removed as well.
+    pub remover_removed: bool,
+    /// Whether this device made it.
+    pub maker_is_this_device: bool,
+    /// When this device first heard of the maker, epoch ms. That is the one date here which
+    /// the maker does not choose. `None` of one with a name was known before the vault was
+    /// upgraded to keep it.
+    pub maker_first_heard_ms: Option<u64>,
+    /// Whether this device first heard of the maker after a device was removed.
+    pub maker_new_after_removal: bool,
+    /// When, by the maker's clock, epoch ms.
+    pub made_at_ms: u64,
+    /// The devices it keeps, of those this device knows: each by name and short id.
+    pub devices: Vec<String>,
+    /// How many more devices it keeps, which this device does not know.
+    pub unknown_devices: usize,
+    /// The devices that the maker or a device on its list removed, where that does not count
+    /// here, by name and short id: this device goes by another list, and may still give them
+    /// its keys.
+    pub removals: Vec<String>,
+    /// How many more of those there are.
+    pub removals_not_shown: usize,
+    /// Whether it keeps this device. Where it does not, this device has to be paired
+    /// again after it is chosen.
+    pub names_this_device: bool,
+    /// Whether this device follows it now.
+    pub followed: bool,
+    /// Whether there is nothing to ask about it. The person was shown it when they chose,
+    /// or this device follows it, and no removal came since that they have to know of. It can
+    /// still be chosen.
+    pub answered: bool,
+}
+
+impl IdentitySide {
+    /// **Whether a client asks once more before the person takes or keeps this one**, and
+    /// never offers it in a single step: each that another device made.
+    ///
+    /// Nothing this device has heard settles which of two is honest. The list it follows
+    /// can be the removed device's own, and so can what it heard before. So none is offered
+    /// as the safe one, and none is called a stranger.
+    #[must_use]
+    pub const fn needs_care(&self) -> bool {
+        !self.maker_is_this_device
+    }
+}
+
 /// The account's identity chain, as one replica folds it (ADR-0032).
 ///
 /// Everything here is derived from the op set on this replica and nothing is
 /// stored as a verdict, so two replicas holding the same ops report the same
 /// thing — and two that do not are *supposed* to differ, which is what makes
 /// this worth surfacing rather than hiding behind a boolean.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the account, not positions of one state"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityStatus {
     /// The identity the account **started** as: its stable name, unchanged by
@@ -939,6 +1023,14 @@ pub struct IdentityStatus {
     /// and a client must not present the first as though it were established —
     /// a device that is merely behind catches up on its next sync.
     pub this_device_is_current: bool,
+    /// The device that made the identity in force, `None` where it is the first one.
+    pub replaced_by: Option<[u8; 16]>,
+    /// The replacements of the identity that the person can choose between, each beside
+    /// the one this device follows (ADR-0089). The person is asked as long as one of them
+    /// is not [`IdentitySide::answered`]. Empty where there is only one.
+    pub sides: Vec<IdentitySide>,
+    /// How many more there are than `sides` lists.
+    pub sides_not_shown: usize,
     /// Whether this device holds `ID_D_priv` and can therefore seal a recovery
     /// blob.
     ///
@@ -1033,6 +1125,13 @@ pub struct DeviceRow {
     /// while this stays true. `revoked_by_authority: true, revoked: false`
     /// cannot happen.
     pub revoked_by_authority: bool,
+    /// Whether removing this device from here retires the account's recovery code, which
+    /// a person must be told before they confirm it (ADR-0089).
+    ///
+    /// The removed device may hold what the code opens, unless this device paired it.
+    /// `false` on this device's own row, and where this device cannot replace the
+    /// account identity.
+    pub removal_retires_code: bool,
     /// Whether this device is certified under the account identity **in
     /// force**, and therefore a member.
     ///
@@ -1087,4 +1186,13 @@ pub struct DeviceRow {
     /// revocation on a device that no longer holds the identity in force.
     #[serde(default)]
     pub withdrawable: bool,
+    /// Whether removing this device from here leaves the account identity as it is, and
+    /// the device may hold its secret (ADR-0089 §5). A client says before the removal that
+    /// it has to be finished on a device that can replace the identity.
+    #[serde(default)]
+    pub removal_leaves_identity: bool,
+    /// Whether this device was removed, the account identity does not shut it out, and
+    /// this device can replace that by removing it again.
+    #[serde(default)]
+    pub removal_unfinished: bool,
 }

@@ -257,6 +257,12 @@ fn age(path: &std::path::Path) {
              DROP VIEW cut_off_devices;
              DROP TABLE replaced_identities;
              DROP TABLE key_requests;
+             DROP TABLE identity_choices;
+             DROP TABLE paired_here;
+             DROP INDEX identity_transitions_by_arrival;
+             ALTER TABLE identity_transitions DROP COLUMN arrived;
+             ALTER TABLE identity_transitions DROP COLUMN answered;
+             ALTER TABLE devices DROP COLUMN first_heard_ms;
              DROP TABLE search_terms;
              ALTER TABLE tasks DROP COLUMN never_stale;
              DROP TABLE pin_repairs;

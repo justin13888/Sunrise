@@ -12,7 +12,7 @@ use std::path::Path;
 
 use sunrise_cli::i18n::strings;
 use sunrise_client_core::reminders::{
-    self, ClockStyle, NotificationLedger, PlannedNotification, ScheduleRequest,
+    self, ClockStyle, IdentityNotice, NotificationLedger, PlannedNotification, ScheduleRequest,
 };
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{NotificationKind, ReminderKind, UnscheduledReminder};
@@ -124,7 +124,71 @@ async fn wind_down_json(
     }))
 }
 
+/// The title and the line of a notification. What happened to the account identity comes
+/// in parts, and the sentence is the catalog's.
+fn said(n: &PlannedNotification) -> (String, String) {
+    use strings::common::identity_notice as words;
+    let name = |n: &Option<String>| n.clone().unwrap_or_else(words::a_device);
+    match &n.notice {
+        None => (n.title.clone(), n.body.clone()),
+        Some(IdentityNotice::Replaced { by }) => {
+            (words::replaced_title(), words::replaced_body(&name(by)))
+        }
+        Some(IdentityNotice::Contested {
+            by,
+            this_device,
+            removed,
+        }) => {
+            let mut body = if *this_device {
+                words::contested_own_body()
+            } else {
+                words::contested_body(&name(by))
+            };
+            if !removed.is_empty() {
+                body = format!("{} {body}", words::contested_removals(&removed.join(", ")));
+            }
+            (words::contested_title(), body)
+        }
+        Some(IdentityNotice::Refused {
+            by,
+            removed_by,
+            removed_here,
+            remover_removed,
+        }) => {
+            let by = name(by);
+            let body = match removed_by {
+                _ if *removed_here => words::refused_here_body(&by),
+                Some(remover) if *remover_removed => words::refused_both_body(&by, remover),
+                Some(remover) => words::refused_by_body(&by, remover),
+                None => words::refused_body(&by),
+            };
+            (words::refused_title(), body)
+        }
+        Some(IdentityNotice::Doubted {
+            by,
+            removed_by,
+            remover_removed,
+        }) => {
+            let by = name(by);
+            let body = match removed_by {
+                Some(remover) if *remover_removed => words::doubted_both_body(&by, remover),
+                Some(remover) => words::doubted_by_body(&by, remover),
+                None => words::doubted_body(&by),
+            };
+            (words::doubted_title(&by), body)
+        }
+        Some(IdentityNotice::RemovalUnfinished { device }) => {
+            let name = name(device);
+            (
+                words::unfinished_title(&name),
+                words::unfinished_body(&name),
+            )
+        }
+    }
+}
+
 fn notification_json(n: &PlannedNotification) -> serde_json::Value {
+    let (title, body) = said(n);
     serde_json::json!({
         "identifier": n.identifier,
         "kind": n.kind.tag(),
@@ -138,8 +202,8 @@ fn notification_json(n: &PlannedNotification) -> serde_json::Value {
             .map(|e| sunrise_client_core::ids::hex_id(e.bytes())),
         "subject": n.subject,
         "count": n.count,
-        "title": n.title,
-        "body": n.body,
+        "title": title,
+        "body": body,
         "link": n.link,
         "level": n.level,
         "actions": n.actions,

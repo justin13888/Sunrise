@@ -1,6 +1,9 @@
 # 0040 — A predecessor's successor places are held by rank, not by arrival, and are re-judged when the predecessor is established
 
-**Status:** accepted
+**Status:** accepted; superseded in part by
+[ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md),
+which keeps every successor whose signature is checked. The cap and the places
+held by rank below are gone, and `SiblingRank` and its test with them. The purge when a predecessor is established stays.
 
 **Amends** [ADR-0037](./0037-identity-transition.md) §Consequences, whose final
 paragraph claims the ingest `prev_sig` check keeps the sibling cap from becoming

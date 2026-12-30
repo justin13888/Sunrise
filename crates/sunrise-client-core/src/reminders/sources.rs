@@ -20,7 +20,7 @@ use sunrise_id::EntityRef;
 
 use super::ledger::{NotificationLedger, NudgeRecord};
 use super::policy::NotificationPolicy;
-use super::{identifier, ClockStyle};
+use super::{identifier, ClockStyle, IdentityNotice};
 
 /// The morning brief's title.
 pub const MORNING_TITLE: &str = "Good morning";
@@ -97,6 +97,8 @@ pub(super) struct Candidate {
     pub(super) due: Timestamp,
     pub(super) title: String,
     pub(super) body: String,
+    /// The client writes [`Self::title`] and [`Self::body`] from this.
+    pub(super) notice: Option<IdentityNotice>,
     pub(super) entity: Option<EntityRef>,
     pub(super) subject: Option<String>,
     pub(super) count: Option<u32>,
@@ -120,6 +122,7 @@ impl Candidate {
             due,
             title: String::new(),
             body: String::new(),
+            notice: None,
             entity: None,
             subject: None,
             count: None,

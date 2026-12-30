@@ -225,8 +225,15 @@ a relay restored from a backup, calls that.
   `core-v0.2.0`, it waits until one can.
 - **A member is believed.** A record signed by a device that is not revoked
   counts for as far as it says it reaches, so one that lies about it is taken for
-  complete until its writer is revoked. A device that reads it believes less
-  ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §8).
+  complete until its writer is revoked. A device that reads it believes less: a place
+  counts only as far as the relay has had ops of that device, the reader's own among
+  them ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §8, which says
+  where the relay cannot vouch for that). A removed device can write such a record for one
+  that has not heard of the removal. **A device that it made up can write one for all**,
+  with the secret of an account identity that was replaced since: no revocation names that
+  device, and a record is checked against every identity on the chain
+  ([ADR-0041](./0041-peer-side-revocation-is-a-fold.md) §Decision 4). The places in that
+  one count no further either, and what it says of the tasks themselves is believed.
 - **A refused pin can still be blocked.** One refused as `revoked_writer` or
   `unverified` waits for the whole vault-meta stream here as it does for the
   compactor. An op of that stream nobody can open keeps it for good

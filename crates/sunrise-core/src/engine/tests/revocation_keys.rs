@@ -1,6 +1,5 @@
 //! What a revocation does to stream keys and envelopes.
 
-use super::identity_rotation::{apply_control_at, build_transition};
 use super::*;
 
 /// `eb` applies an identity-addressed envelope from `sender`, of the key that is
@@ -934,97 +933,6 @@ fn a_revocations_transition_is_sealed_above_the_epoch_the_cut_device_holds() {
         served_at_or_above.is_empty(),
         "the revoked device was handed vault-meta keys at {served_at_or_above:?}, at or \
          above the epoch its own revocation's rotation was sealed under"
-    );
-}
-
-/// **`meta_epoch` sorts first, and that is the security component.**
-///
-/// Two transitions succeed the same identity. The attacker's carries an
-/// HLC far ahead of anything honest — the shape a forward-dated op takes,
-/// bounded only by `MAX_DRIFT_MS` — and is sealed under the meta epoch it
-/// still holds. The honest one carries a small HLC and a higher epoch.
-///
-/// The honest one wins, and not because it is honest: it wins because a
-/// revoked device provably cannot raise `meta_epoch`. `revoke_device`
-/// writes the revocation register *before* it mints, so
-/// `emit_key_envelopes`' anti-join excludes that device from every epoch
-/// minted in the same transaction, and it holds no key above the one it was
-/// cut at. An HLC is a claim; an epoch is a key you either have or do not.
-#[test]
-fn a_higher_meta_epoch_beats_any_hlc() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dba = db_root(ROOT);
-    trust(&ea, &mut dba, &eb);
-
-    let (attacker, attacker_to) = build_transition(&ea, &[&eb], false, T0);
-    let (honest, honest_to) = build_transition(&ea, &[&eb], true, T0);
-    let a_id = ea.keychain.device_id();
-
-    // Forward-dated to just inside the drift gate, at the old epoch.
-    apply_control_at(
-        &ea,
-        &mut dba,
-        &attacker,
-        &a_id,
-        Hlc::at(T0 + sunrise_cbor::hlc::MAX_DRIFT_MS - 1),
-        1,
-    );
-    assert_eq!(
-        ea.current_identity(dba.conn()).unwrap().identity_id,
-        attacker_to,
-        "with nothing to compete against it, it does win"
-    );
-
-    // Backdated ten days, at the next epoch. The epoch decides.
-    apply_control_at(&ea, &mut dba, &honest, &a_id, Hlc::at(T0 - 864_000_000), 2);
-    assert_eq!(
-        ea.current_identity(dba.conn()).unwrap().identity_id,
-        honest_to,
-        "a higher meta_epoch wins however far the loser's clock was pushed"
-    );
-}
-
-/// Two competing transitions, applied to two fresh replicas in **opposite
-/// orders**, converge byte for byte.
-///
-/// The property the whole design rests on and the reason nothing is refused
-/// at apply time: standing is a pure function of the op set, so arrival
-/// order cannot decide who the account is.
-#[test]
-fn competing_transitions_converge_whatever_order_they_arrive_in() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let eb = engine_random_keys(ROOT, [2u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let (first, _) = build_transition(&ea, &[&eb], true, T0);
-    let (second, _) = build_transition(&ea, &[&eb], true, T0);
-    let a_id = ea.keychain.device_id();
-
-    // Each op carries its *own* stamp, fixed before either is delivered.
-    // Deriving it from arrival position instead would make the input a
-    // function of the order and the test vacuous — which is what the first
-    // version of this did, and what it caught.
-    let a = (&first, Hlc::at(T0 + 1));
-    let b = (&second, Hlc::at(T0 + 2));
-
-    let chain_after = |order: [(&InnerOp, Hlc); 2]| -> Vec<([u8; 16], [u8; 32])> {
-        // A fresh engine per run: the keychain adopts as it folds, and a
-        // reused one would carry the first run's adoption into the second.
-        let e = engine_random_keys(ROOT, [9u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-        let mut db = db_root(ROOT);
-        trust(&e, &mut db, &ea);
-        trust(&e, &mut db, &eb);
-        for (inner, hlc) in order {
-            apply_control_at(&e, &mut db, inner, &a_id, hlc, 1);
-        }
-        e.chain_identities(db.conn()).unwrap()
-    };
-
-    let forwards = chain_after([a, b]);
-    let backwards = chain_after([b, a]);
-    assert_eq!(forwards.len(), 2, "one of the two won, and only one");
-    assert_eq!(
-        forwards, backwards,
-        "the chain is a function of the op set, not of arrival order"
     );
 }
 

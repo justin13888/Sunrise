@@ -205,3 +205,13 @@ fn a_v69_vault_has_asked_for_no_key() {
     assert_eq!(row_count(&db, "stream_key_revocations"), 1);
     assert_eq!(row_count(&db, "stream_key_identities"), 1);
 }
+
+/// Migration 0071 (#1642) over a real v70 vault: no choice between replacements is
+/// stored, no device counts as paired here, and the replacements are as they were.
+#[test]
+fn a_v70_vault_has_chosen_no_replacement() {
+    let (_dir, db) = open_migrated(&fixture_name(70));
+    assert_eq!(row_count(&db, "identity_choices"), 0);
+    assert_eq!(row_count(&db, "paired_here"), 0);
+    assert_eq!(row_count(&db, "identity_transitions"), 1);
+}

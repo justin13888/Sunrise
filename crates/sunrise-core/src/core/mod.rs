@@ -401,7 +401,10 @@ impl Core {
         // Ordinarily a no-op: it returns immediately when this device already
         // signs under the chain head, which is every open but the first after a
         // rotation it did not itself emit.
-        db.with_tx(|tx| engine.recompute_identity_head(tx))?;
+        db.with_tx(|tx| {
+            engine.recompute_identity_head(tx)?;
+            engine.restore_the_members(tx)
+        })?;
         engine.publish_device_cert(&mut db)?;
         // Tell the account what this build supports, once per change of
         // build (ADR-0045 §7). After `publish_device_cert`, so a peer that
@@ -1199,13 +1202,21 @@ impl Core {
                 crate::engine::read_bounds_for_pairing(db.conn())?,
             )
         };
-        Ok(self.engine.keychain().issue_pairing_grant(
+        let grant = self.engine.keychain().issue_pairing_grant(
             request,
             stream_keys,
             read_bounds,
             Some(statements),
             self.now_ms(),
-        )?)
+        )?;
+        // A device paired here never holds the recovery key, so removing it need not
+        // retire the code (ADR-0089).
+        let paired = request.device_id;
+        self.db
+            .lock()
+            .with_tx(|tx| Engine::note_paired_here(tx, &paired))
+            .map_err(EngineError::from)?;
+        Ok(grant)
     }
 
     /// Every Stream key this device holds: `stream_id -> epoch -> key`.

@@ -252,6 +252,23 @@ actor CoreBridge {
         )
     }
 
+    /// Whether this device has heard what the others did, within `budgetMs`.
+    func caughtUp(budgetMs: UInt64) async -> Bool {
+        await core.caughtUpWithin(budgetMs: budgetMs)
+    }
+
+    /// Make a new recovery code in place of the old one, or `nil` on a device added
+    /// by pairing, which holds no key to make one from.
+    func reissueRecoveryCode(
+        relayURL: String,
+        relayDeviceID: String
+    ) async throws -> String? {
+        try await core.reissueRecoveryCode(
+            relayUrl: relayURL,
+            relayDeviceId: relayDeviceID
+        )
+    }
+
     /// Register this device on an account that already exists and return the
     /// id the relay minted for it.
     ///

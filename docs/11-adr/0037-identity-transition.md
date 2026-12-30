@@ -17,6 +17,11 @@ and a new recovery blob is sealed. A device a rotation's roster does not name
 and that opens its carry share certifies itself under the successor, and
 adoption walks the chain one link at a time.
 
+**Amended by:** [ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md) —
+the order of §4 no longer decides between two successors of one predecessor. A removed
+device can make vault-meta epochs of its own and be read at them, so it could outrank the
+honest successor. A device keeps the one it follows, and only the person moves it.
+
 Adds one op family (`identity_transition`), two migrations (0022, 0023), and
 moves `DOC_SCHEMA_V` 5 → 6, `STORAGE_V` 21 → 23. No primitive changes, so
 `CRYPTO_SUITE_V` and `ENVELOPE_FORMAT_V` stay where they are.
@@ -88,7 +93,7 @@ The split is the decision. Everything else follows from it.
 
    **This does not hold.** A revoked device can make an epoch above the others'
    and seal it to them. They store it, so its transition opens and sorts first
-   ([#1642](https://github.com/justin13888/Sunrise/issues/1642)).
+   ([ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md) replaces the rank).
 
    Two things this rests on that are not stated in the sentence, and that an
    adversarial reading finds first:

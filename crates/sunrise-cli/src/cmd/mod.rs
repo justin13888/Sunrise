@@ -17,6 +17,7 @@ mod conflicts;
 mod day_schedule;
 mod devices;
 mod files;
+mod identity;
 mod import;
 mod order;
 mod organize;
@@ -145,7 +146,7 @@ pub(crate) async fn dispatch(ctx: &Ctx<'_>, sub: &str, rest: &[String]) -> CmdRe
         "devices" => devices::list(ctx).await,
         "snapshot" => snapshot(ctx, rest),
         "device" => devices::device(ctx.core, rest).await,
-        "identity" => devices::identity(ctx, rest).await,
+        "identity" => identity::identity(ctx, rest).await,
         "share" => share::share(ctx, rest).await,
         "accept" => share::accept(ctx, rest).await,
 
