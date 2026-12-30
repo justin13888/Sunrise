@@ -96,8 +96,8 @@ every device.
 - **The person is asked again** when somebody removes the maker of the one this device goes
   with after they chose it, once for each choice. The notice names who did it and does not say
   who is right. They are also asked again when a device on another list removes one, and that
-  does not count here, but only about the first such removal after an answer. Later ones are
-  listed with the choice and raise no question.
+  does not count here, but only where they answered with no such removal of that list in view.
+  After an answer with one in view, later ones are listed with the choice and raise no question.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
