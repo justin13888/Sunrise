@@ -137,6 +137,7 @@ pub static ALLOWED: &[&str] = &[
     "n_total",
     // A count of version rows compaction pruned (ADR-0065 D25), never which.
     "n_versions",
+    "n_wanted",
     "note_h",
     "op_kind",
     "person_h",

@@ -10,11 +10,12 @@
 //! It is a claim and is not checked. A false one can delay a key and gives nobody
 //! one. It decides nothing about what this device reads or writes under.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Transaction};
 use sunrise_crypto::STREAM_KEY_ID_LEN;
 
+use super::predicates::keeps_its_word;
 use super::Keychain;
 use crate::bytes::to16;
 use crate::control_op::{KeyEnvelopePayload, KnownRevocation};
@@ -23,7 +24,7 @@ use crate::control_op::{KeyEnvelopePayload, KnownRevocation};
 /// records from one.
 pub(crate) const MAX_KNOWN_REVOCATIONS: usize = 64;
 
-/// Over a `stream_key_revocations` row aliased `r`: it is believed, and this
+/// Over a `stream_key_revocations` row aliased `r`: it counts, and this
 /// device lacks the revocation. It has it where it bounds the device's reads, and
 /// where it knows that the revocation was withdrawn. Having seen it is not enough:
 /// where this device does not believe it, whoever named it did.
@@ -32,17 +33,20 @@ pub(crate) const MAX_KNOWN_REVOCATIONS: usize = 64;
 /// identity signed, and withdraw one of them (ADR-0058 §6). Only a withdrawal of the
 /// same kind counts. One named with no revoker is withdrawn by whoever is not cut
 /// off, since nobody can say who would have to.
-const UNHEARD: &str = "(
-    NOT EXISTS (SELECT 1 FROM device_read_bounds n WHERE n.device_id = r.named_by)
+const UNHEARD: &str = concat!(
+    "(",
+    keeps_its_word!("r"),
+    "
     AND NOT EXISTS (SELECT 1 FROM device_read_bounds b WHERE b.device_id = r.device_id)
     AND NOT EXISTS (
         SELECT 1 FROM device_revoke_ops w
         WHERE w.kind = 'withdraw' AND w.revoked_device_id = r.device_id
           AND (w.op_hlc_ms, w.op_hlc_logical) > (r.op_hlc_ms, r.op_hlc_logical)
           AND CASE WHEN r.revoked_by = zeroblob(16)
-              THEN w.sender NOT IN (SELECT device_id FROM device_read_bounds)
+              THEN w.sender NOT IN (SELECT device_id FROM cut_off_devices)
               ELSE w.sender = r.revoked_by
-                   AND (w.authority_identity_id IS NOT NULL) = r.by_identity END))";
+                   AND (w.authority_identity_id IS NOT NULL) = r.by_identity END))"
+);
 
 /// `(device_id, revoked_by, hlc_ms, hlc_logical, by_identity)`, as SQLite has them.
 type Row = (Vec<u8>, Option<Vec<u8>>, Option<i64>, Option<i64>, bool);
@@ -97,7 +101,7 @@ impl Keychain {
                             ORDER BY o.op_hlc_ms DESC, o.op_hlc_logical DESC) AS pos
                  FROM device_revoke_ops o
                  WHERE o.kind = 'revoke'
-                   AND o.sender NOT IN (SELECT device_id FROM device_read_bounds)
+                   AND o.sender NOT IN (SELECT device_id FROM cut_off_devices)
                    AND NOT EXISTS (
                        SELECT 1 FROM device_revoke_ops w
                        WHERE w.kind = 'withdraw' AND w.sender = o.sender
@@ -123,19 +127,9 @@ impl Keychain {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<rusqlite::Result<Vec<Row>>>()?;
-        let mut stmt = tx.prepare(&format!(
-            "SELECT r.device_id, r.revoked_by, r.op_hlc_ms, r.op_hlc_logical, r.by_identity
-             FROM stream_key_revocations r
-             WHERE r.stream_id = ?1 AND r.epoch = ?2 AND r.key_id = ?3 AND {UNHEARD}
-             ORDER BY r.op_hlc_ms DESC, r.op_hlc_logical DESC, r.device_id, r.revoked_by"
-        ))?;
-        let told = stmt
-            .query_map(params![&stream_id[..], epoch, &key_id[..]], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })?
-            .collect::<rusqlite::Result<Vec<Row>>>()?;
+        let told = Self::told_revocations_tx(tx, (*stream_id, epoch, key_id))?;
         let mut out: Vec<KnownRevocation> = Vec::new();
-        for known in own.iter().chain(&told).filter_map(read) {
+        for known in own.iter().filter_map(read).chain(told) {
             let same = |k: &KnownRevocation| {
                 (k.device_id, k.revoked_by, k.by_identity)
                     == (known.device_id, known.revoked_by, known.by_identity)
@@ -146,6 +140,45 @@ impl Keychain {
         }
         out.truncate(MAX_KNOWN_REVOCATIONS);
         Ok(out)
+    }
+
+    /// The revocations the key is said to come after that this device lacks, at most
+    /// [`MAX_KNOWN_REVOCATIONS`].
+    ///
+    /// Each revoked device is there once before any is there twice. A device nobody
+    /// told this one was removed can say what it likes of a key, and could otherwise
+    /// push its own removal off the list with many words on another device.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub(super) fn told_revocations_tx(
+        tx: &Transaction<'_>,
+        (stream_id, epoch, key_id): ([u8; 16], u32, [u8; STREAM_KEY_ID_LEN]),
+    ) -> rusqlite::Result<Vec<KnownRevocation>> {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT DISTINCT r.device_id, r.revoked_by, r.op_hlc_ms, r.op_hlc_logical, r.by_identity
+             FROM stream_key_revocations r
+             WHERE r.stream_id = ?1 AND r.epoch = ?2 AND r.key_id = ?3 AND {UNHEARD}
+             ORDER BY r.op_hlc_ms DESC, r.op_hlc_logical DESC, r.device_id, r.revoked_by"
+        ))?;
+        let rows = stmt
+            .query_map(params![&stream_id[..], epoch, &key_id[..]], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<Vec<Row>>>()?;
+        let mut said: BTreeMap<[u8; 16], usize> = BTreeMap::new();
+        let mut told: Vec<(usize, KnownRevocation)> = rows
+            .iter()
+            .filter_map(read)
+            .map(|known| {
+                let nth = said.entry(known.device_id).or_default();
+                *nth += 1;
+                (*nth, known)
+            })
+            .collect();
+        told.sort_by_key(|(nth, _)| *nth);
+        told.truncate(MAX_KNOWN_REVOCATIONS);
+        Ok(told.into_iter().map(|(_, known)| known).collect())
     }
 
     /// Record the revocations `sender` says its key comes after, whomever the
@@ -167,7 +200,18 @@ impl Keychain {
         if self.is_older_build() {
             return Ok(());
         }
-        for known in p.after.iter().take(MAX_KNOWN_REVOCATIONS) {
+        let key = (&p.stream_id, p.epoch, &p.key_id[..]);
+        Self::insert_known_revocations(tx, key, &p.after, sender)
+    }
+
+    /// Store that `named_by` says the key comes after each of `after`.
+    pub(super) fn insert_known_revocations(
+        tx: &Transaction<'_>,
+        (stream_id, epoch, key_id): (&[u8; 16], u32, &[u8]),
+        after: &[KnownRevocation],
+        named_by: &[u8; 16],
+    ) -> rusqlite::Result<()> {
+        for known in after.iter().take(MAX_KNOWN_REVOCATIONS) {
             tx.execute(
                 "INSERT INTO stream_key_revocations
                      (stream_id, epoch, key_id, named_by, device_id, revoked_by,
@@ -178,10 +222,10 @@ impl Keychain {
                  WHERE (excluded.op_hlc_ms, excluded.op_hlc_logical)
                      > (op_hlc_ms, op_hlc_logical)",
                 params![
-                    &p.stream_id[..],
-                    p.epoch,
-                    &p.key_id[..],
-                    &sender[..],
+                    &stream_id[..],
+                    epoch,
+                    key_id,
+                    &named_by[..],
                     &known.device_id[..],
                     &known.revoked_by[..],
                     i64::try_from(known.hlc_ms).unwrap_or(i64::MAX),

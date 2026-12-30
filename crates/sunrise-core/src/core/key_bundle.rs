@@ -59,6 +59,42 @@ impl Core {
         }
     }
 
+    /// Ask the other devices for the Stream keys this one lacks
+    /// ([`crate::engine::Engine::request_missing_keys`]). `only_new` leaves it unless a
+    /// record was found to need one since.
+    ///
+    /// Best effort: what is still lacking is found again at the next gap or tick.
+    pub(crate) fn request_missing_keys(&self, only_new: bool) {
+        if only_new && !self.engine.lacks_keys() {
+            return;
+        }
+        if self.ensure_open().is_err() || self.ensure_writable().is_err() {
+            return;
+        }
+        let asked = self.engine.request_missing_keys(&mut self.db.lock());
+        match asked {
+            Ok(0) => {}
+            Ok(_) => self.sync_shared.poke_submit(),
+            Err(e) => tracing::warn!(
+                ev = "core.key.request_failed",
+                cause = %e,
+                "this device lacks keys the account has and could not ask for them; the \
+                 next session tries again"
+            ),
+        }
+    }
+
+    /// Ask the other devices for the keys at `lacked`, as if a record had needed them.
+    /// For tests of what another build does with the request.
+    #[doc(hidden)]
+    pub fn ask_for_stream_keys(&self, lacked: &[([u8; 16], u32)]) {
+        for (stream, epoch) in lacked {
+            let held = self.engine.keychain().stream_keys_at(stream, *epoch).len();
+            self.engine.note_lacked((*stream, *epoch), held);
+        }
+        self.request_missing_keys(true);
+    }
+
     /// The bundle this replica would publish, unless this process already saw
     /// the relay hold one with the same manifest.
     pub(crate) fn key_bundle_plan(&self) -> Result<Option<KeyBundlePlan>, CoreError> {

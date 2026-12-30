@@ -6,6 +6,7 @@ use crate::core::{SharedPending, SharedRead};
 use sunrise_domain::{StreamDraft, TaskDraft};
 
 mod erasure;
+mod fork;
 
 const T: u64 = 1_700_000_000_000;
 

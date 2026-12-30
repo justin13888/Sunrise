@@ -100,6 +100,7 @@ fn fixture_payload() -> PairingPayload {
         // Empty, so field 15 is omitted and the committed Swift literal keeps
         // the bytes it had before the field existed.
         read_bounds: std::collections::BTreeSet::new(),
+        statements: None,
     }
 }
 

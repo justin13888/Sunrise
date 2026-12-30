@@ -208,6 +208,9 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("stream_key_statements_read", Source),
         // What the transitions say, for SQL to read. Written again at each open.
         ("shut_out_identities", Source),
+        ("replaced_identities", Source),
+        // When a key was last asked for, by this device or by another (ADR-0088).
+        ("key_requests", Source),
         // Both read by nothing since migration 0068, and kept.
         ("stream_key_senders", Source),
         ("key_envelope_recipients", Source),

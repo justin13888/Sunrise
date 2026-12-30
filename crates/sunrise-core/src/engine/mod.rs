@@ -75,6 +75,7 @@ mod identity_chain;
 mod ids;
 mod joined_fork;
 mod key_bundle;
+mod key_request;
 mod key_statements;
 mod lateness;
 mod leap;
@@ -319,6 +320,9 @@ pub struct Engine {
     /// zone on every vault open (`docs/10-cross-cutting/time.md` §7). Shared
     /// by every clone, which reads the same clock.
     last_zone: Arc<parking_lot::Mutex<Option<jiff::tz::TimeZone>>>,
+    /// The keys a snapshot record of a member was found to need and that are not here,
+    /// for the next [`Engine::request_missing_keys`].
+    lacked: Arc<parking_lot::Mutex<key_request::Lacked>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -346,6 +350,7 @@ impl Engine {
             keychain,
             features: crate::feature::FEATURES,
             last_zone: Arc::new(parking_lot::Mutex::new(None)),
+            lacked: Arc::default(),
         }
     }
 

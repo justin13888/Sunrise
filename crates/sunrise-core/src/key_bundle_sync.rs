@@ -42,7 +42,8 @@ pub(crate) enum Decision {
     /// Each holds a key the other lacks (two devices rotated concurrently).
     /// Wait until this device has absorbed the other's keys; it then holds a
     /// superset and replaces the pin. Or the pinned bundle is of an account
-    /// identity this device has yet to learn of.
+    /// identity this device has yet to learn of, or has a key this device leaves
+    /// out, and is another's. That one replaces it (`KeyBundlePlan::over_its_own`).
     Wait,
 }
 
@@ -52,10 +53,43 @@ pub(crate) enum Decision {
 pub(crate) fn decide(mine: &[sunrise_crypto::ManifestEntry], pinned: &PinnedKeyBundle) -> Decision {
     match pinned {
         PinnedKeyBundle::Refused(_) => Decision::Replace,
-        PinnedKeyBundle::Valid(theirs) if manifest_covers(theirs, mine) => Decision::Covered,
-        PinnedKeyBundle::Valid(theirs) if manifest_covers(mine, theirs) => Decision::Replace,
-        PinnedKeyBundle::Valid(_) | PinnedKeyBundle::OfANextIdentity => Decision::Wait,
+        PinnedKeyBundle::Valid(theirs) | PinnedKeyBundle::Own(theirs) => {
+            if manifest_covers(theirs, mine) {
+                Decision::Covered
+            } else if manifest_covers(mine, theirs) {
+                Decision::Replace
+            } else {
+                Decision::Wait
+            }
+        }
+        PinnedKeyBundle::OfANextIdentity => Decision::Wait,
     }
+}
+
+/// [`decide`] for `plan`, with what to publish where that is to replace the pin, which
+/// the relay has as `digest`.
+///
+/// A manifest only counts, so a pin with a key nobody counts any more can look as if it
+/// had this device's. Whoever pinned it can tell by the digest, and replaces it.
+pub(crate) fn settle(
+    plan: &KeyBundlePlan,
+    pinned: &PinnedKeyBundle,
+    digest: &[u8; 32],
+) -> (Decision, KeyBundlePlan) {
+    if let PinnedKeyBundle::Own(theirs) = pinned {
+        if let Some(over) = plan.over_its_own(theirs) {
+            let same = over.digest == *digest;
+            return (
+                if same {
+                    Decision::Covered
+                } else {
+                    Decision::Replace
+                },
+                over,
+            );
+        }
+    }
+    (decide(&plan.manifest, pinned), plan.clone())
 }
 
 /// Publish this device's key bundle if the relay's is behind it.
@@ -90,6 +124,7 @@ async fn publish_plan<T: Transport + ?Sized>(
     patience: &mut Duration,
 ) -> Result<(), TransportError> {
     let pinned = transport.key_bundle_latest().await?;
+    let mut over = None;
     let replaces = match pinned {
         None => None,
         Some(pin) if pin.manifest_digest == plan.digest => {
@@ -105,7 +140,8 @@ async fn publish_plan<T: Transport + ?Sized>(
                 None => return Ok(()),
                 Some(_) => PinnedKeyBundle::Refused("not_the_pinned_blob"),
             };
-            match decide(&plan.manifest, &judged) {
+            let (decision, settled) = settle(plan, &judged, &pin.manifest_digest);
+            match decision {
                 Decision::Covered => {
                     core.note_key_bundle_current(plan.digest);
                     return Ok(());
@@ -120,17 +156,20 @@ async fn publish_plan<T: Transport + ?Sized>(
                             "the relay pins a key bundle this device would not keep; replacing it"
                         );
                     }
+                    over = Some(settled);
                     Some(pin.blob_id)
                 }
             }
         }
     };
+    // What is noted is what this device would publish anew, which it asks about.
+    let sealed = over.as_ref().unwrap_or(plan);
     let bytes = core
-        .seal_key_bundle(plan)
+        .seal_key_bundle(sealed)
         .map_err(|e| TransportError::Protocol(e.to_string()))?;
     let blob_id = upload(transport, &META_STREAM, &bytes, patience).await?;
     match transport
-        .key_bundle_pin(&blob_id, &plan.digest, replaces.as_ref())
+        .key_bundle_pin(&blob_id, &sealed.digest, replaces.as_ref())
         .await?
     {
         KeyBundlePinned::Pinned => {
@@ -139,7 +178,7 @@ async fn publish_plan<T: Transport + ?Sized>(
                 ev = "sync.key_bundle.published",
                 blob_h = hex_short(&blob_id),
                 n_bytes = bytes.len() as u64,
-                n_total = plan.keys.len() as u64,
+                n_total = sealed.keys.len() as u64,
                 "the account's key bundle is pinned on the relay for a device restored from the recovery code"
             );
         }

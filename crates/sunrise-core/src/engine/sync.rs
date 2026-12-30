@@ -587,7 +587,7 @@ impl Engine {
                 //     into `materialize_remote` would file it under `tasks`,
                 //     because that function's kind table ends in a `_ =>` arm.
                 let awaited = self.withdrawn_and_bounded(tx)?;
-                let bounded = self.bounded_devices(tx)?;
+                let bounded = self.devices_cut_off(tx)?;
                 match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
                     Some(learned) => {
                         absorbed = learned;
@@ -596,11 +596,35 @@ impl Engine {
                             // while the sender is believed. A key sealed to a
                             // device this one has cut off, or planted by one and
                             // passed on, is then not written under here.
-                            self.keychain
-                                .record_envelope(tx, p, &env.device_id, env.seq)?;
+                            self.keychain.record_envelope(
+                                tx,
+                                p,
+                                &env.device_id,
+                                env.seq,
+                                !absorbed.is_empty(),
+                            )?;
+                            // A rotation by a device without `ID_S_priv` reached no
+                            // share recipient; a device that holds it re-seals the
+                            // epoch to the shares its re-seal request names, now it
+                            // has the key and what is said of it.
+                            if !absorbed.is_empty() {
+                                self.backfill_share_grants(tx, &p.stream_id, now_ms)?;
+                            }
                         }
                         self.resend_to_released(tx, &awaited, now_ms);
                         self.share_what_was_written_under(tx, &bounded, now_ms);
+                        if matches!(
+                            inner,
+                            InnerOp::DeviceRevoke(_)
+                                | InnerOp::DeviceRevokeByIdentity(_)
+                                | InnerOp::DeviceRevokeWithdraw(_)
+                                | InnerOp::DeviceRevokeWithdrawByIdentity(_)
+                                | InnerOp::DeviceReadBound(_)
+                                | InnerOp::IdentityTransition(_)
+                                | InnerOp::DeviceCertPublish(_)
+                        ) {
+                            self.backfill_requested_shares(tx, now_ms)?;
+                        }
                     }
                     None if newer_schema(&env) => {
                         unread = true;
@@ -903,12 +927,6 @@ impl Engine {
                     self.rng.as_ref(),
                     now_ms,
                 )?;
-                // A rotation by a device without `ID_S_priv` reached no share
-                // recipient; a device that holds it re-seals the epoch to the
-                // shares its re-seal request names, now it has the key.
-                if learned {
-                    self.backfill_share_grants(tx, &p.stream_id, now_ms)?;
-                }
                 Ok(Some(if learned {
                     vec![(p.stream_id, p.epoch)]
                 } else {
@@ -929,6 +947,10 @@ impl Engine {
                 .map(Some),
             InnerOp::DeviceReadBound(p) => {
                 self.apply_device_read_bound(tx, p, sender, hlc, now_ms)?;
+                Ok(Some(Vec::new()))
+            }
+            InnerOp::DeviceKeyRequest(p) => {
+                self.answer_key_request(tx, p, sender, now_ms)?;
                 Ok(Some(Vec::new()))
             }
             // The feature folds (ADR-0045 §7). Neither refuses: a malformed id
@@ -1173,16 +1195,32 @@ impl Engine {
                 // way: the check above refuses a different key, and the
                 // `COALESCE` keeps the column set-once even if that check is
                 // ever moved.
+                //
+                // A cert of an earlier identity than the stored one is an old
+                // one that arrives late: the relay held it back, or the device
+                // had not heard of the replacement. The roster made it a
+                // member, and it stays one. Only its labels are taken over.
+                let stored: Option<Vec<u8>> = tx
+                    .query_row(
+                        "SELECT identity_id FROM devices WHERE device_id = ?",
+                        params![&cert.body.device_id[..]],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                let at = |id: &[u8]| chain.iter().position(|(link, _)| link[..] == *id);
+                let is_late = stored.is_some_and(|id| at(&id) > at(&issuer));
                 tx.execute(
                     "INSERT INTO devices
                      (device_id, cert_blob, nickname, platform, created_at_ms,
                       identity_id, d_d_pub, admitted_after_revocation)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(device_id) DO UPDATE SET
-                        cert_blob = excluded.cert_blob,
+                        cert_blob = CASE WHEN ?9 THEN cert_blob ELSE excluded.cert_blob END,
                         nickname = excluded.nickname,
                         platform = excluded.platform,
-                        identity_id = excluded.identity_id,
+                        identity_id = CASE WHEN ?9 THEN identity_id
+                                           ELSE excluded.identity_id END,
                         d_d_pub = COALESCE(devices.d_d_pub, excluded.d_d_pub)",
                     params![
                         &cert.body.device_id[..],
@@ -1199,8 +1237,11 @@ impl Engine {
                         &issuer[..],
                         &cert.body.d_d_pub[..],
                         i64::from(readmission),
+                        is_late,
                     ],
                 )?;
+                // What a device says of the others counts only while its identity does.
+                self.refold_device_revocations(tx)?;
                 // The device is a member as of this line, so anything this
                 // vault holds and it does not is now a gap it cannot close by
                 // itself: `ID_D_priv` used to be its way out and is gone.
@@ -1553,18 +1594,24 @@ impl Engine {
                     Self::purge_unverifiable_siblings(tx, id, id_s_pub)?;
                 }
                 self.recompute_identity_head(tx)?;
-                // A moved head changes which ledger rows are authority rows,
-                // so the revocation register is folded again (ADR-0058 §3).
-                // It is a function of the op set and of the head, and the head
-                // is a function of the op set too.
-                self.refold_device_revocations(tx)?;
                 // The roster is applied only if this transition actually *won*
                 // the fold. A losing branch carries a perfectly valid roster
                 // for a membership the account did not adopt, and writing it
                 // would let the loser decide who is current.
-                if self.current_identity(tx)?.identity_id == p.to_identity_id {
+                let head = self.current_identity(tx)?.identity_id;
+                if head == p.to_identity_id {
                     Self::apply_roster(tx, &p.roster, &p.to_identity_id)?;
+                } else if !established.contains(&head) {
+                    // This op was the missing link to a later transition that
+                    // came first. Whom that one keeps are the members now.
+                    Self::apply_stored_roster(tx, &head)?;
                 }
+                // A moved head changes which ledger rows are authority rows,
+                // so the revocation register is folded again (ADR-0058 §3).
+                // It is a function of the op set and of the head, and the head
+                // is a function of the op set too. After the roster, which says
+                // whose rows count.
+                self.refold_device_revocations(tx)?;
                 Ok(Some(Vec::new()))
             }
             // Among the rest, `StreamWriterCert` and `StreamShareGrant`: a

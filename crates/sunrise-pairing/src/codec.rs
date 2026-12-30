@@ -7,7 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use zeroize::Zeroize;
+
 use crate::error::PairingPayloadError;
+use crate::payload::MAX_PAIRING_PAYLOAD;
+use crate::statements::KeyStatements;
 
 /// Decode one pairing message's CBOR into a value tree, under the framing
 /// bound every decoder in this crate shares, the payload's included.
@@ -24,6 +28,43 @@ pub(crate) fn decode_message(bytes: &[u8]) -> Result<ciborium::value::Value, Pai
 
 pub(crate) fn int(n: u8) -> ciborium::value::Value {
     ciborium::value::Value::Integer(ciborium::value::Integer::from(n))
+}
+
+/// Encode `map` with `statements` as its field `field`, refusing what does not fit
+/// one Noise message. Statements that would not fit are merged first
+/// ([`KeyStatements::merged`]).
+pub(crate) fn encode_with_statements(
+    mut map: Vec<(ciborium::value::Value, ciborium::value::Value)>,
+    field: u8,
+    statements: Option<&KeyStatements>,
+) -> Result<Vec<u8>, PairingPayloadError> {
+    use ciborium::value::Value;
+    let encode = |map: &Value| {
+        let mut out = Vec::with_capacity(512);
+        ciborium::ser::into_writer(map, &mut out)
+            .map(|()| out)
+            .map_err(|e| PairingPayloadError::Cbor(e.to_string()))
+    };
+    let plain = map.len();
+    if let Some(said) = statements {
+        map.push((int(field), said.to_value()));
+    }
+    let mut map = Value::Map(map);
+    let mut out = encode(&map)?;
+    if let (Some(said), Value::Map(map)) = (statements, &mut map) {
+        if out.len() > MAX_PAIRING_PAYLOAD && said.told.len() > 1 {
+            out.zeroize();
+            map.truncate(plain);
+            map.push((int(field), said.merged().to_value()));
+            out = encode(&Value::Map(std::mem::take(map)))?;
+        }
+    }
+    if out.len() > MAX_PAIRING_PAYLOAD {
+        let len = out.len();
+        out.zeroize();
+        return Err(PairingPayloadError::TooLarge { len });
+    }
+    Ok(out)
 }
 
 pub(crate) fn arr32(b: &[u8], what: &'static str) -> Result<[u8; 32], PairingPayloadError> {

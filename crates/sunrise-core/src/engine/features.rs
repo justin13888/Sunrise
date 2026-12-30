@@ -483,6 +483,8 @@ impl Engine {
              LEFT JOIN device_features f ON f.device_id = d.device_id \
              WHERE d.device_id != ?1 \
                AND NOT EXISTS (SELECT 1 FROM device_revocations r WHERE r.device_id = d.device_id) \
+               AND NOT EXISTS (SELECT 1 FROM replaced_identities s \
+                               WHERE s.identity_id = d.identity_id) \
              ORDER BY d.device_id",
         )?;
         let rows = stmt.query_map(params![&me[..]], |r| {

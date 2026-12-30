@@ -3,7 +3,7 @@
 use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_crypto::{DeviceCert, DeviceCertInner, VaultRootKey};
-use sunrise_pairing::{PairingGrant, PairingOffer, PairingPayload, PairingRequest};
+use sunrise_pairing::{KeyStatements, PairingGrant, PairingOffer, PairingPayload, PairingRequest};
 use sunrise_storage::Db;
 
 use super::{Keychain, KeychainError};
@@ -88,12 +88,14 @@ impl Keychain {
     ///
     /// `stream_keys` is what the caller read with
     /// `Engine::pairing_stream_keys`: keys this device would itself write
-    /// under. The joiner is told nothing about where they came from.
+    /// under. `statements` is what that says of them, for the joiner to take as this
+    /// device's word (issue #1614).
     pub fn issue_pairing_grant(
         &self,
         request: &PairingRequest,
         stream_keys: super::PairingStreamKeys,
         read_bounds: BTreeSet<[u8; 16]>,
+        statements: Option<KeyStatements>,
         now_ms: u64,
     ) -> Result<PairingGrant, KeychainError> {
         if request.identity_id != self.identity_id() {
@@ -112,6 +114,7 @@ impl Keychain {
             vault_root: *self.vault_root.as_bytes(),
             stream_keys,
             read_bounds,
+            statements,
         })
     }
 
@@ -179,6 +182,9 @@ impl Keychain {
     /// one: it goes through [`Self::issue_pairing_grant`], so a sponsor that
     /// holds no `ID_S_priv` fails here exactly as it would on a real device.
     ///
+    /// The grant says nothing of its keys, which takes the engine. `Core` has a
+    /// pairing of its own that does.
+    ///
     /// `seed_s` and `seed_d` are the joiner's device keys, taken explicitly so a
     /// seeded test is reproducible.
     ///
@@ -198,7 +204,8 @@ impl Keychain {
         let joiner = sunrise_pairing::PairingJoiner::new(offer, nickname, platform, seed_s, seed_d);
         let read_bounds = crate::engine::read_bounds_for_pairing(db.conn())?;
         let stream_keys = self.pairing_stream_keys_tx(&db.conn().unchecked_transaction()?)?;
-        let grant = self.issue_pairing_grant(joiner.request(), stream_keys, read_bounds, now_ms)?;
+        let request = joiner.request();
+        let grant = self.issue_pairing_grant(request, stream_keys, read_bounds, None, now_ms)?;
         Ok(joiner.accept(grant)?)
     }
 
