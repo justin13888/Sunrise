@@ -49,8 +49,6 @@ sunrise-pairing = { workspace = true }
 # the exported grant and the sealed undo history.
 sunrise-private-file = { workspace = true }
 sunrise-crypto = { workspace = true }
-# What `identity choose` was shown, as the mark it takes back.
-blake3 = { workspace = true }
 sunrise-domain = { workspace = true }
 sunrise-id = { workspace = true }
 sunrise-integrations = { workspace = true }

@@ -109,7 +109,13 @@ every device.
     asking. But on a device that was fooled the false list can have removed the honest one.
     What comes after that question is only listed.
 - **What arrives while they read does not count as shown.** The clients read the lists again
-  before they submit. If the chosen one is not as it was shown, they ask again and say so.
+  before they submit. If the chosen one is not as it was shown, they say so and ask again.
+  - They compare a mark that the core makes of ids and facts. A device writes its own name,
+    so one that renames itself changes nothing.
+  - They ask again once. A removed device could go on sending removals, and no choice could
+    be made. If the list changed once more, the choice is made, and what is new about that
+    list does not count as shown.
+
   In the apps any other that changed is left out of what was shown, so it is asked about
   later. The command line takes back a mark that it printed with the question, and lists the
   others as they are after the choice.

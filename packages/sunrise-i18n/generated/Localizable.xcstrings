@@ -6865,6 +6865,17 @@
         }
       }
     },
+    "apple.identity_sides.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was changed yet. What this %1$@ knows of %2$@ changed while you were reading. Read it again here, and then choose."
+          }
+        }
+      }
+    },
     "apple.identity_sides.chosen": {
       "extractionState": "manual",
       "localizations": {

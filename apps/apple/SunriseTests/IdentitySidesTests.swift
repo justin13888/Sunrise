@@ -17,7 +17,7 @@ struct IdentitySidesTests {
             makerShortId: "abcdef0123456789", makerRemoved: removed, makerRemovedBy: nil,
             makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_600_000_000_000,
             makerNewAfterRemoval: false, needsCare: !own, madeAtMs: 1,
-            devices: ["Phone", "Tablet"], unknownDevices: 2, removals: [], removalsNotShown: 0,
+            devices: ["Phone", "Tablet"], unknownDevices: 2, removals: [], removalsNotShown: 0, mark: "0",
             namesThisDevice: names, followed: followed, answered: followed || answered
         )
     }
@@ -148,7 +148,7 @@ struct IdentitySidesTests {
         let model = IdentitySidesModel(bridge: vault.bridge)
         await model.refresh()
         #expect(model.rows.isEmpty && model.errorMessage == nil)
-        #expect(await model.choose(question(side())) == nil)
+        #expect(await model.choose(question(side())))
         #expect(model.errorMessage != nil && model.lastChoice == nil)
     }
 
@@ -169,11 +169,11 @@ struct IdentitySidesTests {
         #expect(model.rows == sides && model.more == 3 && model.isOpen)
         let keep = try #require(await model.question(of: sides[0]))
         #expect(keep.caughtUp)
-        #expect(await model.choose(keep) == nil)
+        #expect(await model.choose(keep))
         #expect(model.lastChoice == nil)
         let follow = try #require(await model.question(of: sides[1]))
         #expect(!follow.caughtUp)
-        #expect(await model.choose(follow) == nil)
+        #expect(await model.choose(follow))
         #expect(told == [["idn_0", "idn_0", "idn_1"], ["idn_1", "idn_0", "idn_1"]])
         let named = "Old laptop (abcdef0123456789)"
         #expect(model.lastChoice == .init(maker: named, pairAgain: true, codeRetired: true))
@@ -204,8 +204,9 @@ struct IdentitySidesTests {
         #expect(await gone.question(of: asked) == nil)
     }
 
-    /// What arrives while the dialog is open does not count as shown. A change of the side
-    /// itself is put to the person first, and another side that changed is not answered.
+    /// What arrives while the dialog is open does not count as shown. Where the side itself
+    /// changed the question is put again, and once. Then the choice is made, and the core is
+    /// not told that a side which changed was shown. A new name is no change.
     @Test
     @MainActor
     func whatChangesWhileTheDialogIsOpenIsNotTakenAsShown() async throws {
@@ -221,19 +222,29 @@ struct IdentitySidesTests {
         await model.refresh()
         let first = try #require(await model.question(of: sides[1]))
         sides[1].makerRemoved = true
-        let again = try #require(await model.choose(first))
-        #expect(told.isEmpty && again.side.makerRemoved)
+        sides[1].mark = "1"
+        #expect(await !model.choose(first))
+        #expect(told.isEmpty && model.changed == "idn_1" && model.rows[1].makerRemoved)
+        #expect(await model.question(of: sides[2])?.again == false, "that is another one")
+
+        let again = try #require(await model.question(of: sides[1]))
+        #expect(again.side.makerRemoved)
         let changed = L10n.IdentitySides.confirmChanged(
             device: "Mac", name: IdentitySidesModel.name(of: again.side)
         )
         #expect(IdentitySidesModel.confirmation(of: again, device: "Mac").hasPrefix(changed))
         #expect(!IdentitySidesModel.confirmation(of: first, device: "Mac").contains(changed))
+        sides[1].mark = "2"
+        #expect(await model.choose(again))
+        #expect(told == [["idn_1", "idn_0", "idn_2"]], "it changed once more")
+        #expect(model.changed == nil && model.lastChoice != nil)
 
-        sides[1].removalsNotShown = 4
-        sides[2].removals = [RemovedByRow(by: "Tablet", byMaker: false, devices: ["Phone"])]
-        #expect(await model.choose(again) == nil)
-        #expect(told == [["idn_1", "idn_0"]], "the side was asked about anew, and the other changed")
-        #expect(model.lastChoice != nil)
+        let next = try #require(await model.question(of: sides[1]))
+        #expect(!next.again)
+        sides[1].makerName = "Phone"
+        sides[2].mark = "1"
+        #expect(await model.choose(next))
+        #expect(told.last == ["idn_1", "idn_0", "idn_1"], "the other one changed")
     }
 
     /// What was answered stays, as the way back.

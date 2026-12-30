@@ -254,3 +254,92 @@ fn a_list_by_a_removed_device_is_asked_about_once_more() {
         );
     }
 }
+
+/// **The mark of a list is of what is known of it, and not of names.** A device writes its
+/// own, so a removed one could change it without end.
+#[test]
+fn a_mark_is_of_facts_and_not_of_names() {
+    let mut a = Answered::with_everybody();
+    let new = a.n.len() - 1;
+    let [_, ours, theirs] = a.sides;
+    let marks = |a: &Answered| [ours, theirs].map(|to| side(&a.n[A], to).mark);
+    let was = marks(&a);
+    assert_ne!(was[0], was[1]);
+
+    let sql = "UPDATE devices SET nickname = 'Mac' WHERE device_id = ?1";
+    let (laptop, honest) = (a.n[LAPTOP].id(), a.n[new].id());
+    for renamed in [laptop, honest] {
+        let named = a.n[A].db.conn().execute(sql, [&renamed[..]]).unwrap();
+        assert_eq!(named, 1);
+    }
+    assert_eq!(side(&a.n[A], theirs).maker_name.as_deref(), Some("Mac"));
+    assert_eq!(marks(&a), was);
+
+    // A removal by its list, one by another device, one of its maker, and of that remover.
+    let (phone, other, vault) = (a.n[B].id(), a.n[C].id(), a.vault.node.id());
+    let mut seen = vec![was[1].clone()];
+    let mut is_new = |a: &Answered, what: &str| {
+        let mark = marks(a)[1].clone();
+        assert!(!seen.contains(&mark), "{what}");
+        seen.push(mark);
+    };
+    a.removes(LAPTOP, phone, 5);
+    is_new(&a, "a removal");
+    a.removes(new, phone, 6);
+    is_new(&a, "the same by another device");
+    let Node { e, db } = &mut a.n[A];
+    revoke(e, db, &a.vault.node.e, laptop, T0 + 7);
+    is_new(&a, "its maker is removed");
+    a.removes(B, vault, 8);
+    a.removes(C, other, 9);
+    is_new(&a, "and more");
+}
+
+/// The same removal by another device is another fact.
+#[test]
+fn a_mark_is_of_who_removed_a_device() {
+    let mut a = Answered::with_everybody();
+    let (laptop, honest, theirs) = (a.n[LAPTOP].id(), a.n[a.n.len() - 1].id(), a.sides[2]);
+    let phone = a.n[B].id();
+    a.removes(LAPTOP, phone, 5);
+    let was = side(&a.n[A], theirs);
+    let sql = "UPDATE device_revoke_ops SET sender = ?1 WHERE sender = ?2";
+    let conn = a.n[A].db.conn();
+    assert_eq!(conn.execute(sql, [&honest[..], &laptop[..]]).unwrap(), 1);
+    let now = side(&a.n[A], theirs);
+    assert_eq!(now.removals, [removed_by(&a.n[A], honest, false, &[phone])]);
+    assert_ne!(now.mark, was.mark);
+}
+
+/// **What changed after the person was asked does not count as shown**, also where they
+/// chose that very list. They chose N's, and heard only afterwards that N was removed.
+#[test]
+fn what_is_new_about_the_chosen_list_is_still_told() {
+    for shown in [true, false] {
+        let mut a = Answered::with_everybody();
+        let new = a.n.len() - 1;
+        let honest = a.n[new].id();
+        let Node { e, db } = &mut a.n[A];
+        revoke(e, db, &a.vault.node.e, honest, T0 + 5);
+        a.removes(new, a.n[B].id(), 6);
+
+        let ours = a.sides[1];
+        let id = |side| EntityRef::new(EntityKind::Identity, side);
+        let sides = a.sides.iter().filter(|side| shown || **side != ours);
+        let choice = Command::FollowIdentity {
+            identity: id(ours),
+            shown: sides.map(|side| id(*side)).collect(),
+        };
+        let Node { e, db } = &mut a.n[A];
+        e.apply(db, choice).unwrap();
+        assert_eq!(head(&a.n[A]), ours);
+        assert_eq!(side(&a.n[A], ours).answered, shown);
+        let listed = "SELECT count(*) FROM identity_removals_shown WHERE to_identity_id = ?1";
+        let count: i64 = a.n[A]
+            .db
+            .conn()
+            .query_row(listed, [&ours[..]], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, i64::from(shown));
+    }
+}

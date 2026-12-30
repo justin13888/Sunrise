@@ -291,7 +291,10 @@ confirm_message = "It renewed the list on {date}. From then on this {device} sha
 confirm_keep_message = "It renewed the list on {date}. This {device} goes on sharing what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have {name}, or do not trust it, do not keep it: go with another one."
 # First in that dialog, above what is known of the device.
 confirm_care = "Be sure that you still have {name}. Whoever has it would decide which devices are in your account."
-# Before all of it, where the dialog comes again by itself.
+# In the list, above the button that was pressed, where the dialog was confirmed and nothing
+# was done, because what is known of the device had changed. It is to be pressed again.
+changed = "Nothing was changed yet. What this {device} knows of {name} changed while you were reading. Read it again here, and then choose."
+# Before all of it, where the dialog is opened again after that.
 confirm_changed = "What this {device} knows of {name} changed while you were reading. This is how it is now."
 # Last in that dialog, where the device in the hand has to be paired again. Must keep that
 # unsent changes can be lost.

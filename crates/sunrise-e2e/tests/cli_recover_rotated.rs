@@ -365,10 +365,12 @@ async fn two_offline_replacements_wait_for_the_persons_choice() {
         .split_whitespace()
         .find(|word| word.starts_with(known))
         .expect("the question has the mark");
-    for old in [known.to_owned(), format!("{known}=0123456789abcdef")] {
+    for (old, end) in [("", "\n"), ("=0123456789abcdef", "-again\n")] {
+        let old = format!("{known}{old}");
         let again = a.run(&["identity", "choose", &of_b, "--yes", &old]).await;
         assert!(!again.status.success());
-        assert!(String::from_utf8_lossy(&again.stderr).contains(sure));
+        let said = String::from_utf8_lossy(&again.stderr).into_owned();
+        assert!(said.contains(&format!("{sure}{end}")), "{said}");
         assert_eq!(identity(&a).await.1, of_a, "nothing changed");
     }
     a.ok(&["identity", "choose", &of_b, "--yes", sure]).await;

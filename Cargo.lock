@@ -3076,7 +3076,6 @@ name = "sunrise-cli"
 version = "0.2.0"
 dependencies = [
  "base64",
- "blake3",
  "icu_decimal",
  "icu_locale_core",
  "icu_plurals",

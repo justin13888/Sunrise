@@ -339,37 +339,49 @@ async fn sides(ctx: &Ctx<'_>) -> CmdResult {
     Ok(())
 }
 
-/// Says that the person was shown what is known of the device, with [`mark_of`] it.
-const KNOWN: &str = "--i-know-this-device";
+/// Says that the person was shown what is known of the device, with the mark of it.
+const KNOWN: &str = "--i-know-this-device=";
+/// After the mark of a question that was put again.
+const AGAIN: &str = "-again";
 
-/// What the person was shown of `side`, in short. Showing and confirming are two runs, and
-/// what a removed device sends between them must not count as shown.
-///
-/// How many removals are not listed is left out: a removed device could change that without
-/// end, and no choice could be confirmed.
-fn mark_of(side: &IdentitySide) -> String {
-    let mut shown = sunrise_cli::json::identity_side(side);
-    for not_shown in ["removals_not_shown", "answered"] {
-        shown[not_shown].take();
-    }
-    blake3::hash(shown.to_string().as_bytes()).to_hex()[..16].to_owned()
+/// What `args` say to the question about a side.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    /// Yes, to what is known of it now.
+    AsShown,
+    /// Yes, but what is known of it changed since. The question was put again once already:
+    /// a removed device could go on changing it, and no choice could be made.
+    ChangedAgain,
+    /// The question is still to be put. `changed` where it was put before of something else.
+    Ask { changed: bool },
 }
 
-/// What to say before `side` is followed or kept, where `args` do not say yes to it.
-fn not_confirmed(ctx: &Ctx<'_>, side: &IdentitySide, args: &[String]) -> Option<Vec<String>> {
-    use strings::identity as words;
-    let yes = args.iter().any(|a| a == "--yes");
-    let mark = |a: &String| {
-        a.strip_prefix(KNOWN)
-            .map(|m| m.trim_start_matches('=').to_owned())
-    };
-    let (seen, care) = (args.iter().find_map(mark), side.needs_care());
-    if yes && (!care || seen.as_deref() == Some(&mark_of(side))) {
-        return None;
+/// Showing and confirming are two runs, so the question prints a mark of what it showed.
+fn answer(side: &IdentitySide, args: &[String]) -> Answer {
+    let seen = args.iter().find_map(|a| a.strip_prefix(KNOWN));
+    let (mark, again) = seen.map_or((None, false), |seen| {
+        let mark = seen.strip_suffix(AGAIN);
+        (Some(mark.unwrap_or(seen)), mark.is_some())
+    });
+    let as_shown = !side.needs_care() || mark == Some(&side.mark);
+    let is_mark = |m: &str| m.len() == side.mark.len() && m.bytes().all(|b| b.is_ascii_hexdigit());
+    match (args.iter().any(|a| a == "--yes"), as_shown) {
+        (true, true) => Answer::AsShown,
+        (true, false) if again && mark.is_some_and(is_mark) => Answer::ChangedAgain,
+        (_, true) => Answer::Ask { changed: false },
+        (_, false) => Answer::Ask {
+            changed: mark.is_some_and(is_mark),
+        },
     }
+}
+
+/// What to say before `side` is followed or kept. It was `changed` since the person was
+/// asked.
+fn question(ctx: &Ctx<'_>, side: &IdentitySide, changed: bool) -> Vec<String> {
+    use strings::identity as words;
     let (name, made) = (maker(side), made_at(ctx, side));
     let mut lines = Vec::new();
-    if care && seen.is_some_and(|seen| !seen.is_empty() && seen != mark_of(side)) {
+    if changed {
         lines.push(words::choose_changed(&name));
     }
     lines.push(if side.followed {
@@ -377,12 +389,13 @@ fn not_confirmed(ctx: &Ctx<'_>, side: &IdentitySide, args: &[String]) -> Option<
     } else {
         words::choose_confirm(&name, &made)
     });
-    lines.push(if care {
-        words::choose_care(&name, &known(ctx, side).join("; "), &mark_of(side))
+    lines.push(if side.needs_care() {
+        let seen = format!("{}{}", side.mark, if changed { AGAIN } else { "" });
+        words::choose_care(&name, &known(ctx, side).join("; "), &seen)
     } else {
         words::choose_yes()
     });
-    Some(lines)
+    lines
 }
 
 /// `identity choose <id> [--yes] [--i-know-this-device=<mark>]`.
@@ -418,8 +431,9 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
     }
     let side = &side;
     let name = maker(side);
-    if let Some(asked) = not_confirmed(ctx, side, args) {
-        unsent.extend(asked);
+    let answer = answer(side, args);
+    if let Answer::Ask { changed } = answer {
+        unsent.extend(question(ctx, side, changed));
         return Err(unsent.join("\n").into());
     }
     for line in unsent {
@@ -430,7 +444,12 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         .core
         .submit(Command::FollowIdentity {
             identity: id(side),
-            shown: sides.iter().map(id).collect(),
+            // What changed again is told later, as it was not shown.
+            shown: sides
+                .iter()
+                .filter(|shown| answer == Answer::AsShown || *shown != side)
+                .map(id)
+                .collect(),
         })
         .await?;
     if side.followed {
@@ -459,12 +478,11 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
 mod tests {
     use super::*;
 
-    /// The mark is of what was shown: a removal that arrived between showing and confirming
-    /// makes it another one. How many are not listed does not, since a removed device could
-    /// change that without end.
+    /// A mark of something older puts the question again, and once: the mark of that one
+    /// lets the choice through.
     #[test]
-    fn a_mark_is_of_what_was_shown() {
-        let shown = IdentitySide {
+    fn a_question_is_put_again_once() {
+        let side = IdentitySide {
             replaced_identity_id: [1; 16],
             identity_id: [2; 16],
             maker: [3; 16],
@@ -483,24 +501,35 @@ mod tests {
             removals: Vec::new(),
             removals_not_shown: 0,
             removals_answered: 0,
+            mark: "00112233445566aa".into(),
             names_this_device: true,
             followed: false,
             answered: false,
         };
-        let mark = mark_of(&shown);
-        assert_eq!(mark.len(), 16);
-        let mut now = shown.clone();
-        (now.removals_not_shown, now.answered) = (9, true);
-        assert_eq!(mark_of(&now), mark);
-        now.maker_removed = true;
-        assert_ne!(mark_of(&now), mark);
-        let mut now = shown;
-        now.removals = vec![RemovedBy {
-            by: "Phone (0102)".into(),
-            by_maker: false,
-            devices: vec!["Laptop (0304)".into()],
-        }];
-        assert_ne!(mark_of(&now), mark);
+        let says = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            answer(&side, &args)
+        };
+        let asks = |changed| Answer::Ask { changed };
+        assert_eq!(says(&[]), asks(false));
+        assert_eq!(says(&["--yes"]), asks(false));
+        assert_eq!(says(&["--yes", "--i-know-this-device"]), asks(false));
+        let now = "--i-know-this-device=00112233445566aa";
+        assert_eq!(says(&[now]), asks(false));
+        assert_eq!(says(&["--yes", now]), Answer::AsShown);
+        assert_eq!(says(&["--yes", &format!("{now}-again")]), Answer::AsShown);
+        let old = "--i-know-this-device=00112233445566bb";
+        assert_eq!(says(&["--yes", old]), asks(true));
+        let again = format!("{old}-again");
+        assert_eq!(says(&["--yes", &again]), Answer::ChangedAgain);
+        assert_eq!(says(&[&again]), asks(true));
+        let no_mark = "--i-know-this-device=-again";
+        assert_eq!(says(&["--yes", no_mark]), asks(false));
+        let own = IdentitySide {
+            maker_is_this_device: true,
+            ..side.clone()
+        };
+        assert_eq!(answer(&own, &["--yes".to_owned()]), Answer::AsShown);
     }
 
     /// A list that a removed device made up can name an honest one, so what the maker did

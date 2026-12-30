@@ -335,10 +335,8 @@ impl Engine {
                 let left = before.iter().map(|(id, _)| *id);
                 // Nothing was listed as not counted of the ones that were followed.
                 let was_followed: BTreeSet<Id> = left.clone().collect();
-                let answered: BTreeSet<Id> = left
-                    .chain([target])
-                    .chain(shown.iter().map(|side| *side.bytes()))
-                    .collect();
+                let shown: BTreeSet<Id> = shown.iter().map(|side| *side.bytes()).collect();
+                let answered: BTreeSet<Id> = left.chain([target]).chain(shown.clone()).collect();
                 for (from, to) in steps.into_iter().rev() {
                     on = replacement_to(tx, &on, &to)?
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
@@ -352,7 +350,7 @@ impl Engine {
                     )?;
                 }
                 for id in answered {
-                    self.answer(tx, &id, was_followed.contains(&id))?;
+                    self.answer(tx, &id, was_followed.contains(&id), shown.contains(&id))?;
                 }
                 tracing::warn!(
                 ev = "core.identity.replacement_chosen",
@@ -379,8 +377,15 @@ impl Engine {
         .with_recovery_code_retired(left_one))
     }
 
-    /// The person was shown the replacement by `to` when they chose.
-    fn answer(&self, tx: &Transaction<'_>, to: &Id, followed: bool) -> rusqlite::Result<()> {
+    /// The person chose, and need not be asked about the replacement by `to` as such. What
+    /// is known of it counts as told only where it was `shown`.
+    fn answer(
+        &self,
+        tx: &Transaction<'_>,
+        to: &Id,
+        followed: bool,
+        shown: bool,
+    ) -> rusqlite::Result<()> {
         let stored: Option<(Vec<u8>, Vec<u8>, i64)> = tx
             .prepare(
                 "SELECT emitter_device_id, payload, answered FROM identity_transitions
@@ -392,10 +397,10 @@ impl Engine {
             return Ok(());
         };
         let mut answer = ANSWERED | (before & ASKED_THOUGH_REMOVED);
-        if self.somebody_removed(tx, &maker)? {
+        if shown && self.somebody_removed(tx, &maker)? {
             answer |= SAW_IT_REMOVED;
         }
-        if !followed {
+        if shown && !followed {
             let shown = self.not_counted_here(tx, to, &maker, &payload)?;
             if before > 0
                 && shown.iter().any(|r| r.asks)
@@ -553,6 +558,12 @@ impl Engine {
         } else {
             Removal::default()
         };
+        let mark = self.mark_of(
+            conn,
+            &maker,
+            &[&to[..], &[u8::from(followed), u8::from(removed)]].concat(),
+            shown,
+        )?;
         Ok(IdentitySide {
             replaced_identity_id: *from,
             identity_id: *to,
@@ -571,6 +582,7 @@ impl Engine {
             made_at_ms: u64::try_from(made_at).unwrap_or(0),
             removals_not_shown: not_counted.len() - shown.len(),
             removals: self.by_remover(conn, &maker, shown)?,
+            mark,
             removals_answered: usize::try_from(removals_answered).unwrap_or(0),
             names_this_device: roster.contains(&self.keychain.device_id()),
             unknown_devices: roster.len() - devices.len(),
@@ -582,6 +594,31 @@ impl Engine {
                 answer > 0 && !asks
             },
         })
+    }
+
+    /// [`IdentitySide::mark`] of a side by `maker`. The rest that is told of one is fixed by
+    /// its identity, but for names and for when this device first heard of the maker.
+    fn mark_of(
+        &self,
+        conn: &Connection,
+        maker: &Id,
+        side: &[u8],
+        removals: &[NotCounted],
+    ) -> rusqlite::Result<String> {
+        let mut facts = blake3::Hasher::new();
+        facts.update(side);
+        // Every part has a fixed length, so no two sets of facts read alike.
+        match self.remover_of(conn, maker)? {
+            Some(by) => facts
+                .update(&by)
+                .update(&[1, u8::from(is_named_removed(conn, &by)?)]),
+            None => facts.update(&[0; 18]),
+        };
+        let pairs: BTreeSet<(Id, Id)> = removals.iter().map(|r| (r.by, r.device)).collect();
+        for (by, device) in pairs {
+            facts.update(&by).update(&device);
+        }
+        Ok(facts.finalize().to_hex()[..16].to_owned())
     }
 
     /// Whether anybody removed `device`, and it is not this one: a removal that this device
@@ -681,6 +718,23 @@ impl Engine {
     /// two devices that removed each other only the one that was heard first counts, and
     /// the person has to know of both.
     fn removal_of(&self, conn: &Connection, device: &Id) -> rusqlite::Result<Removal> {
+        let Some(by) = self.remover_of(conn, device)? else {
+            return Ok(Removal::default());
+        };
+        let here = by == self.keychain.device_id();
+        Ok(Removal {
+            by: if here {
+                None
+            } else {
+                Some(self.described(conn, &by)?)
+            },
+            here,
+            remover_removed: is_named_removed(conn, &by)?,
+        })
+    }
+
+    /// The device that removed `device`: this one, or the first of the others.
+    fn remover_of(&self, conn: &Connection, device: &Id) -> rusqlite::Result<Option<Id>> {
         let me = self.keychain.device_id();
         let by: Option<Vec<u8>> = conn
             .query_row(
@@ -691,19 +745,7 @@ impl Engine {
                 |r| r.get(0),
             )
             .optional()?;
-        let Some(by) = by.as_deref().and_then(to16) else {
-            return Ok(Removal::default());
-        };
-        let here = by == me;
-        Ok(Removal {
-            by: if here {
-                None
-            } else {
-                Some(self.described(conn, &by)?)
-            },
-            here,
-            remover_removed: is_named_removed(conn, &by)?,
-        })
+        Ok(by.as_deref().and_then(to16))
     }
 
     /// Each replacement from `genesis` to the identity this device holds, as

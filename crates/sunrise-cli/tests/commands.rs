@@ -1191,6 +1191,7 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         }],
         removals_not_shown: 0,
         removals_answered: 0,
+        mark: "00112233445566aa".into(),
         names_this_device: true,
         followed: false,
         answered: false,

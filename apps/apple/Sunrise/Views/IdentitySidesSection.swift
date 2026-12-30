@@ -93,6 +93,14 @@ struct IdentitySidesSection: View {
             ForEach(IdentitySidesModel.lines(of: side, device: Platform.deviceName), id: \.self) { line in
                 caption(line)
             }
+            if model.changed == side.identityRef {
+                Label(
+                    Words.changed(device: Platform.deviceName, name: IdentitySidesModel.name(of: side)),
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .accessibilityIdentifier("identitySides.changed")
+            }
             action(side)
         }
     }
@@ -145,10 +153,9 @@ struct IdentitySidesSection: View {
 
     private func choose(_ asked: IdentitySidesModel.Question) {
         Task {
-            if let again = await model.choose(asked) {
-                question = again
-                return
-            }
+            // The row says so then. No dialog is opened from here: this one can still be
+            // closing, and the next would be dropped.
+            guard await model.choose(asked) else { return }
             known = []
             reviewing = false
             await chosen()

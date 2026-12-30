@@ -133,6 +133,10 @@ enum L10n {
         static func confirmCare(name: String) -> String {
             L10n.tr("apple.identity_sides.confirm_care", name)
         }
+        /// Nothing was changed yet. What this {device} knows of {name} changed while you were reading. Read it again here, and then choose.
+        static func changed(device: String, name: String) -> String {
+            L10n.tr("apple.identity_sides.changed", device, name)
+        }
         /// What this {device} knows of {name} changed while you were reading. This is how it is now.
         static func confirmChanged(device: String, name: String) -> String {
             L10n.tr("apple.identity_sides.confirm_changed", device, name)

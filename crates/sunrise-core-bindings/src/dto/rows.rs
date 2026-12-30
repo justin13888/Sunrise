@@ -322,6 +322,9 @@ pub struct IdentitySideRow {
     pub removals: Vec<RemovedByRow>,
     /// How many more removals there are.
     pub removals_not_shown: u32,
+    /// What is told here, in short, over ids and facts and not names. Another mark on a
+    /// later read means that the person was not shown it like that.
+    pub mark: String,
     /// Whether it keeps this device, which else has to be paired again.
     pub names_this_device: bool,
     /// Whether this device follows it now.
@@ -351,6 +354,7 @@ impl From<&IdentitySide> for IdentitySideRow {
             removals,
             removals_not_shown,
             removals_answered: _,
+            mark,
             names_this_device,
             followed,
             answered,
@@ -373,6 +377,7 @@ impl From<&IdentitySide> for IdentitySideRow {
             unknown_devices: u32::try_from(*unknown_devices).unwrap_or(u32::MAX),
             removals: removals.iter().map(Into::into).collect(),
             removals_not_shown: u32::try_from(*removals_not_shown).unwrap_or(u32::MAX),
+            mark: mark.clone(),
             names_this_device: *names_this_device,
             followed: *followed,
             answered: *answered,

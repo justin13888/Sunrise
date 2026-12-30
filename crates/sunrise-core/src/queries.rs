@@ -964,6 +964,10 @@ pub struct IdentitySide {
     pub removals_not_shown: usize,
     /// How many of them the person was shown when they chose. It grows with each answer.
     pub removals_answered: usize,
+    /// What is told here, in short: two reads with the same mark tell the person the same.
+    /// It is over ids and facts. A device writes its own name, so one that renames itself
+    /// does not change it, and neither does how many removals are not listed.
+    pub mark: String,
     /// Whether it keeps this device. Where it does not, this device has to be paired
     /// again after it is chosen.
     pub names_this_device: bool,

@@ -53,8 +53,8 @@ final class IdentitySidesModel {
         let shown: [IdentitySideRow]
         /// Whether this device was up to date, where it would have to be paired again.
         let caughtUp: Bool
-        /// Whether `side` changed while the person read the question before this one.
-        var changed = false
+        /// Whether this is put again, since `side` changed while the person read the last one.
+        var again = false
     }
 
     private(set) var rows: [IdentitySideRow] = []
@@ -63,6 +63,9 @@ final class IdentitySidesModel {
     /// The last choice that changed something, until the person dismisses it.
     private(set) var lastChoice: Choice?
     private(set) var errorMessage: String?
+    /// The side that was confirmed, where it had changed since the question. Nothing was
+    /// done, and the person is to choose again.
+    private(set) var changed: EntityRef?
 
     private let source: Source
 
@@ -111,49 +114,46 @@ final class IdentitySidesModel {
         errorMessage = nil
     }
 
-    /// What to ask before `side` is followed or kept. Where this device would have to be
-    /// paired again it sends what it has first, and what is known of `side` is read again
-    /// then. `nil` where that finds it gone.
+    /// What to ask before `side` is followed or kept, as it is known now. Where this device
+    /// would have to be paired again it sends what it has first. `nil` where that finds the
+    /// side gone.
     func question(of side: IdentitySideRow) async -> Question? {
         let shown = rows
-        guard !side.followed, !side.namesThisDevice else {
-            return Question(side: side, shown: shown, caughtUp: true)
-        }
-        let caughtUp = await source.caughtUp()
+        let staysPaired = side.followed || side.namesThisDevice
+        let caughtUp = staysPaired ? true : await source.caughtUp()
         await refresh()
-        return rows.first { $0.identityRef == side.identityRef }
-            .map { Question(side: $0, shown: shown, caughtUp: caughtUp) }
-    }
-
-    /// Whether a person who was shown `side` was shown `now`. How many removals are not
-    /// listed is left out: a removed device could change that without end, and no choice
-    /// could be confirmed.
-    nonisolated static func isAsShown(_ side: IdentitySideRow, _ now: IdentitySideRow) -> Bool {
-        var side = side
-        side.removalsNotShown = now.removalsNotShown
-        side.answered = now.answered
-        return side == now
+        guard let now = rows.first(where: { $0.identityRef == side.identityRef }) else { return nil }
+        return Question(
+            side: now,
+            shown: shown.map { $0.identityRef == now.identityRef ? now : $0 },
+            caughtUp: caughtUp,
+            again: changed == now.identityRef
+        )
     }
 
     /// Follow the side on this device, or keep it where this device follows it already.
+    /// `false` where nothing was done, and the side is in `changed`.
     ///
     /// What arrived while the person read does not count as shown. Where it changed the side
-    /// itself nothing is done, and the question to put instead comes back. Any other side
-    /// that changed is not answered by this choice, so the person is asked about it later.
-    func choose(_ question: Question) async -> Question? {
+    /// itself, the question is put again, and once: a removed device could go on changing it,
+    /// and no choice could be made. Any side that changed and is not asked about here is left
+    /// out of what was shown, so the person is told of it later.
+    func choose(_ question: Question) async -> Bool {
         let side = question.side
         do {
             let now = try await source.read()
-            let asShown = question.shown.filter { row in now.sides.contains { Self.isAsShown(row, $0) } }
-            if let current = now.sides.first(where: { $0.identityRef == side.identityRef }),
-               !Self.isAsShown(side, current) {
+            let marks = Dictionary(now.sides.map { ($0.identityRef, $0.mark) }) { first, _ in first }
+            if !question.again, let mark = marks[side.identityRef], mark != side.mark {
                 take(now)
-                return Question(side: current, shown: asShown, caughtUp: question.caughtUp, changed: true)
+                changed = side.identityRef
+                return false
             }
+            let asShown = question.shown.filter { marks[$0.identityRef] == $0.mark }
             let codeRetired = try await source.follow(side.identityRef, asShown.map(\.identityRef))
+            changed = nil
             let standing = try await source.read()
             take(standing)
-            guard !side.followed else { return nil }
+            guard !side.followed else { return true }
             lastChoice = Choice(
                 maker: Self.name(of: side),
                 pairAgain: !standing.current,
@@ -162,7 +162,7 @@ final class IdentitySidesModel {
         } catch {
             errorMessage = error.localizedDescription
         }
-        return nil
+        return true
     }
 
     func dismissChoice() {
@@ -246,7 +246,7 @@ final class IdentitySidesModel {
         typealias Words = L10n.IdentitySides
         let side = question.side
         var parts: [String] = []
-        if question.changed { parts.append(Words.confirmChanged(device: device, name: name(of: side))) }
+        if question.again { parts.append(Words.confirmChanged(device: device, name: name(of: side))) }
         if side.needsCare {
             parts.append(Words.confirmCare(name: name(of: side)))
             let reasons = known(of: side, device: device) + removals(of: side, device: device)
