@@ -57,7 +57,7 @@ extension SunriseUITestCase {
         let follow = side("follow", tablet)
         reveal(follow, "the same button")
         activate(follow, named: "the same button")
-        XCTAssertTrue(says(again, "it removed Phone 1"), "the question is put again, of what is new")
+        XCTAssertTrue(says(again, "It removed Phone 1"), "the question is put again, of what is new")
         activate(answer("Go with \(tablet)"), named: "the second confirmation's button")
         XCTAssertTrue(says("now goes with Tablet"), "the second answer is taken")
     }
