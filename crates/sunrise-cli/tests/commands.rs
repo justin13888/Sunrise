@@ -949,14 +949,15 @@ const JSON_OBJECTS: &[JsonObject] = &[
         &["devices"],
         "/0",
         "{id, nickname, platform, this_device, revoked, read_bounded, current, \
-             admitted_after_revocation, revoked_by_authority, withdrawable}",
+             admitted_after_revocation, revoked_by_authority, withdrawable, \
+             removal_retires_code}",
         PLAIN,
     ),
     (
         &["identity"],
         "",
         "{account, current, rotations, this_device_is_current, holds_recovery_key, \
-             can_sponsor}",
+             can_sponsor, replaced_by, replacement_contested}",
         PLAIN,
     ),
     (
