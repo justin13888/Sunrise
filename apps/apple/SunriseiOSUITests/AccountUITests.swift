@@ -224,6 +224,9 @@ extension SunriseUITestCase {
                     return form != nil || isShown
                 }
                 if isShown { return }
+                // Look again before the first step: the form may have come
+                // only now, with the row in its upper part.
+                if form != nil { continue }
             }
             guard let form else {
                 return XCTFail(
@@ -252,14 +255,18 @@ extension SunriseUITestCase {
         let under = app.tabBars.allElementsBoundByIndex.map(\.frame.minY)
         let top = max(frame.minY, above.max() ?? 0)
         let bottom = min(frame.maxY, under.min() ?? .infinity)
+        guard bottom > top else { return nil }
         return CGRect(x: frame.minX, y: top, width: frame.width, height: bottom - top)
     }
 
     /// Drag `form` up by `distance` and hold, so that it stops there. Along
     /// its margin: a drag that starts on a control can be the control's.
     private func pull(_ form: CGRect, up distance: CGFloat) {
-        let start = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: form.minX + 8, dy: form.maxY - form.height * 0.08))
+        // Frames are the screen's, and this coordinate's offsets the window's.
+        let window = app.frame.origin
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: form.minX + 8 - window.x, dy: form.maxY - form.height * 0.08 - window.y)
+        )
         start.press(
             forDuration: 0.05,
             thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
