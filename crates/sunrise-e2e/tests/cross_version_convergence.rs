@@ -41,6 +41,8 @@ use sunrise_e2e::cross_version::{
     Planted, Report, Side, Step,
 };
 
+#[path = "cross_version_convergence/late_op.rs"]
+mod late_op;
 #[path = "cross_version_convergence/snooze.rs"]
 mod snooze;
 

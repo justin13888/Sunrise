@@ -274,7 +274,12 @@ op above its device's contiguous prefix, since no frontier could state it. Befor
 compaction the prefix goes on past a gap whose upper end has been held for
 `pass_gap_after_ms` (37 days), so that no gap stops the snapshots for good
 (`crates/sunrise-core/src/engine/passed.rs`,
-[ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §9).
+[ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §9). An op that comes
+from inside the gap later is applied and added to the snapshot. `core-v0.2.0` reads a snapshot that
+goes past a gap, and then drops such an op; it has the edit within two days once it is updated and
+somebody writes in the Stream. An op of the gap that it holds itself it adds to no snapshot. So
+update every device before one that was offline for more than a month is relied on to bring its
+edits.
 
 ## Applying a snapshot
 

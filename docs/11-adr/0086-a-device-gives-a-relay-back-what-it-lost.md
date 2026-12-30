@@ -432,9 +432,12 @@ What this does not close:
   owner's.
 - **`core-v0.2.0` passes no gap by itself.** It reads a record that goes past one, and writes
   records again after that. An op of the gap that comes to it later is below its floor, and
-  it drops the op. The other devices have the edit, and it gets it with the next record it
-  applies, which it reads only where the relay reports a gap. An op of the gap that it holds
-  itself it does not add to the pin.
+  it drops the op. The other devices have the edit. Once it is updated and somebody writes in the
+  Stream, a digest tells it of the other history within a day, and it reads the pin within a
+  day of that. The next record it applies brings the edit too, but it reads one only where the
+  relay reports a gap. An op of the gap that it holds itself it does not add to the pin, so the edit stays
+  on it alone unless it comes to write the record. **Update every device** before one that
+  was offline for more than a month is relied on to bring its edits.
 
 Rejected: a record that names its gaps. Older builds refuse a new form, and the roots say
 where two devices differ already. Rejected: to go on only past a leap, or only after the
