@@ -1321,6 +1321,7 @@ ipad_tests=(
   PadCommandUITests/testATaskIsPlacedFromTheTrayByKeyboard
   PadCommandUITests/testCommandPeriodLeavesTheCaptureField
   PadCommandUITests/testDownWalksTheTrayPastItsFoot
+  PadCommandUITests/testPlaceSetToSlashLeavesTheQuestionMark
   PadCommandUITests/testReturnRunsThePalettesCommand
   PadCommandUITests/testTheCalendarAnswersAQuestionMarkAndThePaletteTypesIt
   PadCommandUITests/testTheTraysRowHasTheKeyboardAgainAfterTheShortcutSheet
@@ -1340,6 +1341,10 @@ if [ "$pass" = both ]; then
   finish_boot "$ipad_sim ($ipad_udid)"
   echo "$ipad_sim booted in $((SECONDS - ipad_started))s"
 fi
+# The US keyboard, whatever the region: a simulator takes the Mac's, and where
+# a region has several layouts iPadOS can change between them during a test, so
+# that a key types another character (#1657).
+xcrun simctl spawn "$ipad_udid" defaults write -g AppleKeyboards -array "en_US@sw=QWERTY;hw=US"
 ipad_status=0
 xcodebuild test-without-building \\
   -project Sunrise.xcodeproj \\

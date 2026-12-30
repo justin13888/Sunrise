@@ -227,18 +227,25 @@ final class PadCommandUITests: PadKeyboardTestCase {
 
     /// With `/` for the tray's Place, Shift with it is still `?` on a row of
     /// the tray, and opens the sheet rather than place the task (#1618).
+    ///
+    /// The task is captured before the key is set. A simulator of a region with
+    /// more than one keyboard can change the layout as a field is first typed
+    /// in: in Canada from one that has `/` on this key to one that has É, so
+    /// that a key set before that was another one in the tray (#1657).
     func testPlaceSetToSlashLeavesTheQuestionMark() throws {
         openVault()
+        showInbox()
+        capture("Renew passport")
+        dismissKeyboard()
         change("tray.placeTask")
         app.typeKey("/", modifierFlags: [])
         let label = app.staticTexts["keys.tray.placeTask.label"]
         XCTAssertTrue(waitUntil(timeout: 5) { label.exists && label.label != "↩" }, "it has another key now")
-        // A simulator takes the Mac's region, and Canada's keyboard has É there.
+        // A simulator takes the Mac's region. `mise run ios-app` gives its iPad
+        // the US keyboard.
         try XCTSkipIf(label.label != "/", "this keyboard types \(label.label) where a US one has /")
         closeSettings()
 
-        showInbox()
-        capture("Renew passport")
         let apply = app.buttons["calendar-tray.apply"]
         openTray()
         app.typeKey(.rightArrow, modifierFlags: .command)
