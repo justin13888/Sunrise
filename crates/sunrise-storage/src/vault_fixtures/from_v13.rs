@@ -81,6 +81,7 @@ fn a_v13_vault_migrates_all_the_way_forward() {
         "replaced_identities",
         "identity_choices",
         "paired_here",
+        "identity_removals_shown",
         "stream_key_senders",
         "key_envelope_recipients",
         "relay_revocation_intents",

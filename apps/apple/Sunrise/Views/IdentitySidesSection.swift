@@ -20,7 +20,7 @@ struct IdentitySidesSection: View {
     private typealias Words = L10n.IdentitySides
 
     var body: some View {
-        if !model.rows.isEmpty || model.lastChoice != nil {
+        if !model.rows.isEmpty || model.lastChoice != nil || model.gone != nil {
             Section(Words.title) {
                 report
                 if model.isOpen || reviewing {
@@ -31,7 +31,7 @@ struct IdentitySidesSection: View {
                         .font(.caption)
                         .accessibilityIdentifier("identitySides.showAll")
                 }
-                if let error = model.errorMessage {
+                if let error = model.errorMessage ?? model.gone {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.muted)
@@ -93,6 +93,11 @@ struct IdentitySidesSection: View {
             ForEach(IdentitySidesModel.lines(of: side, device: Platform.deviceName), id: \.self) { line in
                 caption(line)
             }
+            if model.changed == side.identityRef {
+                Label(changed(side), systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .accessibilityIdentifier("identitySides.changed")
+            }
             action(side)
         }
     }
@@ -122,8 +127,16 @@ struct IdentitySidesSection: View {
             .accessibilityIdentifier("identitySides.\(id)")
     }
 
+    /// Why a side that was confirmed was not taken.
+    private func changed(_ side: IdentitySideRow) -> String {
+        Words.changed(device: Platform.deviceName, name: IdentitySidesModel.name(of: side))
+    }
+
     private func ask(_ side: IdentitySideRow) {
-        Task { question = await model.question(of: side) }
+        Task {
+            question = await model.question(of: side)
+            if let gone = model.gone { AccessibilityNotification.Announcement(gone).post() }
+        }
     }
 
     @ViewBuilder
@@ -145,7 +158,12 @@ struct IdentitySidesSection: View {
 
     private func choose(_ asked: IdentitySidesModel.Question) {
         Task {
-            await model.choose(asked)
+            // The row says so then. No dialog is opened from here: this one can still be
+            // closing, and the next would be dropped.
+            guard await model.choose(asked) else {
+                AccessibilityNotification.Announcement(changed(asked.side)).post()
+                return
+            }
             known = []
             reviewing = false
             await chosen()

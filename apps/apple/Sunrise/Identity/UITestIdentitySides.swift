@@ -13,6 +13,10 @@ extension UITestHarness {
     /// ``recoveryFlag``.
     static let identitySidesFlag = "-sunrise-ui-test-identity-sides"
 
+    /// With ``identitySidesFlag``: the tablet's list changes between each question about it
+    /// and the answer.
+    static let changingSideFlag = "-sunrise-ui-test-identity-side-changes"
+
     /// `nil` without a scratch vault, whatever else was passed: a stray argument on a
     /// real launch cannot hide what the account's own replacements are.
     @MainActor
@@ -22,14 +26,17 @@ extension UITestHarness {
         guard scratchVault(arguments: arguments) != nil, arguments.contains(identitySidesFlag) else {
             return nil
         }
-        let made = MadeIdentitySides()
+        let made = MadeIdentitySides(changing: arguments.contains(changingSideFlag))
         return IdentitySidesModel.Source(
-            read: { IdentitySidesModel.Standing(sides: made.sides, current: true) },
+            read: { IdentitySidesModel.Standing(sides: made.read(), current: true) },
             follow: { identity, shown in
                 made.follow(identity, shown: shown)
                 return true
             },
-            caughtUp: { true }
+            caughtUp: {
+                made.isAskedAbout()
+                return true
+            }
         )
     }
 }
@@ -43,6 +50,33 @@ private final class MadeIdentitySides {
         side("idn_tablet", maker: "Tablet", id: "7ab17ab17ab17ab1"),
         side("idn_laptop", maker: "Old laptop", id: "01d101d101d101d1", removed: true)
     ]
+
+    /// How many reads from now the tablet's list changes, and how often it did.
+    private var changesIn = 0
+    private var changes = 0
+
+    /// The tablet's list leaves this device out where it is `changing`: so the question
+    /// about it waits for the relay first, and shows when it is put.
+    init(changing: Bool) {
+        sides[1].namesThisDevice = !changing
+    }
+
+    /// The question reads the sides once more, and the choice does after it.
+    func isAskedAbout() { changesIn = 2 }
+
+    func read() -> [IdentitySideRow] {
+        if changesIn > 0 {
+            changesIn -= 1
+            if changesIn == 0 {
+                changes += 1
+                sides[1].mark = "\(changes)"
+                sides[1].removals = [
+                    RemovedByRow(by: "Tablet", byMaker: true, devices: (1 ... changes).map { "Phone \($0)" })
+                ]
+            }
+        }
+        return sides
+    }
 
     func follow(_ identity: EntityRef, shown: [EntityRef]) {
         for at in sides.indices {
@@ -59,7 +93,7 @@ private final class MadeIdentitySides {
             makerShortId: id, makerRemoved: removed, makerRemovedBy: nil,
             makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_690_000_000_000,
             makerNewAfterRemoval: false, needsCare: ref != "idn_own", madeAtMs: 1_700_000_000_000,
-            devices: ["Phone"], unknownDevices: 0, removals: [], removalsNotShown: 0,
+            devices: ["Phone"], unknownDevices: 0, removals: [], removalsNotShown: 0, mark: "0",
             namesThisDevice: true, followed: followed,
             answered: followed
         )

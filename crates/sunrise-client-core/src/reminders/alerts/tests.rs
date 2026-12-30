@@ -31,6 +31,7 @@ fn joined(n: u8, at: &str) -> SecurityEvent {
         by: None,
         removal: None,
         removed: Vec::new(),
+        removals_answered: 0,
         this_device: false,
     }
 }
@@ -117,6 +118,7 @@ fn a_fresh_ledger_adopts_what_is_there_and_then_each_event_posts_once() {
         by: None,
         removal: None,
         removed: Vec::new(),
+        removals_answered: 0,
         this_device: false,
     });
     let revoked = c.raise(&mut ledger);
@@ -162,6 +164,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         by: None,
         removal: None,
         removed: Vec::new(),
+        removals_answered: 0,
         this_device: true,
     };
     let retired = SecurityEvent {
@@ -172,6 +175,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         by: None,
         removal: None,
         removed: Vec::new(),
+        removals_answered: 0,
         this_device: false,
     };
     c.events = vec![revoked, retired];
@@ -368,7 +372,17 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
     use IdentityNotice as N;
     use SecurityEventKind as K;
     let name = || Some("Old laptop".to_owned());
+    let removed = vec![sunrise_core::alerts::RemovedBy {
+        by: "Phone".to_owned(),
+        by_maker: false,
+        devices: vec!["Tablet".to_owned()],
+    }];
     let now = Timestamp::from_millisecond(1_000).unwrap();
+    let removal = sunrise_core::alerts::Removal {
+        by: Some("Phone".to_owned()),
+        here: false,
+        remover_removed: true,
+    };
     let cases = [
         (K::IdentityReplaced, N::Replaced { by: name() }),
         (
@@ -376,7 +390,8 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             N::Contested {
                 by: name(),
                 this_device: false,
-                removed: vec!["Tablet".to_owned()],
+                removed: removed.clone(),
+                removal: Some(removal.clone()),
             },
         ),
         (
@@ -401,11 +416,6 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             N::RemovalUnfinished { device: name() },
         ),
     ];
-    let removal = sunrise_core::alerts::Removal {
-        by: Some("Phone".to_owned()),
-        here: false,
-        remover_removed: true,
-    };
     let mut identifiers = std::collections::BTreeSet::new();
     for (kind, notice) in cases {
         let event = SecurityEvent {
@@ -415,7 +425,8 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             nickname: name(),
             by: name(),
             removal: Some(removal.clone()),
-            removed: vec!["Tablet".to_owned()],
+            removed: removed.clone(),
+            removals_answered: 0,
             this_device: false,
         };
         let said = security_alert(&event, now);
@@ -432,4 +443,27 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
         identifiers.insert(said.identifier);
     }
     assert_eq!(identifiers.len(), 5);
+}
+
+/// **A question that comes after an answer is posted again.** The one before it was posted
+/// under another identifier.
+#[test]
+fn a_new_question_after_an_answer_is_posted() {
+    let mut c = Case::new();
+    let mut ledger = seen();
+    let mut event = SecurityEvent {
+        kind: SecurityEventKind::IdentityContested,
+        removed: vec![sunrise_core::alerts::RemovedBy {
+            by: "Phone".to_owned(),
+            by_maker: false,
+            devices: vec!["Tablet".to_owned()],
+        }],
+        ..joined(3, "2026-03-02T14:00Z")
+    };
+    for answered in [0, 1, 3] {
+        event.removals_answered = answered;
+        c.events = vec![event.clone()];
+        assert_eq!(c.raise(&mut ledger).len(), 1, "after {answered}");
+        assert!(c.raise(&mut ledger).is_empty(), "once");
+    }
 }

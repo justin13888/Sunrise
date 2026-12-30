@@ -40,9 +40,16 @@ replaced_body = "{name} did this, and this device went along. If you do not know
 contested_title = "Which device do you still have and trust?"
 contested_body = "{name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
 contested_own_body = "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
-# Before either of the two bodies above, where there is such a removal. {devices} is one or
-# more device names.
-contested_removals = "Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them."
+# Before either of the two bodies above, once for each device that removed some. {devices} is
+# one or more device names. `contested_not_counted` follows the last of them.
+contested_removed_by = "{remover} removed {devices}."
+contested_not_counted = "That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed."
+# First of all, where {name} of the body was removed. {remover} is another device. None may say
+# which of the two is right.
+contested_maker_removed = "{name} was removed from your account."
+contested_maker_removed_here = "You removed {name} on this device."
+contested_maker_removed_by = "{remover} removed {name}."
+contested_maker_removed_both = "{remover} removed {name}, and {remover} was removed as well. This device cannot tell which of them to believe."
 # {name} was removed from the account and renewed the list anyway. Nothing changed here.
 refused_title = "A removed device renewed your list of devices"
 refused_body = "{name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust."
@@ -254,10 +261,14 @@ first_heard_after_removal = "This {device} first heard of it on {date}, after a 
 # A device from before the update that began to note the date.
 known_before_update = "This {device} knew it before Sunrise was updated here."
 never_heard = "This {device} has not heard of it otherwise."
-# {devices} is a list of device names. These removals were made on the other side of a choice,
-# so nothing stops here for the devices they name.
-removals = "Removed by devices on its list: {devices}. This {device} does not count that while it goes with another one."
-removals_more = "{count, plural, one {So was # more.} other {So were # more.}}"
+# {devices} is a list of device names, and {remover} is a device. These removals were made on
+# the other side of a choice, so nothing stops here for the devices they name.
+# `removals_by_maker` is said of the device that the row or the question names.
+removals_by_maker = "It removed {devices}."
+removals_by = "{remover}, a device on its list, removed {devices}."
+removals_more = "{count, plural, one {# more removal is not shown.} other {# more removals are not shown.}}"
+# After the last of those.
+removals_not_counted = "This {device} does not count that while it goes with another list."
 leaves_out = "This {device} is not on its list, and would have to be paired again as a new device."
 # {devices} is a list of device names.
 keeps = "On its list: {devices}."
@@ -280,6 +291,13 @@ confirm_message = "It renewed the list on {date}. From then on this {device} sha
 confirm_keep_message = "It renewed the list on {date}. This {device} goes on sharing what is new only with the devices on that list, and {name} can add and remove devices. If you no longer have {name}, or do not trust it, do not keep it: go with another one."
 # First in that dialog, above what is known of the device.
 confirm_care = "Be sure that you still have {name}. Whoever has it would decide which devices are in your account."
+# In the list, above the button that was pressed, where the dialog was confirmed and nothing
+# was done, because what is known of the device had changed. It is to be pressed again.
+changed = "Nothing was changed yet. What this {device} knows of {name} changed while you were reading. Read it again here, and then choose."
+# Where the button was pressed and the device's list is not there any more. No dialog opens.
+gone = "{name} is not in this list any more. Nothing was changed."
+# Before all of it, where the dialog is opened again after that.
+confirm_changed = "What this {device} knows of {name} changed while you were reading. This is how it is now."
 # Last in that dialog, where the device in the hand has to be paired again. Must keep that
 # unsent changes can be lost.
 confirm_unsent = "Pairing again starts with an empty vault. Anything this {device} has not sent to your other devices by then stays behind."
@@ -3831,7 +3849,7 @@ USAGE:
     sunrise identity sides       the devices that renewed the list of devices in
                                  your account, if more than one did: which is
                                  yours, and what each has on its list
-    sunrise identity choose <id> [--yes] [--i-know-this-device]
+    sunrise identity choose <id> [--yes] [--i-know-this-device=<mark>]
                                  go with that one on this device, or stay with
                                  the one it goes with. A device never changes
                                  by itself, and you can choose again
@@ -5081,13 +5099,19 @@ side_first_heard = "this device first heard of it on {date}"
 side_first_heard_after_removal = "this device first heard of it on {date}, after a device was removed"
 side_known_before_update = "this device knew it before Sunrise was updated here"
 side_never_heard = "this device has not heard of it otherwise"
-# {devices} is a list of device names.
-side_removals = "removed by devices on its list: {devices}. This device does not count that while it goes with another one"
-side_removals_more = "{count, plural, one {so was # more} other {so were # more}}"
+# {devices} is a list of device names, and {remover} is a device. `side_removals_by_maker` is
+# said of the device in the heading.
+side_removals_by_maker = "it removed {devices}"
+side_removals_by = "{remover}, a device on its list, removed {devices}"
+side_removals_more = "{count, plural, one {# more removal is not shown} other {# more removals are not shown}}"
+# After the last of those.
+side_removals_not_counted = "this device does not count that while it goes with another list"
 side_leaves_out = "this device is not on its list, and would have to be paired again as a new device"
 side_keeps = "on its list: {devices}"
 side_keeps_unknown = "{count, plural, one {on its list is also # device this one does not know} other {on its list are also # devices this one does not know}}"
-choose_usage = "usage: identity choose <id> [--yes] [--i-know-this-device]"
+choose_usage = "usage: identity choose <id> [--yes] [--i-know-this-device=<mark>]"
+# Before what is known of {name}, where the mark that was typed is of something older.
+choose_changed = "What this device knows of {name} is not what you were shown before. This is how it is now:"
 # {raw} is what the person typed.
 no_such_side = "`{raw}` names none of them; run `sunrise identity sides`"
 # The confirmation. Must keep the device and the date.
@@ -5098,7 +5122,7 @@ choose_confirm_keep = "{name} renewed the list on {date}. This device goes on sh
 choose_yes = "To go ahead, run it again with --yes"
 # The same, where another device renewed the list. {why} is one or more of the lines above,
 # in one line. Must keep both flags.
-choose_care = "What this device knows of {name}: {why}. Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device"
+choose_care = "What this device knows of {name}: {why}. Whoever has it would decide which devices are in your account. To go ahead, run it again with --yes --i-know-this-device={seen}"
 # After either, where this device has to be paired again. Must keep that unsent changes can
 # be lost.
 choose_unsent = "This device is not on its list. Pairing it again starts with an empty vault, and anything it has not sent to your other devices by then stays behind."

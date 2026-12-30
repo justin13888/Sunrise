@@ -42,6 +42,26 @@ extension SunriseUITestCase {
         XCTAssertTrue(back.appears(within: 10), "the way back is there")
     }
 
+    /// The tablet's list changes while the question about it is open. The first answer does
+    /// nothing, and the list says so. The second is taken, though the list changed again.
+    func chooseASideThatChanges(reveal: (XCUIElement, String) -> Void) {
+        let tablet = "Tablet (7ab17ab17ab17ab1)"
+        let again = "changed while you were reading. This is how it is now."
+        takeUp(tablet, reveal: reveal)
+        XCTAssertTrue(says("\(tablet) can add"), "the question is put")
+        XCTAssertFalse(says(again, within: 1), "for the first time")
+        activate(answer("Go with \(tablet)"), named: "the confirmation's button")
+        XCTAssertTrue(says("Nothing was changed yet", tablet), "the list says that nothing was done")
+        XCTAssertFalse(says("now goes with Tablet", within: 1), "and nothing was")
+
+        let follow = side("follow", tablet)
+        reveal(follow, "the same button")
+        activate(follow, named: "the same button")
+        XCTAssertTrue(says(again, "It removed Phone 1"), "the question is put again, of what is new")
+        activate(answer("Go with \(tablet)"), named: "the second confirmation's button")
+        XCTAssertTrue(says("now goes with Tablet"), "the second answer is taken")
+    }
+
     /// The button `id` of the side that `name` made, by what a screen reader says of it.
     private func side(_ id: String, _ name: String) -> XCUIElement {
         let named = NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "identitySides.\(id)", name)

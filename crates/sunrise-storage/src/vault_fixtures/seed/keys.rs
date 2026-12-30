@@ -384,6 +384,15 @@ pub(super) const ROWS: &[SeedRow] = &[
         values: &[("device_id", B(&DEVICE_LAPTOP))],
     },
     SeedRow {
+        // 0072: the person was shown that the laptop removed a device.
+        table: "identity_removals_shown",
+        values: &[
+            ("to_identity_id", B(&NEXT_IDENTITY)),
+            ("removed_by", B(&DEVICE_LAPTOP)),
+            ("device_id", B(&[0x72; 16])),
+        ],
+    },
+    SeedRow {
         table: "parked_ops",
         values: &[
             ("op_id", B(&PARKED_OP)),

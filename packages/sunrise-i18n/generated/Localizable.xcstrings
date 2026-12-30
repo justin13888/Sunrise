@@ -6865,6 +6865,17 @@
         }
       }
     },
+    "apple.identity_sides.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was changed yet. What this %1$@ knows of %2$@ changed while you were reading. Read it again here, and then choose."
+          }
+        }
+      }
+    },
     "apple.identity_sides.chosen": {
       "extractionState": "manual",
       "localizations": {
@@ -6916,6 +6927,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Be sure that you still have %1$@. Whoever has it would decide which devices are in your account."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.confirm_changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What this %1$@ knows of %2$@ changed while you were reading. This is how it is now."
           }
         }
       }
@@ -7048,6 +7070,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "This %1$@ goes with it now."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.gone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is not in this list any more. Nothing was changed."
           }
         }
       }
@@ -7195,13 +7228,24 @@
         }
       }
     },
-    "apple.identity_sides.removals": {
+    "apple.identity_sides.removals_by": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removed by devices on its list: %1$@. This %2$@ does not count that while it goes with another one."
+            "value": "%1$@, a device on its list, removed %2$@."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removals_by_maker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It removed %1$@."
           }
         }
       }
@@ -7223,18 +7267,29 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "So was %arg more."
+                      "value": "%arg more removal is not shown."
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "So were %arg more."
+                      "value": "%arg more removals are not shown."
                     }
                   }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removals_not_counted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ does not count that while it goes with another list."
           }
         }
       }
@@ -22033,6 +22088,61 @@
         }
       }
     },
+    "common.identity_notice.contested_maker_removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ was removed from your account."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@, and %1$@ was removed as well. This device cannot tell which of them to believe."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ removed %2$@."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_maker_removed_here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You removed %1$@ on this device."
+          }
+        }
+      }
+    },
+    "common.identity_notice.contested_not_counted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed."
+          }
+        }
+      }
+    },
     "common.identity_notice.contested_own_body": {
       "extractionState": "manual",
       "localizations": {
@@ -22044,13 +22154,13 @@
         }
       }
     },
-    "common.identity_notice.contested_removals": {
+    "common.identity_notice.contested_removed_by": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removed by devices on a list that this device does not go with: %1$@. That does not count here yet, so this device may still share new changes with them."
+            "value": "%1$@ removed %2$@."
           }
         }
       }

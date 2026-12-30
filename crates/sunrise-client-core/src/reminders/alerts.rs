@@ -99,14 +99,15 @@ pub fn security_identifier(event: &SecurityEvent) -> String {
         ),
         SecurityEventKind::IdentityContested => (
             NotificationKind::RecoveryCode,
-            // A removal that this device learns of later is told once more.
+            // A removal that this device learns of later is told once more, and again
+            // after each answer.
             format!(
                 "{}.contested{}",
                 crate::ids::hex_id(&event.subject),
-                if event.removed.is_empty() {
-                    ""
-                } else {
-                    ".removals"
+                match (event.removed.is_empty(), event.removals_answered) {
+                    (true, _) => String::new(),
+                    (false, 0) => ".removals".to_owned(),
+                    (false, answered) => format!(".removals.{answered}"),
                 }
             ),
         ),
@@ -147,6 +148,7 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
             by,
             this_device: event.this_device,
             removed: event.removed.clone(),
+            removal: event.removal.clone(),
         }),
         SecurityEventKind::IdentityRefused => {
             let how = event.removal.clone().unwrap_or_default();
@@ -375,6 +377,7 @@ pub(super) fn removal_alert(device: [u8; 16], now: Timestamp) -> PlannedNotifica
         by: None,
         removal: None,
         removed: Vec::new(),
+        removals_answered: 0,
         this_device: true,
     };
     let alert = security_alert(&event, now);

@@ -56,7 +56,7 @@ struct NotificationCatalogTests {
     /// catalog's: every one has a title, and a line that names the device.
     @Test(arguments: [
         IdentityNotice.replaced(by: "Old laptop"),
-        .contested(by: "Old laptop", thisDevice: false, removed: []),
+        .contested(by: "Old laptop", thisDevice: false, removed: [], removal: nil),
         .refused(by: "Old laptop", removedBy: nil, removedHere: false, removerRemoved: false),
         .refused(by: "Old laptop", removedBy: nil, removedHere: true, removerRemoved: false),
         .doubted(by: "Old laptop", removedBy: nil, removerRemoved: false),
@@ -84,11 +84,32 @@ struct NotificationCatalogTests {
         #expect(doubted.contains("Phone was removed as well") && doubted.contains("cannot tell"))
     }
 
-    /// A removal that does not count here is said first, whoever made the other list.
+    /// A removal that does not count here is said first, with who made it, whoever made the other list.
     @Test(arguments: [false, true])
     func aRemovalThatDoesNotCountIsInTheNotice(own: Bool) {
-        let notice = IdentityNotice.contested(by: "Mac", thisDevice: own, removed: ["Phone (0102)"])
-        #expect(notice.words.1.contains("Phone (0102)") && notice.words.1.contains("does not count here"))
+        let removed = RemovedByRow(by: "Tablet (0304)", byMaker: false, devices: ["Phone (0102)"])
+        let notice = IdentityNotice.contested(
+            by: "Mac", thisDevice: own, removed: [removed], removal: nil
+        )
+        let said = notice.words.1
+        #expect(said.hasPrefix("Tablet (0304) removed Phone (0102). "))
+        #expect(said.contains("does not count here"))
+    }
+
+    /// Where the maker of the other list was removed, the notice says so, and who did it.
+    @Test
+    func aNoticeSaysHowTheMakerOfTheOtherListWasRemoved() {
+        let words = { (by: String?, here: Bool, both: Bool) -> String in
+            let removal = RemovalRow(by: by, here: here, removerRemoved: both)
+            let notice = IdentityNotice.contested(
+                by: "Mac", thisDevice: false, removed: [], removal: removal
+            )
+            return notice.words.1
+        }
+        #expect(words("Phone", false, false).hasPrefix("Phone removed Mac. Mac renewed"))
+        #expect(words("Phone", false, true).contains("Phone was removed as well"))
+        #expect(words(nil, true, false).hasPrefix("You removed Mac"))
+        #expect(words(nil, false, false).hasPrefix("Mac was removed"))
     }
 
     /// The buttons #1485 found missing.

@@ -62,6 +62,18 @@ pub struct Removal {
     pub remover_removed: bool,
 }
 
+/// What one device on the list of a replacement removed, where that does not count here
+/// (ADR-0089).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedBy {
+    /// The device that did it, by name and the start of its id.
+    pub by: String,
+    /// Whether that is the device which made the replacement.
+    pub by_maker: bool,
+    /// The devices it removed, by name and the start of their ids.
+    pub devices: Vec<String>,
+}
+
 /// One security event this replica knows of, from after this device joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecurityEvent {
@@ -84,7 +96,11 @@ pub struct SecurityEvent {
     pub removal: Option<Removal>,
     /// For a replacement this device does not follow: the devices that its list removed,
     /// where that does not count here.
-    pub removed: Vec<String>,
+    pub removed: Vec<RemovedBy>,
+    /// For a replacement this device does not follow: how many of those the person was
+    /// shown before. It grows with each answer, so it tells a later question from one
+    /// that was answered.
+    pub removals_answered: usize,
     /// Whether the event is about this device: its own revocation, or an identity it
     /// replaced itself.
     pub this_device: bool,
