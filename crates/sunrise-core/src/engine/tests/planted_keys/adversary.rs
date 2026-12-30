@@ -952,6 +952,12 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
+    /// It does not notice the rule of #1600 (`Keychain::is_early_tx`): 1000 cases
+    /// pass without it. Whoever revokes a device here makes the next
+    /// keys at once, so a device that has them and not the revocation has a hole in
+    /// their maker's log, and `Keychain::maker_is_unheard_tx` holds them back. The rule
+    /// is for a key that another device makes. `early` tests that.
+    ///
     /// - No device opens anything written by a device that knew it was cut off,
     ///   nor holds the key of it.
     /// - No honest device that knows of R writes under a key R chose, and
