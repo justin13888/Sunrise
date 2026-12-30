@@ -123,8 +123,8 @@ pub use conflicts::{
 pub use control_op::{
     DeviceFeaturesPayload, DeviceKeyRequestPayload, DeviceReadBoundPayload,
     DeviceRevokeByIdentityPayload, DeviceRevokePayload, DeviceRevokeWithdrawByIdentityPayload,
-    DeviceRevokeWithdrawPayload, IdentityFollowPayload, IdentityTransitionPayload,
-    KeyEnvelopePayload, KeyShare, Recipient, RevokeReason, RosterEntry, VaultRequiresPayload,
+    DeviceRevokeWithdrawPayload, IdentityTransitionPayload, KeyEnvelopePayload, KeyShare,
+    Recipient, RevokeReason, RosterEntry, VaultRequiresPayload,
 };
 pub use core::{
     AcceptedStream, Core, CoreError, PlanCommitResult, PlanUndoResult, ReceivedShare,

@@ -165,12 +165,8 @@ impl Engine {
         Ok((outcome, set.unrotatable))
     }
 
-    /// **Whether removing `device` retires the recovery code** (ADR-0089 §5).
-    ///
-    /// A replacement that carries itself to the code reaches every device that holds
-    /// the outgoing `ID_D_priv`: the one the account was created on, and each vault
-    /// restored from the code. Nothing here says which of the others do. A device this
-    /// one paired itself does not, since a pairing hands over no such key.
+    /// **Whether removing `device` retires the recovery code** (ADR-0089 §5): it, or a
+    /// device that was removed before, may hold the code.
     ///
     /// False on a device that cannot replace the identity: its removal leaves the
     /// identity, and the code, as they are.
@@ -179,9 +175,117 @@ impl Engine {
         conn: &rusqlite::Connection,
         device: &[u8; 16],
     ) -> rusqlite::Result<bool> {
-        Ok(self.keychain.can_rotate_identity()
-            && self.holds_the_identity_in_force(conn)?
-            && !Self::was_paired_here(conn, device)?)
+        Ok(self.can_replace_the_identity(conn)?
+            && (self.may_hold_the_code(conn, device)?
+                || self.a_removed_device_may_hold_the_code(conn)?))
+    }
+
+    /// Whether this device can replace the identity in force.
+    pub(super) fn can_replace_the_identity(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.keychain.can_rotate_identity() && self.holds_the_identity_in_force(conn)?)
+    }
+
+    /// **Whether `device` may hold what the recovery code opens now**, and with it the
+    /// secret of the identity in force.
+    ///
+    /// The device the account was created on does, and so does each vault restored from
+    /// the code. Nothing here says which of the others that is. It is not a device this
+    /// one paired itself, since a pairing hands over no such key. Nor is it one that a
+    /// replacement shut out: one not sealed to the code, made by another device, after
+    /// the identity that `device` was last certified under.
+    pub(super) fn may_hold_the_code(
+        &self,
+        conn: &rusqlite::Connection,
+        device: &[u8; 16],
+    ) -> rusqlite::Result<bool> {
+        if Self::was_paired_here(conn, device)? {
+            return Ok(false);
+        }
+        let under: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT identity_id FROM devices WHERE device_id = ?1",
+                [&device[..]],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let chain = self.chain_identities(conn)?;
+        let at = under
+            .as_deref()
+            .and_then(to16)
+            .and_then(|id| chain.iter().position(|(on, _)| *on == id));
+        let Some(at) = at else {
+            return Ok(true);
+        };
+        let shut_out = self.followed_replacements(conn)?[at..]
+            .iter()
+            .any(|link| link.retired_code && link.maker != *device);
+        Ok(!shut_out)
+    }
+
+    /// Whether any device that was removed [`Self::may_hold_the_code`].
+    pub(super) fn a_removed_device_may_hold_the_code(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<bool> {
+        for device in Self::removed_devices(conn)? {
+            if self.may_hold_the_code(conn, &device)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Every device that a removal names which this one ever believed.
+    fn removed_devices(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let ids = conn
+            .prepare(
+                "SELECT device_id FROM device_revocations
+                 UNION SELECT device_id FROM device_read_bounds",
+            )?
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|id| to16(id)).collect())
+    }
+
+    /// **The removals that the identity in force does not carry out**, on a device that
+    /// can finish them by removing the device again. Empty on any other device.
+    ///
+    /// A device that was paired can remove one and cannot replace the identity. So the
+    /// removed device may still hold its secret. And a device that somebody removed can be
+    /// in the replacement this device follows, where the removal no longer counts.
+    pub(super) fn unfinished_removals(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<Vec<[u8; 16]>> {
+        let mut out = Vec::new();
+        if !self.can_replace_the_identity(conn)? {
+            return Ok(out);
+        }
+        let head = self.current_identity(conn)?.identity_id;
+        let me = self.keychain.device_id();
+        for device in Self::removed_devices(conn)?
+            .into_iter()
+            .filter(|d| *d != me)
+        {
+            let unfinished = if self.is_revoked(conn, &device)? {
+                self.may_hold_the_code(conn, &device)?
+            } else {
+                conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM devices
+                                    WHERE device_id = ?1 AND identity_id = ?2)",
+                    params![&device[..], &head[..]],
+                    |r| r.get(0),
+                )?
+            };
+            if unfinished {
+                out.push(device);
+            }
+        }
+        Ok(out)
     }
 
     /// Whether this device signs under the identity the account has now.
@@ -371,8 +475,9 @@ impl Engine {
                     "INSERT OR IGNORE INTO identity_transitions
                      (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub,
                       meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                      payload, prev_sig, next_sig, roster_digest, shares_digest)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      payload, prev_sig, next_sig, roster_digest, shares_digest, arrived)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                             (SELECT ifnull(max(arrived), 0) + 1 FROM identity_transitions))",
                     params![
                         &link.body.to_identity_id[..],
                         &link.body.from_identity_id[..],

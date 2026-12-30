@@ -124,6 +124,35 @@ impl ClockStyle {
     }
 }
 
+/// What happened to the account identity (ADR-0089), as the parts of a sentence. The
+/// catalog has the sentences, under `common.identity_notice`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdentityNotice {
+    /// `by` replaced it.
+    Replaced {
+        /// The device's name, where it is known.
+        by: Option<String>,
+    },
+    /// There are several replacements to choose from. One this device does not follow was
+    /// made by `by`, or by this device where that is `None`.
+    Contested {
+        /// The device's name, where it is known.
+        by: Option<String>,
+        /// Whether this device made the one it does not follow.
+        this_device: bool,
+    },
+    /// `by` was removed and replaced it, and this device did not take that.
+    Refused {
+        /// The device's name, where it is known.
+        by: Option<String>,
+    },
+    /// `device` was removed and may hold its secret still.
+    RemovalUnfinished {
+        /// The device's name, where it is known.
+        device: Option<String>,
+    },
+}
+
 /// One local notification the OS should be holding, or show now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedNotification {
@@ -143,6 +172,9 @@ pub struct PlannedNotification {
     pub title: String,
     /// The line under it, in English; empty when the title says everything.
     pub body: String,
+    /// What a client writes the title and the line from, in the reader's language. Both
+    /// are empty then.
+    pub notice: Option<IdentityNotice>,
     /// The entity it is about: the task, the block, the session, the device.
     /// `None` for one about a day.
     pub entity: Option<EntityRef>,
@@ -170,9 +202,11 @@ impl PlannedNotification {
     fn of(c: sources::Candidate, body: &str, at: Timestamp) -> Self {
         let fire_at_ms = at.as_millisecond();
         let actions: Vec<String> = c.actions.iter().map(|a| format!("{a:?}")).collect();
+        // The names in it, since the client writes them into the text.
+        let notice = c.notice.as_ref().map(|n| format!("{n:?}"));
         let hash = [c.kind.tag(), &c.occurrence, &c.title, body, &c.link]
             .into_iter()
-            .chain(actions.iter().map(String::as_str))
+            .chain(actions.iter().chain(&notice).map(String::as_str))
             .fold(FNV_BASIS, fnv);
         Self {
             revision: format!("{fire_at_ms}.{hash:016x}"),
@@ -181,6 +215,7 @@ impl PlannedNotification {
             occurrence: c.occurrence,
             title: c.title,
             body: body.to_owned(),
+            notice: c.notice,
             entity: c.entity,
             subject: c.subject,
             count: c.count,

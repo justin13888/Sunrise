@@ -1,72 +1,74 @@
 //! Which of several replacements of one account identity this device follows (ADR-0089).
 //!
 //! Whoever holds the secret of an identity can sign a replacement of it, a device that was
-//! removed among them. Everything in such a replacement is its maker's to choose: its
-//! time, the vault-meta epoch it is sealed under, and whom its roster names. What the
-//! maker cannot write is another device's signature. So each device says which replacement
-//! it followed first (`IdentityFollow`), and those words decide.
+//! removed among them. Everything in such a replacement is its maker's to choose, and a
+//! removed device can write removals as well as anybody. So a device does not try to work
+//! out which of two is honest. It keeps the one it has, and tells the person of the other.
 //!
 //! | Rule | Where |
 //! |---|---|
-//! | A device counts by its first word alone | [`Engine::record_follow`] |
-//! | It starts from its own word, or from what the identity it holds came from | [`Engine::own_choices`] |
-//! | It follows nothing while it cannot tell where the identity it holds came from | [`OwnChoices::placed`] |
-//! | With no word, it starts from the highest-ranked replacement that names it | [`Engine::first_choice`] |
-//! | Only devices that one's own side names, and still does, count against it | [`Contest::voters`] |
-//! | Two replacements are contested where one leaves the other's maker out | [`Contest::is_contested`] |
-//! | A contested one is left for one that more than half of its roster followed | [`Contest::outvoted`] |
-//! | Else the one more devices followed stands, and the old order breaks a tie | [`Contest::outranked`] |
-//!
-//! The rules read transitions, words, and the identity this device holds. They read
-//! neither the revocation register nor the head, which both depend on the answer.
+//! | What a device follows is stored once, and read from there alone | [`Engine::next_identity`] |
+//! | It has what it made, or what its sponsor or its code gave it | [`Engine::steps_to_own_identity`] |
+//! | Else it takes the first that arrived | [`takes`] |
+//! | It takes none whose maker it knows to be removed | [`takes`] |
+//! | Only the person changes it | [`Engine::follow_identity`] |
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_crypto::identity_transition::{IdentityTransitionBody, IdentityTransitionSigs};
 use sunrise_crypto::{verify_identity_transition, DeviceCert};
+use sunrise_id::{EntityKind, EntityRef};
+use sunrise_storage::Db;
 
 use super::identity::SIBLING_ORDER_DESC;
-use super::{Engine, META_STREAM};
+use super::{Engine, EngineError, META_STREAM};
 use crate::bytes::{hex_short, to16, to32, to64};
-use crate::control_op::IdentityFollowPayload;
+use crate::commands::CommandResult;
 use crate::inner_op::{decode_inner_op, InnerOp};
+use crate::queries::IdentitySide;
 
 /// `identity_id`, or `device_id`.
 type Id = [u8; 16];
+/// An identity and its signing key.
+type Known = (Id, [u8; 32]);
 
-/// How many replacements of one identity [`Engine::first_choice`] reads the roster of.
-const MAX_FIRST_CHOICES: usize = 16;
+/// How many replacements of one identity a person is shown. A removed device can sign any
+/// number of them.
+const MAX_SHOWN: usize = 8;
 
-/// Where a replacement sorts in [`SIBLING_ORDER_DESC`], which is the order of the fields.
-///
-/// The ids are as wide as the row has them. Rust compares byte slices the way `SQLite`
-/// compares blobs.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct SiblingRank {
-    /// The vault-meta epoch the op was sealed under.
-    pub meta_epoch: i64,
-    /// The emitter's HLC physical half, as stored.
-    pub hlc_physical_ms: i64,
-    /// The emitter's HLC logical half: two ops in one millisecond still order.
-    pub hlc_logical: i64,
-    /// The device that signed the envelope.
-    pub emitter_device_id: Vec<u8>,
-    /// The successor, which is the table's primary key and makes the order total.
-    pub to_identity_id: Vec<u8>,
+/// A replacement that this device could take, in the order they arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Offered {
+    to: Id,
+    maker: Id,
 }
 
-/// One replacement of an identity, signed by that identity.
-#[derive(Debug, Clone)]
-struct Replacement {
-    to: Id,
-    to_pub: [u8; 32],
-    maker: Id,
-    rank: SiblingRank,
-    /// The devices it keeps. Empty for a row of the chain record, which has no roster.
-    keeps: BTreeSet<Id>,
-    /// Whether it is sealed to whoever holds the recovery code.
-    carries: bool,
+/// **The replacement a device takes that follows none of `offered`: the first that
+/// arrived, and none whose maker it knows to be removed.** It waits where that leaves
+/// none. What it made itself it takes whatever anybody says of it.
+fn takes(offered: &[Offered], me: &Id, removed: &BTreeSet<Id>) -> Option<Id> {
+    offered
+        .iter()
+        .find(|o| o.maker == *me || !removed.contains(&o.maker))
+        .map(|o| o.to)
+}
+
+/// The way from `start` that `next` gives. It ends, because no identity comes twice.
+fn way<T: Copy, E>(
+    start: T,
+    id: impl Fn(&T) -> Id,
+    mut next: impl FnMut(&T) -> Result<Option<T>, E>,
+) -> Result<Vec<T>, E> {
+    let mut seen = BTreeSet::from([id(&start)]);
+    let mut way = vec![start];
+    while let Some(to) = next(way.last().expect("it starts non-empty"))? {
+        if !seen.insert(id(&to)) {
+            break;
+        }
+        way.push(to);
+    }
+    Ok(way)
 }
 
 /// One replacement of the account identity that this device follows, as a person is told
@@ -80,280 +82,239 @@ pub(super) struct Followed {
     pub(super) at_ms: i64,
     /// Whether the recovery code of before no longer opens the account.
     pub(super) retired_code: bool,
-    /// Whether another device replaced the same identity, and one of the two leaves the
-    /// other's maker out. A person has to say which of them is theirs.
-    pub(super) contested: bool,
-}
-
-/// What this device itself says of the replacements it knows.
-pub(super) struct OwnChoices {
-    /// The replacement it followed first, by the identity that was replaced.
-    pub(super) of: BTreeMap<Id, Id>,
-    /// Whether the replacements lead from the account's first identity to the one this
-    /// device holds.
-    ///
-    /// A device paired after a replacement holds the new identity before it has that
-    /// replacement. Until then a replacement of the first identity can be one its
-    /// sponsor never followed, and it follows none.
-    placed: bool,
-}
-
-/// `mine`, the replacement this device starts from, against `other`.
-struct Contest<'a> {
-    mine: &'a Replacement,
-    other: &'a Replacement,
-    /// The devices `mine` names, without those a later replacement that this device
-    /// followed on from it left out.
-    still_kept: &'a BTreeSet<Id>,
-    /// The first word of each device on what replaced this identity.
-    words: &'a BTreeMap<Id, Id>,
-}
-
-impl Contest<'_> {
-    /// Whether this device leaves `mine` for `other`.
-    fn is_lost(&self) -> bool {
-        // A row of the chain record names nobody, so nothing can be said of it yet.
-        if self.mine.keeps.is_empty() || self.other.keeps.is_empty() {
-            return false;
-        }
-        if self.is_contested() {
-            self.outvoted()
-        } else {
-            self.outranked()
-        }
-    }
-
-    /// **Two replacements are contested where one leaves the other's maker out.** Then
-    /// one of the two may be of a device that was removed. Where each names the other's
-    /// maker, or both are sealed to the recovery code, their makers had not heard of
-    /// each other, and neither takes the account from anybody.
-    fn is_contested(&self) -> bool {
-        let both_kept = self.other.keeps.contains(&self.mine.maker)
-            && self.still_kept.contains(&self.other.maker);
-        let both_carry = self.mine.carries && self.other.carries;
-        !(both_kept || both_carry)
-    }
-
-    /// **The devices whose word counts for `other`**: those `mine` names, and that every
-    /// later replacement on this side kept. `other`'s roster counts nobody, since its
-    /// maker can name as many devices as it makes up.
-    fn voters(&self) -> usize {
-        self.still_kept
-            .iter()
-            .filter(|d| self.words.get(*d) == Some(&self.other.to))
-            .count()
-    }
-
-    /// **A contested replacement is left where more than half of the devices it names
-    /// followed the other one.** Its maker counts among them.
-    fn outvoted(&self) -> bool {
-        2 * self.voters() > self.mine.keeps.len()
-    }
-
-    /// **An uncontested replacement is left where more devices followed the other one**,
-    /// of those both name, and the old order breaks a tie. Never where more of the
-    /// devices `mine` names followed `mine`. Where nobody said a word, which is an account
-    /// of older builds, the old order alone decides, as it does for them.
-    fn outranked(&self) -> bool {
-        let followed = |to: &Id, among: &BTreeSet<Id>| {
-            let both = among.iter().filter(|d| self.other.keeps.contains(*d));
-            both.filter(|d| self.words.get(*d) == Some(to)).count()
-        };
-        let for_mine = self.mine.keeps.iter();
-        let for_mine = for_mine
-            .filter(|d| self.words.get(*d) == Some(&self.mine.to))
-            .count();
-        let voters = self.voters();
-        voters >= for_mine
-            && (followed(&self.other.to, self.still_kept), &self.other.rank)
-                > (followed(&self.mine.to, &self.mine.keeps), &self.mine.rank)
-    }
 }
 
 /// The columns [`replacement`] reads.
 const COLUMNS: &str = "to_identity_id, to_id_s_pub, to_id_d_pub, roster_digest, shares_digest,
-     prev_sig, next_sig, meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id, payload";
+     prev_sig, next_sig";
 
-/// The replacement in a row of [`COLUMNS`], where `from` signed it. `None` for a row
-/// nobody can have signed.
-fn replacement(
-    r: &rusqlite::Row<'_>,
-    from: &Id,
-    from_pub: &[u8; 32],
-) -> rusqlite::Result<Option<Replacement>> {
+/// The successor in a row of [`COLUMNS`], where `from` signed it. `None` for a row nobody
+/// can have signed.
+fn replacement(r: &rusqlite::Row<'_>, from: &Known) -> rusqlite::Result<Option<Known>> {
     let blob = |i: usize| r.get::<_, Vec<u8>>(i);
-    let rank = SiblingRank {
-        meta_epoch: r.get(7)?,
-        hlc_physical_ms: r.get(8)?,
-        hlc_logical: r.get(9)?,
-        emitter_device_id: blob(10)?,
-        to_identity_id: blob(0)?,
-    };
-    let link = (|| {
+    let row: Vec<Vec<u8>> = (0..7).map(blob).collect::<Result<_, _>>()?;
+    Ok((|| {
         let body = IdentityTransitionBody {
-            from_identity_id: *from,
-            to_identity_id: to16(&blob(0).ok()?)?,
-            to_id_s_pub: to32(&blob(1).ok()?)?,
-            to_id_d_pub: to32(&blob(2).ok()?)?,
-            roster_digest: to32(&blob(3).ok()?)?,
-            shares_digest: to32(&blob(4).ok()?)?,
+            from_identity_id: from.0,
+            to_identity_id: to16(&row[0])?,
+            to_id_s_pub: to32(&row[1])?,
+            to_id_d_pub: to32(&row[2])?,
+            roster_digest: to32(&row[3])?,
+            shares_digest: to32(&row[4])?,
         };
         let sigs = IdentityTransitionSigs {
-            prev_sig: to64(&blob(5).ok()?)?,
-            next_sig: to64(&blob(6).ok()?)?,
+            prev_sig: to64(&row[5])?,
+            next_sig: to64(&row[6])?,
         };
-        verify_identity_transition(&body, from_pub, &sigs).ok()?;
-        Some((body, to16(&rank.emitter_device_id)?))
-    })();
-    let Some((body, maker)) = link else {
-        return Ok(None);
-    };
-    let (keeps, carries) = roster_of(&blob(11)?);
-    Ok(Some(Replacement {
-        to: body.to_identity_id,
-        to_pub: body.to_id_s_pub,
-        maker,
-        rank,
-        keeps,
-        carries,
-    }))
+        verify_identity_transition(&body, &from.1, &sigs).ok()?;
+        Some((body.to_identity_id, body.to_id_s_pub))
+    })())
 }
 
 /// The replacement of `from` by `to`, where `from` signed it.
-fn replacement_to(
-    conn: &Connection,
-    from: &Id,
-    from_pub: &[u8; 32],
-    to: &Id,
-) -> rusqlite::Result<Option<Replacement>> {
+fn replacement_to(conn: &Connection, from: &Known, to: &Id) -> rusqlite::Result<Option<Known>> {
     conn.prepare(&format!(
         "SELECT {COLUMNS} FROM identity_transitions
          WHERE from_identity_id = ?1 AND to_identity_id = ?2"
     ))?
-    .query_row(params![&from[..], &to[..]], |r| {
-        replacement(r, from, from_pub)
-    })
+    .query_row(params![&from.0[..], &to[..]], |r| replacement(r, from))
     .optional()
     .map(Option::flatten)
 }
 
-/// The devices a stored transition names, and whether it is sealed to the recovery code.
-fn roster_of(payload: &[u8]) -> (BTreeSet<Id>, bool) {
-    let Ok(InnerOp::IdentityTransition(p)) = decode_inner_op(payload) else {
-        return (BTreeSet::new(), false);
-    };
-    let certs = p.roster.iter();
-    let named = certs.filter_map(|e| Some(DeviceCert::from_cbor(&e.cert).ok()?.body.device_id));
-    (named.collect(), p.identity_share.is_some())
+/// The identity that `to` replaced.
+fn replaced_by(conn: &Connection, to: &Id) -> rusqlite::Result<Option<Id>> {
+    let from: Option<Vec<u8>> = conn
+        .prepare("SELECT from_identity_id FROM identity_transitions WHERE to_identity_id = ?1")?
+        .query_row([&to[..]], |r| r.get(0))
+        .optional()?;
+    Ok(from.as_deref().and_then(to16))
+}
+
+/// The replacement of `from` that is stored as followed.
+fn stored_choice(conn: &Connection, from: &Id) -> rusqlite::Result<Option<Id>> {
+    let to: Option<Vec<u8>> = conn
+        .prepare("SELECT to_identity_id FROM identity_choices WHERE from_identity_id = ?1")?
+        .query_row([&from[..]], |r| r.get(0))
+        .optional()?;
+    Ok(to.as_deref().and_then(to16))
 }
 
 impl Engine {
-    /// The replacement of `from` this device follows, with its signing key.
+    /// The replacement of `from` that this device follows, with its signing key.
     ///
-    /// `seen` are the identities already on the chain, which cannot come again.
-    pub(super) fn followed_replacement(
+    /// `steps` is the way to the identity this device holds, for a vault that has not
+    /// stored it yet.
+    pub(super) fn next_identity(
+        conn: &Connection,
+        from: &Known,
+        steps: &[(Id, Id)],
+    ) -> rusqlite::Result<Option<Known>> {
+        let to = stored_choice(conn, &from.0)?
+            .or_else(|| steps.iter().find(|(f, _)| *f == from.0).map(|(_, to)| *to));
+        to.map_or(Ok(None), |to| replacement_to(conn, from, &to))
+    }
+
+    /// The identities from `genesis` that this device follows.
+    pub(super) fn followed_way(
         &self,
         conn: &Connection,
-        from: &Id,
-        from_pub: &[u8; 32],
-        own: &OwnChoices,
-        seen: &BTreeSet<Id>,
-    ) -> rusqlite::Result<Option<(Id, [u8; 32])>> {
-        let one = |to: &Id| -> rusqlite::Result<Option<Replacement>> {
-            if seen.contains(to) {
-                return Ok(None);
-            }
-            replacement_to(conn, from, from_pub, to)
+        genesis: Known,
+    ) -> rusqlite::Result<Vec<Known>> {
+        let steps = self
+            .steps_to_own_identity(conn, &genesis.0)?
+            .unwrap_or_default();
+        way(
+            genesis,
+            |known| known.0,
+            |from| Self::next_identity(conn, from, &steps),
+        )
+    }
+
+    /// Store what this device follows as far as it goes now: the way to the identity it
+    /// holds, and then what it takes of the replacements that are here.
+    pub(super) fn store_choices(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let genesis = self.fold_anchor(tx)?;
+        // A device paired after a replacement holds the new identity before it has that
+        // replacement. Until then one of the first identity can be one its sponsor never
+        // followed.
+        let Some(steps) = self.steps_to_own_identity(tx, &genesis.0)? else {
+            return Ok(());
         };
-        let mine = match own.of.get(from).map(one).transpose()?.flatten() {
-            Some(mine) => mine,
-            None if !own.placed => return Ok(None),
-            None => match self.first_choice(conn, from, from_pub, seen)? {
-                Some(first) => first,
-                None => return Ok(None),
-            },
-        };
-        let words = first_words(conn, from)?;
-        // Nobody else's word counts, so a replacement only others followed needs no look.
-        let mut others: BTreeSet<Id> = mine
-            .keeps
-            .iter()
-            .filter_map(|d| words.get(d).copied())
-            .collect();
-        if !others.remove(&mine.to) {
-            others.extend(Self::above(conn, from, &mine)?);
+        let mut choose = tx.prepare(
+            "INSERT OR IGNORE INTO identity_choices (from_identity_id, to_identity_id)
+             VALUES (?1, ?2)",
+        )?;
+        for (from, to) in steps {
+            choose.execute(params![&from[..], &to[..]])?;
         }
-        let mut best: Option<(usize, Replacement)> = None;
-        if !others.is_empty() {
-            let still_kept = Self::still_kept(conn, &mine, own)?;
-            for to in &others {
-                let Some(other) = one(to)? else { continue };
-                let contest = Contest {
-                    mine: &mine,
-                    other: &other,
-                    still_kept: &still_kept,
-                    words: &words,
-                };
-                let won = (contest.voters(), &other.rank);
-                let better = best.as_ref().is_none_or(|(n, b)| won > (*n, &b.rank));
-                if better && contest.is_lost() {
-                    best = Some((won.0, other));
+        let me = self.keychain.device_id();
+        loop {
+            let chain = self.followed_way(tx, genesis)?;
+            let at = chain.last().expect("it starts non-empty");
+            if stored_choice(tx, &at.0)?.is_some() {
+                return Ok(());
+            }
+            let mut offered = Self::offered(tx, &at.0)?;
+            offered.retain(|o| !chain.iter().any(|(id, _)| *id == o.to));
+            let mut removed = BTreeSet::new();
+            for maker in offered.iter().map(|o| o.maker).collect::<BTreeSet<_>>() {
+                if self.is_known_to_be_removed(tx, &maker)? {
+                    removed.insert(maker);
                 }
             }
+            // One that arrived before what it replaces was stored unproven.
+            let to = loop {
+                let Some(to) = takes(&offered, &me, &removed) else {
+                    return Ok(());
+                };
+                if replacement_to(tx, at, &to)?.is_some() {
+                    break to;
+                }
+                offered.retain(|o| o.to != to);
+            };
+            choose.execute(params![&at.0[..], &to[..]])?;
         }
-        let followed = best.map_or(mine, |(_, other)| other);
-        Ok(Some((followed.to, followed.to_pub)))
     }
 
-    /// The replacement of `from` to start from where this device has not said which it
-    /// followed: the highest-ranked one whose roster names it, or else the highest-ranked.
-    fn first_choice(
+    /// The stored replacements of `from`, in the order they arrived.
+    fn offered(conn: &Connection, from: &Id) -> rusqlite::Result<Vec<Offered>> {
+        let rows = conn
+            .prepare(&format!(
+                "SELECT to_identity_id, emitter_device_id FROM identity_transitions
+                 WHERE from_identity_id = ?1 ORDER BY arrived, {SIBLING_ORDER_DESC}"
+            ))?
+            .query_map([&from[..]], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .iter()
+            .filter_map(|(to, maker)| {
+                Some(Offered {
+                    to: to16(to)?,
+                    maker: to16(maker)?,
+                })
+            })
+            .collect())
+    }
+
+    /// Whether any removal this device ever believed names `device`.
+    pub(super) fn is_known_to_be_removed(
         &self,
         conn: &Connection,
-        from: &Id,
-        from_pub: &[u8; 32],
-        seen: &BTreeSet<Id>,
-    ) -> rusqlite::Result<Option<Replacement>> {
-        let me = self.keychain.device_id();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM identity_transitions
-             WHERE from_identity_id = ?1 ORDER BY {SIBLING_ORDER_DESC}"
-        ))?;
-        let mut rows = stmt.query([&from[..]])?;
-        let mut first = None;
-        let mut read = 0;
-        while let Some(r) = rows.next()? {
-            // One `from` did not sign costs whoever wrote it nothing, so it takes no place.
-            let Some(next) = replacement(r, from, from_pub)? else {
-                continue;
-            };
-            if seen.contains(&next.to) {
-                continue;
-            }
-            if next.keeps.contains(&me) {
-                return Ok(Some(next));
-            }
-            first.get_or_insert(next);
-            read += 1;
-            if read == MAX_FIRST_CHOICES {
-                break;
-            }
-        }
-        Ok(first)
+        device: &Id,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.is_revoked(conn, device)? || self.is_read_bounded(conn, device)?)
     }
 
-    /// The highest-ranked replacements of `from` that rank above `mine`.
-    fn above(conn: &Connection, from: &Id, mine: &Replacement) -> rusqlite::Result<Vec<Id>> {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT to_identity_id FROM identity_transitions
-             WHERE from_identity_id = ?1 ORDER BY {SIBLING_ORDER_DESC} LIMIT ?2"
-        ))?;
-        let limit = i64::try_from(MAX_FIRST_CHOICES).unwrap_or(i64::MAX);
-        let ids = stmt
-            .query_map(params![&from[..], limit], |r| r.get::<_, Vec<u8>>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let ids = ids.iter().filter_map(|id| to16(id));
-        Ok(ids.take_while(|id| *id != mine.to).collect())
+    /// Follow the way that leads to `to` instead of the one this device follows: **the
+    /// person's choice, and the only thing that changes one.**
+    ///
+    /// # Errors
+    /// [`EngineError::NotFound`] where no replacement that the account's identities signed
+    /// leads to `to`, and storage failures.
+    pub(super) fn follow_identity(
+        &self,
+        db: &mut Db,
+        to: EntityRef,
+    ) -> Result<CommandResult, EngineError> {
+        let target = *to.bytes();
+        let unknown = || EngineError::NotFound(format!("identity {}", hex_short(&target)));
+        let left_one = db
+            .with_tx(|tx| {
+                let before = self.chain_identities(tx)?;
+                let mut steps = Vec::new();
+                let mut at = target;
+                while let Some(from) = replaced_by(tx, &at)?.filter(|_| at != before[0].0) {
+                    if steps.iter().any(|(_, to)| *to == at) {
+                        break;
+                    }
+                    steps.push((from, at));
+                    at = from;
+                }
+                let mut on = before[0];
+                if at != on.0 || steps.is_empty() {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+                for (from, to) in steps.into_iter().rev() {
+                    on = replacement_to(tx, &on, &to)?
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    if to != target && stored_choice(tx, &from)? == Some(to) {
+                        continue;
+                    }
+                    // Whoever chooses here has seen what is here.
+                    tx.execute(
+                        "INSERT OR REPLACE INTO identity_choices
+                     (from_identity_id, to_identity_id, answered)
+                     SELECT ?1, ?2, max(arrived) FROM identity_transitions
+                     WHERE from_identity_id = ?1",
+                        params![&from[..], &to[..]],
+                    )?;
+                }
+                tracing::warn!(
+                ev = "core.identity.replacement_chosen",
+                head_h = hex_short(&target),
+                "the person chose which replacement of the account identity this device follows"
+            );
+                self.follow_the_chain(tx, &before)?;
+                let after = self.chain_identities(tx)?;
+                Ok(before
+                    .iter()
+                    .any(|(id, _)| !after.iter().any(|(on, _)| on == id)))
+            })
+            .map_err(|e| match e {
+                sunrise_storage::DbError::Sqlite(rusqlite::Error::QueryReturnedNoRows) => unknown(),
+                other => EngineError::Storage(other),
+            })?;
+        Ok(CommandResult::new(
+            EntityRef::new(EntityKind::Identity, target),
+            None,
+            [0u8; 16],
+            0,
+        )
+        // A code made while this device followed the other opens nothing now.
+        .with_recovery_code_retired(left_one))
     }
 
     /// The replacements this device follows, in order, for a person to read.
@@ -361,224 +322,144 @@ impl Engine {
         &self,
         conn: &Connection,
     ) -> rusqlite::Result<Vec<Followed>> {
+        let mut stmt = conn.prepare(
+            "SELECT emitter_device_id, hlc_physical_ms, payload
+             FROM identity_transitions WHERE to_identity_id = ?1",
+        )?;
         let chain = self.chain_identities(conn)?;
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM identity_transitions
-             WHERE from_identity_id = ?1 ORDER BY {SIBLING_ORDER_DESC}"
-        ))?;
+        let rows = chain.iter().skip(1).map(|(to, _)| {
+            stmt.query_row([&to[..]], |r| {
+                let payload: Vec<u8> = r.get(2)?;
+                Ok(Followed {
+                    to: *to,
+                    maker: to16(&r.get::<_, Vec<u8>>(0)?).unwrap_or_default(),
+                    at_ms: r.get(1)?,
+                    retired_code: !carries(&payload),
+                })
+            })
+        });
+        rows.collect()
+    }
+
+    /// **The replacements that compete with one this device follows, and those it waits
+    /// with**, for the person to choose from, each beside the one that is followed. Not
+    /// those the person has chosen between.
+    ///
+    /// Every one is of an identity on the chain, whose signature was checked when it was
+    /// stored. [`MAX_SHOWN`] of each identity are shown, the first of each maker before
+    /// others.
+    pub(crate) fn identity_sides(&self, conn: &Connection) -> rusqlite::Result<Vec<IdentitySide>> {
+        let mut rivals = conn.prepare(
+            "SELECT to_identity_id
+             FROM (SELECT to_identity_id, arrived, row_number() OVER
+                       (PARTITION BY emitter_device_id ORDER BY arrived, to_identity_id) AS nth
+                   FROM identity_transitions
+                   WHERE from_identity_id = ?1 AND to_identity_id IS NOT ?2
+                     AND arrived > ifnull((SELECT answered FROM identity_choices
+                                           WHERE from_identity_id = ?1), -1))
+             ORDER BY nth, arrived, to_identity_id LIMIT ?3",
+        )?;
+        let chain = self.chain_identities(conn)?;
         let mut out = Vec::new();
-        for link in chain.windows(2) {
-            let ((from, from_pub), (to, _)) = (link[0], link[1]);
-            let Some(mine) = replacement_to(conn, &from, &from_pub, &to)? else {
+        for (at, (from, _)) in chain.iter().enumerate() {
+            let followed = chain.get(at + 1).map(|(to, _)| *to);
+            let limit = i64::try_from(MAX_SHOWN).unwrap_or(i64::MAX);
+            let found = rivals
+                .query_map(
+                    params![&from[..], followed.map(|f| f.to_vec()), limit],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if found.is_empty() {
                 continue;
-            };
-            let words = BTreeMap::new();
-            let mut contested = false;
-            let mut rivals = stmt.query([&from[..]])?;
-            while let Some(r) = rivals.next()? {
-                let Some(other) = replacement(r, &from, &from_pub)?.filter(|r| r.to != to) else {
-                    continue;
-                };
-                let contest = Contest {
-                    mine: &mine,
-                    other: &other,
-                    still_kept: &mine.keeps,
-                    words: &words,
-                };
-                // A row of the chain record says nothing of whom it keeps.
-                if !mine.keeps.is_empty() && !other.keeps.is_empty() && contest.is_contested() {
-                    contested = true;
-                    break;
-                }
             }
-            out.push(Followed {
-                to,
-                maker: mine.maker,
-                at_ms: mine.rank.hlc_physical_ms,
-                retired_code: !mine.carries,
-                contested,
-            });
+            for to in followed
+                .into_iter()
+                .chain(found.iter().filter_map(|to| to16(to)))
+            {
+                out.push(self.identity_side(conn, from, &to, followed == Some(to))?);
+            }
         }
         Ok(out)
     }
 
-    /// The devices `mine` names, without those that the last replacement this device
-    /// itself followed on from it leaves out.
-    ///
-    /// A device removed later is one no word of may bring `mine` down.
-    fn still_kept(
-        conn: &Connection,
-        mine: &Replacement,
-        own: &OwnChoices,
-    ) -> rusqlite::Result<BTreeSet<Id>> {
-        let mut kept = mine.keeps.clone();
-        let mut at = mine.to;
-        let mut seen = BTreeSet::from([at]);
-        while let Some(next) = own.of.get(&at).filter(|next| seen.insert(**next)) {
-            let (named, _) =
-                payload_of(conn, next)?.map_or_else(Default::default, |p| roster_of(&p));
-            if !named.is_empty() {
-                kept = mine.keeps.intersection(&named).copied().collect();
-            }
-            at = *next;
-        }
-        Ok(kept)
-    }
-
-    /// What this device followed: its own first words, and the replacements that lead to
-    /// the identity it holds where it has not said a word.
-    ///
-    /// A device paired after a replacement, and a vault restored from the code, hold an
-    /// identity they never said they followed. Whoever let them in stood behind it.
-    pub(super) fn own_choices(
+    /// What a person is told of the replacement of `from` by `to`.
+    fn identity_side(
         &self,
         conn: &Connection,
-        genesis: &Id,
-    ) -> rusqlite::Result<OwnChoices> {
-        let steps = self.steps_to_own_identity(conn, genesis)?;
-        let placed = steps.is_some();
-        let mut of: BTreeMap<Id, Id> = steps.into_iter().flatten().collect();
-        let me = self.keychain.device_id();
-        let mut stmt = conn.prepare(
-            "SELECT from_identity_id, to_identity_id FROM identity_follows WHERE device_id = ?1",
+        from: &Id,
+        to: &Id,
+        followed: bool,
+    ) -> rusqlite::Result<IdentitySide> {
+        let (maker, made_at, payload): (Vec<u8>, i64, Vec<u8>) = conn.query_row(
+            "SELECT emitter_device_id, hlc_physical_ms, payload
+             FROM identity_transitions WHERE to_identity_id = ?1",
+            [&to[..]],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let said = stmt
-            .query_map([&me[..]], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        of.extend(
-            said.iter()
-                .filter_map(|(from, to)| Some((to16(from)?, to16(to)?))),
-        );
-        Ok(OwnChoices { of, placed })
+        let maker = to16(&maker).unwrap_or_default();
+        let roster = roster_of(&payload);
+        // The maker writes the names in the roster, so only one that this device has from
+        // elsewhere is said.
+        let mut devices = Vec::new();
+        for id in &roster {
+            devices.extend(super::notify::name_of(conn, id)?);
+        }
+        Ok(IdentitySide {
+            replaced_identity_id: *from,
+            identity_id: *to,
+            maker,
+            maker_name: super::notify::name_of(conn, &maker)?,
+            maker_removed: self.is_known_to_be_removed(conn, &maker)?,
+            made_at_ms: u64::try_from(made_at).unwrap_or(0),
+            names_this_device: roster.contains(&self.keychain.device_id()),
+            unknown_devices: roster.len() - devices.len(),
+            devices,
+            followed,
+        })
     }
 
     /// Each replacement from `genesis` to the identity this device holds, as
     /// `(from, to)`; `None` where one of them is not here yet.
+    ///
+    /// A device paired after a replacement, and a vault restored from the code, hold an
+    /// identity they never took. Whoever let them in stood behind it.
     fn steps_to_own_identity(
         &self,
         conn: &Connection,
         genesis: &Id,
     ) -> rusqlite::Result<Option<Vec<(Id, Id)>>> {
-        let mut at = self.keychain.identity_id();
-        let mut seen = BTreeSet::from([at]);
-        let mut steps = Vec::new();
-        let mut before = conn.prepare(
-            "SELECT from_identity_id FROM identity_transitions WHERE to_identity_id = ?1",
+        let held = self.keychain.identity_id();
+        let steps = way(
+            held,
+            |id| *id,
+            |at| {
+                if at == genesis {
+                    Ok::<_, rusqlite::Error>(None)
+                } else {
+                    replaced_by(conn, at)
+                }
+            },
         )?;
-        while at != *genesis {
-            let from: Option<Vec<u8>> = before.query_row([&at[..]], |r| r.get(0)).optional()?;
-            let Some(from) = from.as_deref().and_then(to16).filter(|id| seen.insert(*id)) else {
-                return Ok(None);
-            };
-            steps.push((from, at));
-            at = from;
-        }
-        steps.reverse();
-        Ok(Some(steps))
-    }
-
-    /// Tell the account which replacements this device followed, once for each identity
-    /// that was replaced.
-    ///
-    /// Said for the whole way to the identity it holds, so a device that was updated says
-    /// at once what it had followed before there was such a word, and a device paired
-    /// later stands behind what its sponsor followed.
-    pub(super) fn say_what_it_follows(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
-        #[cfg(test)]
-        if self.keychain.is_older_build() {
-            return Ok(());
-        }
-        let genesis = self.fold_anchor(tx)?.0;
-        let Some(steps) = self.steps_to_own_identity(tx, &genesis)? else {
-            return Ok(());
-        };
-        let me = self.keychain.device_id();
-        for (from, to) in steps {
-            let said: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM identity_follows
-                                WHERE from_identity_id = ?1 AND device_id = ?2)",
-                params![&from[..], &me[..]],
-                |r| r.get(0),
-            )?;
-            if said {
-                continue;
-            }
-            let now_ms = self.clock.now_ms();
-            // The one vault-meta key every device has, whichever replacement it followed.
-            let seal_under = self.revocation_key(tx, now_ms)?;
-            let seq = self.next_seq_tx(tx, &META_STREAM)?;
-            let word = IdentityFollowPayload {
-                from_identity_id: from,
-                to_identity_id: to,
-                unknown: sunrise_domain::Unknowns::new(),
-            };
-            Self::record_follow(tx, &me, seq, &word)?;
-            self.emit_control_op(
-                tx,
-                &InnerOp::IdentityFollow(word),
-                now_ms,
-                Some(&seal_under),
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Take another device's word on what it followed, and move to the replacement that
-    /// decides for, if it does.
-    pub(super) fn hear_follow(
-        &self,
-        tx: &Transaction<'_>,
-        sender: &Id,
-        seq: u64,
-        word: &IdentityFollowPayload,
-    ) -> rusqlite::Result<()> {
-        let before = self.chain_identities(tx)?;
-        if Self::record_follow(tx, sender, seq, word)? && self.chain_identities(tx)? != before {
-            self.follow_the_chain(tx, &before)?;
-        }
-        Ok(())
-    }
-
-    /// Keep `word` where it is `device`'s **first** on that identity: the one at the
-    /// lowest `seq` of its own log. Returns whether it is now what `device` says.
-    ///
-    /// The log cannot be written into below its end, so a removed device cannot bring an
-    /// earlier word than the one the account heard, and a relay that holds the first back
-    /// only delays it.
-    pub(super) fn record_follow(
-        tx: &Transaction<'_>,
-        device: &Id,
-        seq: u64,
-        word: &IdentityFollowPayload,
-    ) -> rusqlite::Result<bool> {
-        let changed = tx.execute(
-            "INSERT INTO identity_follows (from_identity_id, device_id, to_identity_id, seq)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (from_identity_id, device_id) DO UPDATE
-             SET to_identity_id = excluded.to_identity_id, seq = excluded.seq
-             WHERE excluded.seq < identity_follows.seq",
-            params![
-                &word.from_identity_id[..],
-                &device[..],
-                &word.to_identity_id[..],
-                i64::try_from(seq).unwrap_or(i64::MAX),
-            ],
-        )?;
-        Ok(changed > 0)
+        Ok((steps.last() == Some(genesis)).then(|| {
+            steps
+                .windows(2)
+                .rev()
+                .map(|step| (step[1], step[0]))
+                .collect()
+        }))
     }
 
     /// Bring everything that hangs on the account's identity in step with the chain,
     /// where it was `before`.
     ///
     /// The roster of each replacement that is on the chain now and was not is applied in
-    /// order. One that lost at first was stored and its roster was not applied, so the
-    /// devices it certified are recorded when it wins.
+    /// order. One that this device does not follow is stored and its roster not applied,
+    /// so the devices it certified are recorded when the person chooses it.
     pub(super) fn follow_the_chain(
         &self,
         tx: &Transaction<'_>,
-        before: &[(Id, [u8; 32])],
+        before: &[Known],
     ) -> rusqlite::Result<()> {
         let had: BTreeSet<Id> = before.iter().map(|(id, _)| *id).collect();
         self.recompute_identity_head(tx)?;
@@ -595,16 +476,8 @@ impl Engine {
                 Self::apply_roster_of(tx, &chain, at)?;
             }
         }
-        if before
-            .iter()
-            .any(|(id, _)| !chain.iter().any(|(on, _)| on == id))
-        {
-            tracing::warn!(
-                ev = "core.identity.replacement_changed",
-                head_h = hex_short(&chain[chain.len() - 1].0),
-                "more of the account's devices followed another replacement of the account \
-                 identity, so this device left the one it had followed"
-            );
+        let left = |(id, _): &Known| !chain.iter().any(|(on, _)| on == id);
+        if before.iter().any(left) {
             self.read_certs_again(tx, &chain, &had)?;
         }
         Ok(())
@@ -615,7 +488,7 @@ impl Engine {
     fn read_certs_again(
         &self,
         tx: &Transaction<'_>,
-        chain: &[(Id, [u8; 32])],
+        chain: &[Known],
         had: &BTreeSet<Id>,
     ) -> rusqlite::Result<()> {
         let place = |id: &Id| chain.iter().position(|(on, _)| on == id);
@@ -633,8 +506,7 @@ impl Engine {
             .query_map([&META_STREAM[..]], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (envelope, under) in logged {
-            let Some(op @ InnerOp::DeviceCertPublish(_)) = self.open_logged_op(&signers, &envelope)
-            else {
+            let Some(op) = self.open_logged_op(&signers, &envelope) else {
                 continue;
             };
             let InnerOp::DeviceCertPublish(bytes) = &op else {
@@ -669,39 +541,41 @@ impl Engine {
     /// [`Self::apply_roster`] with the roster of `chain[at]`.
     pub(super) fn apply_roster_of(
         tx: &Transaction<'_>,
-        chain: &[(Id, [u8; 32])],
+        chain: &[Known],
         at: usize,
     ) -> rusqlite::Result<()> {
         let to = &chain[at].0;
-        if let Some(payload) = payload_of(tx, to)? {
-            if let Ok(InnerOp::IdentityTransition(p)) = decode_inner_op(&payload) {
-                let later: BTreeSet<Id> = chain[at + 1..].iter().map(|(id, _)| *id).collect();
-                Self::apply_roster(tx, &p.roster, to, &later)?;
-            }
+        let payload: Option<Vec<u8>> = tx
+            .prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?
+            .query_row([&to[..]], |r| r.get(0))
+            .optional()?;
+        if let Some(Ok(InnerOp::IdentityTransition(p))) = payload.map(|p| decode_inner_op(&p)) {
+            let later: BTreeSet<Id> = chain[at + 1..].iter().map(|(id, _)| *id).collect();
+            Self::apply_roster(tx, &p.roster, to, &later)?;
         }
         Ok(())
     }
 }
 
-/// The payload of the transition to `to`.
-fn payload_of(conn: &Connection, to: &Id) -> rusqlite::Result<Option<Vec<u8>>> {
-    conn.prepare("SELECT payload FROM identity_transitions WHERE to_identity_id = ?1")?
-        .query_row([&to[..]], |r| r.get(0))
-        .optional()
+/// Whether a stored transition is sealed to whoever holds the recovery code.
+pub(super) fn carries(payload: &[u8]) -> bool {
+    matches!(
+        decode_inner_op(payload),
+        Ok(InnerOp::IdentityTransition(p)) if p.identity_share.is_some()
+    )
 }
 
-/// The first word of each device on what replaced `from`.
-fn first_words(conn: &Connection, from: &Id) -> rusqlite::Result<BTreeMap<Id, Id>> {
-    let mut stmt = conn.prepare(
-        "SELECT device_id, to_identity_id FROM identity_follows WHERE from_identity_id = ?1",
-    )?;
-    let rows = stmt
-        .query_map([&from[..]], |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
+/// The devices a stored transition names.
+fn roster_of(payload: &[u8]) -> Vec<Id> {
+    let Ok(InnerOp::IdentityTransition(p)) = decode_inner_op(payload) else {
+        return Vec::new();
+    };
+    p.roster
         .iter()
-        .filter_map(|(device, to)| Some((to16(device)?, to16(to)?)))
-        .collect())
+        .filter_map(|e| DeviceCert::from_cbor(&e.cert).ok())
+        .map(|cert| cert.body.device_id)
+        .collect()
 }
+
+#[cfg(test)]
+mod model;

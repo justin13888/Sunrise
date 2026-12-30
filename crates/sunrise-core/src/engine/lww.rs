@@ -274,8 +274,7 @@ pub(super) fn materialize_member(
         | InnerOp::StreamWriterCert(_)
         | InnerOp::StreamShareGrant(_)
         | InnerOp::DeviceReadBound(_)
-        | InnerOp::DeviceKeyRequest(_)
-        | InnerOp::IdentityFollow(_) => {}
+        | InnerOp::DeviceKeyRequest(_) => {}
     }
     Ok(())
 }

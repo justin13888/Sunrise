@@ -904,6 +904,39 @@ pub struct ContextRow {
     pub task_count: u64,
 }
 
+/// One of several replacements of one account identity (ADR-0089).
+///
+/// Whoever holds the secret of the replaced identity can make one, a device that was
+/// removed included. [`crate::Command::FollowIdentity`] is how the person chooses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentitySide {
+    /// The identity that was replaced.
+    #[serde(with = "serde_bytes")]
+    pub replaced_identity_id: [u8; 16],
+    /// The one it was replaced by.
+    #[serde(with = "serde_bytes")]
+    pub identity_id: [u8; 16],
+    /// The device that made this replacement.
+    #[serde(with = "serde_bytes")]
+    pub maker: [u8; 16],
+    /// That device's name, where this one knows it.
+    pub maker_name: Option<String>,
+    /// Whether this device knows that the maker was removed. A client then says so and
+    /// does not offer this one in a single step.
+    pub maker_removed: bool,
+    /// When, by the maker's clock, epoch ms.
+    pub made_at_ms: u64,
+    /// The names of the devices it keeps, of those this device knows.
+    pub devices: Vec<String>,
+    /// How many more devices it keeps, which this device does not know.
+    pub unknown_devices: usize,
+    /// Whether it keeps this device. Where it does not, this device has to be paired
+    /// again after it is chosen.
+    pub names_this_device: bool,
+    /// Whether this device follows it now.
+    pub followed: bool,
+}
+
 /// The account's identity chain, as one replica folds it (ADR-0032).
 ///
 /// Everything here is derived from the op set on this replica and nothing is
@@ -945,10 +978,9 @@ pub struct IdentityStatus {
     pub this_device_is_current: bool,
     /// The device that made the identity in force, `None` where it is the first one.
     pub replaced_by: Option<[u8; 16]>,
-    /// Whether another device replaced the same identity too, and one of the two leaves
-    /// the other out (ADR-0089). A person who removed the device in
-    /// [`Self::replaced_by`] removes this one and pairs it again.
-    pub replacement_contested: bool,
+    /// The replacements of the identity that the person has to choose between, each beside
+    /// the one this device follows (ADR-0089). Empty where there is nothing to choose.
+    pub sides: Vec<IdentitySide>,
     /// Whether this device holds `ID_D_priv` and can therefore seal a recovery
     /// blob.
     ///
@@ -1104,4 +1136,13 @@ pub struct DeviceRow {
     /// revocation on a device that no longer holds the identity in force.
     #[serde(default)]
     pub withdrawable: bool,
+    /// Whether removing this device from here leaves the account identity as it is, and
+    /// the device may hold its secret (ADR-0089 §5). A client says before the removal that
+    /// it has to be finished on a device that can replace the identity.
+    #[serde(default)]
+    pub removal_leaves_identity: bool,
+    /// Whether this device was removed, the account identity does not shut it out, and
+    /// this device can replace that by removing it again.
+    #[serde(default)]
+    pub removal_unfinished: bool,
 }

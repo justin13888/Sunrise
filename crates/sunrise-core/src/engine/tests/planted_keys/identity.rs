@@ -34,19 +34,22 @@ pub(super) fn with_a_restored_vault() -> Vec<Node> {
 /// `account(count)` and, last, a vault that holds the identity too.
 pub(super) fn restored_beside(count: u8) -> Vec<Node> {
     let mut n = account(count);
-    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
-    let mut restored = Node::new(engine_random_keys(ROOT, [9; 32], clock));
-    let plan = plan_of(&mut n[LAPTOP]);
-    let bundle = n[LAPTOP].e.seal_key_bundle(&plan).unwrap();
-    restored
-        .e
-        .apply_key_bundle(&mut restored.db, &bundle)
-        .unwrap();
+    let mut restored = holds_the_laptops_identity(&mut n, 9);
     restored.e.publish_device_cert(&mut restored.db).unwrap();
     restored.e.advertise_features(&mut restored.db).unwrap();
     n.push(restored);
     settle_with(&mut n, false);
     n
+}
+
+/// A vault with the identity the laptop holds now, that nobody knows of.
+pub(super) fn holds_the_laptops_identity(n: &mut [Node], seed: u8) -> Node {
+    let clock = Arc::new(FakeClock(PLMutex::new(T0)));
+    let mut vault = Node::new(engine_random_keys(ROOT, [seed; 32], clock));
+    let plan = plan_of(&mut n[LAPTOP]);
+    let bundle = n[LAPTOP].e.seal_key_bundle(&plan).unwrap();
+    vault.e.apply_key_bundle(&mut vault.db, &bundle).unwrap();
+    vault
 }
 
 /// Everything N wrote but the ops of `kinds`, in its order.

@@ -210,9 +210,8 @@ pub(super) const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("shut_out_identities", Source),
         // When a key was last asked for, by this device or by another (ADR-0088).
         ("key_requests", Source),
-        // Which replacement each device followed first, and which devices this one
-        // paired (ADR-0089).
-        ("identity_follows", Source),
+        // Which replacement this device follows, and which devices it paired (ADR-0089).
+        ("identity_choices", Source),
         ("paired_here", Source),
         // Both read by nothing since migration 0068, and kept.
         ("stream_key_senders", Source),

@@ -366,13 +366,11 @@ pub(super) const ROWS: &[SeedRow] = &[
         ],
     },
     SeedRow {
-        // 0071: the laptop followed a replacement of the identity.
-        table: "identity_follows",
+        // 0071: this device follows a replacement of the identity.
+        table: "identity_choices",
         values: &[
             ("from_identity_id", B(&IDENTITY_ID)),
-            ("device_id", B(&DEVICE_LAPTOP)),
             ("to_identity_id", B(&NEXT_IDENTITY)),
-            ("seq", I(9)),
         ],
     },
     SeedRow {

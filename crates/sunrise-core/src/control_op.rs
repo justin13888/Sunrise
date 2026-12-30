@@ -395,26 +395,6 @@ pub struct DeviceKeyRequestPayload {
     pub unknown: sunrise_domain::Unknowns,
 }
 
-/// The sender adopted `to_identity_id` as the replacement of `from_identity_id`
-/// (ADR-0089, `DOC_SCHEMA_V = 43`).
-///
-/// Where one account identity has several replacements, what the devices followed first
-/// decides between them, and nobody else can write a device's word: the authenticated
-/// envelope names the sender. It is sealed under the vault-meta genesis, so that every
-/// device of the account reads it whichever replacement it followed itself.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct IdentityFollowPayload {
-    /// The identity that was replaced.
-    #[serde(with = "serde_bytes")]
-    pub from_identity_id: [u8; 16],
-    /// The replacement the sender adopted.
-    #[serde(with = "serde_bytes")]
-    pub to_identity_id: [u8; 16],
-    /// Fields this build does not know, kept byte for byte.
-    #[serde(flatten)]
-    pub unknown: sunrise_domain::Unknowns,
-}
-
 /// The most keys one [`DeviceKeyRequestPayload`] names.
 pub const MAX_WANTED_KEYS: usize = 64;
 
@@ -833,11 +813,6 @@ sunrise_id::describe_value_types! {
             stream_id: [u8; 16];
             epoch: u32;
         }
-        IdentityFollowPayload {
-            from_identity_id: [u8; 16];
-            to_identity_id: [u8; 16];
-            ..unknown
-        }
         RosterEntry {
             cert: Vec<u8>;
         }
@@ -985,7 +960,6 @@ op_payloads! {
     StreamShareGrant(StreamShareGrantPayload),
     DeviceReadBound(DeviceReadBoundPayload),
     DeviceKeyRequest(DeviceKeyRequestPayload),
-    IdentityFollow(IdentityFollowPayload),
 }
 
 #[cfg(test)]
@@ -1195,20 +1169,6 @@ mod tests {
         );
     }
 
-    /// The followed replacement's record (ADR-0089).
-    #[test]
-    fn the_identity_follow_payload_writes_its_described_names() {
-        assert_wire_names(
-            "IdentityFollowPayload",
-            &IdentityFollowPayload {
-                from_identity_id: [1u8; 16],
-                to_identity_id: [2u8; 16],
-                unknown: Unknowns::new(),
-            },
-            &[],
-        );
-    }
-
     /// The share families' records, beside the test above.
     #[test]
     fn share_payload_records_write_their_described_names() {
@@ -1288,7 +1248,6 @@ mod tests {
             "DeviceReadBoundPayload",
             "DeviceKeyRequestPayload",
             "WantedKey",
-            "IdentityFollowPayload",
             "IdentityTransitionPayload",
             "RosterEntry",
             "KeyShare",

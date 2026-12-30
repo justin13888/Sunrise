@@ -950,14 +950,14 @@ const JSON_OBJECTS: &[JsonObject] = &[
         "/0",
         "{id, nickname, platform, this_device, revoked, read_bounded, current, \
              admitted_after_revocation, revoked_by_authority, withdrawable, \
-             removal_retires_code}",
+             removal_retires_code, removal_leaves_identity, removal_unfinished}",
         PLAIN,
     ),
     (
         &["identity"],
         "",
         "{account, current, rotations, this_device_is_current, holds_recovery_key, \
-             can_sponsor, replaced_by, replacement_contested}",
+             can_sponsor, replaced_by, sides}",
         PLAIN,
     ),
     (
@@ -1153,6 +1153,43 @@ fn a_row_of_the_page_is_read_as_every_command_it_names() {
     assert_eq!(of(&["review", "daily"]).as_deref(), Some("review daily"));
     assert_eq!(of(&["review"]).as_deref(), Some("review"));
     assert_eq!(of(&["stream", "Home"]), None);
+}
+
+/// `identity sides` prints what the page documents. One device alone has nothing to choose
+/// between, so the row is made here.
+#[test]
+fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
+    const SIDE: &str = "{id, replaced, maker, maker_name, maker_removed, made_at_ms, devices, \
+         unknown_devices, names_this_device, followed}";
+    assert!(
+        json_contract().contains(SIDE),
+        "the page does not document {SIDE}"
+    );
+    let row = sunrise_cli::json::identity_side(&sunrise_core::queries::IdentitySide {
+        replaced_identity_id: [1; 16],
+        identity_id: [2; 16],
+        maker: [3; 16],
+        maker_name: None,
+        maker_removed: true,
+        made_at_ms: 4,
+        devices: vec!["Phone".into()],
+        unknown_devices: 1,
+        names_this_device: true,
+        followed: false,
+    });
+    let printed: BTreeSet<String> = row
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(printed, documented_keys(SIDE));
+
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        json_of(dir.path(), &["identity", "sides"]),
+        serde_json::json!([])
+    );
 }
 
 /// §JSON output is a contract: a name is added, never renamed or removed, and

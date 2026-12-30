@@ -166,6 +166,49 @@ pub fn notification_prefixes() -> NotificationPrefixes {
     }
 }
 
+/// See [`sunrise_client_core::reminders::IdentityNotice`]: the parts of a sentence that
+/// the client writes from its catalog.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum IdentityNotice {
+    /// `by` replaced the account identity.
+    Replaced {
+        /// The device's name, where it is known.
+        by: Option<String>,
+    },
+    /// There are several replacements to choose from.
+    Contested {
+        /// Who made the one this device does not follow, where that is known.
+        by: Option<String>,
+        /// Whether that was this device.
+        this_device: bool,
+    },
+    /// `by` was removed and replaced the identity. This device did not take that.
+    Refused {
+        /// The device's name, where it is known.
+        by: Option<String>,
+    },
+    /// `device` was removed and may hold the identity's secret still.
+    RemovalUnfinished {
+        /// The device's name, where it is known.
+        device: Option<String>,
+    },
+}
+
+impl From<plan::IdentityNotice> for IdentityNotice {
+    fn from(n: plan::IdentityNotice) -> Self {
+        match n {
+            plan::IdentityNotice::Replaced { by } => Self::Replaced { by },
+            plan::IdentityNotice::Contested { by, this_device } => {
+                Self::Contested { by, this_device }
+            }
+            plan::IdentityNotice::Refused { by } => Self::Refused { by },
+            plan::IdentityNotice::RemovalUnfinished { device } => {
+                Self::RemovalUnfinished { device }
+            }
+        }
+    }
+}
+
 /// See [`sunrise_client_core::reminders::PlannedNotification`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PlannedNotificationItem {
@@ -184,6 +227,8 @@ pub struct PlannedNotificationItem {
     pub title: String,
     /// The line under it, in English; empty when the title says everything.
     pub body: String,
+    /// Where present, the title and the line are empty and the client writes them.
+    pub notice: Option<IdentityNotice>,
     /// The task, block, session or device it is about.
     pub entity: Option<EntityRef>,
     /// A name it carries: a device's nickname, a zone.
@@ -213,6 +258,7 @@ impl From<plan::PlannedNotification> for PlannedNotificationItem {
             occurrence: n.occurrence,
             title: n.title,
             body: n.body,
+            notice: n.notice.map(IdentityNotice::from),
             entity: n.entity,
             subject: n.subject,
             count: n.count,

@@ -1330,7 +1330,7 @@ pub(super) fn ops_run_end(
 ///
 /// The first. `crates/sunrise-core/src/engine/sync.rs:912#try_control_op` hands a
 /// `device_revoke` to
-/// `crates/sunrise-core/src/engine/revocation.rs:1543#apply_device_revoke`,
+/// `crates/sunrise-core/src/engine/revocation.rs:1546#apply_device_revoke`,
 /// which refuses one naming its own sender — logging
 /// `core.device.revoke_refused` with `reason = "self"` — and writes no
 /// register row. That event has a second emitter at

@@ -324,8 +324,8 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         id: 71,
-        name: "identity_follows",
-        sql: include_str!("../migrations/0071_identity_follows.sql"),
+        name: "identity_choices",
+        sql: include_str!("../migrations/0071_identity_choices.sql"),
     },
 ];
 

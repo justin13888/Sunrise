@@ -220,91 +220,6 @@ fn a_transition_naming_more_devices_than_the_cap_is_refused() {
     assert_eq!(ea.current_identity(dba.conn()).unwrap().identity_id, to);
 }
 
-/// **[`SiblingRank`] and [`SIBLING_ORDER_DESC`] are the same order.**
-///
-/// A tie between two replacements is broken in Rust, over a `derive(Ord)` whose field
-/// order is the comparison, and a device that has said nothing starts from the first row
-/// of a SQL `ORDER BY`. Two devices could follow different replacements if the two
-/// disagreed.
-///
-/// Six rows off a predecessor this replica will never establish, differing in
-/// one rank component each, sorted by SQLite and by `Ord` and compared. The
-/// emitter and the HLC are free parameters of `apply_control_op`, so every
-/// component but `to_identity_id` — which is minted inside the fixture — is
-/// varied deliberately rather than incidentally.
-#[test]
-fn the_rank_type_and_the_sql_order_agree() {
-    let ea = engine_random_keys(ROOT, [1u8; 32], Arc::new(FakeClock(PLMutex::new(T0))));
-    let mut dba = db_root(ROOT);
-    // Never a link on this replica, so `prev_sig` is not checked and no row is
-    // ever swept: the table keeps exactly what is put in it.
-    let absent = [0x7Eu8; 16];
-
-    let variants: [(u32, u64, u32, [u8; 16]); 6] = [
-        (1, T0, 0, [0x11; 16]),
-        (1, T0, 0, [0x22; 16]),
-        (1, T0, 1, [0x11; 16]),
-        (1, T0 + 1, 0, [0x11; 16]),
-        (2, T0 - 5, 0, [0x00; 16]),
-        (2, T0, 0, [0xFF; 16]),
-    ];
-    for (i, (meta_epoch, physical_ms, logical, emitter)) in variants.iter().enumerate() {
-        let (inner, _) = forge_sibling(absent, 0x5A47 + u64::try_from(i).unwrap());
-        apply_control_at(
-            &ea,
-            &mut dba,
-            &inner,
-            emitter,
-            Hlc {
-                physical_ms: *physical_ms,
-                logical: *logical,
-            },
-            *meta_epoch,
-        );
-    }
-
-    let by_sqlite: Vec<SiblingRank> = {
-        let conn = dba.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                        to_identity_id
-                 FROM identity_transitions
-                 WHERE from_identity_id = ?1
-                 ORDER BY {SIBLING_ORDER_DESC}"
-            ))
-            .unwrap();
-        let rows = stmt
-            .query_map(params![&absent[..]], |r| {
-                Ok(SiblingRank {
-                    meta_epoch: r.get(0)?,
-                    hlc_physical_ms: r.get(1)?,
-                    hlc_logical: r.get(2)?,
-                    emitter_device_id: r.get(3)?,
-                    to_identity_id: r.get(4)?,
-                })
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        rows
-    };
-    assert_eq!(
-        by_sqlite.len(),
-        variants.len(),
-        "the fixture did not store one row per variant"
-    );
-
-    let mut by_ord = by_sqlite.clone();
-    by_ord.sort();
-    by_ord.reverse();
-    assert_eq!(
-        by_sqlite, by_ord,
-        "SQLite's `ORDER BY {SIBLING_ORDER_DESC}` and `SiblingRank`'s derived `Ord` \
-         disagree, so two devices can break one tie differently"
-    );
-}
-
 /// A sibling of `from_identity_id` whose `prev_sig` is **arbitrary** — the row
 /// a peer implementing the published wire format can write for a predecessor it
 /// holds no key for.
@@ -600,8 +515,8 @@ fn establishing_a_predecessor_clears_the_siblings_that_verify_against_nothing() 
     );
 }
 
-/// **However many replacements one identity has, none is dropped for the others**, and
-/// what a device that followed none of them starts from does not depend on their order.
+/// **However many replacements one identity has, none is dropped for the others**, and a
+/// device takes the one that arrives first.
 ///
 /// Whoever holds the identity's secret signs as many as it likes, and gives each any rank.
 /// While the sixteen greatest were kept, that dropped the one the account followed.
@@ -639,8 +554,9 @@ fn every_replacement_of_an_identity_is_kept() {
     let ascending = after((0..built.len()).collect());
     let descending = after((0..built.len()).rev().collect());
     assert_eq!(ascending.0.len(), built.len());
-    assert_eq!(ascending, descending);
-    assert_eq!(ascending.1, built[built.len() - 1].1);
+    assert_eq!(ascending.0, descending.0);
+    assert_eq!(ascending.1, built[0].1);
+    assert_eq!(descending.1, built[built.len() - 1].1);
 }
 
 /// A transition carrying another transition's signature pair occupies no row.

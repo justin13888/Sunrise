@@ -27,10 +27,9 @@ use sunrise_storage::Db;
 /// The order of several replacements of one identity, greatest first, as a SQL
 /// `ORDER BY` tail.
 ///
-/// It decides only between replacements that nobody has said a word on, and breaks the
-/// tie between two whose makers had not heard of each other
-/// (`super::identity_contest`, ADR-0089). It cannot do more: whoever makes a replacement
-/// chooses every part of it, the vault-meta epoch included.
+/// It decides only between those that a vault from before migration 0071 already held and
+/// followed none of (`super::identity_contest`, ADR-0089). It cannot do more: whoever
+/// makes a replacement chooses every part of it, the vault-meta epoch included.
 ///
 /// `to_identity_id` makes the order total: two rows of one device at one HLC would tie,
 /// and two replicas could break that differently.
@@ -514,8 +513,9 @@ impl Engine {
     /// goes with ([`Keychain::of_another_identity_tx`]).
     ///
     /// The chain, and every sibling of a link in it: a replacement this device has
-    /// judged, and that another one beat. One whose predecessor is the head, or
-    /// unknown, is not followed here, for want of a signature or of a link between.
+    /// judged and does not follow, up to 64 of each identity: a removed device can sign
+    /// any number. One whose predecessor is the head, or unknown, is not followed here,
+    /// for want of a signature or of a link between.
     pub(super) fn known_identities(
         &self,
         conn: &rusqlite::Connection,
@@ -533,7 +533,8 @@ impl Engine {
         };
         let mut stmt = conn.prepare(
             "SELECT to_identity_id, emitter_device_id, meta_epoch
-             FROM identity_transitions WHERE from_identity_id = ?1",
+             FROM identity_transitions WHERE from_identity_id = ?1
+             ORDER BY arrived LIMIT 64",
         )?;
         for (from, _) in &chain[..chain.len() - 1] {
             let rows = stmt
@@ -655,19 +656,7 @@ impl Engine {
         conn: &rusqlite::Connection,
     ) -> rusqlite::Result<Vec<([u8; 16], [u8; 32])>> {
         let start = self.fold_anchor(conn)?;
-        let own = self.own_choices(conn, &start.0)?;
-        let mut chain = vec![start];
-        let mut seen: BTreeSet<[u8; 16]> = BTreeSet::from([start.0]);
-        // Terminates on the visited set: see this function's doc.
-        loop {
-            let (from, from_pub) = *chain.last().expect("the chain starts non-empty");
-            let Some(next) = self.followed_replacement(conn, &from, &from_pub, &own, &seen)? else {
-                break;
-            };
-            seen.insert(next.0);
-            chain.push(next);
-        }
-        Ok(chain)
+        self.followed_way(conn, start)
     }
 
     /// The account's first identity and its signing key, which the chain starts at.
@@ -812,7 +801,7 @@ impl Engine {
             // The entry is skipped, which is what an omission from the roster
             // already means: the device keeps its old row and is not current.
             // And the signing key, which `device_id` is not checked against: a roster
-            // that could replace it could write that device's words (ADR-0089).
+            // that could replace it could sign as that device (ADR-0089).
             let stored: Option<StoredDevice> = tx
                 .query_row(
                     "SELECT d_d_pub, cert_blob, identity_id FROM devices WHERE device_id = ?",
@@ -918,10 +907,9 @@ impl Engine {
     /// the same non-error outcome — no adoption — and are logged rather than
     /// returned, for the reason `apply_control_op`'s other arms give.
     ///
-    /// It says which replacements it follows before and after, so that the account hears
-    /// of each one (ADR-0089).
+    /// It stores first which replacements this device follows (ADR-0089).
     pub(crate) fn recompute_identity_head(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
-        self.say_what_it_follows(tx)?;
+        self.store_choices(tx)?;
         let chain = self.chain_identities(tx)?;
         let head = *chain
             .last()
@@ -943,7 +931,7 @@ impl Engine {
         if self.keychain.identity_id() != head.0 {
             self.adopt_link(tx, &head.0, true)?;
         }
-        self.say_what_it_follows(tx)
+        Ok(())
     }
 
     /// Adopt the successor `to_identity_id` names, from the transition row

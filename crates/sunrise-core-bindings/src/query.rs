@@ -10,9 +10,10 @@ use sunrise_id::EntityRef;
 use crate::conflicts::ConflictItem;
 use crate::dto::{
     hex16, ActionableTaskRow, ActivityRow, AttachmentItem, BlockGridRow, Cascade, ContextItem,
-    ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, MorningReport,
-    ParkedReasonCount, PlanRow, PreferenceItem, RoutineItem, SessionRow, Snapshot, StreamItem,
-    StreamListRow, SyncSnapshot, TaskItem, TrendReport, UnplannedReport, WeeklyReviewReport,
+    ContextListRow, DailyReviewReport, DeviceListRow, EveningReport, FocusTotals, IdentitySideRow,
+    MorningReport, ParkedReasonCount, PlanRow, PreferenceItem, RoutineItem, SessionRow, Snapshot,
+    StreamItem, StreamListRow, SyncSnapshot, TaskItem, TrendReport, UnplannedReport,
+    WeeklyReviewReport,
 };
 use crate::search::SearchReport;
 use crate::upcoming::UpcomingReport;
@@ -522,9 +523,9 @@ pub enum CoreQueryResult {
         /// The device that made the identity in force, as lowercase hex; `None` where
         /// it is the account's first.
         replaced_by: Option<String>,
-        /// Whether another device replaced the same identity too, and one of the two
-        /// leaves the other out (ADR-0089).
-        replacement_contested: bool,
+        /// The replacements the person has to choose between, each beside the one this
+        /// device follows (ADR-0089). Empty where there is nothing to choose.
+        sides: Vec<IdentitySideRow>,
     },
     /// Sync health.
     SyncStatus {
@@ -767,7 +768,7 @@ impl CoreQueryResult {
                 this_device_is_current: i.this_device_is_current,
                 holds_recovery_key: i.holds_recovery_key,
                 replaced_by: i.replaced_by.as_ref().map(hex16),
-                replacement_contested: i.replacement_contested,
+                sides: i.sides.iter().map(IdentitySideRow::from).collect(),
             },
             QueryResult::SyncStatus(s) => Self::SyncStatus {
                 status: SyncSnapshot::from(&s),

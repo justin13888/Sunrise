@@ -12,7 +12,7 @@ use std::path::Path;
 
 use sunrise_cli::i18n::strings;
 use sunrise_client_core::reminders::{
-    self, ClockStyle, NotificationLedger, PlannedNotification, ScheduleRequest,
+    self, ClockStyle, IdentityNotice, NotificationLedger, PlannedNotification, ScheduleRequest,
 };
 use sunrise_core::{Command, Query, QueryResult};
 use sunrise_domain::{NotificationKind, ReminderKind, UnscheduledReminder};
@@ -124,7 +124,37 @@ async fn wind_down_json(
     }))
 }
 
+/// The title and the line of a notification. What happened to the account identity comes
+/// in parts, and the sentence is the catalog's.
+fn said(n: &PlannedNotification) -> (String, String) {
+    use strings::common::identity_notice as words;
+    let name = |n: &Option<String>| n.clone().unwrap_or_else(words::a_device);
+    match &n.notice {
+        None => (n.title.clone(), n.body.clone()),
+        Some(IdentityNotice::Replaced { by }) => {
+            (words::replaced_title(), words::replaced_body(&name(by)))
+        }
+        Some(IdentityNotice::Contested { this_device, .. }) if *this_device => {
+            (words::contested_title(), words::contested_own_body())
+        }
+        Some(IdentityNotice::Contested { by, .. }) => {
+            (words::contested_title(), words::contested_body(&name(by)))
+        }
+        Some(IdentityNotice::Refused { by }) => {
+            (words::refused_title(), words::refused_body(&name(by)))
+        }
+        Some(IdentityNotice::RemovalUnfinished { device }) => {
+            let name = name(device);
+            (
+                words::unfinished_title(&name),
+                words::unfinished_body(&name),
+            )
+        }
+    }
+}
+
 fn notification_json(n: &PlannedNotification) -> serde_json::Value {
+    let (title, body) = said(n);
     serde_json::json!({
         "identifier": n.identifier,
         "kind": n.kind.tag(),
@@ -138,8 +168,8 @@ fn notification_json(n: &PlannedNotification) -> serde_json::Value {
             .map(|e| sunrise_client_core::ids::hex_id(e.bytes())),
         "subject": n.subject,
         "count": n.count,
-        "title": n.title,
-        "body": n.body,
+        "title": title,
+        "body": body,
         "link": n.link,
         "level": n.level,
         "actions": n.actions,

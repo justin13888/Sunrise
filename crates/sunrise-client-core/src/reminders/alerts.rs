@@ -18,7 +18,7 @@ use sunrise_sync::SyncState;
 use super::ledger::NotificationLedger;
 use super::policy::NotificationPolicy;
 use super::sources::Candidate;
-use super::{PlannedNotification, ALERT_PREFIX};
+use super::{IdentityNotice, PlannedNotification, ALERT_PREFIX};
 
 /// How long local ops may wait unacknowledged, with the network up, before
 /// sync reads as stalled: 6 hours (#12).
@@ -101,6 +101,14 @@ pub fn security_identifier(event: &SecurityEvent) -> String {
             NotificationKind::RecoveryCode,
             format!("{}.contested", crate::ids::hex_id(&event.subject)),
         ),
+        SecurityEventKind::IdentityRefused => (
+            NotificationKind::RecoveryCode,
+            format!("{}.refused", crate::ids::hex_id(&event.subject)),
+        ),
+        SecurityEventKind::RemovalUnfinished => (
+            NotificationKind::RecoveryCode,
+            format!("{}.unfinished", crate::ids::hex_id(&event.subject)),
+        ),
     };
     format!("{ALERT_PREFIX}{}.{subject}", kind.tag())
 }
@@ -115,6 +123,25 @@ pub fn alert_identifier(kind: NotificationKind) -> String {
 /// the removed one, and only pairing it again brings it back (ADR-0089).
 fn again_if_removed(by: &str) -> String {
     format!("If you had removed {by}, remove this device too and pair it again.")
+}
+
+/// The parts of what a client says of the account identity.
+fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
+    let by = event.by.clone();
+    match event.kind {
+        SecurityEventKind::IdentityReplaced => Some(IdentityNotice::Replaced { by }),
+        SecurityEventKind::IdentityContested => Some(IdentityNotice::Contested {
+            by,
+            this_device: event.this_device,
+        }),
+        SecurityEventKind::IdentityRefused => Some(IdentityNotice::Refused { by }),
+        SecurityEventKind::RemovalUnfinished => Some(IdentityNotice::RemovalUnfinished {
+            device: event.nickname.clone(),
+        }),
+        SecurityEventKind::DeviceJoined
+        | SecurityEventKind::DeviceRevoked
+        | SecurityEventKind::RecoveryCodeRetired => None,
+    }
 }
 
 fn security_alert(event: &SecurityEvent, now: Timestamp) -> Candidate {
@@ -153,25 +180,16 @@ fn security_alert(event: &SecurityEvent, now: Timestamp) -> Candidate {
             "Recovery code changed",
             format!("Your old recovery code no longer works, because of {by}. {again}"),
         ),
-        SecurityEventKind::IdentityReplaced => (
-            NotificationKind::RecoveryCode,
-            "Account identity replaced",
-            format!("This was done by {by}. {again}"),
-        ),
-        SecurityEventKind::IdentityContested if event.this_device => (
-            NotificationKind::RecoveryCode,
-            "Two devices replaced the account identity",
-            "This device keeps the one it made. If another device follows the wrong one, \
-             remove that device and pair it again."
-                .to_owned(),
-        ),
-        SecurityEventKind::IdentityContested => (
-            NotificationKind::RecoveryCode,
-            "Two devices replaced the account identity",
-            format!("This device follows the one made by {by}. {again}"),
-        ),
+        // [`identity_notice`] has these.
+        SecurityEventKind::IdentityReplaced
+        | SecurityEventKind::IdentityContested
+        | SecurityEventKind::IdentityRefused
+        | SecurityEventKind::RemovalUnfinished => {
+            (NotificationKind::RecoveryCode, "", String::new())
+        }
     };
-    let alert = alert(security_identifier(event), kind, now).saying(title, body);
+    let mut alert = alert(security_identifier(event), kind, now).saying(title, body);
+    alert.notice = identity_notice(event);
     if event.kind == SecurityEventKind::RecoveryCodeRetired {
         return alert.linked("sunrise://settings/security");
     }

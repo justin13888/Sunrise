@@ -189,7 +189,8 @@ devices compare to decide they belong together. It lives in
 6. What happens to the recovery code is the one choice
    ([ADR-0070](../11-adr/0070-a-recovery-code-survives-a-rotation-that-carries-it.md)).
    `keep_recovery_code: true` (`sunrise identity rotate --keep-code`, and the
-   revocation of a device that this one paired itself) seals the successor's `ID_S_priv || ID_D_priv` to the
+   revocation of a device that this one paired itself, while no device revoked
+   before may hold `ID_D_priv`) seals the successor's `ID_S_priv || ID_D_priv` to the
    **outgoing** `ID_D_pub` as well, so the user's existing BIP-39 code keeps
    working: a vault restored from it walks each rotation's carry share to the
    identity in force and certifies itself there. That carry reaches every
@@ -201,7 +202,7 @@ devices compare to decide they belong together. It lives in
    replaces the relay's. Revoking any device that this one did not pair does the
    same, in one transaction and without the new code: that device may hold
    `ID_D_priv`, and the carry share is sealed to that very key
-   ([ADR-0089](../11-adr/0089-the-devices-first-words-decide-which-identity-replacement-stands.md) §5).
+   ([ADR-0089](../11-adr/0089-only-the-person-moves-a-device-to-another-identity.md) §5).
    The user is told before (`DeviceRow::removal_retires_code`) and after
    (`core.identity.recovery_code_invalidated`); `sunrise identity new-code` is
    how they get a working code back.
@@ -219,8 +220,8 @@ devices compare to decide they belong together. It lives in
 and confers membership only while the device's row names the chain's head**
 ([ADR-0037](../11-adr/0037-identity-transition.md)). Applying stays
 unconditional, which keeps it convergent (ADR-0034); standing is derived at
-every point of use from two stored values, so two replicas holding the same op
-set agree. Two guards enforce it: `Engine::backfill_key_envelopes` refuses the
+every point of use from two stored values, so two replicas that hold the same
+ops and follow the same identity agree. Two guards enforce it: `Engine::backfill_key_envelopes` refuses the
 initial hand-back, and `emit_key_envelopes`' `identity_id` clause bounds every
 later epoch. So a cert a revoked device signs with an `ID_S_priv` the account
 has since retired is admitted, current under nothing, and a recipient of
@@ -248,34 +249,19 @@ is not needed. Every replica learns the new identity from the op log, verifies
 it against the chain it already holds, and the relay — which holds no Stream
 keys — could not read the transition if it were sent one.
 
-### Ordering, and why `meta_epoch` decides
+### Two transitions of one identity
 
 Two devices can rotate the same identity concurrently, neither having seen the
-other. Both transitions are real and both are retained; the fold picks the
-winner by `(meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id)`,
-greatest first.
+other. Both transitions are real and both are retained. No order between them
+decides which one stands: everything in a transition is written by whoever made
+it, and a device that was removed can make one too. It can also mint vault-meta
+epochs of its own and be read at them, so its epoch says nothing. Which one a
+device follows is under *Which of several successors stands* below.
 
-**`meta_epoch` sorts first and that is the security component.** It is the
-vault-meta Stream epoch the op was sealed under, and a revoked device cannot
-raise it wherever the read bound reached it: `revoke_device` writes the
-revocation register *before* it mints, so the recipient anti-join excludes that
-device from every epoch minted in the same transaction, and it holds no key
-above the one it was cut at. The scope is `device_read_bounds`'s and no wider —
-per-replica, as §Revocation below states —
-so this is the same scope as every other statement here about what a revoked
-device cannot do, and not a stronger one. An HLC is a claim anybody can make; an
-epoch is a key you either hold or do not. The HLC components break ties between
-honest concurrent rotations, which is all they are asked to do.
-
-The argument needs the honest rotation to be sealed **above** the shared epoch
-rather than at it. A transition sealed under the epoch the departing device
-still holds would tie on `meta_epoch`, and the tie is broken by
-`hlc_physical_ms`, which that device chooses freely inside `MAX_DRIFT_MS`.
-`revoke_device` gets this right by ordering two transactions: it rotates every
-stream — the vault-meta stream among them — and commits, then calls
-`rotate_identity`, which seals the transition under the epoch that rotation
-minted. See [ADR-0037](../11-adr/0037-identity-transition.md) §4 for the two
-assumptions this rests on and what it does not claim.
+A revocation's transition is still sealed **above** the epoch the departing
+device holds, so that the device cannot read the roster and the shares in it:
+`revoke_device` writes the revocation register first, then mints a vault-meta
+epoch without that device, and only then rotates the identity.
 
 ### Verification, and what a replica checks when
 
@@ -305,15 +291,13 @@ established is refused rather than stored. Every other one is kept.
 
 **Which of several successors stands** is decided in
 `crates/sunrise-core/src/engine/identity_contest.rs`
-([ADR-0089](../11-adr/0089-the-devices-first-words-decide-which-identity-replacement-stands.md)).
-Each device writes an `identity_follow` op that says which successor it followed
-first. A device starts from its own word, or from how it got the identity it
-holds. It leaves that successor for another only on the words of devices that its
-own successor names: more than half of them where one of the two leaves the
-other's maker out, and otherwise by the greater number, with the order
-`meta_epoch`, HLC, emitter, `to_identity_id` to break a tie. A device that was
-removed holds the old `ID_S_priv` and can sign as many successors as it likes, at
-any epoch, and none of them moves a device that followed the honest one.
+([ADR-0089](../11-adr/0089-only-the-person-moves-a-device-to-another-identity.md)).
+A device keeps the one it follows. That is stored once: what it made itself, what its
+sponsor or its recovery code gave it, or else the first one that arrives, and none whose
+maker it knows to be removed. Where another one is here the person is told of both, and
+only `FollowIdentity`, which is their choice on that device, moves it. A device that was
+removed holds the old `ID_S_priv` and can sign as many successors as it likes, at any
+epoch. None of them moves a device that follows another one.
 
 The moment a predecessor *does* become established, every row stored under it is
 re-verified and the ones that fail are deleted. `from_identity_id` is the

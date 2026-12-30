@@ -504,15 +504,25 @@ impl Engine {
                 admitted_after_revocation: row.get(6)?,
                 revoked_by_authority: row.get(7)?,
                 removal_retires_code: false,
+                removal_leaves_identity: false,
+                removal_unfinished: false,
                 withdrawable: own.ordinary.contains(&blob)
                     || (signs && own.authority.contains(&blob)),
             })
         })?;
+        let conn = db.conn();
+        let can_replace = self.can_replace_the_identity(conn)?;
+        let left_open = can_replace && self.a_removed_device_may_hold_the_code(conn)?;
+        let unfinished = self.unfinished_removals(conn)?;
         let mut out = Vec::new();
         for r in rows {
             let mut row = r?;
-            row.removal_retires_code =
-                row.device_id != me && self.removal_retires_code(db.conn(), &row.device_id)?;
+            if row.device_id != me {
+                let holds = self.may_hold_the_code(conn, &row.device_id)?;
+                row.removal_retires_code = can_replace && (holds || left_open);
+                row.removal_leaves_identity = !can_replace && holds;
+                row.removal_unfinished = unfinished.contains(&row.device_id);
+            }
             out.push(row);
         }
         Ok(QueryResult::Devices(out))
@@ -534,7 +544,7 @@ impl Engine {
             current_identity_id: current,
             transitions: chain.len() - 1,
             replaced_by: followed.last().map(|f| f.maker),
-            replacement_contested: followed.last().is_some_and(|f| f.contested),
+            sides: self.identity_sides(db.conn())?,
             this_device_is_current: self.keychain.identity_id() == current,
             holds_recovery_key: self.keychain.holds_only_copy_of_identity_key(),
             can_sponsor: self.keychain.can_rotate_identity(),

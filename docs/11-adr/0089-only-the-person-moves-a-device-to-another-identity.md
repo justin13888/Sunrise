@@ -1,0 +1,196 @@
+# 0089 — Only the person moves a device to another account identity
+
+**Status:** accepted
+
+**Amends** [ADR-0037](./0037-identity-transition.md) §4 and §Consequences, which ranked
+competing replacements, and
+[ADR-0070](./0070-a-recovery-code-survives-a-rotation-that-carries-it.md) §1 and
+§Security, on when a removal keeps the recovery code.
+**Supersedes in part** [ADR-0040](./0040-sibling-admission-is-a-rank.md): there is no cap
+on the replacements of one identity, and none is evicted. Its purge of forged ones stays.
+**Built by** [#1642](https://github.com/justin13888/Sunrise/issues/1642),
+[#1645](https://github.com/justin13888/Sunrise/issues/1645) and
+[#1646](https://github.com/justin13888/Sunrise/issues/1646).
+
+## Context
+
+Whoever holds the secret of an account identity can sign a replacement of it. Two honest
+devices can do that at once. So can a device that was removed: it still has the secret of
+the identity it was removed from.
+
+The rule between two was a rank, with the highest vault-meta epoch first. The argument
+was that a removed device holds no epoch above the one it was cut off at. But it can make
+one. It mints epochs of its own and seals each to every member, and a member keeps any key
+it is sent, so that what is written under it stays readable. The removed device then signs
+another replacement of the old identity under its highest epoch. Every member moved to it,
+and from then on the removed device decided who is in the account.
+
+Any other field has the same weakness, because its maker chooses the time, the epoch and
+the roster. Removals do not settle it either: a removed device can write a removal of the
+honest one, and which of two removals counts depends on which identity is in force.
+
+We looked for a rule that lets devices settle it among themselves: votes of the devices
+that each replacement names, with or without the removals heard. A model of a few devices
+and a relay broke every one. Either a removed device won with a roster that it chose, or
+two honest halves never came together, or a device that had won a race was thrown out by a
+late vote. The rules grew with each repair, and we stopped.
+
+## Decision
+
+### 1. A device keeps what it follows
+
+**A device never leaves a replacement it follows for a competing one by itself.** What it
+follows is stored once for each replaced identity, in `identity_choices`. It is:
+
+1. what it made itself, or what its sponsor or its recovery code gave it: every step from
+   the account's first identity to the one it holds;
+2. else the first replacement that arrives here.
+
+A replacement of the identity that a device follows now is a further step on the same way,
+and is taken by the same rule. While a device lacks one of the replacements on the way to
+the identity it holds, it follows none.
+
+### 2. It takes nothing from a device it knows to be removed
+
+Where nothing is stored yet, a device passes over a replacement whose maker it knows to be
+removed. If that leaves none, it waits and says so. "Knows" means that a removal of that
+device was ever believed here, and it is judged when the replacement would be taken and
+not when it arrived. A device takes its own replacement whatever is said of it.
+
+The rule is `takes` in `crates/sunrise-core/src/engine/identity_contest.rs`.
+
+### 3. The person is told, and chooses
+
+A device that has a replacement which it does not follow raises a security notice. For
+each one the person sees who made it, when, which devices it keeps, whether the maker was
+removed, and whether it keeps this device. A device's name comes from what this device
+knows already and never from the replacement in question.
+
+`sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
+that device. The confirmation names the maker and the date. Where the maker is known to be
+removed it takes one more step, says what it means, and staying is the default. Choosing
+the one that is followed keeps it, and the person is not asked about these again.
+
+That choice is the only thing that moves a device. If the chosen replacement names the
+device, it finds its share there and goes on. If not, it says that it has to be paired
+again. In both cases a recovery code made for the identity that was left is dead, and the
+client leads to a new one.
+
+### 4. Fewer honest races
+
+A removal and a new recovery code first take in what the other devices did. If one of them
+has replaced the identity, the next replacement builds on that one. Without a connection
+the client says that this is better done online, and goes on if the person wants to: the
+device to be removed may be the one that was just stolen.
+
+### 5. A removal keeps the recovery code only past devices that were paired here
+
+The founding device and every vault restored from the code hold the key that the code
+gives. A removal sealed the next identity to that key, so that the code goes on working,
+and with it to the removed device. It left that copy out only where the vault had recorded
+the removed device as the founder.
+
+So the rule is turned round. A device records which devices it paired itself
+(`paired_here`), and those did not get the code by that. A removal keeps the code only
+where neither the removed device nor **any device removed before** may hold it. Else it
+retires the code: the identity is replaced first, with no copy for the old one, and the
+Streams' new keys are made under the new identity, all in one transaction.
+
+A device may hold the code unless it was paired here, or a replacement shut it out: one
+that was not sealed to the code, made by another device, after the identity that the
+device was last certified under. `sunrise identity rotate --keep-code` is refused for the
+same reason.
+
+A vault from before this has no record of what it paired, so its removals retire the code.
+
+### 6. A removal that is not finished is said to be so
+
+A device that was paired cannot replace the identity (ADR-0037, #105). It can remove the
+founding device, which then still holds the secret in force. That was only in the log.
+
+- **On the device that removes:** before the removal and after it, the client says that it
+  has to be finished on the device the account was created on, or on one restored with the
+  recovery code.
+- **On every device that can replace the identity:** a notice, and a mark on the removed
+  device, as long as this is undone. Removing the device again there finishes it.
+
+The same notice comes where the identity in force still names a device that somebody
+removed. No device replaces the identity for that by itself.
+
+## What holds, and why
+
+**No device moves without the person.** What a device follows is read from
+`identity_choices` and from the stored replacements alone. A row there is written with
+`INSERT OR IGNORE`, and only the person's command overwrites one. A stored replacement
+that its predecessor signed is never deleted. So what a device follows can only grow at
+its end.
+
+**A removed device takes over nobody who heard of the removal first.** Let X be the
+removed device and R a replacement that X made. A device follows R only by storing it, and
+it stores what `takes` returns, what it made, what it was let in with, or what the person
+chose. `takes` returns no replacement of a maker that is known to be removed, and a
+removal that was heard stays known here: no other device's removal undoes it, and only its
+own maker withdraws it (ADR-0056). So whatever X and the relay do, nobody who heard of
+the removal before R follows R by itself. Nor does anyone who took the honest replacement
+before R, by the first property.
+
+**Every device that has both says so.** The notice is a query over the stored
+replacements of each identity on the device's way, and none is dropped.
+
+The first two are checked in `identity_contest/model.rs` over `takes` itself, with a relay
+that orders, repeats and withholds, an honest race, a false removal and several
+replacements of X's. `engine::tests::planted_keys::contest` checks them on the engine.
+
+## The price
+
+- **An honest race waits for the person.** Two replacements made at the same time leave
+  the devices on two sides until somebody chooses on each device of one side.
+- **A device that was fooled before it heard of the removal stays so** until the person
+  chooses there. It takes nobody with it.
+- **A false removal can hold a device up.** If a device hears that N was removed before it
+  hears N's replacement, it waits and says so. Nobody takes it over.
+
+## What is left
+
+- **A removed device whose secret is still in force.** Where a paired device removes the
+  founding one and nobody finishes that (§6), the founder can certify a device that it
+  made up and let that one sign the replacement. Nobody can tell this from a vault that
+  was restored from the code. This is not new, and the notice of §6 is there to close it.
+- **A device that comes back takes what the snapshot's writer followed.** The snapshot of
+  the vault-meta stream has that replacement first. If its writer was fooled, so is the
+  device, until the person chooses.
+- **A removed device that got the new recovery code as well.** If it also has the secret
+  of an older identity, it can certify itself under that one and look shut out (§5).
+- **A device that was paired here and on which somebody typed in the code.** Its removal
+  keeps the code.
+- **More replacements than are shown.** Eight of each identity are listed, the first of
+  each maker before others. A removed device that made up eight makers can fill the list.
+- **Older builds.** core-v0.2.0 still follows the highest rank. In a contest it can move to
+  the other side by itself, the removed device's included. Updating ends that: the vault
+  keeps what it follows at that moment, and the person is told of the other.
+
+## Rejected
+
+- **Votes, a majority or a rank among the devices.** See Context.
+- **Refuse a replacement from a removed device on every device, also later.** Circular:
+  each side can remove the other.
+- **Tell the others what each device follows** (an op of its own). Nothing needs it once
+  nobody counts it. The notice shows makers and rosters, which are in the replacements.
+- **Always keep the code, and warn.** The removed device would read everything written
+  after its removal.
+- **Ask who has the code.** An op could record each restore. A removed device can restore
+  one more vault and say nothing.
+
+## Consequences
+
+- `STORAGE_V` 71: `identity_choices`, `paired_here` and the order in which replacements
+  arrived. All three are local and do not sync. The document schema does not change, and
+  no floor is raised.
+- Two devices with the same ops can follow different replacements. Before, the ops alone
+  decided, and that was what the attack used.
+- Removing a device that another device paired costs the person a new recovery code.
+
+## What would force revisiting this
+
+Honest races that people meet often. The way to fewer of them is §4, for example a claim
+on the relay before a replacement, and not a rule that moves devices.

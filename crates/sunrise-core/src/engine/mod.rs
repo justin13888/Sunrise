@@ -584,9 +584,20 @@ impl Engine {
                 self.revoke_device(db, device_id, reason)
             }
             Command::WithdrawRevocation { device_id } => self.withdraw_revocation(db, device_id),
+            Command::FollowIdentity { identity } => self.follow_identity(db, identity),
             Command::RenameDevice { nickname } => self.rename_this_device(db, &nickname),
             Command::RotateIdentity { keep_recovery_code } => {
                 let out = if keep_recovery_code {
+                    let conn = db.conn();
+                    if self.can_replace_the_identity(conn)?
+                        && self.a_removed_device_may_hold_the_code(conn)?
+                    {
+                        return Err(EngineError::Invalid(
+                            "a device that was removed may hold the recovery code, so the code \
+                             cannot be kept"
+                                .into(),
+                        ));
+                    }
                     self.rotate_identity(db, None, true)?
                 } else {
                     self.rotate_identity_retiring_code(db)?

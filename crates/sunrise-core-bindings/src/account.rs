@@ -295,6 +295,19 @@ impl SunriseCore {
         })
     }
 
+    /// Whether this device has heard what the others did and sent what it wrote, waiting
+    /// `budget_ms` for it at the most.
+    ///
+    /// A client asks before a removal. Two devices that replace the account identity
+    /// without hearing of each other leave the person a choice to make (ADR-0089), so a
+    /// removal is better done online, and the client says so where this is `false`.
+    pub async fn caught_up_within(&self, budget_ms: u64) -> bool {
+        let waited =
+            sunrise_client_core::sync::wait_until_caught_up(&self.inner, budget_ms, &mut |_| {})
+                .await;
+        matches!(waited, Ok(Ok(())))
+    }
+
     /// Make a new recovery code, put its blob on the relay in place of the old one, and
     /// return the words, as `sunrise identity new-code` does.
     ///

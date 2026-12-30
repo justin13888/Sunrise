@@ -414,6 +414,13 @@ pub enum CoreCommand {
         /// The device, as the row's `deviceRef`.
         device_id: EntityRef,
     },
+    /// Follow this replacement of the account identity on this device (ADR-0089). It is
+    /// the person's own choice: confirm it with the maker's name. Naming the followed one
+    /// keeps it. See [`sunrise_core::Command::FollowIdentity`].
+    FollowIdentity {
+        /// The side's `identityRef`.
+        identity: EntityRef,
+    },
     /// Start a context shift (ADR-0073). See
     /// [`sunrise_core::Command::CreateShift`].
     CreateShift {
@@ -653,6 +660,7 @@ impl CoreCommand {
             },
             Self::DeletePlace { id } => Command::DeletePlace(id),
             Self::WithdrawRevocation { device_id } => Command::WithdrawRevocation { device_id },
+            Self::FollowIdentity { identity } => Command::FollowIdentity { identity },
             Self::CreateShift { draft } => Command::CreateShift(draft.into()),
             Self::UpdateShift { id, edit } => Command::UpdateShift {
                 id,

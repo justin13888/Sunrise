@@ -9,11 +9,10 @@ recipient class reaches after an identity rotation),
 §Consequences and §Revisit if, and
 [`../03-crypto/recovery.md`](../03-crypto/recovery.md) §Recovery code rotation
 and §Versioning and previous-blob retention.
-**Amended by:** [ADR-0089](./0089-the-devices-first-words-decide-which-identity-replacement-stands.md)
-— a removal carries the code only past a device that the removing one paired
-itself (§1), and what stands between two successors of one identity is what the
-devices followed first, not the vault-meta epoch (§Security).
-**Built by** [#583](https://github.com/justin13888/Sunrise/issues/583).
+**Amended by:** [ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md)
+— a removal carries the code only where no removed device may hold it (§1), and between
+two successors of one identity a device keeps the one it follows, whatever the vault-meta
+epoch (§Security).
 
 ## Context
 
@@ -58,7 +57,7 @@ What was true before this ADR, read off the code rather than the docs:
   account.
 
 A revocation carries only where the revoking device paired the revoked one
-itself. Any other revoked device may hold the recovery key, and its revocation
+itself, and no device revoked before may hold the recovery key. Any other revocation
 retires the code (ADR-0089 §5).
 
 ### 2. Retiring the code is three transactions and a new blob

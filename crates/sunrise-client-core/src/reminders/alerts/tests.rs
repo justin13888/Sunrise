@@ -353,43 +353,51 @@ fn a_shared_streams_changes_are_told_once_and_together() {
     assert_eq!(ledger.shared_seen_ms, Some(now_ms + 9), "seen, not owed");
 }
 
-/// A replaced account identity names the device that did it, and says what to do where
-/// that device had been removed (ADR-0089 §6). This device's own needs no such line.
+/// What happened to the account identity goes to the client in parts, and each is told
+/// once and hides no other (ADR-0089 §6).
 #[test]
-fn a_replaced_identity_names_its_maker_and_the_remedy() {
+fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
+    use IdentityNotice as N;
     use SecurityEventKind as K;
-    let event = |kind, by: Option<&str>| SecurityEvent {
-        kind,
-        subject: [0xcd; 16],
-        at_ms: 1,
-        nickname: None,
-        by: by.map(str::to_owned),
-        this_device: by.is_none(),
-    };
+    let name = || Some("Old laptop".to_owned());
     let now = Timestamp::from_millisecond(1_000).unwrap();
+    let cases = [
+        (K::IdentityReplaced, N::Replaced { by: name() }),
+        (
+            K::IdentityContested,
+            N::Contested {
+                by: name(),
+                this_device: false,
+            },
+        ),
+        (K::IdentityRefused, N::Refused { by: name() }),
+        (
+            K::RemovalUnfinished,
+            N::RemovalUnfinished { device: name() },
+        ),
+    ];
     let mut identifiers = std::collections::BTreeSet::new();
-    for kind in [
-        K::IdentityReplaced,
-        K::IdentityContested,
-        K::RecoveryCodeRetired,
-    ] {
-        let by_another = security_alert(&event(kind, Some("Old laptop")), now);
-        assert!(
-            by_another.body.contains("Old laptop"),
-            "{}",
-            by_another.body
-        );
-        assert!(by_another
-            .body
-            .contains("remove this device too and pair it again"));
-        assert_eq!(by_another.kind, NotificationKind::RecoveryCode);
-        identifiers.insert(security_identifier(&event(kind, None)));
+    for (kind, notice) in cases {
+        let event = SecurityEvent {
+            kind,
+            subject: [0xcd; 16],
+            at_ms: 1,
+            nickname: name(),
+            by: name(),
+            this_device: false,
+        };
+        let said = security_alert(&event, now);
+        assert_eq!((said.title.as_str(), said.body.as_str()), ("", ""));
+        assert_eq!(said.notice, Some(notice));
+        assert_eq!(said.kind, NotificationKind::RecoveryCode);
+        assert_eq!(said.link, "sunrise://devices");
+        // The client writes the name into the text, so another name is another text.
+        let mut renamed = event;
+        (renamed.nickname, renamed.by) = (None, None);
+        let renamed = security_alert(&renamed, now);
+        let revision = |c: &Candidate| PlannedNotification::of(c.clone(), "", now).revision;
+        assert_ne!(revision(&said), revision(&renamed));
+        identifiers.insert(said.identifier);
     }
-    assert_eq!(
-        identifiers.len(),
-        3,
-        "each is told once, and none hides another"
-    );
-    let own = security_alert(&event(K::IdentityContested, None), now);
-    assert!(own.body.contains("the one it made"), "{}", own.body);
+    assert_eq!(identifiers.len(), 4);
 }

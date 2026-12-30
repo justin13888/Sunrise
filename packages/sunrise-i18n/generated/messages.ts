@@ -17,6 +17,16 @@ export const sourceLocale = "en";
 const catalog: Catalog = {
     "en": {
         "common.product_name": [{ kind: "text", value: "Sunrise" }],
+        "common.identity_notice.a_device": [{ kind: "text", value: "A device" }],
+        "common.identity_notice.replaced_title": [{ kind: "text", value: "Account identity replaced" }],
+        "common.identity_notice.replaced_body": [{ kind: "text", value: "This was done by " }, { kind: "arg", name: "name" }, { kind: "text", value: ". If you had removed " }, { kind: "arg", name: "name" }, { kind: "text", value: ", choose another identity on this device, or remove this device and pair it again." }],
+        "common.identity_notice.contested_title": [{ kind: "text", value: "Choose an account identity" }],
+        "common.identity_notice.contested_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose." }],
+        "common.identity_notice.contested_own_body": [{ kind: "text", value: "This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose." }],
+        "common.identity_notice.refused_title": [{ kind: "text", value: "A removed device was refused" }],
+        "common.identity_notice.refused_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed and then replaced the account identity. This device did not follow it. If " }, { kind: "arg", name: "name" }, { kind: "text", value: " should not have been removed, compare them under Devices and choose." }],
+        "common.identity_notice.unfinished_title": [{ kind: "text", value: "Finish removing " }, { kind: "arg", name: "name" }],
+        "common.identity_notice.unfinished_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed, but may still be able to speak for your account. Remove it again on this device to finish." }],
         "web.app.title": [{ kind: "text", value: "Sunrise — Web" }],
         "web.app.empty": [{ kind: "text", value: "Nothing on the list." }],
         "web.app.list_failed": [{ kind: "text", value: "Today's list could not be read. Reload the page to try again. (" }, { kind: "arg", name: "reason" }, { kind: "text", value: ")" }],
@@ -109,6 +119,33 @@ export function messagesOver(
         common: {
             /** Sunrise */
             productName: (): string => f("common.product_name"),
+            identityNotice: {
+                /** A device */
+                aDevice: (): string => f("common.identity_notice.a_device"),
+                /** Account identity replaced */
+                replacedTitle: (): string => f("common.identity_notice.replaced_title"),
+                /** This was done by {name}. If you had removed {name}, choose another identity on this device, or remove this device and pair it again. */
+                replacedBody: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.replaced_body", args),
+                /** Choose an account identity */
+                contestedTitle: (): string => f("common.identity_notice.contested_title"),
+                /** {name} replaced the account identity too, and this device does not follow that. A device you removed may be behind one of them. Compare them under Devices and choose. */
+                contestedBody: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.contested_body", args),
+                /** This device replaced the account identity too, and now follows another device's. A device you removed may be behind that one. Compare them under Devices and choose. */
+                contestedOwnBody: (): string => f("common.identity_notice.contested_own_body"),
+                /** A removed device was refused */
+                refusedTitle: (): string => f("common.identity_notice.refused_title"),
+                /** {name} was removed and then replaced the account identity. This device did not follow it. If {name} should not have been removed, compare them under Devices and choose. */
+                refusedBody: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.refused_body", args),
+                /** Finish removing {name} */
+                unfinishedTitle: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.unfinished_title", args),
+                /** {name} was removed, but may still be able to speak for your account. Remove it again on this device to finish. */
+                unfinishedBody: (args: { readonly name: string }): string =>
+                    f("common.identity_notice.unfinished_body", args),
+            },
         },
         web: {
             app: {

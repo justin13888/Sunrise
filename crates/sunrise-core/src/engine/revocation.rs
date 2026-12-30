@@ -611,6 +611,7 @@ impl Engine {
         //    could not move the identity", and on this path there was no
         //    revocation to cut anything; the fact a caller needs is
         //    `CommandResult::revocation_gated`, which says it exactly.
+        let mut left_identity = false;
         if !effective {
             // Nothing to rotate away from, and nothing to say about it.
         } else if retires_code {
@@ -621,13 +622,14 @@ impl Engine {
                 "this device did not pair the revoked one, which may hold the account's \
                  recovery key, so the recovery code was retired; the user needs a new one"
             );
-        } else if self.keychain.can_rotate_identity() {
+        } else if self.can_replace_the_identity(db.conn())? {
             self.rotate_identity(db, Some(revoked), true)?;
         } else {
+            left_identity = self.may_hold_the_code(db.conn(), &revoked)?;
             tracing::warn!(
                 ev = "core.identity.rotation_unavailable",
                 subject_h = hex_short(&revoked),
-                "this device was admitted by pairing and holds no account signing key, so the \
+                "this device holds no signing key of the identity in force, so the \
                  revocation cut every future key without rotating the identity; a revoked \
                  device that was itself paired cannot certify itself back in either way, but \
                  revoking the device that created the account needs to be done from that device"
@@ -675,6 +677,7 @@ impl Engine {
             .with_unrotated_streams(unrotated_streams)
             .with_revocation_gated(!effective)
             .with_recovery_code_retired(retires_code)
+            .with_identity_not_replaced(left_identity)
             .with_revocation_unwound(revocation_unwound)
             .with_revocation_authority(signed, authority_awaits))
     }

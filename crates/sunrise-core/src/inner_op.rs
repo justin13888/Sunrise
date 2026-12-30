@@ -23,7 +23,7 @@
 //! Seventeen families are **control** ops rather than entities: `KeyEnvelope`,
 //! `DeviceRevoke`, `DeviceRevokeByIdentity`, `DeviceRevokeWithdraw`,
 //! `DeviceRevokeWithdrawByIdentity`, `DeviceReadBound`, `DeviceKeyRequest`, `DeviceCertPublish` and
-//! `IdentityTransition` and `IdentityFollow` carry key material and trust, `StreamDigest` carries a replica's frontier in one
+//! `IdentityTransition` carry key material and trust, `StreamDigest` carries a replica's frontier in one
 //! stream (ADR-0043 §5), and `VaultRequires` and `DeviceFeatures` carry the
 //! vault's feature state (ADR-0045 §7), and `ShareGrant`, `ShareRevoke`,
 //! `ShareDecline` and `ShareResealRequest` record one Stream shared with one
@@ -53,9 +53,9 @@
 use crate::control_op::{
     DeviceFeaturesPayload, DeviceKeyRequestPayload, DeviceReadBoundPayload,
     DeviceRevokeByIdentityPayload, DeviceRevokePayload, DeviceRevokeWithdrawByIdentityPayload,
-    DeviceRevokeWithdrawPayload, IdentityFollowPayload, IdentityTransitionPayload,
-    KeyEnvelopePayload, ShareDeclinePayload, ShareGrantOpPayload, ShareResealRequestPayload,
-    ShareRevokePayload, StreamShareGrantPayload, StreamWriterCertPayload, VaultRequiresPayload,
+    DeviceRevokeWithdrawPayload, IdentityTransitionPayload, KeyEnvelopePayload,
+    ShareDeclinePayload, ShareGrantOpPayload, ShareResealRequestPayload, ShareRevokePayload,
+    StreamShareGrantPayload, StreamWriterCertPayload, VaultRequiresPayload,
 };
 use serde::{Deserialize, Serialize};
 use sunrise_domain::{
@@ -209,9 +209,6 @@ macro_rules! define_inner_op {
             /// The sender lacks Stream keys and asks for them again (ADR-0088).
             /// Control op, on the vault-meta stream.
             DeviceKeyRequest(DeviceKeyRequestPayload),
-            /// The sender adopted one replacement of an account identity (ADR-0089).
-            /// Control op, on the vault-meta stream.
-            IdentityFollow(IdentityFollowPayload),
         }
 
         impl InnerOp {
@@ -247,7 +244,6 @@ macro_rules! define_inner_op {
                     Self::StreamShareGrant(_) => "stream.share_grant",
                     Self::DeviceReadBound(_) => "device.read_bound",
                     Self::DeviceKeyRequest(_) => "device.key_request",
-                    Self::IdentityFollow(_) => "identity.follow",
                 }
             }
 
@@ -266,7 +262,7 @@ macro_rules! define_inner_op {
                     | Self::StreamWriterCert(_)
                     | Self::DeviceReadBound(_)
                     | Self::DeviceKeyRequest(_) => "device",
-                    Self::IdentityTransition(_) | Self::IdentityFollow(_) => "identity",
+                    Self::IdentityTransition(_) => "identity",
                     Self::Patch(p) => p.target.kind().tag(),
                     Self::StreamDigest(_)
                     | Self::ShareGrant(_)
@@ -342,10 +338,6 @@ macro_rules! define_inner_op {
                     Self::DeviceReadBound(p) => EntityRef::new(EntityKind::Device, p.device_id),
                     // The sender, as for `DeviceFeatures`.
                     Self::DeviceKeyRequest(_) => EntityRef::new(EntityKind::Device, [0u8; 16]),
-                    // The replacement, as its transition names it.
-                    Self::IdentityFollow(p) => {
-                        EntityRef::new(EntityKind::Identity, p.to_identity_id)
-                    }
                 }
             }
 
@@ -370,8 +362,7 @@ macro_rules! define_inner_op {
                     | Self::StreamWriterCert(_)
                     | Self::StreamShareGrant(_)
                     | Self::DeviceReadBound(_)
-                    | Self::DeviceKeyRequest(_)
-                    | Self::IdentityFollow(_) => OpEffect::Control,
+                    | Self::DeviceKeyRequest(_) => OpEffect::Control,
                     Self::Patch(p) => p.effect(),
                 }
             }
@@ -390,7 +381,7 @@ macro_rules! define_inner_op {
                     | Self::StreamWriterCert(_)
                     | Self::DeviceReadBound(_)
                     | Self::DeviceKeyRequest(_) => EntityKind::Device,
-                    Self::IdentityTransition(_) | Self::IdentityFollow(_) => EntityKind::Identity,
+                    Self::IdentityTransition(_) => EntityKind::Identity,
                     Self::Patch(p) => p.target.kind(),
                     Self::StreamDigest(_)
                     | Self::ShareGrant(_)
@@ -426,7 +417,6 @@ macro_rules! define_inner_op {
                         | Self::StreamShareGrant(_)
                         | Self::DeviceReadBound(_)
                         | Self::DeviceKeyRequest(_)
-                        | Self::IdentityFollow(_)
                 )
             }
         }
@@ -939,7 +929,7 @@ mod tests {
     fn known_kinds_is_the_derives_variant_list() {
         let kinds = known_kinds();
         assert_eq!(kinds.first(), Some(&"TaskCreate"));
-        assert_eq!(kinds.last(), Some(&"IdentityFollow"));
+        assert_eq!(kinds.last(), Some(&"DeviceKeyRequest"));
         for name in [
             "BlockCreate",
             "AttachmentDelete",
@@ -958,7 +948,7 @@ mod tests {
     /// feature control families, then the identity-signed revocation, then the
     /// withdrawal, then the identity-signed withdrawal, then the share grant,
     /// revocation and decline, then the re-seal request, then the shared
-    /// Stream's writer cert and grant copy, then the read-bound claim, then the key request, then the followed replacement — read
+    /// Stream's writer cert and grant copy, then the read-bound claim, then the key request — read
     /// out of the derive, so it is the list the decoder actually accepts.
     #[test]
     fn the_derive_declares_the_registry_ops_then_the_control_families() {
@@ -986,7 +976,6 @@ mod tests {
             "StreamShareGrant",
             "DeviceReadBound",
             "DeviceKeyRequest",
-            "IdentityFollow",
         ]);
         assert_eq!(known_kinds(), expected.as_slice());
     }

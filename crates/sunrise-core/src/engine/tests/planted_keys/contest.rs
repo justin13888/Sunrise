@@ -8,6 +8,8 @@ use super::super::identity_rotation::{apply_control_at, build_transition};
 use super::identity::{hears_up_to_the_replacement, restored_beside, with_a_restored_vault, N};
 use super::*;
 use crate::alerts::SecurityEventKind as K;
+use crate::commands::CommandResult;
+use crate::queries::IdentitySide;
 use rand::seq::SliceRandom;
 use rand::SeedableRng;
 
@@ -71,15 +73,33 @@ fn talk(n: &mut [Node], who: &[usize]) {
     }
 }
 
-fn says(n: &mut Node, who: &[u8; 16], seq: u64, first: [u8; 16], follows: [u8; 16]) {
-    let word = crate::control_op::IdentityFollowPayload {
-        from_identity_id: first,
-        to_identity_id: follows,
-        unknown: sunrise_domain::Unknowns::new(),
-    };
-    let e = &n.e;
-    n.db.with_tx(|tx| e.hear_follow(tx, who, seq, &word))
-        .unwrap();
+/// The person chooses `side` on this device.
+fn chooses(n: &mut Node, side: [u8; 16]) -> CommandResult {
+    let identity = EntityRef::new(EntityKind::Identity, side);
+    n.e.apply(&mut n.db, Command::FollowIdentity { identity })
+        .unwrap()
+}
+
+fn sides(n: &Node) -> Vec<IdentitySide> {
+    n.e.identity_sides(n.db.conn()).unwrap()
+}
+
+/// What the person is told that hangs on several replacements.
+fn told(n: &Node) -> Vec<K> {
+    let events = n.e.security_events(&n.db).unwrap();
+    let of = |k: &K| matches!(k, K::IdentityContested | K::IdentityRefused);
+    events.into_iter().map(|e| e.kind).filter(of).collect()
+}
+
+/// Every device hears N's removal of the laptop, and nothing more.
+fn all_hear_the_removal(n: &mut [Node]) {
+    let (laptop, by) = (n[LAPTOP].id(), n.len() - 1);
+    let (left, right) = n.split_at_mut(by);
+    for node in left.iter_mut().skip(1) {
+        revoke(&node.e, &mut node.db, &right[0].e, laptop, T0 + 5);
+    }
+    let Node { e, db } = &mut right[0];
+    revoke(&*e, db, &*e, laptop, T0 + 5);
 }
 
 fn engine(seed: u8) -> Engine {
@@ -125,48 +145,180 @@ fn a_device_that_followed_the_members_replacement_stays() {
     }
 }
 
-/// **What a device does that was shown the laptop's replacement first.** It comes back
-/// where more than half of the devices that one names followed the other, which takes five
-/// members. In a smaller account it stays with the laptop, and is told which device to
-/// look at and what to do. It takes nobody with it.
+/// **A device that was shown the laptop's replacement first stays with it until the
+/// person chooses**, and the person is asked on every device that has both, in accounts of
+/// two to five members. Who made each and whom it keeps is what they are shown.
 #[test]
-fn a_device_that_followed_the_laptop_first_comes_back_or_is_told() {
+fn a_device_that_followed_the_laptop_stays_until_the_person_chooses() {
     for paired in 1..=4_u8 {
         let mut n = devices(paired);
         let (ours, theirs) = two_sides(&n);
         let members = all_but(&n, LAPTOP);
+        let first = |i: usize| if i == A { &theirs } else { &ours };
         for i in &members {
-            let first = if *i == A { &theirs } else { &ours };
-            hears(&mut n[*i], first);
-        }
-        for i in &members {
-            hears(&mut n[*i], &theirs);
-            hears(&mut n[*i], &ours);
-        }
-        talk(&mut n, &members);
-        for i in members {
-            let comes_back = paired == 4;
-            let want = if i == A && !comes_back {
-                &theirs
-            } else {
-                &ours
-            };
-            assert_eq!(head(&n[i]), want.to, "member {i} of {}", paired + 1);
-            let told = n[i].e.security_events(&n[i].db).unwrap();
-            let of = |e: &&crate::alerts::SecurityEvent| e.subject == want.to;
-            assert_eq!(told.iter().find(of).unwrap().kind, K::IdentityContested);
-            if i == A {
-                // Its own word is still the first one, wherever it is now.
-                let conn = n[A].db.conn();
-                let first = n[A].e.fold_anchor(conn).unwrap().0;
-                let own = n[A].e.own_choices(conn, &first).unwrap();
-                assert_eq!(own.of.get(&first), Some(&theirs.to));
+            hears(&mut n[*i], first(*i));
+            assert_eq!((sides(&n[*i]).len(), told(&n[*i])), (0, vec![]));
+            for op in [&theirs, &ours, &theirs] {
+                hears(&mut n[*i], op);
             }
         }
+        talk(&mut n, &members);
+        for i in &members {
+            assert_eq!(head(&n[*i]), first(*i).to, "member {i} of {}", paired + 1);
+            assert_eq!(told(&n[*i]), [K::IdentityContested]);
+            let shown = sides(&n[*i]);
+            assert_eq!(shown.len(), 2);
+            for side in &shown {
+                let by = if side.identity_id == ours.to {
+                    &ours
+                } else {
+                    &theirs
+                };
+                assert_eq!((side.maker, side.identity_id), (by.by, by.to));
+                assert_eq!(side.made_at_ms, by.at.1);
+                assert_eq!(
+                    side.devices.len() + side.unknown_devices,
+                    usize::from(paired) + 1
+                );
+                let left_out = if by.by == ours.by {
+                    LAPTOP
+                } else {
+                    n.len() - 1
+                };
+                assert_eq!(side.names_this_device, *i != left_out);
+            }
+            assert!(shown[0].followed && !shown[1].followed);
+        }
+        assert!(chooses(&mut n[A], ours.to).recovery_code_retired);
+        assert_eq!(head(&n[A]), ours.to);
+        assert_eq!(n[A].e.keychain.identity_id(), ours.to, "it has its share");
+        assert!(sides(&n[A]).is_empty() && told(&n[A]).is_empty());
+        hears(&mut n[A], &theirs);
+        assert_eq!(head(&n[A]), ours.to);
     }
 }
 
-/// **A device that comes back reads the certificates it had refused**: another member was
+/// **Who keeps what they have is not asked again**, until another replacement comes.
+#[test]
+fn a_choice_to_stay_is_kept() {
+    let mut n = devices(3);
+    let (ours, theirs) = two_sides(&n);
+    let next = replaces(&n, LAPTOP, &[LAPTOP, A], (91, T0 + 70_000));
+    for op in [&ours, &theirs] {
+        hears(&mut n[A], op);
+    }
+    assert!(!chooses(&mut n[A], ours.to).recovery_code_retired);
+    assert_eq!((head(&n[A]), sides(&n[A]).len()), (ours.to, 0));
+    hears(&mut n[A], &next);
+    let shown: Vec<_> = sides(&n[A]).iter().map(|s| s.identity_id).collect();
+    assert_eq!(shown, [ours.to, next.to]);
+    assert_eq!(head(&n[A]), ours.to);
+}
+
+/// **A device that the chosen replacement does not name has to be paired again**: it
+/// follows that one and speaks for the account no longer. What no replacement leads to
+/// cannot be chosen.
+#[test]
+fn a_choice_that_leaves_this_device_out_says_so() {
+    let mut n = devices(2);
+    let new = n.len() - 1;
+    let (ours, theirs) = two_sides(&n);
+    for op in [&ours, &theirs] {
+        hears(&mut n[new], op);
+    }
+    assert!(!sides(&n[new])[1].names_this_device);
+    chooses(&mut n[new], theirs.to);
+    assert_eq!(head(&n[new]), theirs.to);
+    assert_eq!(n[new].e.keychain.identity_id(), ours.to);
+
+    let identity = EntityRef::new(EntityKind::Identity, [7; 16]);
+    let Node { e, db } = &mut n[new];
+    let refused = e.apply(db, Command::FollowIdentity { identity });
+    assert!(matches!(refused, Err(EngineError::NotFound(_))));
+    assert_eq!(head(&n[new]), theirs.to);
+}
+
+/// **A device that heard of the removal takes no replacement of the laptop's**, whatever
+/// it ranks and names. It waits, says so, and takes the members' when that arrives.
+#[test]
+fn a_device_that_heard_of_the_removal_waits_for_the_members_replacement() {
+    let mut n = devices(3);
+    let (ours, theirs) = two_sides(&n);
+    let everybody = replaces(&n, LAPTOP, &(0..n.len()).collect::<Vec<_>>(), HIGH);
+    all_hear_the_removal(&mut n);
+    for i in all_but(&n, LAPTOP) {
+        let first = head(&n[i]);
+        for op in [&theirs, &everybody] {
+            hears(&mut n[i], op);
+        }
+        assert_eq!(head(&n[i]), first);
+        assert_eq!(told(&n[i]), [K::IdentityRefused; 2]);
+        assert!(sides(&n[i]).iter().all(|s| s.maker_removed && !s.followed));
+        hears(&mut n[i], &ours);
+        assert_eq!(head(&n[i]), ours.to);
+        assert_eq!(told(&n[i]), [K::IdentityContested; 2]);
+    }
+}
+
+/// The same where the laptop's arrived first and could not be judged: it replaces an
+/// identity this device had not heard of. The removal came between.
+#[test]
+fn a_replacement_that_arrived_early_is_judged_when_it_would_be_taken() {
+    for removal_heard in [false, true] {
+        let mut n = devices(2);
+        let new = n.len() - 1;
+        let ours = replaces(&n, new, &(0..=new).collect::<Vec<_>>(), LOW);
+        hears(&mut n[LAPTOP], &ours);
+        hears(&mut n[new], &ours);
+        // The laptop's, of the identity that N made.
+        let ids = n[LAPTOP].e.keychain.identity_id();
+        assert_eq!(ids, ours.to);
+        let Some(theirs) = replaces_the_next(&mut n, new, &ours) else {
+            panic!("N holds the secret of what it made")
+        };
+        let theirs = Replaced {
+            by: n[LAPTOP].id(),
+            ..theirs
+        };
+        hears(&mut n[A], &theirs);
+        if removal_heard {
+            all_hear_the_removal(&mut n);
+        }
+        hears(&mut n[A], &ours);
+        let want = if removal_heard { ours.to } else { theirs.to };
+        assert_eq!(head(&n[A]), want);
+    }
+}
+
+/// `by` replaces the identity it has now, keeping A, the laptop and itself.
+fn replaces_the_next(n: &mut [Node], by: usize, now: &Replaced) -> Option<Replaced> {
+    if !n[by].e.keychain.can_rotate_identity() || head(&n[by]) != now.to {
+        return None;
+    }
+    let next = replaces(n, by, &[LAPTOP, A, by], HIGH);
+    Some(next)
+}
+
+/// **Any number of replacements is shown a few at a time, the first of each maker before
+/// others**, so the laptop's do not hide another device's.
+#[test]
+fn many_replacements_do_not_hide_another_devices() {
+    let mut n = devices(2);
+    let new = n.len() - 1;
+    for _ in 0..21 {
+        let more = replaces(&n, LAPTOP, &[LAPTOP, A], HIGH);
+        hears(&mut n[A], &more);
+    }
+    let ours = replaces(&n, new, &all_but(&n, LAPTOP), LOW);
+    hears(&mut n[A], &ours);
+    let shown = sides(&n[A]);
+    assert_eq!(shown.len(), 9);
+    assert_eq!(shown[2].identity_id, ours.to);
+    let known = n[A].e.known_identities(n[A].db.conn()).unwrap().ids;
+    assert!(known.contains(&ours.to));
+}
+
+/// **A device that is brought back reads the certificates it had refused**: another member was
 /// renamed under the honest identity while this one followed the laptop's.
 #[test]
 fn a_device_that_comes_back_has_what_the_others_said_meanwhile() {
@@ -193,36 +345,9 @@ fn a_device_that_comes_back_has_what_the_others_said_meanwhile() {
 
     hears(&mut n[A], &ours);
     talk(&mut n, &members);
+    chooses(&mut n[A], ours.to);
     assert_eq!(head(&n[A]), ours.to);
     assert_eq!(name(&n[A]), "Study");
-}
-
-/// **A laptop that names devices it made up keeps whom it fooled**, and nobody else: no
-/// number of words outvotes a roster of any size. Pairing that device again is what
-/// brings it back.
-#[test]
-fn a_padded_roster_keeps_only_the_device_that_followed_it() {
-    let mut n = devices(4);
-    let (ours, _) = two_sides(&n);
-    let made_up: Vec<Engine> = (70..76).map(engine).collect();
-    let new = n.len() - 1;
-    let padded = replaces_and(&n, LAPTOP, &all_but(&n, new), &made_up, HIGH, false);
-    let members = all_but(&n, LAPTOP);
-    hears(&mut n[A], &padded);
-    for i in &members {
-        hears(&mut n[*i], &ours);
-        hears(&mut n[*i], &padded);
-    }
-    talk(&mut n, &members);
-    // Each of the devices it made up says it followed the laptop's.
-    let first = n[A].e.fold_anchor(n[A].db.conn()).unwrap().0;
-    for i in members {
-        for e in &made_up {
-            says(&mut n[i], &e.keychain.device_id(), 1, first, padded.to);
-        }
-        let want = if i == A { padded.to } else { ours.to };
-        assert_eq!(head(&n[i]), want, "member {i}");
-    }
 }
 
 /// `n[i]` as a device that was paired under `held`, before it has the op that made it.
@@ -230,12 +355,12 @@ fn has_only_the_identity(n: &mut Node, held: &Replaced) {
     hears(n, held);
     assert_eq!(n.e.keychain.identity_id(), held.to);
     n.db.conn()
-        .execute_batch("DELETE FROM identity_transitions; DELETE FROM identity_follows;")
+        .execute_batch("DELETE FROM identity_transitions; DELETE FROM identity_choices;")
         .unwrap();
 }
 
 /// **A device paired after the replacement starts from its sponsor's**, though it has
-/// said nothing and the laptop's names it under a higher rank. While it cannot tell where
+/// stored no choice and the laptop's names it under a higher rank. While it cannot tell where
 /// its identity came from it follows none.
 #[test]
 fn a_device_paired_after_the_replacement_starts_from_its_sponsors() {
@@ -250,92 +375,53 @@ fn a_device_paired_after_the_replacement_starts_from_its_sponsors() {
     assert_eq!(head(&n[A]), ours.to);
 }
 
+/// The vault as migration 0071 finds it: no choice and no order of arrival.
+fn as_before_the_update(n: &Node) {
+    n.db.conn()
+        .execute_batch("DELETE FROM identity_choices; UPDATE identity_transitions SET arrived = 0;")
+        .unwrap();
+}
+
 /// **An account that replaced its identity before the update is safe at once**: each
-/// device says what it follows when its vault opens, and starts from it before that too.
+/// device stores what it follows when its vault opens, and follows it before that too.
 #[test]
 fn a_device_that_was_updated_keeps_what_it_followed() {
     let mut n = devices(3);
     let (ours, theirs) = two_sides(&n);
-    let members = all_but(&n, LAPTOP);
-    for i in &members {
-        n[*i].is_older_build(true);
-        hears(&mut n[*i], &ours);
-        assert_eq!(rows(&n[*i], "identity_follows"), 0);
-        n[*i].is_older_build(false);
-    }
-    // One has the laptop's before it has said a word.
-    hears(&mut n[A], &theirs);
-    let conn = n[A].db.conn();
-    conn.execute("DELETE FROM identity_follows", []).unwrap();
-    assert_eq!(head(&n[A]), ours.to);
-    for i in &members {
-        let Node { e, db } = &mut n[*i];
-        db.with_tx(|tx| e.recompute_identity_head(tx)).unwrap();
-        assert_eq!(rows(&n[*i], "identity_follows"), 1, "said when it opened");
-    }
-    talk(&mut n, &members);
-    for i in members {
+    for i in all_but(&n, LAPTOP) {
+        hears(&mut n[i], &ours);
         hears(&mut n[i], &theirs);
+        as_before_the_update(&n[i]);
         assert_eq!(head(&n[i]), ours.to);
-        assert_eq!(rows(&n[i], "identity_follows"), 4);
+        let Node { e, db } = &mut n[i];
+        db.with_tx(|tx| e.recompute_identity_head(tx)).unwrap();
+        assert_eq!(rows(&n[i], "identity_choices"), 1);
+        assert_eq!(head(&n[i]), ours.to);
+        assert_eq!(told(&n[i]), [K::IdentityContested]);
     }
+}
+
+/// **A vault from before that holds a share of none takes the highest**, as it did.
+#[test]
+fn a_vault_from_before_that_holds_no_share_keeps_the_old_order() {
+    let n = devices(3);
+    let new = n.len() - 1;
+    let low = replaces(&n, LAPTOP, &all_but(&n, new), LOW);
+    let high = replaces(&n, new, &all_but(&n, LAPTOP), HIGH);
+    let mut other = Node::new(engine(50));
+    for op in [&low, &high] {
+        hears(&mut other, op);
+    }
+    assert_eq!(head(&other), low.to, "the first that arrives");
+    as_before_the_update(&other);
+    let Node { e, db } = &mut other;
+    db.with_tx(|tx| e.recompute_identity_head(tx)).unwrap();
+    assert_eq!(head(&other), high.to);
 }
 
 fn rows(n: &Node, table: &str) -> i64 {
     let sql = format!("SELECT count(*) FROM {table}");
     n.db.conn().query_row(&sql, [], |r| r.get(0)).unwrap()
-}
-
-/// **A device counts by its first word**, whichever of two arrives first.
-#[test]
-fn the_first_word_of_a_device_counts_in_either_order() {
-    let mut n = devices(3);
-    let (ours, theirs) = two_sides(&n);
-    let first = n[A].e.fold_anchor(n[A].db.conn()).unwrap().0;
-    let (b, sql) = (
-        n[B].id(),
-        "SELECT to_identity_id FROM identity_follows WHERE device_id = ?",
-    );
-    for order in [[(7, &ours), (9, &theirs)], [(9, &theirs), (7, &ours)]] {
-        for (seq, word) in order.into_iter().chain(order) {
-            says(&mut n[A], &b, seq, first, word.to);
-        }
-        let said: Vec<u8> = n[A]
-            .db
-            .conn()
-            .query_row(sql, [&b[..]], |r| r.get(0))
-            .unwrap();
-        assert_eq!(said, ours.to);
-        n[A].db
-            .conn()
-            .execute("DELETE FROM identity_follows", [])
-            .unwrap();
-    }
-}
-
-/// **A device that was removed later has no say in what came before.** N's replacement
-/// names three devices that then say they followed the laptop's, which is more than half.
-/// Two of them were removed since.
-#[test]
-fn a_device_removed_later_does_not_vote() {
-    for removed_since in [false, true] {
-        let mut n = devices(3);
-        let (ours, theirs) = two_sides(&n);
-        let new = n.len() - 1;
-        hears(&mut n[new], &ours);
-        if removed_since {
-            let next = replaces(&n, new, &[A, new], LOW);
-            hears(&mut n[new], &next);
-            assert_eq!(head(&n[new]), next.to);
-        }
-        hears(&mut n[new], &theirs);
-        let first = n[new].e.fold_anchor(n[new].db.conn()).unwrap().0;
-        let ids = [n[A].id(), n[B].id(), n[R].id()];
-        for id in ids {
-            says(&mut n[new], &id, 1, first, theirs.to);
-        }
-        assert_eq!(head(&n[new]) == theirs.to, !removed_since);
-    }
 }
 
 /// **A replacement sent on by a device it leaves out is its maker's still.** The laptop
@@ -372,6 +458,24 @@ fn a_replacement_sent_by_a_device_it_leaves_out_is_not_that_devices() {
         hears(&mut n[A], &theirs);
         assert_eq!(head(&n[A]), ours.to);
     }
+}
+
+/// The same after the removal was heard: the copy the laptop sent is not taken, and the
+/// maker's own is.
+#[test]
+fn a_replacement_the_laptop_sent_on_is_taken_when_its_maker_sends_it() {
+    let mut n = devices(2);
+    let (ours, _) = two_sides(&n);
+    let first = head(&n[A]);
+    all_hear_the_removal(&mut n);
+    let copied = Replaced {
+        by: n[LAPTOP].id(),
+        ..ours.clone()
+    };
+    hears(&mut n[A], &copied);
+    assert_eq!(head(&n[A]), first);
+    hears(&mut n[A], &ours);
+    assert_eq!(head(&n[A]), ours.to);
 }
 
 /// **A replacement cannot give a device another signing key.**
@@ -412,7 +516,7 @@ fn a_roster_does_not_change_whose_key_a_device_signs_with() {
 }
 
 /// Each of `who` hears the ops of `ops` in an order of its own, some of them twice, with
-/// words between them.
+/// what they write between them.
 fn in_any_order(n: &mut [Node], who: &[usize], ops: &[Replaced], seed: u64) {
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
     let mut heard: Vec<(usize, &Replaced)> = who
@@ -431,36 +535,31 @@ fn in_any_order(n: &mut [Node], who: &[usize], ops: &[Replaced], seed: u64) {
     talk(n, who);
 }
 
-/// **Two members that replaced the identity at once end with one head on every device**,
-/// in every order of delivery and with each op twice: where each keeps the other's maker,
-/// and where each leaves another device out and carries the identity to the code.
+/// **Two members that replaced the identity at once leave the devices on two sides until
+/// the person chooses**, in every order of delivery and with each op twice. Each device
+/// has the first it heard, each asks, and one choice on every device brings all together.
 #[test]
-fn an_honest_race_has_one_head_in_any_order() {
+fn an_honest_race_ends_with_the_persons_choice() {
     for seed in 0..24_u64 {
-        let mut n = devices(3);
+        let mut n = devices(3 + (seed % 3) as u8);
         let new = n.len() - 1;
-        let all: Vec<usize> = (0..n.len()).collect();
+        let carry = seed % 2 == 1;
+        let everybody: Vec<usize> = (0..n.len()).collect();
         let at = |ms| (2, T0 + ms);
-        let carried = seed % 2 == 1;
-        let (a, b) = if carried {
-            (
-                replaces_and(&n, LAPTOP, &all_but(&n, B), &[], at(seed % 3), true),
-                replaces_and(&n, new, &all_but(&n, B), &[], at(1), true),
-            )
-        } else {
-            (
-                replaces(&n, LAPTOP, &all, at(seed % 3)),
-                replaces(&n, new, &all_but(&n, B), at(1)),
-            )
-        };
-        let who = all_but(&n, B);
-        in_any_order(&mut n, &who, &[a.clone(), b.clone()], seed);
-        let heads: Vec<_> = who.iter().map(|i| head(&n[*i])).collect();
-        assert!([a.to, b.to].contains(&heads[0]));
-        assert!(
-            heads.iter().all(|h| *h == heads[0]),
-            "seed {seed}: {heads:?}"
-        );
+        let a = replaces_and(&n, LAPTOP, &everybody, &[], at(seed % 3), carry);
+        let b = replaces_and(&n, new, &everybody, &[], at(1), carry);
+        in_any_order(&mut n, &everybody, &[a.clone(), b.clone()], seed);
+        for i in &everybody {
+            assert!([a.to, b.to].contains(&head(&n[*i])));
+            assert_eq!(told(&n[*i]), [K::IdentityContested], "seed {seed}, {i}");
+            chooses(&mut n[*i], b.to);
+        }
+        talk(&mut n, &everybody);
+        for i in everybody {
+            assert_eq!(head(&n[i]), b.to, "seed {seed}, {i}");
+            assert_eq!(n[i].e.keychain.identity_id(), b.to);
+            assert!(told(&n[i]).is_empty());
+        }
     }
 }
 
@@ -485,30 +584,7 @@ fn a_proven_replacement_takes_the_place_of_an_unproven_one() {
     assert_eq!(head(&n[B]), ours.to);
 }
 
-/// **A roster that names only the device it fooled wins nobody else.** Both replacements
-/// are sealed to the code, so nothing calls them contested, and of the devices that both
-/// name, every one followed the laptop's.
-#[test]
-fn a_roster_that_leaves_the_others_out_does_not_win_them() {
-    let mut n = devices(3);
-    let new = n.len() - 1;
-    let members = all_but(&n, LAPTOP);
-    let ours = replaces_and(&n, new, &members, &[], LOW, true);
-    let theirs = replaces_and(&n, LAPTOP, &[LAPTOP, A], &[], HIGH, true);
-    hears(&mut n[A], &theirs);
-    for i in &members {
-        hears(&mut n[*i], &ours);
-        hears(&mut n[*i], &theirs);
-    }
-    talk(&mut n, &members);
-    for i in members {
-        let want = if i == A { &theirs } else { &ours };
-        assert_eq!(head(&n[i]), want.to, "member {i}");
-    }
-}
-
-/// **The replacements a device knows decide with its own first word, and not their
-/// order.** The laptop signs three, with words of the laptop's own.
+/// **No number of the laptop's moves a member, in any order.** It signs three.
 #[test]
 fn a_false_replacement_moves_nobody_in_any_order() {
     for seed in 0..12 {
@@ -532,31 +608,6 @@ fn a_false_replacement_moves_nobody_in_any_order() {
             assert_eq!(head(&n[i]), ours.to, "seed {seed}, member {i}");
         }
     }
-}
-
-/// **A device with nothing to go by takes the highest replacement that names it**, and
-/// the highest of all where none does.
-#[test]
-fn a_device_with_nothing_to_go_by_follows_the_rank() {
-    let n = devices(3);
-    let new = n.len() - 1;
-    let high = replaces(&n, new, &all_but(&n, LAPTOP), HIGH);
-    let low = replaces(&n, LAPTOP, &all_but(&n, new), LOW);
-    // The laptop made `low` too, so the order between those two is the old one.
-    let at = (LOW.0, LOW.1 + 1);
-    let named = replaces_and(&n, LAPTOP, &all_but(&n, new), &[engine(50)], at, false);
-    let mut other = Node::new(engine(50));
-    for op in [&low, &high] {
-        hears(&mut other, op);
-    }
-    assert_eq!(head(&other), high.to);
-    assert_eq!(
-        rows(&other, "identity_follows"),
-        0,
-        "it holds a share of neither"
-    );
-    hears(&mut other, &named);
-    assert_eq!(head(&other), named.to);
 }
 
 /// **A snapshot of the vault-meta stream has the replacement its writer follows before

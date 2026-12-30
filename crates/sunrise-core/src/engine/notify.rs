@@ -11,7 +11,8 @@ use super::preferences::read_preferences;
 use super::review::read_live_tasks;
 use super::stream::read_stream;
 use super::{Engine, EngineError};
-use crate::queries::QueryResult;
+use crate::alerts::{SecurityEvent, SecurityEventKind as K};
+use crate::queries::{IdentitySide, QueryResult};
 use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 use sunrise_domain::{
@@ -243,11 +244,7 @@ impl Engine {
     /// Events before this device joined are not its news: a device that
     /// pairs into an account learns that history on its first sync, and none
     /// of it is an alert.
-    pub(crate) fn security_events(
-        &self,
-        db: &Db,
-    ) -> Result<Vec<crate::alerts::SecurityEvent>, EngineError> {
-        use crate::alerts::{SecurityEvent, SecurityEventKind as K};
+    pub(crate) fn security_events(&self, db: &Db) -> Result<Vec<SecurityEvent>, EngineError> {
         let conn = db.conn();
         let me = self.keychain.device_id();
         let joined_at: i64 = conn
@@ -313,12 +310,7 @@ impl Engine {
         // Only what this device follows: one it does not follow changed nothing here.
         for f in self.followed_replacements(conn)? {
             let mine = f.maker == me;
-            // Its maker chooses the date, so a contest is told whatever it says. A
-            // device that joins after one tells of it nowhere, because it takes the
-            // events it starts with as told (`NotificationLedger`).
-            let kind = if f.contested {
-                K::IdentityContested
-            } else if f.at_ms <= joined_at {
+            let kind = if f.at_ms <= joined_at {
                 continue;
             } else if f.retired_code {
                 K::RecoveryCodeRetired
@@ -337,7 +329,54 @@ impl Engine {
                 this_device: mine,
             });
         }
+        out.extend(self.what_the_person_has_to_settle(conn)?);
         out.sort_by_key(|a| (a.at_ms, a.kind, a.subject));
+        Ok(out)
+    }
+
+    /// The replacements of the account identity to choose between, and the removals to
+    /// finish here (ADR-0089), each told as long as it is not settled.
+    fn what_the_person_has_to_settle(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<Vec<SecurityEvent>> {
+        let mut out = Vec::new();
+        // The maker of a replacement chooses its date, so these are told whatever it says.
+        let sides = self.identity_sides(conn)?;
+        for side in sides.iter().filter(|side| !side.followed) {
+            let chosen = |s: &IdentitySide| {
+                s.followed && s.replaced_identity_id == side.replaced_identity_id
+            };
+            out.push(SecurityEvent {
+                kind: if side.maker_removed && !sides.iter().any(chosen) {
+                    K::IdentityRefused
+                } else {
+                    K::IdentityContested
+                },
+                subject: side.identity_id,
+                at_ms: side.made_at_ms,
+                nickname: None,
+                by: side.maker_name.clone(),
+                this_device: side.maker == self.keychain.device_id(),
+            });
+        }
+        for device in self.unfinished_removals(conn)? {
+            let cut: Option<i64> = conn
+                .query_row(
+                    "SELECT first_bound_at_ms FROM device_read_bounds WHERE device_id = ?1",
+                    [&device[..]],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            out.push(SecurityEvent {
+                kind: K::RemovalUnfinished,
+                subject: device,
+                at_ms: u64::try_from(cut.unwrap_or(0)).unwrap_or(0),
+                nickname: name_of(conn, &device)?,
+                by: None,
+                this_device: false,
+            });
+        }
         Ok(out)
     }
 
@@ -359,7 +398,10 @@ impl Engine {
 }
 
 /// The name of `device`, where this replica has its certificate.
-fn name_of(conn: &rusqlite::Connection, device: &[u8; 16]) -> rusqlite::Result<Option<String>> {
+pub(super) fn name_of(
+    conn: &rusqlite::Connection,
+    device: &[u8; 16],
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT nickname FROM devices WHERE device_id = ?1",
         [&device[..]],
@@ -528,6 +570,12 @@ mod tests {
              (device_id, cut_ms, cut_logical, revoked_by, reason, recorded_at_ms)
              VALUES (?1, ?2, 0, X'', 'Lost', ?2)",
             params![&[0x40u8; 16][..], at - 1],
+        )
+        .unwrap();
+        // Neither removal has to be finished.
+        conn.execute(
+            "INSERT INTO paired_here SELECT device_id FROM device_revocations",
+            [],
         )
         .unwrap();
         conn.execute(

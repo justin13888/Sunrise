@@ -587,14 +587,7 @@ impl Engine {
                 //     because that function's kind table ends in a `_ =>` arm.
                 let awaited = self.withdrawn_and_bounded(tx)?;
                 let bounded = self.bounded_devices(tx)?;
-                let learned = if let InnerOp::IdentityFollow(word) = &inner {
-                    // Which word is a device's first is a matter of its own log.
-                    self.hear_follow(tx, &env.device_id, env.seq, word)?;
-                    Some(Vec::new())
-                } else {
-                    self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)?
-                };
-                match learned {
+                match self.try_control_op(tx, &inner, &env.device_id, env.hlc, now_ms, env.epoch)? {
                     Some(learned) => {
                         absorbed = learned;
                         if let InnerOp::KeyEnvelope(p) = &inner {
@@ -1475,8 +1468,9 @@ impl Engine {
                     "INSERT OR IGNORE INTO identity_transitions
                      (to_identity_id, from_identity_id, to_id_s_pub, to_id_d_pub,
                       meta_epoch, hlc_physical_ms, hlc_logical, emitter_device_id,
-                      payload, prev_sig, next_sig, roster_digest, shares_digest)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      payload, prev_sig, next_sig, roster_digest, shares_digest, arrived)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                             (SELECT ifnull(max(arrived), 0) + 1 FROM identity_transitions))",
                     params![
                         &p.to_identity_id[..],
                         &p.from_identity_id[..],

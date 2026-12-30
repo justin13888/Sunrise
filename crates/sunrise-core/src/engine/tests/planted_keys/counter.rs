@@ -364,6 +364,7 @@ fn an_old_identity_is_sealed_no_key_once_its_replacer_is_revoked() {
         let mut n = with_a_restored_vault();
         let live = removed_unheard(&mut n, kept);
         n[c].write("under the new key");
+        let first = super::identity::holds_the_laptops_identity(&mut n, 77);
         let id = n[replacer].id();
         n[laptop].revoke(id);
         pass(&mut n, laptop, c);
@@ -378,7 +379,11 @@ fn an_old_identity_is_sealed_no_key_once_its_replacer_is_revoked() {
                 assert!(!(to_identity && ids.contains(&p.key_id)), "{kept:?}");
             }
         }
-        let got = in_the_bundle_of(&mut n, c, laptop);
+        // C heard that the laptop was removed, or takes the identity the laptop made.
+        let heard = kept == KeptBack::Transition;
+        n.push(first);
+        let holder = if heard { n.len() - 1 } else { laptop };
+        let got = in_the_bundle_of(&mut n, c, holder);
         for (stream, (_, key)) in &live {
             assert!(!got.contains(&(*stream, stream_key_id(key))), "{kept:?}");
         }
