@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use sunrise_core::{Command, CommandResult, Core, CoreError, EngineError, Query, QueryResult};
+use sunrise_core::{
+    Command, CommandResult, CompactionPolicy, Core, CoreError, EngineError, Query, QueryResult,
+};
 use sunrise_domain::{PrefTarget, PrefValue, Task, TaskDraft, TaskPatch};
 use sunrise_id::EntityRef;
 
@@ -55,6 +57,10 @@ pub(crate) trait Replica: Send {
     /// sync driver publishes the record.
     async fn compact(&mut self) -> Result<[u8; 16], String>;
     async fn take_events(&mut self) -> Vec<LoggedEvent>;
+    /// Go on past a gap in a device's log, without the wait. Only `HEAD` can.
+    fn passes_gaps(&mut self) {
+        panic!("this side knows of no such thing")
+    }
     async fn close(self: Box<Self>);
 }
 
@@ -188,6 +194,14 @@ impl Replica for HeadReplica {
             .ok_or("compaction wrote no Inbox record")?;
         let hash = sunrise_crypto::ciphertext_hash(std::iter::once(record.as_slice()));
         Ok(hash[..16].try_into().expect("16 of 32 bytes"))
+    }
+
+    fn passes_gaps(&mut self) {
+        self.0.set_compaction_policy(CompactionPolicy {
+            pass_gap_after_ms: 0,
+            ..CompactionPolicy::default()
+        });
+        self.0.compact_op_log().expect("go on past the gap");
     }
 
     async fn take_events(&mut self) -> Vec<LoggedEvent> {

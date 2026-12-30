@@ -1,5 +1,6 @@
 //! How far a record's places are believed (#1648, ADR-0086 §8).
 
+use super::leaps::{days, edits_of, paired_later, waited_out};
 use super::*;
 use crate::engine::RelayReach;
 use crate::snapshot_sync::{recover, Recovery, Round};
@@ -521,17 +522,63 @@ async fn an_account_that_believed_a_lie_before_can_be_put_right() {
     assert_eq!(titles(&paired).await, all);
 }
 
-/// Removed first, it takes the only record that closes the hole with it.
+/// Removed first, it takes the only record that says what is in the hole with it.
+/// The other goes on past the hole after the wait, and goes on saying that something
+/// may be missing (#1654).
 #[tokio::test]
-async fn removing_a_device_does_not_close_a_hole_in_its_log() {
+async fn a_hole_in_the_log_of_a_removed_device_is_waited_out() {
     let it = hit().await;
     let (reader, other) = (it.core(it.reader), it.core(it.other));
     revoke(other, reader).await;
-    for _ in 0..60 {
-        it.account.pass(DAY);
-        other.compact_op_log().unwrap();
-        assert!(other.can_seal(INBOX).unwrap().is_some());
+    let relay = relay_pinning(None);
+    days(&it.account, &[other, it.core(it.liar)], &relay, 30).await;
+    assert!(other.can_seal(INBOX).unwrap().is_some());
+    waited_out(&it.account, &[other, it.core(it.liar)], &relay).await;
+    assert!(other.can_seal(INBOX).unwrap().is_none());
+    assert!(missing(other).await > 0);
+    let all = ["Above the hole", "Dropped", "First", "First"];
+    let paired = paired_later(&it.account, other, &relay).await;
+    assert_eq!(paired, all);
+}
+
+/// A relay without heads, or one that lies, lets one record make a device skip places
+/// of its own. Here two do, by a lie each, so that each holds an op above a hole in the
+/// other's log and neither can write the record that says so. After the wait both write
+/// records again.
+#[tokio::test]
+async fn two_devices_above_a_hole_in_each_others_log_write_records_again() {
+    let it = Three::new().await;
+    let (one, two) = (it.core(it.reader), it.core(it.other));
+    for (d, core) in [(it.reader, one), (it.other, two)] {
+        core.apply_stream_snapshot(&it.lie(&[d], |n| n + 1000))
+            .unwrap();
     }
+    revoke(it.core(it.account.founder), it.core(it.liar)).await;
+    for (from, to) in [(one, two), (two, one)] {
+        let ops = write(from, "Once").await;
+        tell(from, to).await;
+        read(to, &ops).await;
+    }
+    let relay = relay_pinning(None);
+    days(&it.account, &[one, two], &relay, 30).await;
+    for core in [one, two] {
+        assert!(core.can_seal(INBOX).unwrap().is_some());
+    }
+    waited_out(&it.account, &[one, two], &relay).await;
+    let all = ["First", "First", "Once", "Once"];
+    for core in [one, two] {
+        assert_eq!(core.can_seal(INBOX).unwrap(), None);
+        assert_eq!(edits_of(core).await, all);
+    }
+    // Each says what is in its own hole with a record it writes.
+    for (from, to) in [(one, two), (two, one)] {
+        let relay = relay_with(record_of(from, INBOX), heads(&it.account.devices));
+        catches_up(to, &relay).await;
+        assert_eq!(missing(to).await, 0);
+    }
+    let founder = it.core(it.account.founder);
+    let paired = paired_later(&it.account, founder, &relay).await;
+    assert_eq!(paired, all);
 }
 
 /// One record lies to two devices about their own places, and its writer is removed.

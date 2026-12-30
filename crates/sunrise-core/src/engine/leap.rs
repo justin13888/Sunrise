@@ -9,7 +9,8 @@
 //! The op above a leap says that it is one: it names no predecessor, which only
 //! a device that does not hold it leaves out, and no other gap is as wide. The
 //! prefix still ends below the gap, since a prefix is what a digest and a
-//! snapshot record state. Only what the relay is asked for goes past it.
+//! snapshot record state. Only what the relay is asked for goes past it, until
+//! the gap is old enough to be passed ([`super::passed`]).
 //!
 //! A peer that holds the op above a leap was sent it, and the relay sends the
 //! ops of a device in order, so it has been sent whatever the relay has below.
@@ -22,6 +23,7 @@ use sunrise_crypto::decode_envelope;
 use sunrise_storage::Db;
 
 use super::ids::i64_of;
+use super::passed::is_leap;
 use super::restored::UNREADABLE_LEAP;
 use super::{Engine, EngineError};
 
@@ -37,7 +39,7 @@ fn u64_of(n: i64) -> u64 {
 
 /// Whether the op of `device` held at `seq`, with none below it down to
 /// `below`, is the first after a leap.
-fn leapt(
+pub(super) fn leapt(
     conn: &Connection,
     stream_id: &[u8; 16],
     device: &[u8; 16],
@@ -160,7 +162,16 @@ fn prefixes(conn: &Connection, stream_id: &[u8; 16]) -> rusqlite::Result<Vec<([u
 /// How many leaps this replica holds an op above, over every stream.
 pub(super) fn count(db: &Db) -> Result<u64, EngineError> {
     let conn = db.conn();
-    let mut leaps = 0;
+    // Those a record or the wait was passed over are kept as such.
+    let passed: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM chain_expected WHERE {}",
+            is_leap("op_hash")
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    let mut leaps = u64_of(passed);
     for stream in Engine::held_streams(db)? {
         // Almost no stream has an op this far up, and an index says so.
         let far: bool = conn.query_row(

@@ -57,6 +57,7 @@ use sunrise_crypto::{
 use super::compaction::{floor_of, floor_seq, record_peer_frontier, Floor};
 use super::ids::i64_of;
 use super::joined_fork::{follow, is_peer};
+use super::passed::{is_inside, is_mark, is_op, may_lack, note_late};
 use super::{Engine, EngineError};
 use crate::bytes::{hex_short, to32};
 use crate::inner_op::{encode_inner_op, FrontierWire, InnerOp, StreamDigestPayload};
@@ -475,7 +476,8 @@ pub(super) fn check_duplicate(
 /// `seq`, as [`check_duplicate`] keeps one at a held position. Below the
 /// floor no single op's hash is known, and the floor's root is what a peer's
 /// digest is compared against instead. Returns whether the envelope is
-/// covered, in which case the caller writes nothing more.
+/// covered, in which case the caller writes nothing more. One in a gap that was
+/// passed ([`super::passed`]) is not covered, and is new.
 pub(super) fn check_covered(
     tx: &Transaction<'_>,
     env: &OpEnvelope,
@@ -498,6 +500,10 @@ pub(super) fn check_covered(
     if held.is_some() {
         // A row below the floor that compaction kept: the ordinary
         // idempotence gate handles it.
+        return Ok(false);
+    }
+    if is_inside(tx, &env.stream_id, &env.device_id, env.seq)? {
+        note_late(tx, &env.stream_id, &env.device_id, env.seq)?;
         return Ok(false);
     }
     if env.seq == floor.seq {
@@ -545,7 +551,7 @@ pub(super) fn settle_below_floor(
         rows.collect::<rusqlite::Result<_>>()?
     };
     for (expected, named_by) in named {
-        let Some(expected) = to32(&expected).filter(|h| *h != floor.op_hash) else {
+        let Some(expected) = to32(&expected).filter(|h| *h != floor.op_hash && !is_mark(h)) else {
             continue;
         };
         let namer: Option<Vec<u8>> = tx
@@ -575,7 +581,11 @@ pub(super) fn settle_below_floor(
         )?;
     }
     tx.execute(
-        "DELETE FROM chain_expected WHERE stream_id = ?1 AND device_id = ?2 AND seq <= ?3",
+        &format!(
+            "DELETE FROM chain_expected
+              WHERE stream_id = ?1 AND device_id = ?2 AND seq <= ?3 AND {}",
+            is_op("op_hash")
+        ),
         params![&stream_id[..], &device_id[..], at],
     )?;
     let claims: Vec<(Vec<u8>, Vec<u8>)> = {
@@ -1094,9 +1104,10 @@ impl Engine {
     /// Storage failures.
     pub(crate) fn streams_with_holes(db: &Db) -> Result<Vec<[u8; 16]>, EngineError> {
         let mut stmt = db.conn().prepare(&format!(
-            "SELECT stream_id FROM (SELECT stream_id FROM chain_expected
+            "SELECT stream_id FROM (SELECT stream_id FROM chain_expected WHERE {}
                                     UNION SELECT stream_id FROM chain_claims WHERE {COUNTS})
              WHERE stream_id NOT IN (SELECT stream_id FROM deferred_ops)",
+            may_lack("op_hash")
         ))?;
         let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
         Ok(rows
@@ -1177,9 +1188,10 @@ pub(super) fn integrity(conn: &rusqlite::Connection) -> rusqlite::Result<ChainIn
         &format!(
             "SELECT (SELECT COUNT(*) FROM fork_evidence),
                 (SELECT COUNT(*) FROM chain_divergence WHERE {}),
-                (SELECT COUNT(*) FROM chain_expected)
+                (SELECT COUNT(*) FROM chain_expected WHERE {})
                     + (SELECT COUNT(*) FROM chain_claims WHERE {COUNTS})",
-            is_peer("peer_device_id")
+            is_peer("peer_device_id"),
+            may_lack("op_hash")
         ),
         [],
         |r| {

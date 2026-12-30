@@ -62,6 +62,7 @@ use sunrise_id::registry::Merge;
 use super::chain::{fold_chain, held_op_hash, root_at};
 use super::ids::i64_of;
 use super::merge::{prune_versions, Passage};
+use super::passed::pass_old_gaps;
 use super::snapshot::{snapshot_reach, PinMemory};
 use super::{Engine, EngineError};
 use crate::bytes::hex_short;
@@ -272,6 +273,10 @@ pub struct CompactionPolicy {
     pub repair_after_ms: u64,
     /// How often such a device looks for one, at most. Default: one day.
     pub repair_every_ms: u64,
+    /// A device goes on past a gap in another's log, or its own, once the op above
+    /// the gap has been here for this long (ADR-0086 §9). Longer than the relay
+    /// keeps an op, so that nothing can fill the gap any more. Default: 37 days.
+    pub pass_gap_after_ms: u64,
 }
 
 /// One day, in milliseconds.
@@ -285,6 +290,7 @@ impl Default for CompactionPolicy {
             snapshot_every_ms: DAY_MS,
             repair_after_ms: 7 * DAY_MS,
             repair_every_ms: DAY_MS,
+            pass_gap_after_ms: 37 * DAY_MS,
         }
     }
 }
@@ -498,12 +504,15 @@ impl Engine {
         policy: &CompactionPolicy,
     ) -> Result<CompactionReport, EngineError> {
         let now_ms = self.clock.now_ms();
+        let me = self.keychain.device_id();
         let streams = Self::held_streams(db)?;
         let mut report = CompactionReport::default();
         let mut compacts = Vec::new();
         for stream_id in streams {
-            let (raised, removed, compactor) =
-                db.with_tx(|tx| self.compact_stream(tx, &stream_id, policy, now_ms))?;
+            let (raised, removed, compactor) = db.with_tx(|tx| {
+                pass_old_gaps(tx, &stream_id, &me, policy, now_ms)?;
+                self.compact_stream(tx, &stream_id, policy, now_ms)
+            })?;
             report.floors_raised += raised;
             report.ops_removed += removed;
             if compactor {
@@ -737,7 +746,7 @@ impl Engine {
             return Ok(PinMayLack::Nothing);
         };
         if !Self::known_forks(db, stream_id)?.is_empty()
-            || !PinMemory::of(db, stream_id)?.forked.is_empty()
+            || !PinMemory::of(db.conn(), stream_id)?.forked.is_empty()
         {
             return Ok(PinMayLack::Ops);
         }

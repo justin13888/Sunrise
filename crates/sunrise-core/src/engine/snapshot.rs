@@ -62,9 +62,11 @@
 mod pin;
 mod reach;
 
-use self::pin::{cursor, disagreeing, holds_above_prefix};
+pub(super) use self::pin::cursor;
+use self::pin::{disagreeing, holds_above_prefix};
 pub(crate) use self::pin::{ForkJoined, PinClaim, PinMemory};
 pub(crate) use self::reach::RelayReach;
+pub(super) use self::reach::MAX_PLACE;
 
 use std::collections::BTreeSet;
 
@@ -85,6 +87,9 @@ use super::compaction::{compactable_kinds, floor_of, floor_seq, raise_floor, Flo
 use super::groups::event_of;
 use super::merge::{dump_stream_state, join_stream_state, refuse_newer_doc_state, to_sql};
 use super::oplog::upsert_sync_cursor;
+use super::passed::{
+    lacking, note_lacking, note_other, note_passed_by, own_root, settle_by_writer, Body,
+};
 use super::{Engine, EngineError, LogKeys, ShareKeys, META_STREAM};
 use crate::bytes::hex_short;
 use crate::events::DomainEvent;
@@ -254,9 +259,9 @@ fn body_key(stream_key: &StreamKey) -> [u8; 32] {
 /// One frontier entry: the device's prefix end, its chain root, the op hash
 /// at that seq and that op's stamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Entry {
-    device: [u8; 16],
-    floor: Floor,
+pub(super) struct Entry {
+    pub(super) device: [u8; 16],
+    pub(super) floor: Floor,
 }
 
 impl Entry {
@@ -350,7 +355,7 @@ fn parse(record: &[u8]) -> Result<Record, EngineError> {
         .map(Entry::from_value)
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| malformed("frontier entry"))?;
-    if entries.iter().any(|e| e.floor.seq > reach::MAX_PLACE) {
+    if entries.iter().any(|e| e.floor.seq > MAX_PLACE) {
         return Err(malformed("a place no op fits above"));
     }
     Ok(Record {
@@ -1009,11 +1014,15 @@ impl Engine {
             return Ok(SnapshotApplied::Pending { missing });
         }
 
+        let body = Body {
+            doc_state: &doc_state,
+            retained: &retained,
+        };
         let (joined, raised) = in_tx(db, |tx| {
             let beyond = self.beyond(tx, &rec, reach)?;
             if beyond.is_empty() {
                 let keys = LogKeys::Account;
-                let joined = self.join_record(tx, keys, &rec, &doc_state, record, now_ms)?;
+                let joined = self.join_record(tx, keys, &rec, body, record, now_ms)?;
                 return Ok((joined, true));
             }
             // Not kept as the stream's latest: it says more than is believed.
@@ -1022,7 +1031,7 @@ impl Engine {
             for e in &kept {
                 raised |= cursor(tx, &rec.stream_id, &e.device)? < e.floor.seq;
             }
-            let joined = self.join_state(tx, LogKeys::Account, &rec, &kept, &doc_state, now_ms)?;
+            let joined = self.join_state(tx, LogKeys::Account, &rec, &kept, body, now_ms)?;
             note_beyond(tx, &rec, &beyond)?;
             Ok((joined, raised))
         })?;
@@ -1052,11 +1061,11 @@ impl Engine {
         tx: &Transaction<'_>,
         keys: LogKeys<'_>,
         rec: &Record,
-        doc_state: &Value,
+        body: Body<'_>,
         record: &[u8],
         now_ms: u64,
     ) -> Result<(usize, Vec<DomainEvent>), EngineError> {
-        let joined = self.join_state(tx, keys, rec, &rec.entries, doc_state, now_ms)?;
+        let joined = self.join_state(tx, keys, rec, &rec.entries, body, now_ms)?;
         store(
             tx,
             &rec.stream_id,
@@ -1077,21 +1086,45 @@ impl Engine {
         keys: LogKeys<'_>,
         rec: &Record,
         entries: &[Entry],
-        doc_state: &Value,
+        body: Body<'_>,
         now_ms: u64,
     ) -> Result<(usize, Vec<DomainEvent>), EngineError> {
         let stream_id = rec.stream_id;
-        let entities = join_stream_state(tx, doc_state).map_err(|e| match e {
+        let entities = join_stream_state(tx, body.doc_state).map_err(|e| match e {
             // Its writer signed a `doc_state` this build's version of the
             // format does not allow.
             EngineError::Invalid(why) => malformed(&why),
             e => e,
         })?;
+        // The replica of a share signs nothing and tells nobody what it holds.
+        let lacking = match keys {
+            LogKeys::Account => lacking(tx, &stream_id, &rec.entries, body)?,
+            LogKeys::Share(_) => BTreeSet::new(),
+        };
         for e in entries {
-            if raise_floor(tx, &stream_id, &e.device, &e.floor)? {
-                settle_below_floor(tx, &stream_id, &e.device, &e.floor, now_ms)?;
+            note_passed_by(tx, &stream_id, e, now_ms)?;
+            let floor = if lacking.contains(&e.device) {
+                own_root(tx, &stream_id, e, now_ms)?
+            } else {
+                e.floor
+            };
+            if raise_floor(tx, &stream_id, &e.device, &floor)? {
+                settle_below_floor(tx, &stream_id, &e.device, &floor, now_ms)?;
             }
             upsert_sync_cursor(tx, &stream_id, &e.device, now_ms)?;
+            if floor.root != e.floor.root {
+                note_other(tx, &stream_id, &rec.generated_by, e, &floor.root, now_ms)?;
+            }
+        }
+        // A place that is not believed, or that another chain has: only the pin is to
+        // get what the record lacks.
+        for device in &lacking {
+            if !entries.iter().any(|e| e.device == *device) {
+                note_lacking(tx, &stream_id, device)?;
+            }
+        }
+        if let Some(own) = rec.entries.iter().find(|e| e.device == rec.generated_by) {
+            settle_by_writer(tx, &stream_id, &own.device, own.floor.seq)?;
         }
         let mut events: Vec<DomainEvent> =
             entities.iter().map(|t| DomainEvent::Updated(*t)).collect();
@@ -1177,9 +1210,9 @@ impl Engine {
             // Its state can still have the other side of a fork, which no frontier
             // states (ADR-0084 §3).
             if waiting == 0 && unread.is_empty() {
-                let (keys, state) = (LogKeys::Share(keys), &snap.doc_state);
+                let (keys, body) = (LogKeys::Share(keys), snap.body());
                 in_tx(replica, |tx| {
-                    self.join_state(tx, keys, rec, &rec.entries, state, now_ms)
+                    self.join_state(tx, keys, rec, &rec.entries, body, now_ms)
                 })?;
             }
             return Ok(SnapshotApplied::Covered);
@@ -1194,14 +1227,7 @@ impl Engine {
             return Ok(SnapshotApplied::Pending { missing: waiting });
         }
         let (entities, _) = in_tx(replica, |tx| {
-            self.join_record(
-                tx,
-                LogKeys::Share(keys),
-                rec,
-                &snap.doc_state,
-                record,
-                now_ms,
-            )
+            self.join_record(tx, LogKeys::Share(keys), rec, snap.body(), record, now_ms)
         })?;
         Ok(SnapshotApplied::Applied {
             entities,
@@ -1220,6 +1246,13 @@ pub(crate) struct SharedSnapshot {
 }
 
 impl SharedSnapshot {
+    fn body(&self) -> Body<'_> {
+        Body {
+            doc_state: &self.doc_state,
+            retained: &self.retained,
+        }
+    }
+
     /// The Stream it is a snapshot of.
     pub(crate) const fn stream_id(&self) -> [u8; 16] {
         self.rec.stream_id

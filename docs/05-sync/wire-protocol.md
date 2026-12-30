@@ -538,7 +538,7 @@ Two consequences follow, and both are load-bearing:
 - **Compute the prefix from the op log; never track it incrementally.** A counter advanced at apply time can drift from what was actually applied. Derived from the log it cannot, and because op rows are only ever inserted it can only grow.
 - **A device's own ops advance its own cursor.** A device has certainly applied what it authored. Omitting them means every `Subscribe` claims nothing about the sending device, and a cursor-filtering relay hands a device its entire own history back on every reconnect.
 
-Under-claiming is always safe — it costs one idempotent re-apply. Over-claiming is data loss. When in doubt, claim less.
+Under-claiming is always safe — it costs one idempotent re-apply. Over-claiming is data loss. When in doubt, claim less. The one place it goes on past a hole is where the op above has been held for 37 days, longer than the relay keeps one ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §9).
 
 The relay reads each retained frame's per-device `(device_id, max_seq)` from the op envelope's **cleartext routing header** — fields 2/3/4, which are signed and AEAD-associated but not secret. Reading them is in scope; reading op *contents* is not, and remains an explicit non-responsibility ([`../06-server/overview.md`](../06-server/overview.md)).
 

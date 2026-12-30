@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ciborium::Value;
-use sunrise_core::{Clock, Core, SystemClock};
+use sunrise_core::{Clock, Core, CoreConfig, SystemClock, SystemRng};
 use sunrise_crypto::keys::StreamKey;
 use sunrise_crypto::{decode_envelope, open_envelope_unverified};
 use sunrise_domain::INBOX_STREAM_BYTES;
@@ -49,10 +49,13 @@ const BATCH: usize = 5;
 /// side's build applying it, then an edit on each side to a different field of
 /// one task. Returns the baseline's commit, or `None` in the control run.
 ///
+/// With `leaps`, B first skips places of its own ([`leap`]), so that the record
+/// goes on past a gap in B's log that A holds an op above (ADR-0086 §9).
+///
 /// # Panics
 /// When either side cannot catch up, loses a task or a field, logs an op as
 /// corruption, or did not need the snapshot after all.
-pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
+pub async fn snapshot_crossing(mode: &Mode, compactor: Side, leaps: bool) -> Option<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let (addr, relay, metrics, store) = forgetful_relay().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -96,6 +99,10 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
         pair.equal().await && pair.drained().await
     })
     .await;
+
+    if leaps {
+        leap(&mut pair, mode, dir.path(), root, addr, &clock).await;
+    }
 
     // The other side goes away, and the compactor works past what the relay
     // keeps, folds its log and publishes the record.
@@ -144,11 +151,56 @@ pub async fn snapshot_crossing(mode: &Mode, compactor: Side) -> Option<String> {
     })
     .await;
 
+    if leaps {
+        let record = pair.a.compact().await;
+        record.expect("A is past the gap, and writes a record too");
+    }
     pair.assert_nothing_corrupt().await;
     pair.a.close().await;
     pair.b.close().await;
     relay.abort();
     baseline_ref
+}
+
+/// B restores a snapshot, and the vault that replaced cannot be read, so its next
+/// op is 2^20 places up (ADR-0079 §5). Both sides read that op. B waits for nothing
+/// before it goes on past the gap, where a device in use waits 37 days.
+async fn leap(
+    pair: &mut Two,
+    mode: &Mode,
+    dir: &Path,
+    root: [u8; 32],
+    addr: SocketAddr,
+    clock: &Arc<dyn Clock>,
+) {
+    std::mem::replace(&mut pair.b, Box::new(Closed))
+        .close()
+        .await;
+    let core = reopen(&dir.join("b"), root, addr, clock)
+        .await
+        .expect("B reopens its vault");
+    let snapshot = core.create_snapshot().expect("a snapshot of B");
+    core.shutdown().await;
+    drop(core);
+    let cfg = CoreConfig::with_clock(
+        dir.join("b"),
+        "0.0.0+leap",
+        Arc::clone(clock),
+        Arc::new(SystemRng),
+    );
+    let replaced = Core::restore_snapshot(&cfg, &snapshot.id)
+        .expect("restore")
+        .expect("a vault was replaced");
+    std::fs::write(&replaced, b"not a vault").expect("spoil what was replaced");
+    pair.b = come_back(mode, Side::B, dir, root, addr, clock).await;
+    let inbox = EntityRef::new(EntityKind::Stream, INBOX_STREAM_BYTES);
+    let above = pair.b.create_task("above the gap", None, inbox).await;
+    pair.tasks.push(above.expect("create a task on B"));
+    pair.wait("the op above the gap to reach both", async |pair| {
+        pair.equal().await && pair.drained().await
+    })
+    .await;
+    pair.b.passes_gaps();
 }
 
 /// The keys of the Inbox `core` holds. Nothing in these crossings rotates them,

@@ -33,7 +33,7 @@ The op envelope's `(stream_id, device_id, seq)` triple is the canonical replay-d
 
 Receivers enforce:
 
-- `seq` starts at 1 per `(stream_id, device_id)`. An op above a gap is stored and applied, and sits outside the prefix until the gap fills; the relay replays from the cursor.
+- `seq` starts at 1 per `(stream_id, device_id)`. An op above a gap is stored and applied, and sits outside the prefix until the gap fills, or until it has been there for 37 days ([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §9); the relay replays from the cursor.
 - Below a compaction floor ([ADR-0059](../11-adr/0059-client-op-log-compaction.md) §2) the prefix starts above the floor instead. Every seq at or below it is covered by the merge state and the floor's chain root, whether or not its row is still held, so it is neither a gap nor a missing op, and a delivery there is a duplicate. A different op at the floor's own seq is fork evidence like any other.
 - A repeated `(stream_id, device_id, seq)` whose envelope is the same op (equal `op_hash`) is silently dropped (idempotent re-delivery).
 - A repeated `(stream_id, device_id, seq)` whose envelope is a **different** verified op is **fork evidence**: the second envelope is kept in `fork_evidence`, the first stays the applied one, and a `core.chain.fork` warning is logged. Sync does not stop.

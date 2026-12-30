@@ -206,8 +206,9 @@ a relay restored from a backup, calls that.
 - **A device with a gap repairs nothing.** One that holds any op of the stream
   above a gap can write no record, since no frontier states what it holds. So it
   leaves the pin as it is, also where it holds ops the pin lacks, until its gap
-  has closed. Where every device that holds a missing op has a gap of its own,
-  none repairs the pin.
+  has closed or has been passed after 37 days
+  ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §9). Where every
+  device that holds a missing op has a gap of its own, none repairs the pin before that.
 - **An older build goes on overwriting.** `core-v0.2.0` replaces the repaired pin
   with its own daily record until it has caught up, and it catches up from the
   pin only at the start of a session. Whichever record is pinned then decides, so

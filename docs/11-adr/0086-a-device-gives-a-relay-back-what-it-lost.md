@@ -112,8 +112,8 @@ only a device that does not hold it leaves out, and the gap is at least 2^19
 wide, more than a device writes in years. Where that holds, and nothing names an
 op in between, a `Subscribe` starts from the end of the run above the leap.
 
-The contiguous prefix does not move. It is what a digest and a record state, and
-both must go on saying that nothing is known between. So the cursor sent to the
+The contiguous prefix does not move until §9 lets it. It is what a digest and a
+record state, and until then both must go on saying that nothing is known between. So the cursor sent to the
 relay is worked out each time and stored nowhere. An op that names one inside the
 gap brings it back down, and the relay is asked for all of it again.
 
@@ -308,8 +308,8 @@ places it has used, as long as the relay had those ops.
 - **A relay that answers that it has no such route** (404 or 405) is believed as before,
   except that a place of the reader's own counts at most 2^20 above its last. A relay that
   lies can answer that. There a lie still hides later edits, and two devices that each
-  skip a place of their own still stop each other from writing records of the stream, until
-  a record can be written past a gap ([#1650](https://github.com/justin13888/Sunrise/issues/1650)).
+  skip a place of their own stop each other from writing records of the stream until the
+  wait of §9 is over.
 - **A place above 2^63 − 2^32 makes a record malformed**, whatever the relay says. No op
   would fit above it, and a device that believed one of its own could not write again.
 - **What a removed device said of another's ops** no longer counts as missing.
@@ -330,10 +330,16 @@ What this does not close:
   comes, and shows nothing as missing. The heads say how far a log goes and not what is
   in it ([#1653](https://github.com/justin13888/Sunrise/issues/1653)).
 - **A vault file put back by hand beside a relay put back from the same backup** signs
-  places it had used, and the peers drop those edits without a word. The two agree, so §1
-  finds nothing lost, and the relay does not vouch for the record of a peer that says
-  otherwise. ADR-0079 covers a restore through Sunrise, which is the remedy, and not a file
-  that was replaced behind its back ([#1656](https://github.com/justin13888/Sunrise/issues/1656)).
+  places it had used. The two agree, so §1 finds nothing lost, and the relay does not vouch
+  for the record of a peer that says otherwise. The peers hold other ops there and drop
+  the new ones. ADR-0079 covers a restore through Sunrise and not a file that was replaced
+  behind its back, and restoring once more helps nothing, since the newer file is gone. The
+  edits reach the others all the same, with the repair of the pin: a device that reads a
+  record without its own edit adds it (§9). That takes up to nine days for an edit where it
+  otherwise takes a second, and works for eight records in a Stream. It ends by itself once
+  the device has written past the places it had used. Until then the device has to stay in
+  the account and connect: removing it and pairing it anew loses what is not in a record
+  yet ([#1656](https://github.com/justin13888/Sunrise/issues/1656)).
 - **A member can still lie in the state of a record**, and its pin is still taken for
   complete by the others (ADR-0084).
 - **A stream shared by another account** has no such check. The relay answers for the
@@ -348,8 +354,7 @@ Rejected: believing a record about the reader's own places above the relay's hea
 the 2^20 a restore skips. It would tell the vault of the case above which places it had
 used. But one record can lie to two devices, each about its own log and by as little as
 one. Once each has written again, each holds an op above the gap in the other's log, and
-neither can write the record that would close it. No record of the stream is written again,
-also after the liar is removed.
+neither can write the record that would close it before the wait of §9 is over.
 Rejected: a proof in the record, such as the device's signature over its head. It needs a
 new format, and the op at the head may be folded away.
 
@@ -357,7 +362,86 @@ new format, and the op at the head may be folded away.
 it had is overwritten. The hole in its log closes for the others once they read a record
 it writes, which they do by themselves, and the lie goes no further. After that, remove
 that device and pair it again: a new vault has none of the false floors. In the other
-order the hole stays.
+order the hole stays until §9 passes it, and goes on being shown.
+
+### 9. A gap that nothing can fill is passed
+
+No record can be written above a gap, since no frontier states what is held there. A gap
+used to last until its device closed it, and some never close: a restore that could not
+read what it replaced (§4), an op the relay lost whose writer is gone, places skipped on a
+false word (§8). The pinned record then stayed as it was that day, and an edit made after it
+reached no device that was paired once the relay had dropped it.
+
+**So a device goes on past a gap once it has held the op above it for 37 days**
+(`CompactionPolicy::pass_gap_after_ms`). The relay keeps an op for 30 days, so none can still
+come from it. The prefix then goes on over the gap, whatever its width, and the chain root
+there folds the ops that are held: `root(above) = step(root(below), hash(above))`. Two
+devices that hold the same ops have the same root, whichever day each went on. No record,
+wire or relay format changes, and `core-v0.2.0` reads such a record like any other.
+
+**Two that hold different ops around the gap have different roots.** That is a fork, and
+ADR-0084 repairs it: each adds what it holds to the pinned record. So the root may leave the
+gap out without saying so.
+
+**An op that comes from inside the gap after that is applied**, though it is below the
+floor. The device marks its writer's log as forked, which it says in `SyncStatus::forked` once a digest
+or a record states the other history, and adds the op to the pin.
+
+**A device that holds an op of the gap and not the one above it** sees no other root, since
+the others' record goes further than it does. So a device compares what a record says with
+what it holds. Where the record states a place it has not reached, and lacks a write that
+stands here from below that place, or an op it would have to carry, the device takes the
+place with a root of its own and adds its side to the pin. Where it does not
+believe the place, it leaves that alone and only adds, eight times at most.
+
+**The gap goes on being shown.** An op that may be missing counts as missing until an op has
+come for each place in the gap, or until the device reads a record that the gap's own device
+wrote: that device knows what it wrote. Where it is gone for good, that never happens, and
+the count stays, since an edit may be lost. A leap counts as skipped, as before.
+
+**Whose clock.** The wait counts from when this vault got the op above the gap, by its own
+clock and not by a stamp of the writer's. That clock can be set forward, and would then cut
+the wait short. So another device has to have written something stamped after the wait as
+well, in any stream. Where none has, as in an account with one device in use, or one nobody
+writes in, the wait is 74 days. A clock that is wrong by more than that goes on too
+early. It costs no edit, since what comes later is applied and added. It costs a fork that
+is shown.
+
+**A device that makes gaps on purpose** wins time and no edits. An op above a gap of its own
+keeps the others from writing records for 37 days, and it can add a gap every month for as
+long as it is a member. Once it is removed, the last wait runs out. How far a lie of its
+own can skip is bounded by the op it signs there: an op above 2^63 − 2^32 no longer holds
+up a record, since no record can state its place.
+
+What this does not close:
+
+- **From day 30 to day 37 a device that is paired gets the old record**, and lacks what the
+  relay has dropped since then. It says so, and gets it with the record that comes after
+  the wait. With no other device writing, that is day 74.
+- **A device that was caught up by a record knows of no gap below it.** An op of the gap that
+  comes to it later is covered, and dropped. The op's writer has another root, so the next
+  digest shows the fork, and the edit comes with the pin.
+- **An op of the gap goes past a device that is not connected when it comes.** The cursor it
+  sends is above the gap, so the relay does not send it that op later. It gets the edit the
+  same way, from the pin. Rejected: a cursor that stays below the gap, for which the relay
+  would send everything above it again at each connection.
+- **An op that is no item of the stream**, such as a focus record, at a place in a passed gap
+  is in the records of the devices that have it, and stays out of a vault that already holds
+  the stream past that place.
+- **The replica of a shared Stream adds nothing**, since it writes no records. It follows its
+  owner's.
+- **`core-v0.2.0` passes no gap by itself.** It reads a record that goes past one, and writes
+  records again after that. An op of the gap that comes to it later is below its floor, and
+  it drops the op. The other devices have the edit, and it gets it with the next record it
+  applies, which it reads only where the relay reports a gap. An op of the gap that it holds
+  itself it does not add to the pin.
+
+Rejected: a record that names its gaps. Older builds refuse a new form, and the roots say
+where two devices differ already. Rejected: to go on only past a leap, or only after the
+device is removed. A gap in the log of a device that is still a member stops the records as
+well, and two members can stop each other. Rejected: the relay's word that it has nothing
+in the gap. A relay that lies would have the wait skipped, and one put back from a backup says it
+of ops that are on their way again (§3).
 
 ## Consequences
 
@@ -379,8 +463,8 @@ order the hole stays.
 - A stream shared by another account is not compared: this account may not send
   ops of the owner's, and its owner's devices do this for it.
 - A device that holds an op above a gap, a leap included, can write no record of
-  that stream (ADR-0059). It says that the relay is behind and that it cannot put
-  it right, and another device has to.
+  that stream (ADR-0059) until the wait of §9 is over. It says that the relay is
+  behind and that it cannot put it right, and another device has to.
 - A relay restored from a backup serves a device revoked since until the first
   device that has read the revocation connects, and not longer unless that one is
   behind (§6). If no such device is left, somebody has to revoke it again.

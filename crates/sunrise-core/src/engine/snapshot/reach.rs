@@ -25,7 +25,7 @@ use crate::engine::{Engine, EngineError};
 
 /// The highest place a record may state. An op has to fit above it, and SQLite
 /// holds no number past `i64::MAX`.
-pub(super) const MAX_PLACE: u64 = i64::MAX as u64 - (1 << 32);
+pub(in crate::engine) const MAX_PLACE: u64 = i64::MAX as u64 - (1 << 32);
 
 /// What the relay said of how far its log of a stream reaches. Asked after the
 /// record in hand was fetched, so that it counts every op the record can.

@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_crypto::{decode_envelope, op_hash, FrontierEntry};
 use sunrise_storage::Db;
 
@@ -29,6 +29,7 @@ use crate::engine::joined_fork::{is_peer, note_joined};
 use crate::engine::merge::{
     dump_stream_state, entities_of, long_held_entities, refuse_newer_doc_state,
 };
+use crate::engine::passed::Body;
 use crate::engine::{Engine, EngineError, LogKeys};
 use crate::events::DomainEvent;
 
@@ -104,7 +105,7 @@ pub(super) fn disagreeing(
 }
 
 /// The end of the contiguous prefix of `device` held in `stream_id`.
-pub(super) fn cursor(
+pub(in crate::engine) fn cursor(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
     device: &[u8; 16],
@@ -202,7 +203,7 @@ impl Engine {
     ) -> Result<BTreeSet<[u8; 16]>, EngineError> {
         let mut forks = self.claim_forks(db, stream_id, claim)?;
         forks.extend(Self::known_forks(db, stream_id)?);
-        forks.extend(PinMemory::of(db, stream_id)?.forked);
+        forks.extend(PinMemory::of(db.conn(), stream_id)?.forked);
         Ok(forks)
     }
 
@@ -349,8 +350,11 @@ impl Engine {
             }
             note_beyond(tx, &rec, &beyond)?;
             let before = dump_stream_state(tx, &rec.stream_id)?;
-            let (_, changed) =
-                self.join_state(tx, LogKeys::Account, &rec, &kept, &doc_state, now_ms)?;
+            let body = Body {
+                doc_state: &doc_state,
+                retained: &retained,
+            };
+            let (_, changed) = self.join_state(tx, LogKeys::Account, &rec, &kept, body, now_ms)?;
             for own in held_entries(tx, &rec.stream_id, now_ms)?.unwrap_or_default() {
                 if forked.iter().any(|f| f.device == own.device) {
                     raise_floor(tx, &rec.stream_id, &own.device, &own.floor)?;
@@ -413,9 +417,11 @@ impl Engine {
     }
 }
 
-/// Whether an op of `stream_id` is held above its device's contiguous prefix.
+/// Whether an op of `stream_id` is held above its device's contiguous prefix. One
+/// at a place no record may state ([`super::MAX_PLACE`]) does not count: its
+/// device could otherwise stop every record of the stream for good.
 pub(super) fn holds_above_prefix(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     stream_id: &[u8; 16],
 ) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -423,8 +429,9 @@ pub(super) fn holds_above_prefix(
             SELECT 1 FROM ops o
              LEFT JOIN sync_cursors c
                ON c.stream_id = o.stream_id AND c.device_id = o.device_id
-             WHERE o.stream_id = ?1 AND o.seq > COALESCE(c.last_applied_seq, 0))",
-        params![&stream_id[..]],
+             WHERE o.stream_id = ?1 AND o.seq > COALESCE(c.last_applied_seq, 0)
+               AND o.seq <= ?2)",
+        params![&stream_id[..], i64_of(super::MAX_PLACE)],
         |r| r.get(0),
     )
 }
@@ -462,6 +469,11 @@ fn blob(ids: &BTreeSet<[u8; 16]>) -> Vec<u8> {
 }
 
 impl PinMemory {
+    /// How many records this device pins to repair one stream with a fork in it. A
+    /// build that cannot join the other side replaces each, and one of the two has
+    /// to stop.
+    pub(crate) const MAX_ADDS: u32 = 8;
+
     /// Remember a look, and that the next one is due at `next_look_ms`, which
     /// `doubted` says is owed because this one settled nothing.
     pub(crate) fn note_look(&mut self, next_look_ms: u64, doubted: bool) {
@@ -498,9 +510,8 @@ impl PinMemory {
     ///
     /// # Errors
     /// Storage failures.
-    pub(crate) fn of(db: &Db, stream_id: &[u8; 16]) -> rusqlite::Result<Self> {
-        let row = db
-            .conn()
+    pub(crate) fn of(conn: &Connection, stream_id: &[u8; 16]) -> rusqlite::Result<Self> {
+        let row = conn
             .query_row(
                 "SELECT next_look_ms, failures, retry_at_ms, forked, added, adds
                  FROM pin_repairs WHERE stream_id = ?1",
@@ -528,15 +539,15 @@ impl PinMemory {
     /// # Errors
     /// Storage failures.
     pub(crate) fn change(
-        db: &Db,
+        conn: &Connection,
         stream_id: &[u8; 16],
         change: impl FnOnce(&mut Self),
     ) -> rusqlite::Result<()> {
-        let before = Self::of(db, stream_id)?;
+        let before = Self::of(conn, stream_id)?;
         let mut it = before.clone();
         change(&mut it);
         if it != before {
-            db.conn().execute(
+            conn.execute(
                 "INSERT OR REPLACE INTO pin_repairs
                    (stream_id, next_look_ms, failures, retry_at_ms, forked, added, adds)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

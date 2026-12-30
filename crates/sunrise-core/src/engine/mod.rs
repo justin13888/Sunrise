@@ -85,6 +85,7 @@ mod merge;
 mod notify;
 mod oplog;
 mod park;
+mod passed;
 mod place;
 mod planner;
 mod planted;

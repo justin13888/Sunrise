@@ -112,6 +112,7 @@ revoked device never holds it back.
 | `snapshot_every_ms` | 1 day | how often the compactor rewrites a stream's snapshot |
 | `repair_after_ms` | 7 days | how long another device holds an op the pinned snapshot lacks before it replaces it (§Repairing a pin) |
 | `repair_every_ms` | 1 day | how often it looks, at most, and the longest wait after a failure |
+| `pass_gap_after_ms` | 37 days | how long the op above a gap is held before the prefix goes on past the gap (§Retained envelopes) |
 
 `Core::set_compaction_policy` replaces it. The sync driver's anti-entropy tick
 runs compaction at most once a day; `Core::compact_op_log` runs it now.
@@ -269,7 +270,11 @@ Every op of the stream at or below the frontier whose effect is not in
 `doc_state`, verbatim and in stamp order: control ops, focus and review
 records, parked ops, and the members of a group still waiting for the rest of
 it (ADR-0065 §6), which compaction never deletes either. A writer refuses to write a snapshot while it holds an
-op above its device's contiguous prefix, since no frontier could state it.
+op above its device's contiguous prefix, since no frontier could state it. Before each
+compaction the prefix goes on past a gap whose upper end has been held for
+`pass_gap_after_ms` (37 days), so that no gap stops the snapshots for good
+(`crates/sunrise-core/src/engine/passed.rs`,
+[ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §9).
 
 ## Applying a snapshot
 
@@ -480,7 +485,7 @@ published:
    the other members look in turn, a day apart, and each after twice the time it
    waited before, up to two weeks (`crates/sunrise-core/src/engine/compaction.rs#is_due`).
    Nothing is asked either where this device could publish no record: it holds an
-   op of the stream above a gap, or one of its own that the relay has not
+   op of the stream above a gap it has not passed, or one of its own that the relay has not
    acknowledged. Both are seen before a record is written.
 2. Otherwise it reads the pin, at most once per `repair_every_ms` for each stream,
    and compares the record's frontier. A record it wrote or applied, or that this
@@ -637,6 +642,9 @@ the op log, so they reach back as far as the retention window and no further.
   settle and uploads stay bounded where a device is revoked, one is copied, pins
   are forged, the relay fails, and devices restart and join
   (`repair/storm.rs`).
+- `crates/sunrise-core/src/sync_driver/tests/snapshot_recovery/repair/leaps.rs`:
+  records go on past a gap, and no edit from inside one is lost, by devices that
+  pass it on different days, were away, or have a wrong clock.
 - `crates/sunrise-e2e/src/cross_version/repair.rs`: the same between a
   `core-v0.2.0` compactor and this build, over the real relay.
 - `crates/sunrise-bench/benches/compaction.rs`: the op log at 10k and 100k
