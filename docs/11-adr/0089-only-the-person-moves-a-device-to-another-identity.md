@@ -96,7 +96,8 @@ every device.
 - **The person is asked again** when somebody removes the maker of the one this device goes
   with after they chose it, once for each choice. The notice names who did it and does not say
   who is right. They are also asked again when a device on another list removes one, and that
-  does not count here.
+  does not count here, but only about the first such removal after an answer. Later ones are
+  listed with the choice and raise no question.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
@@ -251,8 +252,8 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
 - **Hold new keys back from a device whose removal does not count yet.** It would keep little
   from it: such a removal makes nobody mint a key, so the device reads on under the one it
   has. A key names the devices it was sealed to, and the others take one that is missing as
-  perhaps cut off. So leaving out an honest device would spoil sound keys. Nor does anything
-  send the missed keys after the choice.
+  perhaps cut off. So leaving out an honest device would spoil sound keys. And that device
+  gets the missed keys late: it asks for them ten minutes after it finds one lacking (ADR-0088).
 
 ## Consequences
 
