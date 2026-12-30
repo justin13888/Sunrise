@@ -144,10 +144,22 @@ extension IdentityNotice {
         case let .replaced(by): (Words.replacedTitle, Words.replacedBody(name: named(by)))
         case .contested(_, thisDevice: true): (Words.contestedTitle, Words.contestedOwnBody)
         case let .contested(by, _): (Words.contestedTitle, Words.contestedBody(name: named(by)))
-        case let .refused(by): (Words.refusedTitle, Words.refusedBody(name: named(by)))
+        case let .refused(by, remover, here, both):
+            (Words.refusedTitle, Self.refused(named(by), by: remover, here: here, removedToo: both))
         case let .removalUnfinished(device):
             (Words.unfinishedTitle(name: named(device)), Words.unfinishedBody(name: named(device)))
         }
+    }
+
+    /// How `name` came to be removed. Where the one that did it was removed too, this
+    /// device cannot tell which of the two is the person's, and says so.
+    private static func refused(_ name: String, by remover: String?, here: Bool, removedToo: Bool) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        if here { return Words.refusedHereBody(name: name) }
+        guard let remover else { return Words.refusedBody(name: name) }
+        return removedToo
+            ? Words.refusedBothBody(remover: remover, name: name)
+            : Words.refusedByBody(remover: remover, name: name)
     }
 }
 

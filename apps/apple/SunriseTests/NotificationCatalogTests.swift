@@ -57,13 +57,27 @@ struct NotificationCatalogTests {
     @Test(arguments: [
         IdentityNotice.replaced(by: "Old laptop"),
         .contested(by: "Old laptop", thisDevice: false),
-        .refused(by: "Old laptop"),
+        .refused(by: "Old laptop", removedBy: nil, removedHere: false, removerRemoved: false),
+        .refused(by: "Old laptop", removedBy: nil, removedHere: true, removerRemoved: false),
         .removalUnfinished(device: "Old laptop")
     ])
     func aNoticeOfTheIdentityIsSaidInTheCatalogsWords(notice: IdentityNotice) {
         let shown = PlannedNotification(item(.recoveryCode, notice: notice))
         #expect(!shown.title.isEmpty && shown.title != "Good morning")
         #expect(shown.body.contains("Old laptop"))
+    }
+
+    /// Of two devices that removed each other, the notice names both.
+    @Test
+    func aRefusalSaysWhoRemovedTheDeviceAndWhetherThatOneWasRemovedToo() {
+        let words = { (removedToo: Bool) in
+            IdentityNotice.refused(
+                by: "Mac", removedBy: "Phone", removedHere: false, removerRemoved: removedToo
+            ).words.1
+        }
+        #expect(words(false).contains("Phone") && words(false).contains("Mac"))
+        #expect(words(true).contains("Phone was removed as well"))
+        #expect(!words(false).contains("as well"))
     }
 
     /// The buttons #1485 found missing.

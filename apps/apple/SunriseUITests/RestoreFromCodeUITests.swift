@@ -9,11 +9,12 @@ import XCTest
 /// founds an account holding one task on the relay the runner names, and the
 /// test types that account's code into onboarding's restore sheet.
 ///
-/// The last assertion is the one that matters: a restore that opened an empty
-/// vault would pass every step before it.
+/// Its task in the Inbox is what matters: a restore that opened an empty vault
+/// would pass every step before it. The lost device is then removed, which ends
+/// the recovery code, and is said before and after (ADR-0089).
 @MainActor
 final class RestoreFromCodeUITests: SunriseUITestCase {
-    func testTheRecoveryCodeRestoresTheAccountAndItsTask() throws {
+    func testTheRecoveryCodeRestoresTheAccountAndRemovesTheLostDevice() throws {
         let code = try relaunchAgainstSeededRelay()
         restoreFromRecoveryCode(code)
 
@@ -26,5 +27,13 @@ final class RestoreFromCodeUITests: SunriseUITestCase {
             app.staticTexts["Renew passport"].appears(within: 20),
             "the task the lost device wrote is in the restored Inbox"
         )
+
+        activate(app.buttons["Settings"].firstMatch, named: "the toolbar's Settings button")
+        let lost = app.staticTexts["sunrise-device"].firstMatch
+        XCTAssertTrue(lost.appears(within: 20), "the device list has the lost device")
+        reveal(lost, "the lost device")
+        lost.rightClick()
+        activate(app.menuItems["Remove…"].firstMatch, named: "Remove in the row's menu")
+        confirmTheRemovalThatEndsTheCode(reveal: reveal)
     }
 }

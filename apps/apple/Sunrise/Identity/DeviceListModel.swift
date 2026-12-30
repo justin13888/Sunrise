@@ -50,6 +50,9 @@ final class DeviceListModel {
         let id: String
         /// Lowercase hex, which is what a user sees and what the CLI prints.
         let deviceID: String
+        /// The start of the id. This device's own is shown whole: another device
+        /// compares it, and shows it whole where one here begins like it (ADR-0089).
+        var shownID: String { isThisDevice ? deviceID : String(deviceID.prefix(16)) }
         let nickname: String
         let platform: String
         /// The account **currently** records this device as removed.

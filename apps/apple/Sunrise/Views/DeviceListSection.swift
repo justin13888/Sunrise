@@ -174,7 +174,7 @@ struct DeviceListSection: View {
                     .font(.caption)
                     .foregroundStyle(.muted)
             }
-            Text(String(row.deviceID.prefix(16)))
+            Text(row.shownID)
                 .font(.caption2)
                 .monospaced()
                 .foregroundStyle(.muted)
@@ -360,6 +360,7 @@ struct DeviceListSection: View {
                         .foregroundStyle(.orange)
                         .accessibilityIdentifier("devices.removalUnfinished")
                 }
+                Text(L10n.Common.IdentityNotice.checkDevices)
                 authorityNotice(done)
                 Text(done.relayPending ? L10n.Devices.relayPending : L10n.Devices.relayTold)
                 unwoundNotice(done)
