@@ -7195,13 +7195,24 @@
         }
       }
     },
-    "apple.identity_sides.removals": {
+    "apple.identity_sides.removals_by": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removed by devices on its list: %1$@. This %2$@ does not count that while it goes with another one."
+            "value": "%1$@, a device on its list, removed %2$@."
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removals_by_maker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It removed %1$@."
           }
         }
       }
@@ -7223,18 +7234,29 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "So was %arg more."
+                      "value": "%arg more removal is not shown."
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "So were %arg more."
+                      "value": "%arg more removals are not shown."
                     }
                   }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "apple.identity_sides.removals_not_counted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ does not count that while it goes with another list."
           }
         }
       }
@@ -22033,6 +22055,17 @@
         }
       }
     },
+    "common.identity_notice.contested_not_counted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed."
+          }
+        }
+      }
+    },
     "common.identity_notice.contested_own_body": {
       "extractionState": "manual",
       "localizations": {
@@ -22044,13 +22077,13 @@
         }
       }
     },
-    "common.identity_notice.contested_removals": {
+    "common.identity_notice.contested_removed_by": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Removed by devices on a list that this device does not go with: %1$@. That does not count here yet, so this device may still share new changes with them."
+            "value": "%1$@ removed %2$@."
           }
         }
       }

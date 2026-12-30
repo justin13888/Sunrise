@@ -13,7 +13,7 @@
 //! | It takes none whose maker it knows to be removed | [`takes`] |
 //! | Only the person changes it | [`Engine::follow_identity`] |
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sunrise_crypto::identity_transition::{IdentityTransitionBody, IdentityTransitionSigs};
@@ -24,7 +24,7 @@ use sunrise_storage::Db;
 use super::identity::SIBLING_ORDER_DESC;
 use super::notify::name_of;
 use super::{Engine, EngineError, META_STREAM};
-use crate::alerts::Removal;
+use crate::alerts::{Removal, RemovedBy};
 use crate::bytes::{hex_short, to16, to32, to64};
 use crate::commands::CommandResult;
 use crate::inner_op::{decode_inner_op, InnerOp};
@@ -43,8 +43,28 @@ const MAX_SHOWN: usize = 8;
 const ANSWERED: i64 = 1;
 /// They were told then that its maker was removed.
 const SAW_IT_REMOVED: i64 = 2;
-/// They were told then of a removal by its list that does not count here.
-const SAW_ITS_REMOVALS: i64 = 4;
+
+/// How many removals by one device on the list of a side the person is asked about once
+/// they chose. The limit is each device's own, so a removed device cannot use up the
+/// question about an honest one's.
+pub(super) const MAX_ASKED: usize = 8;
+
+/// A removal by a device on the list of a side, which does not count here.
+struct NotCounted {
+    device: Id,
+    by: Id,
+    /// Whether a new question is due for it: [`asks_again`].
+    asks: bool,
+}
+
+/// **Whether a removal is asked about after the person chose**: they were not shown it
+/// then, and were shown fewer than [`MAX_ASKED`] by the same device.
+///
+/// It is one of a device *by* a device. A removed device could else name the ones that an
+/// honest one is about to remove.
+const fn asks_again(shown: bool, shown_by_the_same: usize) -> bool {
+    !shown && shown_by_the_same < MAX_ASKED
+}
 
 /// A replacement that this device could take, in the order they arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +330,8 @@ impl Engine {
                     return Err(rusqlite::Error::QueryReturnedNoRows);
                 }
                 let left = before.iter().map(|(id, _)| *id);
+                // Nothing was listed as not counted of the ones that were followed.
+                let was_followed: BTreeSet<Id> = left.clone().collect();
                 let answered: BTreeSet<Id> = left
                     .chain([target])
                     .chain(shown.iter().map(|side| *side.bytes()))
@@ -327,7 +349,7 @@ impl Engine {
                     )?;
                 }
                 for id in answered {
-                    self.answer(tx, &id)?;
+                    self.answer(tx, &id, was_followed.contains(&id))?;
                 }
                 tracing::warn!(
                 ev = "core.identity.replacement_chosen",
@@ -355,7 +377,7 @@ impl Engine {
     }
 
     /// The person was shown the replacement by `to` when they chose.
-    fn answer(&self, tx: &Transaction<'_>, to: &Id) -> rusqlite::Result<()> {
+    fn answer(&self, tx: &Transaction<'_>, to: &Id, followed: bool) -> rusqlite::Result<()> {
         let stored: Option<(Vec<u8>, Vec<u8>)> = tx
             .prepare(
                 "SELECT emitter_device_id, payload FROM identity_transitions
@@ -370,8 +392,15 @@ impl Engine {
         if self.somebody_removed(tx, &maker)? {
             answer |= SAW_IT_REMOVED;
         }
-        if !self.not_counted_here(tx, to, &maker, &payload)?.is_empty() {
-            answer |= SAW_ITS_REMOVALS;
+        if !followed {
+            let shown = self.not_counted_here(tx, to, &maker, &payload)?;
+            for removal in shown.iter().take(MAX_SHOWN) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO identity_removals_shown
+                     (to_identity_id, removed_by, device_id) VALUES (?1, ?2, ?3)",
+                    params![&to[..], &removal.by[..], &removal.device[..]],
+                )?;
+            }
         }
         tx.execute(
             "UPDATE identity_transitions SET answered = ?2 WHERE to_identity_id = ?1",
@@ -498,10 +527,16 @@ impl Engine {
         } else {
             self.not_counted_here(conn, to, &maker, &payload)?
         };
-        let mut removals = Vec::new();
-        for device in not_counted.iter().take(MAX_SHOWN) {
-            removals.push(self.described(conn, device)?);
-        }
+        let shown = &not_counted[..not_counted.len().min(MAX_SHOWN)];
+        let removals_answered: i64 = conn.query_row(
+            "SELECT count(*) FROM identity_removals_shown WHERE to_identity_id = ?1",
+            [&to[..]],
+            |r| r.get(0),
+        )?;
+        // Where the maker counts as removed here, that has been told, and what its list goes on
+        // to do is only listed.
+        let asks =
+            not_counted.iter().any(|r| r.asks) && !self.is_known_to_be_removed(conn, &maker)?;
         let removal = if removed {
             self.removal_of(conn, &maker)?
         } else {
@@ -523,8 +558,9 @@ impl Engine {
                 .filter(|at| *at > 0),
             maker_new_after_removal: !mine && known.is_some_and(|(_, late)| late),
             made_at_ms: u64::try_from(made_at).unwrap_or(0),
-            removals_not_shown: not_counted.len() - removals.len(),
-            removals,
+            removals_not_shown: not_counted.len() - shown.len(),
+            removals: self.by_remover(conn, &maker, shown)?,
+            removals_answered: usize::try_from(removals_answered).unwrap_or(0),
             names_this_device: roster.contains(&self.keychain.device_id()),
             unknown_devices: roster.len() - devices.len(),
             devices,
@@ -532,7 +568,7 @@ impl Engine {
             answered: if followed {
                 answer == 0 || !removed || answer & SAW_IT_REMOVED != 0
             } else {
-                answer > 0 && (not_counted.is_empty() || answer & SAW_ITS_REMOVALS != 0)
+                answer > 0 && !asks
             },
         })
     }
@@ -546,43 +582,86 @@ impl Engine {
             && (self.is_known_to_be_removed(conn, device)? || is_named_removed(conn, device)?))
     }
 
-    /// The devices that `maker` or a device on its list removed, where that does not count
-    /// here: this device goes by another list than `to`'s, and may still give them its keys.
-    /// Of one that made another side it is said there.
+    /// What `maker` or a device on its list removed, where that does not count here: this
+    /// device goes by another list than `to`'s, and may still give those its keys. Of one
+    /// that made another side it is said there.
+    ///
+    /// What is to be asked about comes first, then **the first removal of each device before
+    /// others**, by the maker, and then by those this device has known longest: a removed
+    /// device can remove any number of devices that it made up.
     fn not_counted_here(
         &self,
         conn: &Connection,
         to: &Id,
         maker: &Id,
         payload: &[u8],
-    ) -> rusqlite::Result<Vec<Id>> {
+    ) -> rusqlite::Result<Vec<NotCounted>> {
         let mut on_the_list = roster_of(payload);
         on_the_list.push(*maker);
-        let removals: Vec<(Vec<u8>, Vec<u8>)> = conn
+        let removals: Vec<(Vec<u8>, Vec<u8>, bool, i64)> = conn
             .prepare(&format!(
-                "SELECT DISTINCT r.revoked_device_id, r.sender FROM device_revoke_ops r
-                 WHERE {IN_FORCE} AND r.revoked_device_id NOT IN (
+                "SELECT r.revoked_device_id, r.sender,
+                        EXISTS (SELECT 1 FROM identity_removals_shown s
+                                WHERE s.to_identity_id = ?1 AND s.removed_by = r.sender
+                                  AND s.device_id = r.revoked_device_id),
+                        (SELECT count(*) FROM identity_removals_shown s
+                         WHERE s.to_identity_id = ?1 AND s.removed_by = r.sender)
+                 FROM (SELECT DISTINCT r.revoked_device_id, r.sender
+                       FROM device_revoke_ops r WHERE {IN_FORCE}) r
+                 LEFT JOIN devices d ON d.device_id = r.revoked_device_id
+                 LEFT JOIN devices b ON b.device_id = r.sender
+                 WHERE r.revoked_device_id NOT IN (
                      SELECT t.emitter_device_id FROM identity_transitions t
                      JOIN identity_transitions this
                        ON this.from_identity_id = t.from_identity_id
                      WHERE this.to_identity_id = ?1)
-                 ORDER BY r.revoked_device_id"
+                 ORDER BY r.sender IS NOT ?2, b.rowid IS NULL, b.rowid, r.sender,
+                          d.rowid IS NULL, d.rowid, r.revoked_device_id"
             ))?
-            .query_map([&to[..]], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![&to[..], &maker[..]], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
             .collect::<rusqlite::Result<_>>()?;
-        let mut out: Vec<Id> = Vec::new();
-        for (device, sender) in removals {
-            let (Some(device), Some(sender)) = (to16(&device), to16(&sender)) else {
+        let mut out = Vec::new();
+        let mut nth: BTreeMap<(bool, Id), usize> = BTreeMap::new();
+        for (device, by, shown, shown_by_the_same) in removals {
+            let (Some(device), Some(by)) = (to16(&device), to16(&by)) else {
                 continue;
             };
-            if on_the_list.contains(&sender)
-                && out.last() != Some(&device)
-                && !self.is_known_to_be_removed(conn, &device)?
-            {
-                out.push(device);
+            if on_the_list.contains(&by) && !self.is_known_to_be_removed(conn, &device)? {
+                let before = usize::try_from(shown_by_the_same).unwrap_or(usize::MAX);
+                let asks = asks_again(shown, before);
+                let place = nth.entry((asks, by)).or_default();
+                out.push((!asks, *place, NotCounted { device, by, asks }));
+                *place += 1;
             }
         }
-        Ok(out)
+        out.sort_by_key(|(told, place, _)| (*told, *place));
+        Ok(out.into_iter().map(|(_, _, removal)| removal).collect())
+    }
+
+    /// `removals` as a person is told of them, by who made them.
+    fn by_remover(
+        &self,
+        conn: &Connection,
+        maker: &Id,
+        removals: &[NotCounted],
+    ) -> rusqlite::Result<Vec<RemovedBy>> {
+        let mut out: Vec<(Id, RemovedBy)> = Vec::new();
+        for removal in removals {
+            let device = self.described(conn, &removal.device)?;
+            if let Some((_, by)) = out.iter_mut().find(|(by, _)| *by == removal.by) {
+                by.devices.push(device);
+                continue;
+            }
+            let by = RemovedBy {
+                by: self.described(conn, &removal.by)?,
+                by_maker: removal.by == *maker,
+                devices: vec![device],
+            };
+            out.push((removal.by, by));
+        }
+        Ok(out.into_iter().map(|(_, by)| by).collect())
     }
 
     /// Who removed `device`, and whether that one was removed as well.

@@ -154,11 +154,14 @@ extension IdentityNotice {
         }
     }
 
-    /// What to say first of the devices that the other list removed.
-    private static func removals(_ devices: [String]) -> String {
-        guard !devices.isEmpty else { return "" }
-        let named = ListFormatter.localizedString(byJoining: devices)
-        return L10n.Common.IdentityNotice.contestedRemovals(devices: named) + " "
+    /// What to say first of the devices that the other list removed, and who removed each.
+    private static func removals(_ removed: [RemovedByRow]) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        guard !removed.isEmpty else { return "" }
+        let said = removed.map {
+            Words.contestedRemovedBy(remover: $0.by, devices: ListFormatter.localizedString(byJoining: $0.devices))
+        }
+        return (said + [Words.contestedNotCounted, ""]).joined(separator: " ")
     }
 
     private static func doubted(_ name: String, by remover: String?, removedToo: Bool) -> String {

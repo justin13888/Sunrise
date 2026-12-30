@@ -8,16 +8,16 @@ use super::contest::{
 };
 use super::identity::holds_the_laptops_identity;
 use super::*;
-use crate::alerts::{Removal, SecurityEvent, SecurityEventKind as K};
+use crate::alerts::{Removal, RemovedBy, SecurityEvent, SecurityEventKind as K};
 use crate::queries::IdentitySide;
 
 /// A device that the laptop makes up under `name`, certified with the secret it holds.
-struct MadeUp {
-    node: Node,
+pub(super) struct MadeUp {
+    pub(super) node: Node,
     cert: InnerOp,
 }
 
-fn made_up(n: &mut [Node], seed: u8, name: &str) -> MadeUp {
+pub(super) fn made_up(n: &mut [Node], seed: u8, name: &str) -> MadeUp {
     let node = holds_the_laptops_identity(n, seed);
     let keys = &node.e.keychain;
     let cert = n[LAPTOP]
@@ -38,8 +38,14 @@ fn made_up(n: &mut [Node], seed: u8, name: &str) -> MadeUp {
 
 impl MadeUp {
     /// It replaces the first identity and keeps everybody.
-    fn replaces(&self, n: &[Node]) -> Replaced {
-        let roster: Vec<&Engine> = n.iter().map(|n| &n.e).chain([&self.node.e]).collect();
+    pub(super) fn replaces(&self, n: &[Node]) -> Replaced {
+        self.replaces_with(&n.iter().collect::<Vec<_>>())
+    }
+
+    /// It replaces the first identity and keeps `keeps`.
+    pub(super) fn replaces_with(&self, keeps: &[&Node]) -> Replaced {
+        let keeps = keeps.iter().map(|n| &n.e);
+        let roster: Vec<&Engine> = keeps.chain([&self.node.e]).collect();
         let (op, to) =
             super::super::identity_rotation::build_transition(&self.node.e, &roster, false, T0);
         Replaced {
@@ -51,7 +57,7 @@ impl MadeUp {
     }
 
     /// `n` hears of the device, and then of `what` it made.
-    fn is_heard(&self, n: &mut Node, what: &Replaced) {
+    pub(super) fn is_heard(&self, n: &mut Node, what: &Replaced) {
         super::super::identity_rotation::apply_control_at(
             &n.e,
             &mut n.db,
@@ -70,20 +76,39 @@ fn name_of(n: &Node, device: [u8; 16]) -> String {
     row.unwrap()
 }
 
-fn side(n: &Node, to: [u8; 16]) -> IdentitySide {
+pub(super) fn side(n: &Node, to: [u8; 16]) -> IdentitySide {
     let mut sides = sides(n);
     sides.retain(|s| s.identity_id == to);
     sides.pop().expect("it is listed")
 }
 
 /// What the person is told of `kind`.
-fn event(n: &Node, kind: K) -> SecurityEvent {
+pub(super) fn event(n: &Node, kind: K) -> SecurityEvent {
     let mut events = n.e.security_events(&n.db).unwrap();
     events.retain(|e| e.kind == kind);
     events.pop().expect("it is told")
 }
 
-fn counts_as_removed(n: &Node, device: [u8; 16]) -> bool {
+/// `device` as a person on `n` reads it.
+fn described(n: &Node, device: [u8; 16]) -> String {
+    n.e.described(n.db.conn(), &device).unwrap()
+}
+
+/// What `n` says of `by` having removed `devices`.
+pub(super) fn removed_by(
+    n: &Node,
+    by: [u8; 16],
+    by_maker: bool,
+    devices: &[[u8; 16]],
+) -> RemovedBy {
+    RemovedBy {
+        by: described(n, by),
+        by_maker,
+        devices: devices.iter().map(|d| described(n, *d)).collect(),
+    }
+}
+
+pub(super) fn counts_as_removed(n: &Node, device: [u8; 16]) -> bool {
     n.e.is_known_to_be_removed(n.db.conn(), &device).unwrap()
 }
 
@@ -169,10 +194,10 @@ fn a_false_list_does_not_vouch_for_its_maker_or_against_the_honest_one() {
 
     let (honest, seen) = (side(&n[A], ours.to), side(&n[A], theirs.to));
     assert!(seen.followed && !honest.followed);
-    let named_laptop = n[A].e.described(n[A].db.conn(), &laptop).unwrap();
-    assert!(honest.removals == [&named_laptop[..]], "and is told of it");
+    let by_n = removed_by(&n[A], ours.by, true, &[laptop]);
+    assert_eq!(honest.removals, vec![by_n.clone()], "and is told of it");
     assert!(seen.removals.is_empty());
-    assert_eq!(event(&n[A], K::IdentityContested).removed, [named_laptop]);
+    assert_eq!(event(&n[A], K::IdentityContested).removed, [by_n]);
     assert!(are_put_alike(&honest, &seen), "to keep it too");
     for side in [&honest, &seen] {
         assert!(!side.maker_removed && !side.maker_new_after_removal);
@@ -211,10 +236,11 @@ fn a_removal_by_a_device_that_the_list_leaves_out_is_told() {
     revoke(&to.e, &mut to.db, &from.e, phone, T0 + 5);
     assert!(!counts_as_removed(&n[A], phone));
 
-    let named = n[A].e.described(n[A].db.conn(), &phone).unwrap();
+    let by_n = removed_by(&n[A], ours.by, true, &[phone]);
     assert_eq!(told(&n[A]), [K::IdentityContested]);
-    assert_eq!(event(&n[A], K::IdentityContested).removed, [&named[..]]);
-    assert_eq!(side(&n[A], ours.to).removals, [named]);
+    let by_n = [by_n];
+    assert_eq!(event(&n[A], K::IdentityContested).removed, by_n);
+    assert_eq!(side(&n[A], ours.to).removals, by_n);
     chooses(&mut n[A], theirs.to);
     assert_eq!(told(&n[A]), vec![], "they knew of it this time");
     assert_eq!(side(&n[A], ours.to).removals.len(), 1, "and still see it");

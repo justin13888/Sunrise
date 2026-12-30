@@ -84,11 +84,12 @@ struct NotificationCatalogTests {
         #expect(doubted.contains("Phone was removed as well") && doubted.contains("cannot tell"))
     }
 
-    /// A removal that does not count here is said first, whoever made the other list.
+    /// A removal that does not count here is said first, with who made it, whoever made the other list.
     @Test(arguments: [false, true])
     func aRemovalThatDoesNotCountIsInTheNotice(own: Bool) {
-        let notice = IdentityNotice.contested(by: "Mac", thisDevice: own, removed: ["Phone (0102)"])
-        #expect(notice.words.1.contains("Phone (0102)") && notice.words.1.contains("does not count here"))
+        let removed = RemovedByRow(by: "Tablet (0304)", byMaker: false, devices: ["Phone (0102)"])
+        let said = IdentityNotice.contested(by: "Mac", thisDevice: own, removed: [removed]).words.1
+        #expect(said.hasPrefix("Tablet (0304) removed Phone (0102). ") && said.contains("does not count here"))
     }
 
     /// The buttons #1485 found missing.

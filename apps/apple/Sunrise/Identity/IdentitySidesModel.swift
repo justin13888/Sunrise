@@ -186,15 +186,20 @@ final class IdentitySidesModel {
         return out
     }
 
-    /// The removals its list made that do not count here.
+    /// The removals its list made that do not count here, and who made each.
     nonisolated static func removals(of side: IdentitySideRow, device: String) -> [String] {
+        typealias Words = L10n.IdentitySides
         guard !side.removals.isEmpty else { return [] }
-        let named = ListFormatter.localizedString(byJoining: side.removals)
-        var out = [L10n.IdentitySides.removals(devices: named, device: device)]
-        if side.removalsNotShown > 0 {
-            out.append(L10n.IdentitySides.removalsMore(count: Int(side.removalsNotShown)))
+        var out = side.removals.map { removed in
+            let named = ListFormatter.localizedString(byJoining: removed.devices)
+            return removed.byMaker
+                ? Words.removalsByMaker(devices: named)
+                : Words.removalsBy(remover: removed.by, devices: named)
         }
-        return out
+        if side.removalsNotShown > 0 {
+            out.append(Words.removalsMore(count: Int(side.removalsNotShown)))
+        }
+        return out + [Words.removalsNotCounted(device: device)]
     }
 
     /// What a person compares two sides by, one line each.

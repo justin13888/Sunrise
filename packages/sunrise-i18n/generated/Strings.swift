@@ -75,13 +75,21 @@ enum L10n {
         static func neverHeard(device: String) -> String {
             L10n.tr("apple.identity_sides.never_heard", device)
         }
-        /// Removed by devices on its list: {devices}. This {device} does not count that while it goes with another one.
-        static func removals(devices: String, device: String) -> String {
-            L10n.tr("apple.identity_sides.removals", devices, device)
+        /// It removed {devices}.
+        static func removalsByMaker(devices: String) -> String {
+            L10n.tr("apple.identity_sides.removals_by_maker", devices)
         }
-        /// {count, plural, one {So was # more.} other {So were # more.}}
+        /// {remover}, a device on its list, removed {devices}.
+        static func removalsBy(remover: String, devices: String) -> String {
+            L10n.tr("apple.identity_sides.removals_by", remover, devices)
+        }
+        /// {count, plural, one {# more removal is not shown.} other {# more removals are not shown.}}
         static func removalsMore(count: Int) -> String {
             L10n.tr("apple.identity_sides.removals_more", count)
+        }
+        /// This {device} does not count that while it goes with another list.
+        static func removalsNotCounted(device: String) -> String {
+            L10n.tr("apple.identity_sides.removals_not_counted", device)
         }
         /// This {device} is not on its list, and would have to be paired again as a new device.
         static func leavesOut(device: String) -> String {
@@ -5021,10 +5029,12 @@ enum L10n {
             }
             /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
             static var contestedOwnBody: String { L10n.tr("common.identity_notice.contested_own_body") }
-            /// Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them.
-            static func contestedRemovals(devices: String) -> String {
-                L10n.tr("common.identity_notice.contested_removals", devices)
+            /// {remover} removed {devices}.
+            static func contestedRemovedBy(remover: String, devices: String) -> String {
+                L10n.tr("common.identity_notice.contested_removed_by", remover, devices)
             }
+            /// That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed.
+            static var contestedNotCounted: String { L10n.tr("common.identity_notice.contested_not_counted") }
             /// A removed device renewed your list of devices
             static var refusedTitle: String { L10n.tr("common.identity_notice.refused_title") }
             /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.

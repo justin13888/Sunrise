@@ -2,6 +2,7 @@
 //! between several replacements (ADR-0089).
 
 use sunrise_cli::i18n::strings;
+use sunrise_core::alerts::RemovedBy;
 use sunrise_core::queries::IdentitySide;
 use sunrise_core::{Command, Core, Query, QueryResult};
 use sunrise_id::{EntityKind, EntityRef};
@@ -255,12 +256,28 @@ fn known(ctx: &Ctx<'_>, side: &IdentitySide) -> Vec<String> {
             None => words::side_never_heard(),
         });
     }
-    if !side.removals.is_empty() {
-        lines.push(words::side_removals(&side.removals.join(", ")));
+    lines.extend(not_counted(&side.removals, side.removals_not_shown));
+    lines
+}
+
+/// The removals of a list that do not count here, and which device made each.
+fn not_counted(removals: &[RemovedBy], more: usize) -> Vec<String> {
+    use strings::identity as words;
+    let mut lines = Vec::new();
+    for removed in removals {
+        let devices = removed.devices.join(", ");
+        lines.push(if removed.by_maker {
+            words::side_removals_by_maker(&devices)
+        } else {
+            words::side_removals_by(&removed.by, &devices)
+        });
     }
-    if side.removals_not_shown > 0 {
-        let count = i64::try_from(side.removals_not_shown).unwrap_or(i64::MAX);
+    if more > 0 {
+        let count = i64::try_from(more).unwrap_or(i64::MAX);
         lines.push(words::side_removals_more(count));
+    }
+    if !removals.is_empty() {
+        lines.push(words::side_removals_not_counted());
     }
     lines
 }
@@ -412,4 +429,27 @@ async fn choose(ctx: &Ctx<'_>, args: &[String]) -> CmdResult {
         print_sides(ctx, &others, more);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list that a removed device made up can name an honest one, so what the maker did
+    /// and what another device on its list did are said in different words.
+    #[test]
+    fn a_removal_names_the_device_that_made_it() {
+        let removed = |by_maker| RemovedBy {
+            by: "Phone (0102)".into(),
+            by_maker,
+            devices: vec!["Laptop (0304)".into(), "Tablet (0506)".into()],
+        };
+        assert!(not_counted(&[], 0).is_empty());
+        let own = not_counted(&[removed(true)], 0);
+        let other = not_counted(&[removed(false)], 2);
+        assert_eq!((own.len(), other.len()), (2, 3));
+        assert!(own[0].contains("Laptop (0304), Tablet (0506)") && !own[0].contains("Phone"));
+        assert!(other[0].contains("Phone (0102)") && other[0].contains("Laptop (0304)"));
+        assert!(other[1].contains('2'));
+    }
 }

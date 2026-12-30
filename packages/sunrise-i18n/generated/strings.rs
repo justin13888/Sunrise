@@ -6656,32 +6656,47 @@ pub mod identity {
         out
     }
 
-    /// removed by devices on its list: {devices}. This device does not count that while it goes with another one
+    /// it removed {devices}
     #[must_use]
-    pub fn side_removals(devices: &str) -> String {
+    pub fn side_removals_by_maker(devices: &str) -> String {
         let mut out = String::new();
-        out.push_str("removed by devices on its list: ");
+        out.push_str("it removed ");
         out.push_str(devices);
-        out.push_str(". This device does not count that while it goes with another one");
         out
     }
 
-    /// {count, plural, one {so was # more} other {so were # more}}
+    /// {remover}, a device on its list, removed {devices}
+    #[must_use]
+    pub fn side_removals_by(remover: &str, devices: &str) -> String {
+        let mut out = String::new();
+        out.push_str(remover);
+        out.push_str(", a device on its list, removed ");
+        out.push_str(devices);
+        out
+    }
+
+    /// {count, plural, one {# more removal is not shown} other {# more removals are not shown}}
     #[must_use]
     pub fn side_removals_more(count: i64) -> String {
         let mut out = String::new();
         match rt::plural("en", count) {
             rt::Category::One => {
-                out.push_str("so was ");
                 out.push_str(&rt::number("en", count));
-                out.push_str(" more");
+                out.push_str(" more removal is not shown");
             }
             _ => {
-                out.push_str("so were ");
                 out.push_str(&rt::number("en", count));
-                out.push_str(" more");
+                out.push_str(" more removals are not shown");
             }
         }
+        out
+    }
+
+    /// this device does not count that while it goes with another list
+    #[must_use]
+    pub fn side_removals_not_counted() -> String {
+        let mut out = String::new();
+        out.push_str("this device does not count that while it goes with another list");
         out
     }
 
@@ -7716,13 +7731,22 @@ pub mod common {
             out
         }
 
-        /// Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them.
+        /// {remover} removed {devices}.
         #[must_use]
-        pub fn contested_removals(devices: &str) -> String {
+        pub fn contested_removed_by(remover: &str, devices: &str) -> String {
             let mut out = String::new();
-            out.push_str("Removed by devices on a list that this device does not go with: ");
+            out.push_str(remover);
+            out.push_str(" removed ");
             out.push_str(devices);
-            out.push_str(". That does not count here yet, so this device may still share new changes with them.");
+            out.push('.');
+            out
+        }
+
+        /// That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed.
+        #[must_use]
+        pub fn contested_not_counted() -> String {
+            let mut out = String::new();
+            out.push_str("That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed.");
             out
         }
 

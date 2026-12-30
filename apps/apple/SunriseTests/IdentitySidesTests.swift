@@ -98,13 +98,25 @@ struct IdentitySidesTests {
     @Test
     func aRemovalThatDoesNotCountHereIsSaid() {
         var other = side()
-        other.removals = ["Phone (0102030405060708)"]
+        let phone = "Phone (0102030405060708)"
+        let tablet = "Tablet (1112131415161718)"
+        other.removals = [
+            RemovedByRow(by: "Mac (2122232425262728)", byMaker: true, devices: [phone]),
+            RemovedByRow(by: tablet, byMaker: false, devices: [phone])
+        ]
         other.removalsNotShown = 2
-        let said = L10n.IdentitySides.removals(devices: "Phone (0102030405060708)", device: "Mac")
-        let more = L10n.IdentitySides.removalsMore(count: 2)
+        let said = [
+            L10n.IdentitySides.removalsByMaker(devices: phone),
+            L10n.IdentitySides.removalsBy(remover: tablet, devices: phone),
+            L10n.IdentitySides.removalsMore(count: 2),
+            L10n.IdentitySides.removalsNotCounted(device: "Mac")
+        ]
+        #expect(IdentitySidesModel.removals(of: other, device: "Mac") == said)
+        #expect(said[1].contains(tablet) && !said[0].contains(tablet))
         let lines = IdentitySidesModel.lines(of: other, device: "Mac")
-        #expect(lines.contains(said) && lines.contains(more))
-        #expect(confirmation(other).contains(said))
+        for line in said {
+            #expect(lines.contains(line) && confirmation(other).contains(line))
+        }
     }
 
     @Test

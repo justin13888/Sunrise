@@ -215,3 +215,13 @@ fn a_v70_vault_has_chosen_no_replacement() {
     assert_eq!(row_count(&db, "paired_here"), 0);
     assert_eq!(row_count(&db, "identity_transitions"), 1);
 }
+
+/// Migration 0072 (#1652) over a real v71 vault: nothing counts as shown, and the choice
+/// is as it was.
+#[test]
+fn a_v71_vault_was_shown_no_removal() {
+    let (_dir, db) = open_migrated(&fixture_name(71));
+    assert_eq!(row_count(&db, "identity_removals_shown"), 0);
+    assert_eq!(row_count(&db, "identity_choices"), 1);
+    assert_eq!(row_count(&db, "paired_here"), 1);
+}

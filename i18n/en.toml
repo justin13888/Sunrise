@@ -40,9 +40,10 @@ replaced_body = "{name} did this, and this device went along. If you do not know
 contested_title = "Which device do you still have and trust?"
 contested_body = "{name} renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
 contested_own_body = "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device."
-# Before either of the two bodies above, where there is such a removal. {devices} is one or
-# more device names.
-contested_removals = "Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them."
+# Before either of the two bodies above, once for each device that removed some. {devices} is
+# one or more device names. `contested_not_counted` follows the last of them.
+contested_removed_by = "{remover} removed {devices}."
+contested_not_counted = "That does not count here yet, because this device goes with another list. So it may still share new changes with what was removed."
 # {name} was removed from the account and renewed the list anyway. Nothing changed here.
 refused_title = "A removed device renewed your list of devices"
 refused_body = "{name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust."
@@ -254,10 +255,14 @@ first_heard_after_removal = "This {device} first heard of it on {date}, after a 
 # A device from before the update that began to note the date.
 known_before_update = "This {device} knew it before Sunrise was updated here."
 never_heard = "This {device} has not heard of it otherwise."
-# {devices} is a list of device names. These removals were made on the other side of a choice,
-# so nothing stops here for the devices they name.
-removals = "Removed by devices on its list: {devices}. This {device} does not count that while it goes with another one."
-removals_more = "{count, plural, one {So was # more.} other {So were # more.}}"
+# {devices} is a list of device names, and {remover} is a device. These removals were made on
+# the other side of a choice, so nothing stops here for the devices they name.
+# `removals_by_maker` is said of the device that the row or the question names.
+removals_by_maker = "It removed {devices}."
+removals_by = "{remover}, a device on its list, removed {devices}."
+removals_more = "{count, plural, one {# more removal is not shown.} other {# more removals are not shown.}}"
+# After the last of those.
+removals_not_counted = "This {device} does not count that while it goes with another list."
 leaves_out = "This {device} is not on its list, and would have to be paired again as a new device."
 # {devices} is a list of device names.
 keeps = "On its list: {devices}."
@@ -5081,9 +5086,13 @@ side_first_heard = "this device first heard of it on {date}"
 side_first_heard_after_removal = "this device first heard of it on {date}, after a device was removed"
 side_known_before_update = "this device knew it before Sunrise was updated here"
 side_never_heard = "this device has not heard of it otherwise"
-# {devices} is a list of device names.
-side_removals = "removed by devices on its list: {devices}. This device does not count that while it goes with another one"
-side_removals_more = "{count, plural, one {so was # more} other {so were # more}}"
+# {devices} is a list of device names, and {remover} is a device. `side_removals_by_maker` is
+# said of the device in the heading.
+side_removals_by_maker = "it removed {devices}"
+side_removals_by = "{remover}, a device on its list, removed {devices}"
+side_removals_more = "{count, plural, one {# more removal is not shown} other {# more removals are not shown}}"
+# After the last of those.
+side_removals_not_counted = "this device does not count that while it goes with another list"
 side_leaves_out = "this device is not on its list, and would have to be paired again as a new device"
 side_keeps = "on its list: {devices}"
 side_keeps_unknown = "{count, plural, one {on its list is also # device this one does not know} other {on its list are also # devices this one does not know}}"

@@ -278,6 +278,7 @@ impl Engine {
                 by: None,
                 removal: None,
                 removed: Vec::new(),
+                removals_answered: 0,
                 this_device: false,
             });
         }
@@ -308,6 +309,7 @@ impl Engine {
                 by: by.map(|by| name_of(conn, &by)).transpose()?.flatten(),
                 removal: None,
                 removed: Vec::new(),
+                removals_answered: 0,
                 this_device: subject == me,
             });
         }
@@ -336,6 +338,7 @@ impl Engine {
                 },
                 removal: None,
                 removed: Vec::new(),
+                removals_answered: 0,
                 this_device: mine,
             });
         }
@@ -370,6 +373,7 @@ impl Engine {
                 nickname: None,
                 by: Some(self.described(conn, &side.maker)?),
                 removed: side.removals.clone(),
+                removals_answered: side.removals_answered,
                 removal: side.maker_removed.then(|| Removal {
                     by: side.maker_removed_by.clone(),
                     here: side.maker_removed_here,
@@ -394,6 +398,7 @@ impl Engine {
                 by: None,
                 removal: None,
                 removed: Vec::new(),
+                removals_answered: 0,
                 this_device: false,
             });
         }

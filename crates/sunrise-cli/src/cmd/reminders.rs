@@ -145,7 +145,12 @@ fn said(n: &PlannedNotification) -> (String, String) {
                 words::contested_body(&name(by))
             };
             if !removed.is_empty() {
-                body = format!("{} {body}", words::contested_removals(&removed.join(", ")));
+                let mut said: Vec<String> = removed
+                    .iter()
+                    .map(|r| words::contested_removed_by(&r.by, &r.devices.join(", ")))
+                    .collect();
+                said.extend([words::contested_not_counted(), body]);
+                body = said.join(" ");
             }
             (words::contested_title(), body)
         }

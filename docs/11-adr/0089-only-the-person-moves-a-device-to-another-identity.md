@@ -95,9 +95,18 @@ every device.
   a notice.
 - **The person is asked again** when somebody removes the maker of the one this device goes
   with after they chose it, once for each choice. The notice names who did it and does not say
-  who is right. They are also asked again when a device on another list removes one, and that
-  does not count here, but only where they answered with no such removal of that list in view.
-  After an answer with one in view, later ones are listed with the choice and raise no question.
+  who is right.
+- **They are asked again about a removal by a device on another list**, which does not count
+  here, for each that they were not shown before. Each is named with the device that made it,
+  and it is said whether that device made the list. A list is its maker's word, so a removed
+  device can put an honest one on its own.
+  - What was shown is kept as one device *by* another (`identity_removals_shown`). A removed
+    device that names the phone first does not use up the question about the honest removal.
+  - They are asked about eight by one device on one list, and the rest is only listed. The
+    limit is each device's own, so a removed one cannot use up an honest one's.
+  - Nothing is asked about a list again whose maker counts as removed here. On a device that
+    was fooled the honest one can be the one that counts as removed. Its removals are still
+    listed then, and raise no question.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
@@ -261,6 +270,7 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   arrived, with whether the person was shown it; and when a device was first heard of, which
   is not known of one from before. All are local and do not sync. The document schema does not change, and
   no floor is raised.
+- `STORAGE_V` 72: `identity_removals_shown`, which is local too and starts empty.
 - Two devices with the same ops can follow different replacements. Before, the ops alone
   decided, and that was what the attack used.
 - Removing a device that another device paired costs the person a new recovery code.
