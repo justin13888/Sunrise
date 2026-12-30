@@ -4,6 +4,7 @@
 //! restored from the code. A removal that carries the successor to that key hands the
 //! account to the device it removes.
 
+use super::super::identity_rotation::{apply_control_at, build_transition};
 use super::identity::{with_a_restored_vault, N};
 use super::unheard::holds;
 use super::*;
@@ -148,6 +149,20 @@ fn a_removal_that_another_device_finished_is_not_told_of() {
         .unwrap());
     assert!(!listed(&n, N, A).removal_unfinished);
     assert!(!is_told_of_an_unfinished_removal(&n[N]));
+}
+
+/// **A device cannot make itself look shut out.** The laptop replaces the identity, keeps
+/// the code from it and leaves itself out: it holds the secret of what it made.
+#[test]
+fn a_device_that_leaves_itself_out_is_not_taken_for_shut_out() {
+    let mut n = with_a_restored_vault();
+    let roster = [&n[N].e, &n[A].e];
+    let (op, to) = build_transition(&n[LAPTOP].e, &roster, false, T0);
+    let laptop = n[LAPTOP].id();
+    let Node { e, db } = &mut n[N];
+    apply_control_at(e, db, &op, &laptop, Hlc::at(T0 + 1), 2);
+    assert_eq!(e.current_identity(db.conn()).unwrap().identity_id, to);
+    assert!(e.may_hold_the_code(db.conn(), &laptop).unwrap());
 }
 
 /// **A phone that removes the founding device says that the identity is still the same,

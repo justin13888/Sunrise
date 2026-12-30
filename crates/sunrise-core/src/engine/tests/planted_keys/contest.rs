@@ -633,32 +633,40 @@ fn a_false_replacement_moves_nobody_in_any_order() {
 
 /// **A snapshot of the vault-meta stream has the replacement its writer follows before
 /// any other**, so a device that comes back late starts from that one, though the laptop
-/// dated its own first.
+/// dated its own first. So it does where the laptop was not removed and both are honest.
 #[test]
 fn a_device_that_comes_back_late_reads_the_writers_replacement_first() {
-    let mut n = with_a_restored_vault();
-    let laptop = n[LAPTOP].id();
-    n[N].revoke(laptop);
-    let ours = head(&n[N]);
-    hears_up_to_the_replacement(&mut n, B, true);
-    let first = head(&n[B]);
-    let Node { e, db } = &mut n[LAPTOP];
-    let keep_recovery_code = false;
-    e.apply(db, Command::RotateIdentity { keep_recovery_code })
-        .unwrap();
-    let theirs = head(&n[LAPTOP]);
-    let (from, to) = two(&mut n, LAPTOP, N);
-    deliver(&from.e, &from.db, &to.e, &mut to.db, false);
-    // Its key too, without which nobody could read the replacement yet.
-    let dated = "UPDATE ops SET ts_ms = 1 WHERE device_id = ?";
-    let conn = n[N].db.conn();
-    assert!(conn.execute(dated, [&laptop[..]]).unwrap() > 1);
-    let Node { e, db } = &mut n[N];
-    let record = e.write_stream_snapshot(db, &META_STREAM).unwrap().unwrap();
+    for removed in [true, false] {
+        let mut n = with_a_restored_vault();
+        let laptop = n[LAPTOP].id();
+        let rotate = Command::RotateIdentity {
+            keep_recovery_code: false,
+        };
+        if removed {
+            n[N].revoke(laptop);
+        } else {
+            let Node { e, db } = &mut n[N];
+            e.apply(db, rotate.clone()).unwrap();
+        }
+        let ours = head(&n[N]);
+        hears_up_to_the_replacement(&mut n, B, true);
+        let first = head(&n[B]);
+        let Node { e, db } = &mut n[LAPTOP];
+        e.apply(db, rotate).unwrap();
+        let theirs = head(&n[LAPTOP]);
+        let (from, to) = two(&mut n, LAPTOP, N);
+        deliver(&from.e, &from.db, &to.e, &mut to.db, false);
+        // Its key too, without which nobody could read the replacement yet.
+        let dated = "UPDATE ops SET ts_ms = 1 WHERE device_id = ?";
+        let conn = n[N].db.conn();
+        assert!(conn.execute(dated, [&laptop[..]]).unwrap() > 1);
+        let Node { e, db } = &mut n[N];
+        let record = e.write_stream_snapshot(db, &META_STREAM).unwrap().unwrap();
 
-    assert!(first != ours && first != theirs);
-    let Node { e, db } = &mut n[B];
-    let _ = e.apply_snapshot(db, &record);
-    assert_eq!(rows(&n[B], "identity_transitions"), 2);
-    assert_eq!(head(&n[B]), ours);
+        assert!(first != ours && first != theirs);
+        let Node { e, db } = &mut n[B];
+        let _ = e.apply_snapshot(db, &record);
+        assert_eq!(rows(&n[B], "identity_transitions"), 2, "removed: {removed}");
+        assert_eq!(head(&n[B]), ours, "removed: {removed}");
+    }
 }
