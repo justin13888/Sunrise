@@ -137,6 +137,10 @@ enum L10n {
         static func changed(device: String, name: String) -> String {
             L10n.tr("apple.identity_sides.changed", device, name)
         }
+        /// {name} is not in this list any more. Nothing was changed.
+        static func gone(name: String) -> String {
+            L10n.tr("apple.identity_sides.gone", name)
+        }
         /// What this {device} knows of {name} changed while you were reading. This is how it is now.
         static func confirmChanged(device: String, name: String) -> String {
             L10n.tr("apple.identity_sides.confirm_changed", device, name)

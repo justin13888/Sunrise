@@ -202,6 +202,9 @@ struct IdentitySidesTests {
             read: { .init(sides: sides, current: true) }, follow: { _, _ in false }, caughtUp: { true }
         ))
         #expect(await gone.question(of: asked) == nil)
+        let said = L10n.IdentitySides.gone(name: IdentitySidesModel.name(of: asked))
+        #expect(gone.gone == said && model.gone == nil)
+        #expect(await gone.question(of: sides[0]) != nil && gone.gone == nil)
     }
 
     /// What arrives while the dialog is open does not count as shown. Where the side itself

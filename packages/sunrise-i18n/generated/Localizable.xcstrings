@@ -7074,6 +7074,17 @@
         }
       }
     },
+    "apple.identity_sides.gone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is not in this list any more. Nothing was changed."
+          }
+        }
+      }
+    },
     "apple.identity_sides.have": {
       "extractionState": "manual",
       "localizations": {

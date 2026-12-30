@@ -294,6 +294,8 @@ confirm_care = "Be sure that you still have {name}. Whoever has it would decide 
 # In the list, above the button that was pressed, where the dialog was confirmed and nothing
 # was done, because what is known of the device had changed. It is to be pressed again.
 changed = "Nothing was changed yet. What this {device} knows of {name} changed while you were reading. Read it again here, and then choose."
+# Where the button was pressed and the device's list is not there any more. No dialog opens.
+gone = "{name} is not in this list any more. Nothing was changed."
 # Before all of it, where the dialog is opened again after that.
 confirm_changed = "What this {device} knows of {name} changed while you were reading. This is how it is now."
 # Last in that dialog, where the device in the hand has to be paired again. Must keep that

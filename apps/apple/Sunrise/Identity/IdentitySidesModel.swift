@@ -66,6 +66,8 @@ final class IdentitySidesModel {
     /// The side that was confirmed, where it had changed since the question. Nothing was
     /// done, and the person is to choose again.
     private(set) var changed: EntityRef?
+    /// What to say of the side that was last asked about, where it is not there any more.
+    private(set) var gone: String?
 
     private let source: Source
 
@@ -116,13 +118,17 @@ final class IdentitySidesModel {
 
     /// What to ask before `side` is followed or kept, as it is known now. Where this device
     /// would have to be paired again it sends what it has first. `nil` where that finds the
-    /// side gone.
+    /// side gone, which `gone` then says.
     func question(of side: IdentitySideRow) async -> Question? {
         let shown = rows
         let staysPaired = side.followed || side.namesThisDevice
         let caughtUp = staysPaired ? true : await source.caughtUp()
         await refresh()
-        guard let now = rows.first(where: { $0.identityRef == side.identityRef }) else { return nil }
+        gone = nil
+        guard let now = rows.first(where: { $0.identityRef == side.identityRef }) else {
+            gone = L10n.IdentitySides.gone(name: Self.name(of: side))
+            return nil
+        }
         return Question(
             side: now,
             shown: shown.map { $0.identityRef == now.identityRef ? now : $0 },
