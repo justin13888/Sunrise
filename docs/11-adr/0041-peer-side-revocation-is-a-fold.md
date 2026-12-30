@@ -788,7 +788,7 @@ not matter. This is what stops each op such a device can write:
 | A list of what it can do (`DeviceFeatures`) | Stored. No feature waits for such a device. |
 | A feature the vault is to require | It counts. Whoever writes to the vault-meta stream can require one, and an older build then stops. It reveals nothing. |
 | Another replacement of the identity | No device leaves the replacement it follows for it by itself ([ADR-0089](./0089-only-the-person-moves-a-device-to-another-identity.md)). |
-| A snapshot record | **It is believed**, as any member's, until its writer is revoked, and nobody revokes a device that they have not heard of. One it lies in can keep edits from a device that takes it ([ADR-0084](./0084-any-device-repairs-an-incomplete-snapshot-pin.md) §Limits, [#1648](https://github.com/justin13888/Sunrise/issues/1648)). |
+| A snapshot record | **It is believed**, as any member's, until its writer is revoked, and nobody revokes a device that they have not heard of. The places it states count only as far as the relay has had ops of the device they name ([ADR-0086](./0086-a-device-gives-a-relay-back-what-it-lost.md) §8). It can still leave out an edit below that, and keep it from a device that takes the record ([#1653](https://github.com/justin13888/Sunrise/issues/1653)). |
 | Tasks, settings, attachments and the like | Members do not refuse them, as from a removed device. The relay is what refuses its writes. |
 
 A build before this one, `core-v0.2.0` among them, believes such a device as before. It can

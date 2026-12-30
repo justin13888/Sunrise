@@ -15,7 +15,7 @@ revocation any device may now tell the relay again.
 took over [#1469](https://github.com/justin13888/Sunrise/issues/1469), and by
 [#1593](https://github.com/justin13888/Sunrise/issues/1593) (§6 and §7), and
 [#1632](https://github.com/justin13888/Sunrise/issues/1632) (what retention keeps, in
-§6).
+§6), and [#1648](https://github.com/justin13888/Sunrise/issues/1648) (§8).
 
 ## Context
 
@@ -87,6 +87,11 @@ replayed whole, a device that knows it lacks an op of it (an op it holds names
 it, or a digest reaches further) reads the pinned record, once an hour at most.
 That does not make the session `Degraded`, which says that the relay reported a
 gap.
+
+A record is believed only as far as the relay's heads reach (§8), and here they do
+not reach what was lost. So a device that reads it shows the edits, and goes on
+counting the ops as missing until the device that wrote them connects and sends them
+again. Where that device has folded them, the gap closes with the next op it writes.
 
 **Peers do not serve each other's ops yet.** A device could hand on another
 device's sealed op: its writer signed it, and the relay does not ask who brings
@@ -276,8 +281,94 @@ A device that has no copy learns of the loss when somebody opens the file. It th
 says that the server does not have the file and that it comes back when a device
 that has it syncs.
 
+### 8. A record's places count as far as the relay has them
+
+A record states, for each device, the place its state goes through. A reader raises its
+floor there. It drops every op of that device that comes from below, and signs none of
+its own there. So a record that states too much makes it lose the later edits of another
+device without a word, or leaves a hole in its own log that keeps every other device from
+writing a record. The writer's signature does not rule that out: a removed device signs
+too, where the reader has not heard of the removal, and so does a member that lies. A
+place one too high does the same harm as one that is 2^62 too high.
+
+**A place counts only up to the relay's head of that device**, as `POST /api/v1/sync/heads`
+gives it (§1). Every op a record can honestly state came through the relay, evicted ones
+are in the head, and by §6 the relay takes a device's ops from that device alone. For a
+place above the head, the reader joins the record's state and its ops, leaves its floor
+and its cursor, and notes the place as one that is missing here, as it does for a digest
+that reaches further. Its own places are treated like any other's, so a device skips none
+on the word of a record alone. A vault put back by hand still learns from a record which
+places it has used, as long as the relay had those ops.
+
+- **The heads are read after the record**, since the record can state an op that came just
+  before it. The relay is asked only where a record states a place the vault does not
+  reach, and once in a sync round for each stream. A record read later in the round that
+  goes past the answer waits for the next one.
+- **No answer means that nothing of the record is applied.** It is read again later.
+- **A relay that answers that it has no such route** (404 or 405) is believed as before,
+  except that a place of the reader's own counts at most 2^20 above its last. A relay that
+  lies can answer that. There a lie still hides later edits, and two devices that each
+  skip a place of their own still stop each other from writing records of the stream, until
+  a record can be written past a gap ([#1650](https://github.com/justin13888/Sunrise/issues/1650)).
+- **A place above 2^63 − 2^32 makes a record malformed**, whatever the relay says. No op
+  would fit above it, and a device that believed one of its own could not write again.
+- **What a removed device said of another's ops** no longer counts as missing.
+- **A rebuild of the projection keeps what a record brought** where neither an op in the
+  log nor a floor accounts for it.
+
+What this does not close:
+
+- **A relay that does not require signed requests cannot vouch for a head.** Sunrise's
+  relay requires them by default where it has an OIDC issuer, and the operator can turn
+  that off. Without an issuer, the single-tenant self-hosted setup, it cannot require
+  them. There a removed device that still reaches the relay can put an op in another
+  device's name, which raises the head, and the lie is believed.
+- **A relay and a device that lie together** can do all of it, as the device could alone
+  before.
+- **A record that states no more than the relay has, and leaves an edit out**, still hides
+  that edit. A reader that is behind raises its floor to the place, drops the op when it
+  comes, and shows nothing as missing. The heads say how far a log goes and not what is
+  in it ([#1653](https://github.com/justin13888/Sunrise/issues/1653)).
+- **A vault file put back by hand beside a relay put back from the same backup** signs
+  places it had used, and the peers drop those edits without a word. The two agree, so §1
+  finds nothing lost, and the relay does not vouch for the record of a peer that says
+  otherwise. ADR-0079 covers a restore through Sunrise, which is the remedy, and not a file
+  that was replaced behind its back ([#1656](https://github.com/justin13888/Sunrise/issues/1656)).
+- **A member can still lie in the state of a record**, and its pin is still taken for
+  complete by the others (ADR-0084).
+- **A stream shared by another account** has no such check. The relay answers for the
+  account's own streams, and the replica of a share is believed on its owner's word. The
+  replica signs nothing, so it skips no places, but a lie by one of the owner's devices
+  can hide the later edits of another there.
+
+Rejected: ignoring a place above the reader's own last. A vault put back by hand would
+sign its places twice, and nothing would be won for the other devices' places. Rejected:
+only a bound on how far a place may be ahead, since a small lie does the same harm.
+Rejected: believing a record about the reader's own places above the relay's head, up to
+the 2^20 a restore skips. It would tell the vault of the case above which places it had
+used. But one record can lie to two devices, each about its own log and by as little as
+one. Once each has written again, each holds an op above the gap in the other's log, and
+neither can write the record that would close it. No record of the stream is written again,
+also after the liar is removed.
+Rejected: a proof in the record, such as the device's signature over its head. It needs a
+new format, and the op at the head may be folded away.
+
+**A vault that believed one before this rule** is not repaired by itself, since the floor
+it had is overwritten. The hole in its log closes for the others once they read a record
+it writes, which they do by themselves, and the lie goes no further. After that, remove
+that device and pair it again: a new vault has none of the false floors. In the other
+order the hole stays.
+
 ## Consequences
 
+- **An honest place above the heads is not believed either.** A relay restored from a
+  backup, or a new one the account moved to, has lower heads than a true record states. A
+  device that reads it then has every edit, and shows "Changes missing" for the device
+  whose ops the relay lost until that device sends them again (§3). If it is gone, that
+  stays.
+  Such a device states less in its own record than one that holds the ops. Where it is
+  the compactor, the other puts its record back once for each of the compactor's, so once
+  a day at most.
 - A relay restored from a backup gets back every op whose writer still has it, and
   the effects of the others from any device that has them, as soon as each
   connects.

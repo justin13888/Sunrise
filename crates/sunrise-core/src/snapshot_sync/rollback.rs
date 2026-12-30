@@ -11,12 +11,12 @@
 //! putting a backup in place takes a restart, which ends every session.
 
 use std::collections::{BTreeMap, HashSet};
-use std::time::Duration;
 
 use sunrise_sync::{Transport, TransportError};
 
 use super::holes::LOOK_EVERY_MS;
 use super::pins::{note_failed, pin_does, repair_pin, Pass, PinEnd, Withheld};
+use super::Round;
 use crate::bytes::hex_short;
 use crate::core::{Core, MetaRead};
 use crate::engine::Reach;
@@ -113,7 +113,7 @@ impl Rollback {
     /// carry what was lost too, and the pin would be whole with nobody told.
     ///
     /// Nothing at all in a session that found the relay whole. All of it waits
-    /// out the relay's rate limit for as long as `patience` lasts.
+    /// out the relay's rate limit for as long as `round` does.
     pub(crate) async fn repair<T: Transport + ?Sized>(
         &mut self,
         core: &Core,
@@ -121,11 +121,11 @@ impl Rollback {
         transport: &mut T,
         withheld: &mut Withheld,
         meta: MetaRead,
-        patience: &mut Duration,
+        round: &mut Round,
     ) -> bool {
         let mut pass = Pass {
             learned: false,
-            patience,
+            round,
         };
         let due: Vec<_> = self.open.keys().copied().collect();
         for stream in due {

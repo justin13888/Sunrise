@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{Core, CoreError};
 use crate::engine::{
-    Engine, EngineError, ForkJoined, PinClaim, PinMayLack, PinMemory, META_STREAM,
+    Engine, EngineError, ForkJoined, PinClaim, PinMayLack, PinMemory, RelayReach, META_STREAM,
 };
 use crate::snapshot_sync::{blob_id_of, Publishable, Withheld};
 
@@ -379,6 +379,7 @@ impl Core {
         &self,
         stream: [u8; 16],
         record: &[u8],
+        reach: &RelayReach,
     ) -> Result<Option<ForkJoined>, CoreError> {
         let blob_id = blob_id_of(record);
         if self.published_snapshots.lock().get(&stream) == Some(&blob_id) {
@@ -395,7 +396,7 @@ impl Core {
                 return Ok(None);
             }
         }
-        match self.join_fork(record) {
+        match self.join_other_history(record, reach) {
             Ok(joined) => Ok(Some(joined)),
             Err(CoreError::Engine(
                 EngineError::SnapshotRefused { .. }

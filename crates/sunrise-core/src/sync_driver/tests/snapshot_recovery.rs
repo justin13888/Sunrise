@@ -575,7 +575,7 @@ impl<'a> Publisher<'a> {
             &mut transport,
             &mut self.withheld,
             meta,
-            &mut crate::blob_transfer::RATE_LIMIT_WAIT_TOTAL.clone(),
+            &mut crate::snapshot_sync::Round::default(),
         )
         .await
     }
@@ -787,7 +787,7 @@ async fn an_unverified_writers_pin_is_replaced_only_once_nothing_is_still_to_com
     let own = own_inbox_record(&core).await;
     acknowledged(&core);
     assert_eq!(
-        core.read_pinned_snapshot(&theirs).unwrap(),
+        core.read_pin_unasked(&theirs).unwrap(),
         PinRead::Doubted {
             kind: SnapshotRefusal::Unverified,
             read: false
@@ -1306,7 +1306,7 @@ async fn a_vault_meta_pin_by_a_revoked_writer_is_replaced_once_what_it_carries_i
     publisher.tick(MetaRead::Behind).await;
     assert_ne!(holds(), before, "read, on its author's signature");
     assert_eq!(
-        it.core.read_pinned_snapshot(&theirs).unwrap(),
+        it.core.read_pin_unasked(&theirs).unwrap(),
         PinRead::Doubted {
             kind: SnapshotRefusal::RevokedWriter,
             read: true
@@ -1343,15 +1343,15 @@ async fn a_vault_meta_pin_that_carries_the_identity_that_admitted_its_writer_is_
     let inbox = own_inbox_record(&writer).await;
     let meta = writer.stream_snapshot(META_STREAM).unwrap().unwrap();
     assert_eq!(
-        core.read_pinned_snapshot(&inbox).unwrap(),
+        core.read_pin_unasked(&inbox).unwrap(),
         PinRead::Doubted {
             kind: SnapshotRefusal::Unverified,
             read: false
         },
         "an identity it has not heard of"
     );
-    assert_eq!(core.read_pinned_snapshot(&meta).unwrap(), PinRead::Applied);
-    assert_eq!(core.read_pinned_snapshot(&inbox).unwrap(), PinRead::Applied);
+    assert_eq!(core.read_pin_unasked(&meta).unwrap(), PinRead::Applied);
+    assert_eq!(core.read_pin_unasked(&inbox).unwrap(), PinRead::Applied);
 }
 
 /// #1530: a pin whose stamps are ahead of this device's clock is kept, is read
@@ -1448,7 +1448,7 @@ async fn a_pin_that_carries_a_refused_op_is_replaced_on_the_second_look() {
         kind: SnapshotRefusal::Unverified,
         read: false,
     };
-    assert_eq!(core.read_pinned_snapshot(&theirs).unwrap(), doubted);
+    assert_eq!(core.read_pin_unasked(&theirs).unwrap(), doubted);
     let mut publisher = Publisher::new(&core, Some(theirs.clone()));
     for meta in [MetaRead::Behind, MetaRead::Gapped] {
         assert!(!publisher.tick(meta).await);
@@ -1633,7 +1633,7 @@ async fn a_pin_that_carries_an_op_no_held_key_opens_is_kept_until_one_does() {
     read_meta(&core, &writer).await;
     acknowledged(&core);
     assert_eq!(
-        core.read_pinned_snapshot(&theirs).unwrap(),
+        core.read_pin_unasked(&theirs).unwrap(),
         PinRead::NotYet("wrong_key")
     );
     let mut publisher = Publisher::new(&core, Some(theirs.clone()));

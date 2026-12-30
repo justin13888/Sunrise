@@ -273,9 +273,9 @@ op above its device's contiguous prefix, since no frontier could state it.
 
 ## Applying a snapshot
 
-`Engine::apply_snapshot` (and `Core::apply_stream_snapshot`) checks, in order:
+`Engine::apply_snapshot_into` checks, in order:
 
-1. the magic prefix and the format version;
+1. the magic prefix and the format version, and that an op fits above each place;
 2. the signature, under the writer's cert as this vault holds it, or under the
    carried cert once it verifies under an identity on this account's chain;
 3. that the writer is not revoked;
@@ -295,7 +295,11 @@ the apply fails with `UnknownDevice` and no floor rises either: certs travel in
 the vault-meta stream, so a device that holds none applies that stream's
 snapshot first. Then `doc_state` is **joined** into
 the local merge state, every entity it names is re-projected, and each frontier
-device's floor rises to its entry.
+device's floor rises to its entry. An entry above the relay's head of its device
+moves nothing: its place is noted as missing, and the state is joined all the same
+([ADR-0086](../11-adr/0086-a-device-gives-a-relay-back-what-it-lost.md) §8, which also
+says what is believed where a relay has no heads to give). The driver
+asks for the heads after it fetched the record.
 
 The join folds each row in through the write an op carrying it would have
 used. Versions join first, keyed by op-ref; each frontier entry keeps the
@@ -419,7 +423,7 @@ withdrawal of that writer's revocation, or the identity that admitted it, in an
 op the relay evicted since. Waiting for that op to come another way would be
 waiting for ever, and replacing the record would delete it unread. So where a
 record of this stream is refused as `revoked_writer` or `unverified`,
-`Engine::apply_snapshot` first puts the ops it carries through the ordinary
+`Engine::apply_snapshot_into` first puts the ops it carries through the ordinary
 receive path, and then judges the writer again. Each of those ops is verified by
 its own author's signature, as one from the relay is, so this trusts the refused
 writer with nothing; the state and the frontier only its signature attests are

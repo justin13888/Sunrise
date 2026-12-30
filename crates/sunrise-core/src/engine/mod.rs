@@ -156,7 +156,7 @@ pub(crate) use self::shared_replica::ReplicaApply;
 #[cfg(test)]
 pub(crate) use self::snapshot::snapshot_reach;
 pub(crate) use self::snapshot::RevisedBy;
-pub(crate) use self::snapshot::{covers, ForkJoined, PinClaim, PinMemory};
+pub(crate) use self::snapshot::{covers, ForkJoined, PinClaim, PinMemory, RelayReach};
 pub use self::snapshot::{SnapshotApplied, SnapshotRefusal, StreamRecord, SNAPSHOT_FORMAT_V};
 pub(crate) use self::standing::Standings;
 
