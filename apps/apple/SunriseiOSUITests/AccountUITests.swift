@@ -224,6 +224,7 @@ extension SunriseUITestCase {
                     return form != nil || isShown
                 }
                 if isShown { return }
+                form = form ?? shownPartOfTheForm(orOfTheOnlyList: true)
                 // Look again before the first step: the form may have come
                 // only now, with the row in its upper part.
                 if form != nil { continue }
@@ -246,11 +247,20 @@ extension SunriseUITestCase {
     }
 
     /// What no bar covers of the form in front, or nil if there is none. The
-    /// list behind a sheet is covered, so it is not hittable. The bars behind
-    /// one count too, which only makes the steps a little shorter.
-    private func shownPartOfTheForm() -> CGRect? {
+    /// bars behind a sheet count too, which only makes the steps a little
+    /// shorter.
+    ///
+    /// The list behind a sheet is covered, so nothing in it can be pressed.
+    /// The cells are asked as well as the list: on iOS 26.5 and 27.0 the list
+    /// of a task's page said that it was not hittable with nothing over it.
+    /// `orOfTheOnlyList` takes a list that is alone whatever it says.
+    private func shownPartOfTheForm(orOfTheOnlyList takesAny: Bool = false) -> CGRect? {
         let lists = app.collectionViews.allElementsBoundByIndex
-        guard let frame = lists.first(where: \.isHittable)?.frame else { return nil }
+        let inFront = lists.first { list in
+            list.isHittable || list.cells.allElementsBoundByIndex.contains(where: \.isHittable)
+        }
+        guard let frame = (inFront ?? (takesAny && lists.count == 1 ? lists.first : nil))?.frame
+        else { return nil }
         let above = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY)
         let under = app.tabBars.allElementsBoundByIndex.map(\.frame.minY)
         let top = max(frame.minY, above.max() ?? 0)
