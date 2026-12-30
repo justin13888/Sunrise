@@ -1094,6 +1094,9 @@ impl Engine {
     /// the frontier against the replica's own chain, and the replica's floors
     /// and cursors rise to it. Its held groups are completed under `keys`.
     ///
+    /// One whose frontier the replica reaches has only its state joined
+    /// ([`SnapshotApplied::Covered`]).
+    ///
     /// `waiting` is how many of the retained ops the caller could not apply
     /// yet and may still: while any is, nothing is joined and no floor rises
     /// ([`SnapshotApplied::Pending`]). `unread` is the retained ops only a
@@ -1123,6 +1126,14 @@ impl Engine {
         rec.verify(d_s_pub)?;
         let now_ms = self.clock.now_ms();
         if !in_tx(replica, |tx| adds(tx, rec, now_ms))? {
+            // Its state can still have the other side of a fork, which no frontier
+            // states (ADR-0084 §3).
+            if waiting == 0 && unread.is_empty() {
+                let (keys, state) = (LogKeys::Share(keys), &snap.doc_state);
+                in_tx(replica, |tx| {
+                    self.join_state(tx, keys, rec, &rec.entries, state, now_ms)
+                })?;
+            }
             return Ok(SnapshotApplied::Covered);
         }
         for envelope in unread {
