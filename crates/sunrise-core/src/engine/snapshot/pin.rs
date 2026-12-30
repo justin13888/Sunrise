@@ -455,9 +455,14 @@ pub(crate) struct PinMemory {
     pub(crate) forked: BTreeSet<[u8; 16]>,
     /// Those of them whose side held here is in a record this device pinned.
     pub(crate) added: BTreeSet<[u8; 16]>,
-    /// How many records this device pinned to repair the stream with a fork in
-    /// it.
-    pub(crate) adds: u32,
+    /// The day since 1970 by which every repair of the stream with a fork in it
+    /// is given back ([`Self::may_add`]). A vault from before that has a count of
+    /// at most [`Self::MAX_ADDS`] here, which is a day long over.
+    spent_until: u32,
+}
+
+fn day_of(ms: u64) -> u32 {
+    u32::try_from(ms / (24 * 60 * 60 * 1000)).unwrap_or(u32::MAX)
 }
 
 fn ids(blob: &[u8]) -> BTreeSet<[u8; 16]> {
@@ -469,10 +474,38 @@ fn blob(ids: &BTreeSet<[u8; 16]>) -> Vec<u8> {
 }
 
 impl PinMemory {
-    /// How many records this device pins to repair one stream with a fork in it. A
-    /// build that cannot join the other side replaces each, and one of the two has
-    /// to stop.
-    pub(crate) const MAX_ADDS: u32 = 8;
+    /// How many records this device pins in a row to repair one stream with a fork
+    /// in it. A build that cannot join the other side replaces each, and the two
+    /// would take turns every day.
+    const MAX_ADDS: u32 = 8;
+    /// After so many days one of them is given back. What this device still has to
+    /// add then gets there, however often it was replaced before.
+    const ADD_BACK_DAYS: u32 = 7;
+
+    /// The days until every repair is given back. No more than there can be, unless
+    /// the clock was ahead when one was made: then nothing counts.
+    fn days_spent(&self, now_ms: u64) -> u32 {
+        let days = self.spent_until.saturating_sub(day_of(now_ms));
+        if days > Self::MAX_ADDS * Self::ADD_BACK_DAYS {
+            0
+        } else {
+            days
+        }
+    }
+
+    /// Whether this device may pin one more record to repair the stream with a fork
+    /// in it: [`Self::MAX_ADDS`] at once, and then one each
+    /// [`Self::ADD_BACK_DAYS`].
+    pub(crate) fn may_add(&self, now_ms: u64) -> bool {
+        self.days_spent(now_ms) <= (Self::MAX_ADDS - 1) * Self::ADD_BACK_DAYS
+    }
+
+    /// Remember that it pinned one.
+    pub(crate) fn note_add(&mut self, now_ms: u64) {
+        let most = Self::MAX_ADDS * Self::ADD_BACK_DAYS;
+        let days = (self.days_spent(now_ms) + Self::ADD_BACK_DAYS).min(most);
+        self.spent_until = day_of(now_ms).saturating_add(days);
+    }
 
     /// Remember a look, and that the next one is due at `next_look_ms`, which
     /// `doubted` says is owed because this one settled nothing.
@@ -526,7 +559,7 @@ impl PinMemory {
                         retry_at_ms: ms(2)?,
                         forked: ids(&r.get::<_, Vec<u8>>(3)?),
                         added: ids(&r.get::<_, Vec<u8>>(4)?),
-                        adds: r.get(5)?,
+                        spent_until: r.get(5)?,
                     })
                 },
             )
@@ -558,7 +591,7 @@ impl PinMemory {
                     i64_of(it.retry_at_ms),
                     blob(&it.forked),
                     blob(&it.added),
-                    it.adds,
+                    it.spent_until,
                 ],
             )?;
         }
@@ -584,5 +617,34 @@ impl PinMemory {
                 .transpose()
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PinMemory;
+
+    /// A count a vault has from before the days counts for nothing, and neither does a
+    /// repair that was made while the clock was years ahead.
+    #[test]
+    fn repairs_are_spent_for_a_time_only() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now_ms = 20_000 * DAY;
+        let mut it = PinMemory {
+            spent_until: PinMemory::MAX_ADDS,
+            ..PinMemory::default()
+        };
+        assert!(it.may_add(now_ms));
+        for _ in 0..20 {
+            it.note_add(now_ms);
+        }
+        assert!(!it.may_add(now_ms + 6 * DAY));
+        assert!(it.may_add(now_ms + 7 * DAY));
+        for _ in 0..20 {
+            it.note_add(now_ms + 1000 * DAY);
+        }
+        assert!(it.may_add(now_ms));
+        it.note_add(now_ms);
+        assert_eq!(it.days_spent(now_ms), PinMemory::ADD_BACK_DAYS);
     }
 }

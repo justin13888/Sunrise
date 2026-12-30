@@ -393,7 +393,9 @@ what it holds. Where the record states a place it has not reached, and lacks a w
 stands here from below that place, or an op it would have to carry, the device takes the
 place with a root of its own and adds its side to the pin. Where it does not
 believe the place, it leaves that alone and only adds. It does so again for each later
-record that lacks something of that log, eight times at most in a Stream.
+record that lacks something of that log, in a Stream eight times at once and then once a week
+(ADR-0084). So a member that keeps taking the edit out, by an older build or on purpose, puts
+it off for a week at most each time.
 
 **The gap goes on being shown.** An op that may be missing counts as missing until an op has
 come for each place in the gap, or until the device reads a record that the gap's own device
@@ -411,7 +413,12 @@ the count stays, since an edit may be lost. A leap counts as skipped, as before.
   key, and a new device has its keys from the one that pairs it. A build since says both with
   the key.
 - *What a relay is told of a revocation* (§6) names the place below the gap, since a withdrawal
-  may be in it.
+  may be in it. Where the revoking device is gone, its log keeps such a gap here. A relay
+  put back from a backup that has a later op of that log then answers "behind" to this device
+  for good. It serves the removed device until one without the gap tells it, or until somebody
+  removes the device once more. That is a revocation of this device's own, which the relay
+  takes without asking what was read. The command line does it (`sunrise device revoke`). The
+  apps offer it for a device they show as removed only where that removal is unfinished.
 
 **Whose clock.** The wait counts from when this vault got the op above the gap, by its own
 clock and not by a stamp of the writer's. That clock can be set forward, and would then cut

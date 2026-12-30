@@ -249,12 +249,15 @@ impl Core {
         repairs: bool,
     ) {
         let known = Engine::known_forks(&self.db.lock(), &stream).unwrap_or_default();
+        let now_ms = self.now_ms();
         self.remember_pin(&stream, |it| {
             it.forked.extend(forks.union(&known));
             // The record has this vault's side of every fork there is, one a
             // join told of included (#1588).
             it.added.extend(it.forked.iter());
-            it.adds += u32::from(repairs && !it.forked.is_empty());
+            if repairs && !it.forked.is_empty() {
+                it.note_add(now_ms);
+            }
         });
     }
 
@@ -290,7 +293,8 @@ impl Core {
     /// that states no other history, where this vault knows of a fork by other
     /// means ([`Engine::known_forks`]). A later pin can have lost that side
     /// again, by a build that replaces what it does not read, so it is added
-    /// again where an entity of it is missing, [`PinMemory::MAX_ADDS`] times.
+    /// again where an entity of it is missing. It is complete for the time being
+    /// where this device added as often as it may ([`PinMemory::may_add`]).
     ///
     /// # Errors
     /// Storage failures.
@@ -316,13 +320,14 @@ impl Core {
         }
         let forks = self.engine.forks(&mut db, &stream, &claim)?;
         let memory = PinMemory::of(db.conn(), &stream)?;
-        if !forks.is_subset(&memory.added) {
-            return Ok(Some(false));
+        if !memory.may_add(self.now_ms()) {
+            return Ok(Some(true));
         }
-        let lacks = self
-            .engine
-            .claim_lacks_entity(&db, &stream, &policy, &claim)?;
-        Ok(Some(!lacks || memory.adds >= PinMemory::MAX_ADDS))
+        let lacks = !forks.is_subset(&memory.added)
+            || self
+                .engine
+                .claim_lacks_entity(&db, &stream, &policy, &claim)?;
+        Ok(Some(!lacks))
     }
 
     /// Remember what `record`, which the relay pins for `stream` as `blob_id`,

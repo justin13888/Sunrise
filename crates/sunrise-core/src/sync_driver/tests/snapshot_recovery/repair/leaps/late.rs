@@ -93,6 +93,36 @@ async fn a_second_late_edit_of_one_log_reaches_everybody_too() {
     }
 }
 
+/// The device that was away has just added as often as it may at once, for a build that
+/// drops what it adds. Its next late edit waits for a week at most and is not lost.
+#[tokio::test]
+async fn a_late_edit_spreads_after_many_repairs() {
+    let it = Away::new(2).await;
+    let lost = write(it.writer(), "Lost").await;
+    it.lost_but_for_the_late(&lost, "Above").await;
+    it.all_end_with(&["Above", "First", "Lost", "Of another"])
+        .await;
+    let lost = renames(it.writer(), "First", "First, changed").await;
+    it.lost_but_for_the_late(&lost, "Above again").await;
+    for _ in 0..12 {
+        it.late().note_fork_added(INBOX, &BTreeSet::new(), true);
+    }
+    comes_back(it.late(), &it.relay).await;
+    let [one, two] = it.here();
+    let all = [one, two, it.late()];
+    days(&it.account, &all, &it.relay, 5).await;
+    let changed = |titles: Vec<String>| titles.iter().any(|t| t == "First, changed");
+    assert!(!changed(edits_of(one).await), "no repair is left to make");
+    let edits = [
+        "Above",
+        "Above again",
+        "First, changed",
+        "Lost",
+        "Of another",
+    ];
+    it.all_end_with(&edits).await;
+}
+
 /// The late device has read what the others hold. So nothing of the stream, such as the
 /// removal of a file, waits for the other history once they say that they have one.
 #[tokio::test]
@@ -175,9 +205,9 @@ async fn an_op_that_is_no_item_is_added_to_the_pin_from_inside_a_gap() {
 
 /// A build that adds nothing puts its record back each day, and the relay does not vouch
 /// for the place it states: that of a vault that was put back by hand, which signs a place
-/// it had used. The device adds its edit eight times, and no more.
+/// it had used. The device adds its edit eight times, and then once a week.
 #[tokio::test]
-async fn a_record_that_goes_on_lacking_an_edit_is_answered_eight_times() {
+async fn a_record_that_goes_on_lacking_an_edit_is_answered_once_a_week() {
     let mut account = of_three().await;
     let (one, two) = (
         Arc::clone(&account.devices[0]),
@@ -191,8 +221,8 @@ async fn a_record_that_goes_on_lacking_an_edit_is_answered_eight_times() {
     }
     renames(&old, "One", "One, by the old").await;
     let mut session = publisher(&old, &relay);
-    let mut added = 0;
-    for _ in 0..30 {
+    let mut added = Vec::new();
+    for day in 0..40 {
         account.pass(DAY);
         told(&one, USE, &[&two, &old]).await;
         digest(&one, &old).await;
@@ -204,9 +234,9 @@ async fn a_record_that_goes_on_lacking_an_edit_is_answered_eight_times() {
         session.tick(MetaRead::Whole).await;
         // The digest says that there is more, so the session reads the pin.
         comes_back(&old, &relay).await;
-        added += session.asked().2;
+        added.extend(std::iter::repeat_n(day, session.asked().2));
     }
-    assert_eq!(added, 8);
+    assert_eq!(added, [1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 22, 29, 36]);
 }
 
 /// An op of the gap is here and waits for a key, so the gap is not passed.

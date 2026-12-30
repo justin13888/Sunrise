@@ -478,9 +478,9 @@ const FOUNDER_WITH_THE_OTHER_SIDE: Option<usize> = Some(2);
 
 /// #1604: a compactor of `core-v0.2.0` reads no pin, and takes the other side out
 /// again with its own record of each day. The device that learned of the fork
-/// from a record puts it back eight times, and not each day for good.
+/// from a record puts it back eight times and then once a week, and not each day for good.
 #[tokio::test]
-async fn a_device_that_joined_stops_answering_an_older_compactor() {
+async fn a_device_that_joined_answers_an_older_compactor_once_a_week() {
     let storm = Storm::new(FOUNDER_WITH_THE_OTHER_SIDE).await;
     let mut storm = storm.weather(&LEARNS_OF_THE_FORK_FROM_A_RECORD).await;
     let (older, joined) = (0, 4);
@@ -504,7 +504,7 @@ async fn a_device_that_joined_stops_answering_an_older_compactor() {
         storm.nothing_lost("a day of the older compactor").await;
     }
     storm.has(joined, &all).await;
-    assert_eq!(days, (7..15).collect::<Vec<_>>());
+    assert_eq!(days, [7, 8, 9, 10, 11, 12, 13, 14, 15, 21]);
 }
 
 /// A device joins from a record with one side of a fork. The next record has both, and

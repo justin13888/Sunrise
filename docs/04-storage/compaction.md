@@ -528,8 +528,8 @@ pins has the edits of both sides. Its frontier states only one, so a device
 joins a member's record before it replaces it, also where its own covers all it
 states. A device that is not the compactor adds its side for each forked device,
 and again where a later pin lacks an entity it has held for `repair_after_ms`,
-eight times at most. Then it leaves the pin alone, so the two do not take turns
-for good. The stream is listed in `SyncStatus::forked`, which `sunrise sync
+eight times at once and then once a week, so the two do not take turns every
+day. The stream is listed in `SyncStatus::forked`, which `sunrise sync
 status` prints.
 
 Two devices that repair one pin settle: the later one reads the other's record

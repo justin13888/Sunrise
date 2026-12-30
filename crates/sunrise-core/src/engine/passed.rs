@@ -320,7 +320,7 @@ pub(super) fn note_late(
 /// A record lacks what this replica holds of `device` below the place it states: the
 /// pin has to get what is held here, also where this device added its side of that log
 /// before. A record that goes on lacking it is one of a build that adds nothing, so
-/// there is an end to it.
+/// [`PinMemory::may_add`] says how often that is.
 pub(super) fn note_lacking(
     tx: &Transaction<'_>,
     stream_id: &[u8; 16],
@@ -328,9 +328,7 @@ pub(super) fn note_lacking(
 ) -> rusqlite::Result<()> {
     PinMemory::change(tx, stream_id, |pin| {
         pin.forked.insert(*device);
-        if pin.adds < PinMemory::MAX_ADDS {
-            pin.added.remove(device);
-        }
+        pin.added.remove(device);
     })
 }
 
