@@ -82,6 +82,9 @@ pub struct SecurityEvent {
     pub by: Option<String>,
     /// For a replacement by a removed device: how it came to be removed.
     pub removal: Option<Removal>,
+    /// For a replacement this device does not follow: the devices that its list removed,
+    /// where that does not count here.
+    pub removed: Vec<String>,
     /// Whether the event is about this device: its own revocation, or an identity it
     /// replaced itself.
     pub this_device: bool,

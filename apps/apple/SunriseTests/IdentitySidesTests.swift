@@ -17,8 +17,8 @@ struct IdentitySidesTests {
             makerShortId: "abcdef0123456789", makerRemoved: removed, makerRemovedBy: nil,
             makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_600_000_000_000,
             makerNewAfterRemoval: false, needsCare: !own, madeAtMs: 1,
-            devices: ["Phone", "Tablet"], unknownDevices: 2, namesThisDevice: names,
-            followed: followed, answered: followed || answered
+            devices: ["Phone", "Tablet"], unknownDevices: 2, removals: [], removalsNotShown: 0,
+            namesThisDevice: names, followed: followed, answered: followed || answered
         )
     }
 
@@ -80,7 +80,9 @@ struct IdentitySidesTests {
         other.makerNewAfterRemoval = true
         #expect(known(other) == [Words.firstHeardAfterRemoval(device: "Mac", date: since)])
         other.makerFirstHeardMs = nil
-        #expect(known(other) == [Words.firstHeardUnknown(device: "Mac")])
+        #expect(known(other) == [Words.knownBeforeUpdate(device: "Mac")])
+        other.makerName = nil
+        #expect(known(other) == [Words.neverHeard(device: "Mac")])
     }
 
     @Test
@@ -90,6 +92,19 @@ struct IdentitySidesTests {
         #expect(lines.contains(L10n.IdentitySides.leavesOut(device: "Mac")))
         #expect(lines.contains { $0.contains("Phone") && $0.contains("Tablet") })
         #expect(lines.last == L10n.IdentitySides.keepsUnknown(count: 2))
+    }
+
+    /// Where a removal does not count here, the row and the confirmation say so.
+    @Test
+    func aRemovalThatDoesNotCountHereIsSaid() {
+        var other = side()
+        other.removals = ["Phone (0102030405060708)"]
+        other.removalsNotShown = 2
+        let said = L10n.IdentitySides.removals(devices: "Phone (0102030405060708)", device: "Mac")
+        let more = L10n.IdentitySides.removalsMore(count: 2)
+        let lines = IdentitySidesModel.lines(of: other, device: "Mac")
+        #expect(lines.contains(said) && lines.contains(more))
+        #expect(confirmation(other).contains(said))
     }
 
     @Test

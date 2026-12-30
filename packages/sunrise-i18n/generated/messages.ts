@@ -23,6 +23,7 @@ const catalog: Catalog = {
         "common.identity_notice.contested_title": [{ kind: "text", value: "Which device do you still have and trust?" }],
         "common.identity_notice.contested_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " renewed the list of your devices too. This device does not go along with that unless you say so. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device." }],
         "common.identity_notice.contested_own_body": [{ kind: "text", value: "This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device." }],
+        "common.identity_notice.contested_removals": [{ kind: "text", value: "Removed by devices on a list that this device does not go with: " }, { kind: "arg", name: "devices" }, { kind: "text", value: ". That does not count here yet, so this device may still share new changes with them." }],
         "common.identity_notice.refused_title": [{ kind: "text", value: "A removed device renewed your list of devices" }],
         "common.identity_notice.refused_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust." }],
         "common.identity_notice.refused_here_body": [{ kind: "text", value: "You removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " on this device, and it then renewed the list of your devices. Nothing changed on this device. Choose " }, { kind: "arg", name: "name" }, { kind: "text", value: " under Devices only if removing it was a mistake." }],
@@ -31,6 +32,7 @@ const catalog: Catalog = {
         "common.identity_notice.doubted_title": [{ kind: "text", value: "Do you still trust " }, { kind: "arg", name: "name" }, { kind: "text", value: "?" }],
         "common.identity_notice.doubted_body": [{ kind: "text", value: "This device goes with the list of devices that " }, { kind: "arg", name: "name" }, { kind: "text", value: " renewed, and " }, { kind: "arg", name: "name" }, { kind: "text", value: " was removed since you chose it. Open Devices and choose again." }],
         "common.identity_notice.doubted_by_body": [{ kind: "text", value: "This device goes with the list of devices that " }, { kind: "arg", name: "name" }, { kind: "text", value: " renewed, and " }, { kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " since you chose it. Open Devices and choose again." }],
+        "common.identity_notice.doubted_both_body": [{ kind: "text", value: "This device goes with the list of devices that " }, { kind: "arg", name: "name" }, { kind: "text", value: " renewed. " }, { kind: "arg", name: "remover" }, { kind: "text", value: " removed " }, { kind: "arg", name: "name" }, { kind: "text", value: " since you chose it, and " }, { kind: "arg", name: "remover" }, { kind: "text", value: " was removed as well. This device cannot tell which of them to believe. Open Devices and choose again." }],
         "common.identity_notice.unfinished_title": [{ kind: "text", value: "Finish removing " }, { kind: "arg", name: "name" }],
         "common.identity_notice.unfinished_body": [{ kind: "arg", name: "name" }, { kind: "text", value: " was removed, but may still be able to add devices to your account. Remove it again on this device to finish. Then look through the list for devices you do not know, and remove those too." }],
         "common.identity_notice.check_devices": [{ kind: "text", value: "Look through the list of devices, and remove any you do not know: a removed device may have added one." }],
@@ -141,6 +143,9 @@ export function messagesOver(
                     f("common.identity_notice.contested_body", args),
                 /** This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device. */
                 contestedOwnBody: (): string => f("common.identity_notice.contested_own_body"),
+                /** Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them. */
+                contestedRemovals: (args: { readonly devices: string }): string =>
+                    f("common.identity_notice.contested_removals", args),
                 /** A removed device renewed your list of devices */
                 refusedTitle: (): string => f("common.identity_notice.refused_title"),
                 /** {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust. */
@@ -164,6 +169,9 @@ export function messagesOver(
                 /** This device goes with the list of devices that {name} renewed, and {remover} removed {name} since you chose it. Open Devices and choose again. */
                 doubtedByBody: (args: { readonly name: string; readonly remover: string }): string =>
                     f("common.identity_notice.doubted_by_body", args),
+                /** This device goes with the list of devices that {name} renewed. {remover} removed {name} since you chose it, and {remover} was removed as well. This device cannot tell which of them to believe. Open Devices and choose again. */
+                doubtedBothBody: (args: { readonly name: string; readonly remover: string }): string =>
+                    f("common.identity_notice.doubted_both_body", args),
                 /** Finish removing {name} */
                 unfinishedTitle: (args: { readonly name: string }): string =>
                     f("common.identity_notice.unfinished_title", args),

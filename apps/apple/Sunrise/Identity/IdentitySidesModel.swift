@@ -174,12 +174,26 @@ final class IdentitySidesModel {
             }
         }
         guard side.needsCare else { return out }
-        guard let at = side.makerFirstHeardMs.map(date) else {
-            return out + [Words.firstHeardUnknown(device: device)]
+        if let at = side.makerFirstHeardMs.map(date) {
+            out.append(side.makerNewAfterRemoval
+                ? Words.firstHeardAfterRemoval(device: device, date: at)
+                : Words.firstHeard(device: device, date: at))
+        } else {
+            out.append(side.makerName == nil
+                ? Words.neverHeard(device: device)
+                : Words.knownBeforeUpdate(device: device))
         }
-        out.append(side.makerNewAfterRemoval
-            ? Words.firstHeardAfterRemoval(device: device, date: at)
-            : Words.firstHeard(device: device, date: at))
+        return out
+    }
+
+    /// The removals its list made that do not count here.
+    nonisolated static func removals(of side: IdentitySideRow, device: String) -> [String] {
+        guard !side.removals.isEmpty else { return [] }
+        let named = ListFormatter.localizedString(byJoining: side.removals)
+        var out = [L10n.IdentitySides.removals(devices: named, device: device)]
+        if side.removalsNotShown > 0 {
+            out.append(L10n.IdentitySides.removalsMore(count: Int(side.removalsNotShown)))
+        }
         return out
     }
 
@@ -188,6 +202,7 @@ final class IdentitySidesModel {
         typealias Words = L10n.IdentitySides
         var out = side.followed ? [Words.followed(device: device)] : []
         out += known(of: side, device: device)
+        out += removals(of: side, device: device)
         if !side.namesThisDevice { out.append(Words.leavesOut(device: device)) }
         if !side.devices.isEmpty {
             out.append(Words.keeps(devices: ListFormatter.localizedString(byJoining: side.devices)))
@@ -204,7 +219,8 @@ final class IdentitySidesModel {
         var parts: [String] = []
         if side.needsCare {
             parts.append(Words.confirmCare(name: name(of: side)))
-            parts.append(known(of: side, device: device).joined(separator: " "))
+            let reasons = known(of: side, device: device) + removals(of: side, device: device)
+            parts.append(reasons.joined(separator: " "))
         }
         let made = date(side.madeAtMs)
         parts.append(side.followed

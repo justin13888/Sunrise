@@ -1162,7 +1162,7 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
     const SIDE: &str = "{id, replaced, maker, maker_name, maker_short_id, maker_removed, \
          maker_removed_by, maker_removed_here, remover_removed, maker_first_heard_ms, \
          maker_new_after_removal, needs_care, made_at_ms, devices, unknown_devices, \
-         names_this_device, followed, answered}";
+         removals, removals_not_shown, names_this_device, followed, answered}";
     assert!(
         json_contract().contains(SIDE),
         "the page does not document {SIDE}"
@@ -1183,6 +1183,8 @@ fn a_replacement_to_choose_from_has_exactly_the_documented_keys() {
         made_at_ms: 4,
         devices: vec!["Phone".into()],
         unknown_devices: 1,
+        removals: Vec::new(),
+        removals_not_shown: 0,
         names_this_device: true,
         followed: false,
         answered: false,

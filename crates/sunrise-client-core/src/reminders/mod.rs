@@ -140,6 +140,8 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// Whether this device made the one it does not follow.
         this_device: bool,
+        /// The devices that its list removed, which does not count on this device.
+        removed: Vec<String>,
     },
     /// `by` was removed and replaced it, and this device did not take that.
     Refused {
@@ -158,6 +160,8 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// The other device that removed it, where that is known.
         removed_by: Option<String>,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
     },
     /// `device` was removed and may hold its secret still.
     RemovalUnfinished {

@@ -39,10 +39,12 @@ type Known = (Id, [u8; 32]);
 /// number of them.
 const MAX_SHOWN: usize = 8;
 
-/// The person was shown it, and its maker was not removed by then.
+/// The person was shown it.
 const ANSWERED: i64 = 1;
-/// The person was shown it and that its maker was removed.
-const ANSWERED_AS_REMOVED: i64 = 2;
+/// They were told then that its maker was removed.
+const SAW_IT_REMOVED: i64 = 2;
+/// They were told then of a removal by its list that does not count here.
+const SAW_ITS_REMOVALS: i64 = 4;
 
 /// A replacement that this device could take, in the order they arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,18 +149,23 @@ fn stored_choice(conn: &Connection, from: &Id) -> rusqlite::Result<Option<Id>> {
     Ok(to.as_deref().and_then(to16))
 }
 
+/// Over a `device_revoke_ops` row aliased `r`: it is a removal of another device, and its
+/// maker has not taken it back.
+const IN_FORCE: &str = "r.kind = 'revoke' AND r.sender != r.revoked_device_id
+     AND NOT EXISTS (
+         SELECT 1 FROM device_revoke_ops w
+         WHERE w.kind = 'withdraw' AND w.revoked_device_id = r.revoked_device_id
+           AND w.sender = r.sender
+           AND (w.authority_identity_id IS NULL) = (r.authority_identity_id IS NULL)
+           AND (w.op_hlc_ms, w.op_hlc_logical) > (r.op_hlc_ms, r.op_hlc_logical))";
+
 /// Whether a removal of `device` is stored that its maker has not taken back.
 fn is_named_removed(conn: &Connection, device: &Id) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (
-             SELECT 1 FROM device_revoke_ops r
-             WHERE r.kind = 'revoke' AND r.revoked_device_id = ?1 AND r.sender != ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM device_revoke_ops w
-                   WHERE w.kind = 'withdraw' AND w.revoked_device_id = r.revoked_device_id
-                     AND w.sender = r.sender
-                     AND (w.authority_identity_id IS NULL) = (r.authority_identity_id IS NULL)
-                     AND (w.op_hlc_ms, w.op_hlc_logical) > (r.op_hlc_ms, r.op_hlc_logical)))",
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM device_revoke_ops r
+                            WHERE r.revoked_device_id = ?1 AND {IN_FORCE})"
+        ),
         [&device[..]],
         |r| r.get(0),
     )
@@ -349,20 +356,23 @@ impl Engine {
 
     /// The person was shown the replacement by `to` when they chose.
     fn answer(&self, tx: &Transaction<'_>, to: &Id) -> rusqlite::Result<()> {
-        let maker: Option<Vec<u8>> = tx
+        let stored: Option<(Vec<u8>, Vec<u8>)> = tx
             .prepare(
-                "SELECT emitter_device_id FROM identity_transitions WHERE to_identity_id = ?1",
+                "SELECT emitter_device_id, payload FROM identity_transitions
+                 WHERE to_identity_id = ?1",
             )?
-            .query_row([&to[..]], |r| r.get(0))
+            .query_row([&to[..]], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let Some(maker) = maker.as_deref().and_then(to16) else {
+        let Some((Some(maker), payload)) = stored.map(|(m, p)| (to16(&m), p)) else {
             return Ok(());
         };
-        let answer = if self.somebody_removed(tx, &maker)? {
-            ANSWERED_AS_REMOVED
-        } else {
-            ANSWERED
-        };
+        let mut answer = ANSWERED;
+        if self.somebody_removed(tx, &maker)? {
+            answer |= SAW_IT_REMOVED;
+        }
+        if !self.not_counted_here(tx, to, &maker, &payload)?.is_empty() {
+            answer |= SAW_ITS_REMOVALS;
+        }
         tx.execute(
             "UPDATE identity_transitions SET answered = ?2 WHERE to_identity_id = ?1",
             params![&to[..], answer],
@@ -482,6 +492,16 @@ impl Engine {
             )
             .optional()?;
         let removed = self.somebody_removed(conn, &maker)?;
+        // Of the list in force every removal that can count does.
+        let not_counted = if followed {
+            Vec::new()
+        } else {
+            self.not_counted_here(conn, to, &maker, &payload)?
+        };
+        let mut removals = Vec::new();
+        for device in not_counted.iter().take(MAX_SHOWN) {
+            removals.push(self.described(conn, device)?);
+        }
         let removal = if removed {
             self.removal_of(conn, &maker)?
         } else {
@@ -503,14 +523,16 @@ impl Engine {
                 .filter(|at| *at > 0),
             maker_new_after_removal: !mine && known.is_some_and(|(_, late)| late),
             made_at_ms: u64::try_from(made_at).unwrap_or(0),
+            removals_not_shown: not_counted.len() - removals.len(),
+            removals,
             names_this_device: roster.contains(&self.keychain.device_id()),
             unknown_devices: roster.len() - devices.len(),
             devices,
             followed,
             answered: if followed {
-                !(removed && answer == ANSWERED)
+                answer == 0 || !removed || answer & SAW_IT_REMOVED != 0
             } else {
-                answer > 0
+                answer > 0 && (not_counted.is_empty() || answer & SAW_ITS_REMOVALS != 0)
             },
         })
     }
@@ -522,6 +544,45 @@ impl Engine {
     fn somebody_removed(&self, conn: &Connection, device: &Id) -> rusqlite::Result<bool> {
         Ok(*device != self.keychain.device_id()
             && (self.is_known_to_be_removed(conn, device)? || is_named_removed(conn, device)?))
+    }
+
+    /// The devices that `maker` or a device on its list removed, where that does not count
+    /// here: this device goes by another list than `to`'s, and may still give them its keys.
+    /// Of one that made another side it is said there.
+    fn not_counted_here(
+        &self,
+        conn: &Connection,
+        to: &Id,
+        maker: &Id,
+        payload: &[u8],
+    ) -> rusqlite::Result<Vec<Id>> {
+        let mut on_the_list = roster_of(payload);
+        on_the_list.push(*maker);
+        let removals: Vec<(Vec<u8>, Vec<u8>)> = conn
+            .prepare(&format!(
+                "SELECT DISTINCT r.revoked_device_id, r.sender FROM device_revoke_ops r
+                 WHERE {IN_FORCE} AND r.revoked_device_id NOT IN (
+                     SELECT t.emitter_device_id FROM identity_transitions t
+                     JOIN identity_transitions this
+                       ON this.from_identity_id = t.from_identity_id
+                     WHERE this.to_identity_id = ?1)
+                 ORDER BY r.revoked_device_id"
+            ))?
+            .query_map([&to[..]], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out: Vec<Id> = Vec::new();
+        for (device, sender) in removals {
+            let (Some(device), Some(sender)) = (to16(&device), to16(&sender)) else {
+                continue;
+            };
+            if on_the_list.contains(&sender)
+                && out.last() != Some(&device)
+                && !self.is_known_to_be_removed(conn, &device)?
+            {
+                out.push(device);
+            }
+        }
+        Ok(out)
     }
 
     /// Who removed `device`, and whether that one was removed as well.

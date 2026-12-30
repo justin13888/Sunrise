@@ -181,6 +181,8 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// Whether that was this device.
         this_device: bool,
+        /// The devices that its list removed, which does not count on this device.
+        removed: Vec<String>,
     },
     /// `by` was removed and replaced the identity. This device did not take that.
     Refused {
@@ -199,6 +201,8 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// The other device that removed it, where that is known.
         removed_by: Option<String>,
+        /// Whether `removed_by` was removed as well.
+        remover_removed: bool,
     },
     /// `device` was removed and may hold the identity's secret still.
     RemovalUnfinished {
@@ -211,9 +215,15 @@ impl From<plan::IdentityNotice> for IdentityNotice {
     fn from(n: plan::IdentityNotice) -> Self {
         match n {
             plan::IdentityNotice::Replaced { by } => Self::Replaced { by },
-            plan::IdentityNotice::Contested { by, this_device } => {
-                Self::Contested { by, this_device }
-            }
+            plan::IdentityNotice::Contested {
+                by,
+                this_device,
+                removed,
+            } => Self::Contested {
+                by,
+                this_device,
+                removed,
+            },
             plan::IdentityNotice::Refused {
                 by,
                 removed_by,
@@ -225,7 +235,15 @@ impl From<plan::IdentityNotice> for IdentityNotice {
                 removed_here,
                 remover_removed,
             },
-            plan::IdentityNotice::Doubted { by, removed_by } => Self::Doubted { by, removed_by },
+            plan::IdentityNotice::Doubted {
+                by,
+                removed_by,
+                remover_removed,
+            } => Self::Doubted {
+                by,
+                removed_by,
+                remover_removed,
+            },
             plan::IdentityNotice::RemovalUnfinished { device } => {
                 Self::RemovalUnfinished { device }
             }

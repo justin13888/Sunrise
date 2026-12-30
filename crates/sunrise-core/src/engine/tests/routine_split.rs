@@ -171,6 +171,7 @@ fn a_routine_split_in_an_older_vault_is_not_generated_twice() {
              DROP INDEX identity_transitions_by_arrival;
              ALTER TABLE identity_transitions DROP COLUMN arrived;
              ALTER TABLE identity_transitions DROP COLUMN answered;
+             ALTER TABLE devices DROP COLUMN first_heard_ms;
              DROP TABLE pin_repairs;
              DELETE FROM schema_history WHERE storage_v >= 64;
              ALTER TABLE tasks DROP COLUMN never_stale;

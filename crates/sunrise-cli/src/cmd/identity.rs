@@ -251,8 +251,16 @@ fn known(ctx: &Ctx<'_>, side: &IdentitySide) -> Vec<String> {
                 words::side_first_heard_after_removal(&super::share::local_time(ctx, at))
             }
             Some(at) => words::side_first_heard(&super::share::local_time(ctx, at)),
-            None => words::side_first_heard_unknown(),
+            None if side.maker_name.is_some() => words::side_known_before_update(),
+            None => words::side_never_heard(),
         });
+    }
+    if !side.removals.is_empty() {
+        lines.push(words::side_removals(&side.removals.join(", ")));
+    }
+    if side.removals_not_shown > 0 {
+        let count = i64::try_from(side.removals_not_shown).unwrap_or(i64::MAX);
+        lines.push(words::side_removals_more(count));
     }
     lines
 }

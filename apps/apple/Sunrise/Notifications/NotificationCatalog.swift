@@ -142,17 +142,31 @@ extension IdentityNotice {
         let named = { (name: String?) in name ?? Words.aDevice }
         return switch self {
         case let .replaced(by): (Words.replacedTitle, Words.replacedBody(name: named(by)))
-        case .contested(_, thisDevice: true): (Words.contestedTitle, Words.contestedOwnBody)
-        case let .contested(by, _): (Words.contestedTitle, Words.contestedBody(name: named(by)))
+        case let .contested(by, thisDevice, removed):
+            (Words.contestedTitle, Self.removals(removed)
+                + (thisDevice ? Words.contestedOwnBody : Words.contestedBody(name: named(by))))
         case let .refused(by, remover, here, both):
             (Words.refusedTitle, Self.refused(named(by), by: remover, here: here, removedToo: both))
-        case let .doubted(by, remover):
-            (Words.doubtedTitle(name: named(by)), remover.map {
-                Words.doubtedByBody(name: named(by), remover: $0)
-            } ?? Words.doubtedBody(name: named(by)))
+        case let .doubted(by, remover, both):
+            (Words.doubtedTitle(name: named(by)), Self.doubted(named(by), by: remover, removedToo: both))
         case let .removalUnfinished(device):
             (Words.unfinishedTitle(name: named(device)), Words.unfinishedBody(name: named(device)))
         }
+    }
+
+    /// What to say first of the devices that the other list removed.
+    private static func removals(_ devices: [String]) -> String {
+        guard !devices.isEmpty else { return "" }
+        let named = ListFormatter.localizedString(byJoining: devices)
+        return L10n.Common.IdentityNotice.contestedRemovals(devices: named) + " "
+    }
+
+    private static func doubted(_ name: String, by remover: String?, removedToo: Bool) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        guard let remover else { return Words.doubtedBody(name: name) }
+        return removedToo
+            ? Words.doubtedBothBody(name: name, remover: remover)
+            : Words.doubtedByBody(name: name, remover: remover)
     }
 
     /// How `name` came to be removed. Where the one that did it was removed too, this

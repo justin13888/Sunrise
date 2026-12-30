@@ -95,7 +95,8 @@ every device.
   a notice.
 - **The person is asked again** when somebody removes the maker of the one this device goes
   with after they chose it, once for each choice. The notice names who did it and does not say
-  who is right.
+  who is right. They are also asked again when a device on another list removes one, and that
+  does not count here.
 
 `sunrise identity choose`, or the action in the Mac and iOS apps, follows one of them on
 that device. If the chosen replacement names the device, it finds its share there and goes
@@ -196,11 +197,17 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   complete removal too, if the relay delivers the removal and holds back the replacement
   that came with it. Such a relay could hold back the removal as well. Once N's arrives, the
   person is told, and both take the extra step.
-- **A fooled device does not count the honest removal** until the person chooses. The device
-  that made it is not on the list in force there, so its removals count for nothing
-  (ADR-0041 §Decision 4). It goes on sealing new keys to the removed device. That device
-  decides about the list anyway, and could give itself any other member. The person is told
-  of the removal with the choice.
+- **A removal made on the other side does not count until the person chooses.** Whoever is
+  not on the list a device goes by removes nobody there (ADR-0041 §Decision 4). The device
+  goes on sealing new keys to the one that was removed. There are two cases.
+  *A fooled device* follows the removed laptop's list, which leaves N out, and hears N remove
+  the laptop. The laptop decides about that list anyway, and could give itself any member.
+  *After an honest race* two devices are on two lists, and one of them removes a stolen phone
+  that holds no secret of the account. A device on the other list goes on giving the phone
+  its new keys. Only the relay keeps the phone out, and one that helps it does not. In both
+  the notice and the choice name the device that was removed, and say that it does not count
+  yet. They cannot where the remover was let in on its own list after the two parted: this
+  device does not know it, and does not read what it writes until the person chooses.
 - **A removed device whose secret is still in force.** Where a paired device removes the
   founding one and nobody finishes that (§6), the same works with any relay. The notice of
   §6 is there to close it. **Finishing the removal does not remove a device that was made up
@@ -240,6 +247,12 @@ replacements of X's. `engine::tests::planted_keys::contest` checks them on the e
   after its removal.
 - **Ask who has the code.** An op could record each restore. A removed device can restore
   one more vault and say nothing.
+
+- **Hold new keys back from a device whose removal does not count yet.** It would keep little
+  from it: such a removal makes nobody mint a key, so the device reads on under the one it
+  has. A key names the devices it was sealed to, and the others take one that is missing as
+  perhaps cut off. So leaving out an honest device would spoil sound keys. Nor does anything
+  send the missed keys after the choice.
 
 ## Consequences
 

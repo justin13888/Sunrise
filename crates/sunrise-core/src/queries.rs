@@ -942,8 +942,9 @@ pub struct IdentitySide {
     pub remover_removed: bool,
     /// Whether this device made it.
     pub maker_is_this_device: bool,
-    /// When this device first heard of the maker, epoch ms, where it can say. That is the
-    /// one date here which the maker does not choose.
+    /// When this device first heard of the maker, epoch ms. That is the one date here which
+    /// the maker does not choose. `None` of one with a name was known before the vault was
+    /// upgraded to keep it.
     pub maker_first_heard_ms: Option<u64>,
     /// Whether this device first heard of the maker after a device was removed.
     pub maker_new_after_removal: bool,
@@ -953,13 +954,20 @@ pub struct IdentitySide {
     pub devices: Vec<String>,
     /// How many more devices it keeps, which this device does not know.
     pub unknown_devices: usize,
+    /// The devices that the maker or a device on its list removed, where that does not count
+    /// here, by name and short id: this device goes by another list, and may still give them
+    /// its keys.
+    pub removals: Vec<String>,
+    /// How many more of those there are.
+    pub removals_not_shown: usize,
     /// Whether it keeps this device. Where it does not, this device has to be paired
     /// again after it is chosen.
     pub names_this_device: bool,
     /// Whether this device follows it now.
     pub followed: bool,
     /// Whether there is nothing to ask about it. The person was shown it when they chose,
-    /// or this device follows it and nobody removed its maker since. It can still be chosen.
+    /// or this device follows it, and no removal came since that they have to know of. It can
+    /// still be chosen.
     pub answered: bool,
 }
 

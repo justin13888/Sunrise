@@ -323,6 +323,8 @@ pub fn identity_side(s: &IdentitySide) -> Value {
         "made_at_ms": s.made_at_ms,
         "devices": s.devices,
         "unknown_devices": s.unknown_devices,
+        "removals": s.removals,
+        "removals_not_shown": s.removals_not_shown,
         "names_this_device": s.names_this_device,
         "followed": s.followed,
         "answered": s.answered,

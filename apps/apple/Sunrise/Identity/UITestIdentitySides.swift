@@ -59,7 +59,8 @@ private final class MadeIdentitySides {
             makerShortId: id, makerRemoved: removed, makerRemovedBy: nil,
             makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_690_000_000_000,
             makerNewAfterRemoval: false, needsCare: ref != "idn_own", madeAtMs: 1_700_000_000_000,
-            devices: ["Phone"], unknownDevices: 0, namesThisDevice: true, followed: followed,
+            devices: ["Phone"], unknownDevices: 0, removals: [], removalsNotShown: 0,
+            namesThisDevice: true, followed: followed,
             answered: followed
         )
     }

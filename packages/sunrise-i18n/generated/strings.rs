@@ -6640,11 +6640,48 @@ pub mod identity {
         out
     }
 
-    /// this device cannot say since when it knows it
+    /// this device knew it before Sunrise was updated here
     #[must_use]
-    pub fn side_first_heard_unknown() -> String {
+    pub fn side_known_before_update() -> String {
         let mut out = String::new();
-        out.push_str("this device cannot say since when it knows it");
+        out.push_str("this device knew it before Sunrise was updated here");
+        out
+    }
+
+    /// this device has not heard of it otherwise
+    #[must_use]
+    pub fn side_never_heard() -> String {
+        let mut out = String::new();
+        out.push_str("this device has not heard of it otherwise");
+        out
+    }
+
+    /// removed by devices on its list: {devices}. This device does not count that while it goes with another one
+    #[must_use]
+    pub fn side_removals(devices: &str) -> String {
+        let mut out = String::new();
+        out.push_str("removed by devices on its list: ");
+        out.push_str(devices);
+        out.push_str(". This device does not count that while it goes with another one");
+        out
+    }
+
+    /// {count, plural, one {so was # more} other {so were # more}}
+    #[must_use]
+    pub fn side_removals_more(count: i64) -> String {
+        let mut out = String::new();
+        match rt::plural("en", count) {
+            rt::Category::One => {
+                out.push_str("so was ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more");
+            }
+            _ => {
+                out.push_str("so were ");
+                out.push_str(&rt::number("en", count));
+                out.push_str(" more");
+            }
+        }
         out
     }
 
@@ -7679,6 +7716,16 @@ pub mod common {
             out
         }
 
+        /// Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them.
+        #[must_use]
+        pub fn contested_removals(devices: &str) -> String {
+            let mut out = String::new();
+            out.push_str("Removed by devices on a list that this device does not go with: ");
+            out.push_str(devices);
+            out.push_str(". That does not count here yet, so this device may still share new changes with them.");
+            out
+        }
+
         /// A removed device renewed your list of devices
         #[must_use]
         pub fn refused_title() -> String {
@@ -7769,6 +7816,22 @@ pub mod common {
             out.push_str(" removed ");
             out.push_str(name);
             out.push_str(" since you chose it. Open Devices and choose again.");
+            out
+        }
+
+        /// This device goes with the list of devices that {name} renewed. {remover} removed {name} since you chose it, and {remover} was removed as well. This device cannot tell which of them to believe. Open Devices and choose again.
+        #[must_use]
+        pub fn doubted_both_body(name: &str, remover: &str) -> String {
+            let mut out = String::new();
+            out.push_str("This device goes with the list of devices that ");
+            out.push_str(name);
+            out.push_str(" renewed. ");
+            out.push_str(remover);
+            out.push_str(" removed ");
+            out.push_str(name);
+            out.push_str(" since you chose it, and ");
+            out.push_str(remover);
+            out.push_str(" was removed as well. This device cannot tell which of them to believe. Open Devices and choose again.");
             out
         }
 

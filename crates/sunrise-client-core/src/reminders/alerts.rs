@@ -99,7 +99,16 @@ pub fn security_identifier(event: &SecurityEvent) -> String {
         ),
         SecurityEventKind::IdentityContested => (
             NotificationKind::RecoveryCode,
-            format!("{}.contested", crate::ids::hex_id(&event.subject)),
+            // A removal that this device learns of later is told once more.
+            format!(
+                "{}.contested{}",
+                crate::ids::hex_id(&event.subject),
+                if event.removed.is_empty() {
+                    ""
+                } else {
+                    ".removals"
+                }
+            ),
         ),
         SecurityEventKind::IdentityRefused => (
             NotificationKind::RecoveryCode,
@@ -137,6 +146,7 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
         SecurityEventKind::IdentityContested => Some(IdentityNotice::Contested {
             by,
             this_device: event.this_device,
+            removed: event.removed.clone(),
         }),
         SecurityEventKind::IdentityRefused => {
             let how = event.removal.clone().unwrap_or_default();
@@ -147,10 +157,14 @@ fn identity_notice(event: &SecurityEvent) -> Option<IdentityNotice> {
                 remover_removed: how.remover_removed,
             })
         }
-        SecurityEventKind::IdentityDoubted => Some(IdentityNotice::Doubted {
-            by,
-            removed_by: event.removal.clone().and_then(|how| how.by),
-        }),
+        SecurityEventKind::IdentityDoubted => {
+            let how = event.removal.clone().unwrap_or_default();
+            Some(IdentityNotice::Doubted {
+                by,
+                removed_by: how.by,
+                remover_removed: how.remover_removed,
+            })
+        }
         SecurityEventKind::RemovalUnfinished => Some(IdentityNotice::RemovalUnfinished {
             device: event.nickname.clone(),
         }),
@@ -360,6 +374,7 @@ pub(super) fn removal_alert(device: [u8; 16], now: Timestamp) -> PlannedNotifica
         nickname: None,
         by: None,
         removal: None,
+        removed: Vec::new(),
         this_device: true,
     };
     let alert = security_alert(&event, now);

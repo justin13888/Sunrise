@@ -134,11 +134,20 @@ fn said(n: &PlannedNotification) -> (String, String) {
         Some(IdentityNotice::Replaced { by }) => {
             (words::replaced_title(), words::replaced_body(&name(by)))
         }
-        Some(IdentityNotice::Contested { this_device, .. }) if *this_device => {
-            (words::contested_title(), words::contested_own_body())
-        }
-        Some(IdentityNotice::Contested { by, .. }) => {
-            (words::contested_title(), words::contested_body(&name(by)))
+        Some(IdentityNotice::Contested {
+            by,
+            this_device,
+            removed,
+        }) => {
+            let mut body = if *this_device {
+                words::contested_own_body()
+            } else {
+                words::contested_body(&name(by))
+            };
+            if !removed.is_empty() {
+                body = format!("{} {body}", words::contested_removals(&removed.join(", ")));
+            }
+            (words::contested_title(), body)
         }
         Some(IdentityNotice::Refused {
             by,
@@ -155,9 +164,14 @@ fn said(n: &PlannedNotification) -> (String, String) {
             };
             (words::refused_title(), body)
         }
-        Some(IdentityNotice::Doubted { by, removed_by }) => {
+        Some(IdentityNotice::Doubted {
+            by,
+            removed_by,
+            remover_removed,
+        }) => {
             let by = name(by);
             let body = match removed_by {
+                Some(remover) if *remover_removed => words::doubted_both_body(&by, remover),
                 Some(remover) => words::doubted_by_body(&by, remover),
                 None => words::doubted_body(&by),
             };

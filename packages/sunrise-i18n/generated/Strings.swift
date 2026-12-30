@@ -67,9 +67,21 @@ enum L10n {
         static func firstHeardAfterRemoval(device: String, date: String) -> String {
             L10n.tr("apple.identity_sides.first_heard_after_removal", device, date)
         }
-        /// This {device} cannot say since when it knows it.
-        static func firstHeardUnknown(device: String) -> String {
-            L10n.tr("apple.identity_sides.first_heard_unknown", device)
+        /// This {device} knew it before Sunrise was updated here.
+        static func knownBeforeUpdate(device: String) -> String {
+            L10n.tr("apple.identity_sides.known_before_update", device)
+        }
+        /// This {device} has not heard of it otherwise.
+        static func neverHeard(device: String) -> String {
+            L10n.tr("apple.identity_sides.never_heard", device)
+        }
+        /// Removed by devices on its list: {devices}. This {device} does not count that while it goes with another one.
+        static func removals(devices: String, device: String) -> String {
+            L10n.tr("apple.identity_sides.removals", devices, device)
+        }
+        /// {count, plural, one {So was # more.} other {So were # more.}}
+        static func removalsMore(count: Int) -> String {
+            L10n.tr("apple.identity_sides.removals_more", count)
         }
         /// This {device} is not on its list, and would have to be paired again as a new device.
         static func leavesOut(device: String) -> String {
@@ -5009,6 +5021,10 @@ enum L10n {
             }
             /// This device renewed the list of your devices, and so did another one, which this device goes with. Open Devices, compare the two, and choose one that you still have and trust. If both, choose the same one on every device.
             static var contestedOwnBody: String { L10n.tr("common.identity_notice.contested_own_body") }
+            /// Removed by devices on a list that this device does not go with: {devices}. That does not count here yet, so this device may still share new changes with them.
+            static func contestedRemovals(devices: String) -> String {
+                L10n.tr("common.identity_notice.contested_removals", devices)
+            }
             /// A removed device renewed your list of devices
             static var refusedTitle: String { L10n.tr("common.identity_notice.refused_title") }
             /// {name} was removed and then renewed the list of your devices. Nothing changed on this device. Open Devices and choose one that you still have and trust.
@@ -5038,6 +5054,10 @@ enum L10n {
             /// This device goes with the list of devices that {name} renewed, and {remover} removed {name} since you chose it. Open Devices and choose again.
             static func doubtedByBody(name: String, remover: String) -> String {
                 L10n.tr("common.identity_notice.doubted_by_body", name, remover)
+            }
+            /// This device goes with the list of devices that {name} renewed. {remover} removed {name} since you chose it, and {remover} was removed as well. This device cannot tell which of them to believe. Open Devices and choose again.
+            static func doubtedBothBody(name: String, remover: String) -> String {
+                L10n.tr("common.identity_notice.doubted_both_body", name, remover)
             }
             /// Finish removing {name}
             static func unfinishedTitle(name: String) -> String {

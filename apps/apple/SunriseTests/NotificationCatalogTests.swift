@@ -56,11 +56,11 @@ struct NotificationCatalogTests {
     /// catalog's: every one has a title, and a line that names the device.
     @Test(arguments: [
         IdentityNotice.replaced(by: "Old laptop"),
-        .contested(by: "Old laptop", thisDevice: false),
+        .contested(by: "Old laptop", thisDevice: false, removed: []),
         .refused(by: "Old laptop", removedBy: nil, removedHere: false, removerRemoved: false),
         .refused(by: "Old laptop", removedBy: nil, removedHere: true, removerRemoved: false),
-        .doubted(by: "Old laptop", removedBy: nil),
-        .doubted(by: "Old laptop", removedBy: "Phone"),
+        .doubted(by: "Old laptop", removedBy: nil, removerRemoved: false),
+        .doubted(by: "Old laptop", removedBy: "Phone", removerRemoved: false),
         .removalUnfinished(device: "Old laptop")
     ])
     func aNoticeOfTheIdentityIsSaidInTheCatalogsWords(notice: IdentityNotice) {
@@ -80,6 +80,15 @@ struct NotificationCatalogTests {
         #expect(words(false).contains("Phone") && words(false).contains("Mac"))
         #expect(words(true).contains("Phone was removed as well"))
         #expect(!words(false).contains("as well"))
+        let doubted = IdentityNotice.doubted(by: "Mac", removedBy: "Phone", removerRemoved: true).words.1
+        #expect(doubted.contains("Phone was removed as well") && doubted.contains("cannot tell"))
+    }
+
+    /// A removal that does not count here is said first, whoever made the other list.
+    @Test(arguments: [false, true])
+    func aRemovalThatDoesNotCountIsInTheNotice(own: Bool) {
+        let notice = IdentityNotice.contested(by: "Mac", thisDevice: own, removed: ["Phone (0102)"])
+        #expect(notice.words.1.contains("Phone (0102)") && notice.words.1.contains("does not count here"))
     }
 
     /// The buttons #1485 found missing.

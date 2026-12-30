@@ -8,7 +8,7 @@ use super::contest::{
 };
 use super::identity::holds_the_laptops_identity;
 use super::*;
-use crate::alerts::{Removal, SecurityEventKind as K};
+use crate::alerts::{Removal, SecurityEvent, SecurityEventKind as K};
 use crate::queries::IdentitySide;
 
 /// A device that the laptop makes up under `name`, certified with the secret it holds.
@@ -74,6 +74,17 @@ fn side(n: &Node, to: [u8; 16]) -> IdentitySide {
     let mut sides = sides(n);
     sides.retain(|s| s.identity_id == to);
     sides.pop().expect("it is listed")
+}
+
+/// What the person is told of `kind`.
+fn event(n: &Node, kind: K) -> SecurityEvent {
+    let mut events = n.e.security_events(&n.db).unwrap();
+    events.retain(|e| e.kind == kind);
+    events.pop().expect("it is told")
+}
+
+fn counts_as_removed(n: &Node, device: [u8; 16]) -> bool {
+    n.e.is_known_to_be_removed(n.db.conn(), &device).unwrap()
 }
 
 /// How many replacements are not listed.
@@ -152,10 +163,16 @@ fn a_false_list_does_not_vouch_for_its_maker_or_against_the_honest_one() {
             .unwrap();
     }
     all_hear_the_removal(&mut n);
+    let laptop = n[LAPTOP].id();
+    assert!(!counts_as_removed(&n[A], laptop), "N is not on that list");
     hears(&mut n[A], &ours);
 
     let (honest, seen) = (side(&n[A], ours.to), side(&n[A], theirs.to));
     assert!(seen.followed && !honest.followed);
+    let named_laptop = n[A].e.described(n[A].db.conn(), &laptop).unwrap();
+    assert!(honest.removals == [&named_laptop[..]], "and is told of it");
+    assert!(seen.removals.is_empty());
+    assert_eq!(event(&n[A], K::IdentityContested).removed, [named_laptop]);
     assert!(are_put_alike(&honest, &seen), "to keep it too");
     for side in [&honest, &seen] {
         assert!(!side.maker_removed && !side.maker_new_after_removal);
@@ -170,6 +187,67 @@ fn a_false_list_does_not_vouch_for_its_maker_or_against_the_honest_one() {
     chooses(&mut n[A], ours.to);
     assert_eq!(head(&n[A]), ours.to);
     assert_eq!(n[A].e.keychain.identity_id(), ours.to);
+    assert!(
+        counts_as_removed(&n[A], laptop),
+        "it counts after the choice"
+    );
+}
+
+/// **A stolen phone that the other side removed is told of** (D15). After an honest race A
+/// follows the laptop's list, which leaves N out, and has answered. Then N removes the
+/// phone B, which holds no secret of the account. That does not count on A, so the person
+/// is asked once more and sees which device it is.
+#[test]
+fn a_removal_by_a_device_that_the_list_leaves_out_is_told() {
+    let mut n = devices(3);
+    let new = n.len() - 1;
+    let (ours, theirs) = two_sides(&n);
+    hears(&mut n[A], &theirs);
+    hears(&mut n[A], &ours);
+    chooses(&mut n[A], theirs.to);
+    assert_eq!(told(&n[A]), vec![]);
+    let phone = n[B].id();
+    let (from, to) = two(&mut n, new, A);
+    revoke(&to.e, &mut to.db, &from.e, phone, T0 + 5);
+    assert!(!counts_as_removed(&n[A], phone));
+
+    let named = n[A].e.described(n[A].db.conn(), &phone).unwrap();
+    assert_eq!(told(&n[A]), [K::IdentityContested]);
+    assert_eq!(event(&n[A], K::IdentityContested).removed, [&named[..]]);
+    assert_eq!(side(&n[A], ours.to).removals, [named]);
+    chooses(&mut n[A], theirs.to);
+    assert_eq!(told(&n[A]), vec![], "they knew of it this time");
+    assert_eq!(side(&n[A], ours.to).removals.len(), 1, "and still see it");
+
+    chooses(&mut n[A], ours.to);
+    assert!(counts_as_removed(&n[A], phone));
+    assert!(sides(&n[A]).iter().all(|s| s.removals.is_empty()));
+}
+
+/// **The renewed question says that both were removed** (D16), where the laptop removes N
+/// in return.
+#[test]
+fn the_new_question_says_that_the_remover_was_removed_too() {
+    let mut n = devices(2);
+    let new = n.len() - 1;
+    let (ours, theirs) = two_sides(&n);
+    hears(&mut n[A], &theirs);
+    hears(&mut n[A], &ours);
+    chooses(&mut n[A], theirs.to);
+    all_hear_the_removal(&mut n);
+    let by = Some(n[A].e.described(n[A].db.conn(), &ours.by).unwrap());
+    let doubt = |n: &Node| event(n, K::IdentityDoubted).removal.unwrap();
+    let mut want = Removal {
+        by,
+        here: false,
+        remover_removed: false,
+    };
+    assert_eq!(doubt(&n[A]), want);
+    let (from, to) = two(&mut n, LAPTOP, A);
+    revoke(&to.e, &mut to.db, &from.e, ours.by, T0 + 6);
+    want.remover_removed = true;
+    assert_eq!(doubt(&n[A]), want);
+    assert_eq!(n[new].id(), ours.by);
 }
 
 /// The date is the time this device hears of another, by its own clock.

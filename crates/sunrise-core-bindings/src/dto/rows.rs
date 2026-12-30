@@ -250,7 +250,8 @@ pub struct IdentitySideRow {
     pub maker_removed_here: bool,
     /// Whether the device that removed it was removed as well.
     pub remover_removed: bool,
-    /// When this device first heard of the maker, epoch ms, where it can say.
+    /// When this device first heard of the maker, epoch ms. `None` of one with a name was
+    /// known before the vault was upgraded to keep it.
     pub maker_first_heard_ms: Option<i64>,
     /// Whether this device first heard of the maker after a device was removed.
     pub maker_new_after_removal: bool,
@@ -263,6 +264,10 @@ pub struct IdentitySideRow {
     pub devices: Vec<String>,
     /// How many more it keeps, which this device does not know.
     pub unknown_devices: u32,
+    /// The devices its list removed, where that does not count here, by name and short id.
+    pub removals: Vec<String>,
+    /// How many more of those there are.
+    pub removals_not_shown: u32,
     /// Whether it keeps this device, which else has to be paired again.
     pub names_this_device: bool,
     /// Whether this device follows it now.
@@ -289,6 +294,8 @@ impl From<&IdentitySide> for IdentitySideRow {
             made_at_ms,
             devices,
             unknown_devices,
+            removals,
+            removals_not_shown,
             names_this_device,
             followed,
             answered,
@@ -309,6 +316,8 @@ impl From<&IdentitySide> for IdentitySideRow {
             made_at_ms: i64::try_from(*made_at_ms).unwrap_or(i64::MAX),
             devices: devices.clone(),
             unknown_devices: u32::try_from(*unknown_devices).unwrap_or(u32::MAX),
+            removals: removals.clone(),
+            removals_not_shown: u32::try_from(*removals_not_shown).unwrap_or(u32::MAX),
             names_this_device: *names_this_device,
             followed: *followed,
             answered: *answered,

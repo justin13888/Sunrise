@@ -12,8 +12,9 @@ CREATE TABLE identity_choices (
 -- from before this migration has 0, and the order of ADR-0037 is between those.
 ALTER TABLE identity_transitions ADD COLUMN arrived INTEGER NOT NULL DEFAULT 0;
 -- 0 until the person was shown this one when they chose; any such one is asked about.
--- 1 after that, and 2 where they were told then that its maker was removed. The one this
--- device follows is asked about again where it is 1 and its maker is removed.
+-- 1 after that, and more where they were told of a removal then: 2 of its maker's own, and
+-- 4 of one by a device on its list that does not count here. What they were not told of is
+-- asked about once more.
 ALTER TABLE identity_transitions ADD COLUMN answered INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX identity_transitions_by_arrival
     ON identity_transitions (from_identity_id, arrived, emitter_device_id);

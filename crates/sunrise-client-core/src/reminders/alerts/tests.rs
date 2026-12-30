@@ -30,6 +30,7 @@ fn joined(n: u8, at: &str) -> SecurityEvent {
         nickname: Some(format!("phone {n}")),
         by: None,
         removal: None,
+        removed: Vec::new(),
         this_device: false,
     }
 }
@@ -115,6 +116,7 @@ fn a_fresh_ledger_adopts_what_is_there_and_then_each_event_posts_once() {
         nickname: Some("phone 3".into()),
         by: None,
         removal: None,
+        removed: Vec::new(),
         this_device: false,
     });
     let revoked = c.raise(&mut ledger);
@@ -159,6 +161,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         nickname: Some("this mac".into()),
         by: None,
         removal: None,
+        removed: Vec::new(),
         this_device: true,
     };
     let retired = SecurityEvent {
@@ -168,6 +171,7 @@ fn security_events_pass_the_switch_focus_and_quiet_hours() {
         nickname: None,
         by: None,
         removal: None,
+        removed: Vec::new(),
         this_device: false,
     };
     c.events = vec![revoked, retired];
@@ -372,6 +376,7 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             N::Contested {
                 by: name(),
                 this_device: false,
+                removed: vec!["Tablet".to_owned()],
             },
         ),
         (
@@ -388,6 +393,7 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             N::Doubted {
                 by: name(),
                 removed_by: Some("Phone".to_owned()),
+                remover_removed: true,
             },
         ),
         (
@@ -409,6 +415,7 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
             nickname: name(),
             by: name(),
             removal: Some(removal.clone()),
+            removed: vec!["Tablet".to_owned()],
             this_device: false,
         };
         let said = security_alert(&event, now);
@@ -424,5 +431,5 @@ fn a_notice_of_the_identity_has_its_parts_and_no_sentence() {
         assert_ne!(revision(&said), revision(&renamed));
         identifiers.insert(said.identifier);
     }
-    assert_eq!(identifiers.len(), 4);
+    assert_eq!(identifiers.len(), 5);
 }
