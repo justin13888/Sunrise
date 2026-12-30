@@ -13,7 +13,7 @@ use sunrise_domain::{
 };
 use sunrise_id::EntityRef;
 
-use crate::dto::{QuietWindow, TimeValue};
+use crate::dto::{QuietWindow, RemovalRow, RemovedByRow, TimeValue};
 use crate::reminders::{ClockStyle, UnscheduledReminderItem};
 use crate::{BindingError, SunriseCore};
 
@@ -181,8 +181,10 @@ pub enum IdentityNotice {
         by: Option<String>,
         /// Whether that was this device.
         this_device: bool,
-        /// The devices that its list removed, which does not count on this device.
-        removed: Vec<String>,
+        /// What its list removed, by who did it. That does not count on this device.
+        removed: Vec<RemovedByRow>,
+        /// How `by` was removed itself, where it was.
+        removal: Option<RemovalRow>,
     },
     /// `by` was removed and replaced the identity. This device did not take that.
     Refused {
@@ -219,10 +221,12 @@ impl From<plan::IdentityNotice> for IdentityNotice {
                 by,
                 this_device,
                 removed,
+                removal,
             } => Self::Contested {
                 by,
                 this_device,
-                removed,
+                removed: removed.iter().map(Into::into).collect(),
+                removal: removal.map(Into::into),
             },
             plan::IdentityNotice::Refused {
                 by,

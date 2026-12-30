@@ -17,13 +17,13 @@ struct IdentitySidesTests {
             makerShortId: "abcdef0123456789", makerRemoved: removed, makerRemovedBy: nil,
             makerRemovedHere: removed, removerRemoved: false, makerFirstHeardMs: 1_600_000_000_000,
             makerNewAfterRemoval: false, needsCare: !own, madeAtMs: 1,
-            devices: ["Phone", "Tablet"], unknownDevices: 2, removals: [], removalsNotShown: 0,
+            devices: ["Phone", "Tablet"], unknownDevices: 2, removals: [], removalsNotShown: 0, mark: "0",
             namesThisDevice: names, followed: followed, answered: followed || answered
         )
     }
 
     private func question(_ side: IdentitySideRow, caughtUp: Bool = true) -> IdentitySidesModel.Question {
-        .init(side: side, shown: [side.identityRef], caughtUp: caughtUp)
+        .init(side: side, shown: [side], caughtUp: caughtUp)
     }
 
     private func confirmation(_ side: IdentitySideRow, caughtUp: Bool = true) -> String {
@@ -98,13 +98,25 @@ struct IdentitySidesTests {
     @Test
     func aRemovalThatDoesNotCountHereIsSaid() {
         var other = side()
-        other.removals = ["Phone (0102030405060708)"]
+        let phone = "Phone (0102030405060708)"
+        let tablet = "Tablet (1112131415161718)"
+        other.removals = [
+            RemovedByRow(by: "Mac (2122232425262728)", byMaker: true, devices: [phone]),
+            RemovedByRow(by: tablet, byMaker: false, devices: [phone])
+        ]
         other.removalsNotShown = 2
-        let said = L10n.IdentitySides.removals(devices: "Phone (0102030405060708)", device: "Mac")
-        let more = L10n.IdentitySides.removalsMore(count: 2)
+        let said = [
+            L10n.IdentitySides.removalsByMaker(devices: phone),
+            L10n.IdentitySides.removalsBy(remover: tablet, devices: phone),
+            L10n.IdentitySides.removalsMore(count: 2),
+            L10n.IdentitySides.removalsNotCounted(device: "Mac")
+        ]
+        #expect(IdentitySidesModel.removals(of: other, device: "Mac") == said)
+        #expect(said[1].contains(tablet) && !said[0].contains(tablet))
         let lines = IdentitySidesModel.lines(of: other, device: "Mac")
-        #expect(lines.contains(said) && lines.contains(more))
-        #expect(confirmation(other).contains(said))
+        for line in said {
+            #expect(lines.contains(line) && confirmation(other).contains(line))
+        }
     }
 
     @Test
@@ -136,7 +148,7 @@ struct IdentitySidesTests {
         let model = IdentitySidesModel(bridge: vault.bridge)
         await model.refresh()
         #expect(model.rows.isEmpty && model.errorMessage == nil)
-        await model.choose(question(side()))
+        #expect(await model.choose(question(side())))
         #expect(model.errorMessage != nil && model.lastChoice == nil)
     }
 
@@ -157,11 +169,11 @@ struct IdentitySidesTests {
         #expect(model.rows == sides && model.more == 3 && model.isOpen)
         let keep = try #require(await model.question(of: sides[0]))
         #expect(keep.caughtUp)
-        await model.choose(keep)
+        #expect(await model.choose(keep))
         #expect(model.lastChoice == nil)
         let follow = try #require(await model.question(of: sides[1]))
         #expect(!follow.caughtUp)
-        await model.choose(follow)
+        #expect(await model.choose(follow))
         #expect(told == [["idn_0", "idn_0", "idn_1"], ["idn_1", "idn_0", "idn_1"]])
         let named = "Old laptop (abcdef0123456789)"
         #expect(model.lastChoice == .init(maker: named, pairAgain: true, codeRetired: true))
@@ -190,6 +202,52 @@ struct IdentitySidesTests {
             read: { .init(sides: sides, current: true) }, follow: { _, _ in false }, caughtUp: { true }
         ))
         #expect(await gone.question(of: asked) == nil)
+        let said = L10n.IdentitySides.gone(name: IdentitySidesModel.name(of: asked))
+        #expect(gone.gone == said && model.gone == nil)
+        #expect(await gone.question(of: sides[0]) != nil && gone.gone == nil)
+    }
+
+    /// What arrives while the dialog is open does not count as shown. Where the side itself
+    /// changed the question is put again, and once. Then the choice is made, and the core is
+    /// not told that a side which changed was shown. A new name is no change.
+    @Test
+    @MainActor
+    func whatChangesWhileTheDialogIsOpenIsNotTakenAsShown() async throws {
+        var other = side()
+        other.identityRef = "idn_2"
+        var sides = [side(followed: true), side(), other]
+        var told: [[EntityRef]] = []
+        let model = IdentitySidesModel(source: .init(
+            read: { .init(sides: sides, current: true) },
+            follow: { told.append([$0] + $1); return false },
+            caughtUp: { true }
+        ))
+        await model.refresh()
+        let first = try #require(await model.question(of: sides[1]))
+        sides[1].makerRemoved = true
+        sides[1].mark = "1"
+        #expect(await !model.choose(first))
+        #expect(told.isEmpty && model.changed == "idn_1" && model.rows[1].makerRemoved)
+        #expect(await model.question(of: sides[2])?.again == false, "that is another one")
+
+        let again = try #require(await model.question(of: sides[1]))
+        #expect(again.side.makerRemoved)
+        let changed = L10n.IdentitySides.confirmChanged(
+            device: "Mac", name: IdentitySidesModel.name(of: again.side)
+        )
+        #expect(IdentitySidesModel.confirmation(of: again, device: "Mac").hasPrefix(changed))
+        #expect(!IdentitySidesModel.confirmation(of: first, device: "Mac").contains(changed))
+        sides[1].mark = "2"
+        #expect(await model.choose(again))
+        #expect(told == [["idn_1", "idn_0", "idn_2"]], "it changed once more")
+        #expect(model.changed == nil && model.lastChoice != nil)
+
+        let next = try #require(await model.question(of: sides[1]))
+        #expect(!next.again)
+        sides[1].makerName = "Phone"
+        sides[2].mark = "1"
+        #expect(await model.choose(next))
+        #expect(told.last == ["idn_1", "idn_0", "idn_1"], "the other one changed")
     }
 
     /// What was answered stays, as the way back.

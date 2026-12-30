@@ -142,8 +142,8 @@ extension IdentityNotice {
         let named = { (name: String?) in name ?? Words.aDevice }
         return switch self {
         case let .replaced(by): (Words.replacedTitle, Words.replacedBody(name: named(by)))
-        case let .contested(by, thisDevice, removed):
-            (Words.contestedTitle, Self.removals(removed)
+        case let .contested(by, thisDevice, removed, removal):
+            (Words.contestedTitle, Self.contested(named(by), removal: removal) + Self.removals(removed)
                 + (thisDevice ? Words.contestedOwnBody : Words.contestedBody(name: named(by))))
         case let .refused(by, remover, here, both):
             (Words.refusedTitle, Self.refused(named(by), by: remover, here: here, removedToo: both))
@@ -154,11 +154,26 @@ extension IdentityNotice {
         }
     }
 
-    /// What to say first of the devices that the other list removed.
-    private static func removals(_ devices: [String]) -> String {
-        guard !devices.isEmpty else { return "" }
-        let named = ListFormatter.localizedString(byJoining: devices)
-        return L10n.Common.IdentityNotice.contestedRemovals(devices: named) + " "
+    /// How the maker of the other list, `name`, was removed itself.
+    private static func contested(_ name: String, removal: RemovalRow?) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        guard let removal else { return "" }
+        if removal.here { return Words.contestedMakerRemovedHere(name: name) + " " }
+        guard let remover = removal.by else { return Words.contestedMakerRemoved(name: name) + " " }
+        return (removal.removerRemoved
+            ? Words.contestedMakerRemovedBoth(remover: remover, name: name)
+            : Words.contestedMakerRemovedBy(remover: remover, name: name)) + " "
+    }
+
+    /// What to say of the devices that the other list removed, and who removed each.
+    private static func removals(_ removed: [RemovedByRow]) -> String {
+        typealias Words = L10n.Common.IdentityNotice
+        guard !removed.isEmpty else { return "" }
+        let said = removed.map {
+            let named = ListFormatter.localizedString(byJoining: $0.devices)
+            return Words.contestedRemovedBy(remover: $0.by, devices: named)
+        }
+        return (said + [Words.contestedNotCounted, ""]).joined(separator: " ")
     }
 
     private static func doubted(_ name: String, by remover: String?, removedToo: Bool) -> String {

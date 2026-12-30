@@ -1,5 +1,6 @@
 //! List rows and status: the read models the lists and status views render.
 
+use sunrise_core::alerts::{Removal, RemovedBy};
 use sunrise_core::{
     queries::{ContextRow, DeviceRow, IdentitySide, StreamRow},
     CommandResult,
@@ -222,6 +223,59 @@ pub struct DeviceListRow {
     pub removal_unfinished: bool,
 }
 
+/// See [`sunrise_core::alerts::Removal`]: who removed a device, as far as this one knows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovalRow {
+    /// The device that did it, by name and short id, where that is another one.
+    pub by: Option<String>,
+    /// Whether the person did it on this device.
+    pub here: bool,
+    /// Whether the device that did it was removed as well.
+    pub remover_removed: bool,
+}
+
+impl From<Removal> for RemovalRow {
+    fn from(r: Removal) -> Self {
+        let Removal {
+            by,
+            here,
+            remover_removed,
+        } = r;
+        Self {
+            by,
+            here,
+            remover_removed,
+        }
+    }
+}
+
+/// See [`sunrise_core::alerts::RemovedBy`]: what one device removed, where that does not
+/// count here.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovedByRow {
+    /// The device that did it, by name and short id.
+    pub by: String,
+    /// Whether that is the device which made the replacement.
+    pub by_maker: bool,
+    /// The devices it removed, by name and short id.
+    pub devices: Vec<String>,
+}
+
+impl From<&RemovedBy> for RemovedByRow {
+    fn from(r: &RemovedBy) -> Self {
+        let RemovedBy {
+            by,
+            by_maker,
+            devices,
+        } = r;
+        Self {
+            by: by.clone(),
+            by_maker: *by_maker,
+            devices: devices.clone(),
+        }
+    }
+}
+
 /// See [`sunrise_core::queries::IdentitySide`]: one of several replacements of the
 /// account identity (ADR-0089).
 #[allow(
@@ -264,10 +318,13 @@ pub struct IdentitySideRow {
     pub devices: Vec<String>,
     /// How many more it keeps, which this device does not know.
     pub unknown_devices: u32,
-    /// The devices its list removed, where that does not count here, by name and short id.
-    pub removals: Vec<String>,
-    /// How many more of those there are.
+    /// What its list removed, where that does not count here, by who did it.
+    pub removals: Vec<RemovedByRow>,
+    /// How many more removals there are.
     pub removals_not_shown: u32,
+    /// What is told here, in short, over ids and facts and not names. Another mark on a
+    /// later read means that the person was not shown it like that.
+    pub mark: String,
     /// Whether it keeps this device, which else has to be paired again.
     pub names_this_device: bool,
     /// Whether this device follows it now.
@@ -296,6 +353,8 @@ impl From<&IdentitySide> for IdentitySideRow {
             unknown_devices,
             removals,
             removals_not_shown,
+            removals_answered: _,
+            mark,
             names_this_device,
             followed,
             answered,
@@ -316,8 +375,9 @@ impl From<&IdentitySide> for IdentitySideRow {
             made_at_ms: i64::try_from(*made_at_ms).unwrap_or(i64::MAX),
             devices: devices.clone(),
             unknown_devices: u32::try_from(*unknown_devices).unwrap_or(u32::MAX),
-            removals: removals.clone(),
+            removals: removals.iter().map(Into::into).collect(),
             removals_not_shown: u32::try_from(*removals_not_shown).unwrap_or(u32::MAX),
+            mark: mark.clone(),
             names_this_device: *names_this_device,
             followed: *followed,
             answered: *answered,

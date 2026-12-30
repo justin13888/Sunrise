@@ -168,6 +168,7 @@ fn a_routine_split_in_an_older_vault_is_not_generated_twice() {
              DROP TABLE key_requests;
              DROP TABLE identity_choices;
              DROP TABLE paired_here;
+             DROP TABLE identity_removals_shown;
              DROP INDEX identity_transitions_by_arrival;
              ALTER TABLE identity_transitions DROP COLUMN arrived;
              ALTER TABLE identity_transitions DROP COLUMN answered;
